@@ -1,7 +1,12 @@
 import { AssetKey, assets } from './assets';
 import { drawMountedAttackOverlay } from './animatedUnits';
 
-export type CavalryTheme = 'ally_cavalry' | 'enemy_cavalry' | 'zhaoyun_mount' | 'chitu_mount';
+export type CavalryTheme =
+  | 'ally_cavalry'
+  | 'enemy_cavalry'
+  | 'zhaoyun_mount'
+  | 'chitu_mount'
+  | 'royal_cavalry';
 
 export interface CavalryRenderParams {
   x: number;
@@ -179,6 +184,34 @@ const PALETTES: Record<CavalryTheme, HorsePalette> = {
     dustCore: 'rgba(255, 162, 82, 0.52)',
     dustEdge: 'rgba(185, 58, 22, 0)',
     sparkColor: '#ffae38'
+  },
+  royal_cavalry: {
+    coatDark: '#121319',
+    coatMid: '#262834',
+    coatLit: '#50556a',
+    coatFarDark: '#090a0e',
+    coatFarMid: '#181a22',
+    bellyShadow: 'rgba(8, 8, 12, 0.84)',
+    sockDark: '#0f1016',
+    sockMid: '#232530',
+    hoofDark: '#171513',
+    hoofLit: '#423b32',
+    shoeMetal: '#ffd866',
+    maneDark: '#141218',
+    maneMid: '#3a2c1c',
+    maneLit: '#d8ab4c',
+    bardingDark: '#1e1913',
+    bardingMid: '#6b5122',
+    bardingLit: '#e6be58',
+    bardingRim: '#fff0a8',
+    strapColor: '#361418',
+    tasselDark: '#8c1a16',
+    tasselLit: '#ffaa38',
+    saddleDark: '#361614',
+    saddleLit: '#9c6c28',
+    dustCore: 'rgba(255, 208, 118, 0.50)',
+    dustEdge: 'rgba(176, 126, 44, 0)',
+    sparkColor: '#ffd466'
   }
 };
 
@@ -368,6 +401,25 @@ const RIDER_CUTOUT_SPECS: Record<CavalryTheme, CutoutSpec> = {
     ],
     featherBottomStart: 0.68,
     featherBottomEnd: 0.755
+  },
+  // Tier-4 Royal Obsidian-Gold Guard Cavalry uses ally_cavalry rider + gilded lance cutout
+  royal_cavalry: {
+    poly: [
+      [0.19, 0.37],
+      [0.21, 0.18],
+      [0.43, 0.0],
+      [0.60, 0.0],
+      [0.60, 0.155],
+      [1.0, 0.10],
+      [1.0, 0.22],
+      [0.60, 0.265],
+      [0.585, 0.36],
+      [0.555, 0.44],
+      [0.535, 0.635],
+      [0.425, 0.635],
+      [0.395, 0.475],
+      [0.34, 0.38]
+    ]
   }
 };
 
@@ -1364,16 +1416,26 @@ function drawNeckAndHead(
   ctx.fill();
 
   // Small sculpted crest plume/fin on chamfron
-  if (theme === 'ally_cavalry' || theme === 'zhaoyun_mount' || theme === 'chitu_mount') {
+  if (
+    theme === 'ally_cavalry' ||
+    theme === 'zhaoyun_mount' ||
+    theme === 'chitu_mount' ||
+    theme === 'royal_cavalry'
+  ) {
     ctx.fillStyle =
       theme === 'zhaoyun_mount'
         ? '#e8f6ff'
-        : theme === 'chitu_mount'
+        : theme === 'chitu_mount' || theme === 'royal_cavalry'
         ? '#ffd466'
         : pal.bardingRim;
     ctx.beginPath();
     ctx.moveTo(1.2, -3.2);
-    ctx.quadraticCurveTo(4.2, theme === 'chitu_mount' ? -7.2 : -6.2, 5.6, -3.4);
+    ctx.quadraticCurveTo(
+      4.2,
+      theme === 'chitu_mount' || theme === 'royal_cavalry' ? -7.2 : -6.2,
+      5.6,
+      -3.4
+    );
     ctx.lineTo(3.2, -2.2);
     ctx.closePath();
     ctx.fill();
@@ -1607,7 +1669,7 @@ function drawCompositeRider(
   thrust: number
 ): void {
   const assetKey: AssetKey =
-    theme === 'ally_cavalry'
+    theme === 'ally_cavalry' || theme === 'royal_cavalry'
       ? 'ally_cavalry'
       : theme === 'enemy_cavalry'
       ? 'enemy_cavalry'
@@ -1657,26 +1719,28 @@ function drawCompositeRider(
   const riderScaleY = 1 - Math.sin(cycle) * 0.018 * amp;
   ctx.scale(riderScaleX, riderScaleY);
 
-  if (theme === 'ally_cavalry') {
+  if (theme === 'ally_cavalry' || theme === 'royal_cavalry') {
     // ally_cavalry.png natively faces RIGHT (+1), matching horse-local +x
-    const drawW = 104;
+    const drawW = theme === 'royal_cavalry' ? 108 : 104;
     const drawH = (drawW * cutout.height) / cutout.width; // ~69.5
     const anchorX = drawW * 0.475;
     const anchorY = drawH * 0.475;
     ctx.drawImage(cutout, -anchorX, -anchorY, drawW, drawH);
 
-    // Subtle animated steel spearhead glint during lance thrust
-    if (thrust > 0.25) {
+    // Subtle animated steel/molten-gold spearhead glint during lance thrust (always glows warmly on Tier-4 Royal Cavalry)
+    const tipGlow = theme === 'royal_cavalry' ? Math.max(0.42, thrust * 0.92) : thrust * 0.75;
+    if (tipGlow > 0.2) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const gx = drawW * 0.96 - anchorX;
       const gy = drawH * 0.165 - anchorY;
-      const g = ctx.createRadialGradient(gx, gy, 1, gx, gy, 11);
-      g.addColorStop(0, `rgba(255, 246, 210, ${thrust * 0.75})`);
-      g.addColorStop(1, 'rgba(255, 210, 120, 0)');
+      const g = ctx.createRadialGradient(gx, gy, 1, gx, gy, theme === 'royal_cavalry' ? 14 : 11);
+      g.addColorStop(0, `rgba(255, 246, 200, ${tipGlow})`);
+      g.addColorStop(0.5, `rgba(255, 196, 72, ${tipGlow * 0.55})`);
+      g.addColorStop(1, 'rgba(255, 160, 40, 0)');
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(gx, gy, 11, 0, Math.PI * 2);
+      ctx.arc(gx, gy, theme === 'royal_cavalry' ? 14 : 11, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -1915,12 +1979,15 @@ export function drawAnimatedCavalry(
 
   const cycle = track.cycle + phaseOffset;
   const amp = isStunned ? 0.06 : Math.max(0.32, track.movingBlend);
-  const rawThrust = isStunned ? 0 : computeStrikeImpulse(attackTimer, attackInterval);
-  const animThrust =
-    !isStunned && attackAnim !== undefined && attackAnim > 0
-      ? Math.sin(Math.max(0, Math.min(1, 1 - attackAnim / 0.42)) * Math.PI)
-      : 0;
-  const thrust = Math.abs(animThrust) > Math.abs(rawThrust) ? animThrust : rawThrust;
+  // When GameEngine supplies explicit `attackAnim` (initialized to 0), NEVER guess strikes from `attackTimer`
+  // so idle cavalry/mounted heroes stay rock-steady without phantom lance thrusts!
+  const thrust = isStunned
+    ? 0
+    : attackAnim !== undefined
+    ? attackAnim > 0
+      ? Math.sin(Math.max(0, Math.min(1, 1 - attackAnim / 0.4)) * Math.PI)
+      : 0
+    : computeStrikeImpulse(attackTimer, attackInterval);
   const skillSurge = skillAnimTimer > 0 ? Math.sin(skillAnimTimer * 18) * 3.5 : 0;
   const stunJitter = isStunned ? Math.sin(time * 36 + uid) * 1.4 : 0;
 
@@ -2038,15 +2105,15 @@ export function drawAnimatedCavalry(
     );
   }
 
-  // Layer 9: Hero mount elemental charge auras (Zhao Yun Silver-Dragon / Lu Bu Red Hare Fire)
+  // Layer 9: Hero & Tier-4 mount elemental charge auras
   if (theme === 'zhaoyun_mount' && !isAfterimage) {
     drawDragonChargeSparks(ctx, time, uid, amp, isDash);
-  } else if (theme === 'chitu_mount' && !isAfterimage) {
+  } else if ((theme === 'chitu_mount' || theme === 'royal_cavalry') && !isAfterimage) {
     drawRedHareFireAura(
       ctx,
       time,
       uid,
-      amp,
+      theme === 'royal_cavalry' ? amp * 0.72 : amp,
       [
         { x: farHind.hoofX, y: farHind.hoofY },
         { x: nearHind.hoofX, y: nearHind.hoofY },

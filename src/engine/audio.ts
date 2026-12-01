@@ -1,9 +1,129 @@
+import { HERO_VOICES, HeroVoiceDef } from '../data/heroVoices';
+import type { HeroId } from '../types';
 import { saveStore } from './storage';
+
+export type BgmTheme =
+  | 'title'
+  | 'loess_pass'
+  | 'mountain_valley'
+  | 'yangtze_river'
+  | 'frontier_bastion'
+  | 'boss_trial';
+
+export const BGM_THEME_LABELS: Record<BgmTheme, string> = {
+  title: '《风云大厅·古筝雅乐》',
+  loess_pass: '《虎牢雄关·战鼓铁骑》',
+  mountain_valley: '《博望险谷·笛箫奇谋》',
+  yangtze_river: '《赤壁江河·水战古筝》',
+  frontier_bastion: '《河山拓荒·兴屯壮歌》',
+  boss_trial: '《无双试炼·雷鼓决战》'
+};
+
+interface BgmThemeSpec {
+  stepMs: number;
+  melody: number[];
+  bass: number[];
+  leadWave: OscillatorType;
+  bassWave: OscillatorType;
+  leadGain: number;
+  bassGain: number;
+  drumFreq: number;
+  drumGain: number;
+  drumMod: number;
+  accentStyle: 'xiao' | 'horn' | 'pipa' | 'bell' | 'woodblock' | 'war_tremolo';
+}
+
+const BGM_SPECS: Record<BgmTheme, BgmThemeSpec> = {
+  // 《风云大厅·古筝雅乐》 Warm D-Gong Pentatonic Guzheng + Soft Bamboo Xiao
+  title: {
+    stepMs: 390,
+    melody: [293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 493.88, 440.0, 369.99, 440.0, 493.88, 440.0, 369.99, 329.63, 293.66, 440.0],
+    bass: [146.83, 146.83, 185.0, 146.83, 123.47, 146.83, 110.0, 146.83],
+    leadWave: 'triangle',
+    bassWave: 'sine',
+    leadGain: 0.036,
+    bassGain: 0.038,
+    drumFreq: 96,
+    drumGain: 0.035,
+    drumMod: 8,
+    accentStyle: 'xiao'
+  },
+  // 《虎牢雄关·战鼓铁骑》 Deep Marching Taiko + Heroic Brass Pentatonic Horn
+  loess_pass: {
+    stepMs: 310,
+    melody: [293.66, 349.23, 392.0, 440.0, 392.0, 349.23, 293.66, 261.63, 293.66, 440.0, 523.25, 440.0, 392.0, 349.23, 329.63, 293.66],
+    bass: [146.83, 146.83, 130.81, 130.81, 116.54, 116.54, 110.0, 146.83],
+    leadWave: 'triangle',
+    bassWave: 'triangle',
+    leadGain: 0.04,
+    bassGain: 0.048,
+    drumFreq: 112,
+    drumGain: 0.075,
+    drumMod: 4,
+    accentStyle: 'horn'
+  },
+  // 《博望险谷·笛箫奇谋》 Suspenseful A-Yu Minor Bamboo Flute + Crisp Pipa Plucks
+  mountain_valley: {
+    stepMs: 345,
+    melody: [440.0, 523.25, 493.88, 392.0, 329.63, 392.0, 440.0, 329.63, 293.66, 329.63, 392.0, 440.0, 523.25, 440.0, 392.0, 329.63],
+    bass: [110.0, 110.0, 130.81, 110.0, 98.0, 110.0, 82.41, 110.0],
+    leadWave: 'sine',
+    bassWave: 'triangle',
+    leadGain: 0.036,
+    bassGain: 0.038,
+    drumFreq: 145,
+    drumGain: 0.055,
+    drumMod: 4,
+    accentStyle: 'pipa'
+  },
+  // 《赤壁江河·水战古筝》 Flowing G-Zhi Dual Guzheng Arpeggios + Ancient Bronze Bell
+  yangtze_river: {
+    stepMs: 330,
+    melody: [392.0, 440.0, 523.25, 587.33, 659.25, 587.33, 523.25, 440.0, 392.0, 523.25, 659.25, 783.99, 659.25, 587.33, 440.0, 392.0],
+    bass: [196.0, 146.83, 130.81, 146.83, 164.81, 146.83, 130.81, 196.0],
+    leadWave: 'triangle',
+    bassWave: 'sine',
+    leadGain: 0.038,
+    bassGain: 0.042,
+    drumFreq: 102,
+    drumGain: 0.06,
+    drumMod: 4,
+    accentStyle: 'bell'
+  },
+  // 《河山拓荒·兴屯壮歌》 Bright C-Gong Frontier Flute + Lively Woodblock / Hammer Pulse
+  frontier_bastion: {
+    stepMs: 350,
+    melody: [261.63, 293.66, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66, 329.63, 392.0, 523.25, 440.0, 392.0, 329.63, 293.66, 261.63],
+    bass: [130.81, 130.81, 164.81, 196.0, 146.83, 196.0, 130.81, 196.0],
+    leadWave: 'sine',
+    bassWave: 'triangle',
+    leadGain: 0.036,
+    bassGain: 0.04,
+    drumFreq: 124,
+    drumGain: 0.052,
+    drumMod: 4,
+    accentStyle: 'woodblock'
+  },
+  // 《无双试炼·雷鼓决战》 Double-Time War Drums + Rapid Pipa Tremolo + Brass War-Horn
+  boss_trial: {
+    stepMs: 255,
+    melody: [293.66, 440.0, 523.25, 587.33, 523.25, 440.0, 392.0, 440.0, 587.33, 659.25, 587.33, 523.25, 440.0, 392.0, 349.23, 440.0],
+    bass: [146.83, 146.83, 116.54, 130.81, 146.83, 110.0, 116.54, 146.83],
+    leadWave: 'triangle',
+    bassWave: 'sawtooth',
+    leadGain: 0.044,
+    bassGain: 0.036,
+    drumFreq: 126,
+    drumGain: 0.095,
+    drumMod: 2,
+    accentStyle: 'war_tremolo'
+  }
+};
 
 /**
  * Commercial-grade Procedural Web Audio Engine:
  * - Crisp SFX with master volume & independent SFX mute
- * - Authentic Chinese D-minor pentatonic (宫商角徵羽) Guzheng + Taiko War-Drum BGM loop
+ * - 6 Original Chinese Pentatonic (宫商角徵羽) Situational BGM Themes
  * - Boss intensity layer & safe auto-suspend when tab hidden
  */
 class SoundEngine {
@@ -14,8 +134,18 @@ class SoundEngine {
   private volume = saveStore.data.audio.volume;
   private bgmTimer: number | null = null;
   private bgmStep = 0;
+  private bgmTheme: BgmTheme = 'title';
   private bossMode = false;
   private activeBgm = false;
+  private bgmDuckMult = 1;
+  private voiceCache = new Map<HeroId, HTMLAudioElement>();
+  private activeVoiceAudio: HTMLAudioElement | null = null;
+  private speakingHeroId: HeroId | null = null;
+  private speakingTimer: number | null = null;
+  private lastVoiceHeroId: HeroId | null = null;
+  private lastVoiceAtMs = 0;
+
+  onHeroVoiceStart?: (voice: HeroVoiceDef) => void;
 
   unlock(): void {
     try {
@@ -63,10 +193,26 @@ class SoundEngine {
 
   setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+    this.applyMasterGain();
+    if (this.activeVoiceAudio) {
+      this.activeVoiceAudio.volume = Math.min(1, this.volume * 1.15);
     }
     saveStore.updateAudio({ volume: this.volume });
+  }
+
+  private applyMasterGain(): void {
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(
+        this.volume * this.bgmDuckMult,
+        this.ctx.currentTime,
+        0.07
+      );
+    }
+  }
+
+  private setBgmDucking(ducked: boolean): void {
+    this.bgmDuckMult = ducked ? 0.52 : 1.0;
+    this.applyMasterGain();
   }
 
   getVolume(): number {
@@ -77,13 +223,20 @@ class SoundEngine {
     this.sfxMuted = mute;
     this.bgmMuted = mute;
     saveStore.updateAudio({ sfxMuted: mute, bgmMuted: mute });
-    if (mute) this.stopBgmLoop();
-    else if (this.activeBgm) this.startBgmLoop();
+    if (mute) {
+      this.stopBgmLoop();
+      this.stopHeroVoice();
+    } else if (this.activeBgm) {
+      this.startBgmLoop();
+    }
   }
 
   setSfxMuted(mute: boolean): void {
     this.sfxMuted = mute;
     saveStore.updateAudio({ sfxMuted: mute });
+    if (mute) {
+      this.stopHeroVoice();
+    }
   }
 
   setBgmMuted(mute: boolean): void {
@@ -109,6 +262,26 @@ class SoundEngine {
     this.bossMode = isBoss;
   }
 
+  setBgmTheme(theme: BgmTheme): void {
+    if (this.bgmTheme === theme) return;
+    this.bgmTheme = theme;
+    this.bgmStep = 0;
+    if (this.bgmTimer !== null) {
+      this.stopBgmLoop();
+      if (this.activeBgm && !this.bgmMuted && this.ctx) {
+        this.startBgmLoop();
+      }
+    }
+  }
+
+  getBgmTheme(): BgmTheme {
+    return this.bgmTheme;
+  }
+
+  getBgmThemeLabel(): string {
+    return BGM_THEME_LABELS[this.bgmTheme] ?? BGM_THEME_LABELS.title;
+  }
+
   startBgm(): void {
     this.activeBgm = true;
     if (!this.bgmMuted && this.ctx && this.bgmTimer === null) {
@@ -123,31 +296,52 @@ class SoundEngine {
 
   private startBgmLoop(): void {
     if (this.bgmTimer !== null) return;
-    // D-minor pentatonic scale (D3, F3, G3, A3, C4, D4, F4, G4, A4)
-    const melody = [293.66, 349.23, 392.0, 440.0, 392.0, 349.23, 293.66, 261.63, 293.66, 440.0, 523.25, 440.0, 392.0, 349.23, 329.63, 293.66];
-    const bass = [146.83, 146.83, 130.81, 130.81, 116.54, 116.54, 110.0, 146.83];
+    const spec = BGM_SPECS[this.bgmTheme] ?? BGM_SPECS.loess_pass;
 
     this.bgmTimer = window.setInterval(() => {
       if (this.bgmMuted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
       const step = this.bgmStep++;
+      const bossBoost = this.bossMode || this.bgmTheme === 'boss_trial';
 
-      // Taiko war-drum pulse on beats 0, 2 (and faster on boss wave)
-      if (step % 4 === 0 || (this.bossMode && step % 2 === 0)) {
-        this.rawTone(step % 4 === 0 ? 112 : 148, 46, 0.24, 'sine', this.bossMode ? 0.1 : 0.065);
+      // Theme-specific Taiko War-Drum / Percussion pulse
+      if (step % spec.drumMod === 0 || (bossBoost && step % 2 === 0)) {
+        const pitch = step % 4 === 0 ? spec.drumFreq : spec.drumFreq * 1.32;
+        this.rawTone(pitch, 44, 0.22, 'sine', bossBoost ? Math.min(0.11, spec.drumGain * 1.25) : spec.drumGain);
       }
 
       // Low orchestral drone/bass on every 2nd step
       if (step % 2 === 0) {
-        const bf = bass[Math.floor(step / 2) % bass.length];
-        this.rawTone(bf, bf, 0.52, 'triangle', 0.042);
+        const bf = spec.bass[Math.floor(step / 2) % spec.bass.length];
+        this.rawTone(bf, bf, 0.48, spec.bassWave, spec.bassGain);
       }
 
-      // Plucked Guzheng pentatonic melody
-      if (step % 2 === 0 || this.bossMode) {
-        const mf = melody[step % melody.length] * (this.bossMode && step % 4 === 3 ? 2 : 1);
-        this.rawTone(mf, mf * 0.996, 0.42, 'triangle', 0.038);
+      // Primary Chinese Pentatonic lead instrument
+      if (step % 2 === 0 || bossBoost || spec.accentStyle === 'bell') {
+        const mf = spec.melody[step % spec.melody.length] * (bossBoost && step % 4 === 3 ? 1.5 : 1);
+        this.rawTone(mf, mf * 0.996, 0.4, spec.leadWave, spec.leadGain);
       }
-    }, 340);
+
+      // Signature theme instrumental embellishment
+      if (spec.accentStyle === 'xiao' && step % 4 === 0) {
+        const xf = spec.melody[step % spec.melody.length] * 2;
+        this.rawTone(xf, xf * 1.004, 0.68, 'sine', 0.022, 0.04);
+      } else if (spec.accentStyle === 'horn' && step % 8 === 0) {
+        const hf = spec.bass[Math.floor(step / 2) % spec.bass.length] * 2;
+        this.rawTone(hf, hf * 1.008, 0.55, 'sawtooth', 0.022, 0.02);
+      } else if (spec.accentStyle === 'pipa' && step % 2 === 1) {
+        const pf = spec.melody[step % spec.melody.length] * 1.5;
+        this.rawTone(pf, pf * 0.985, 0.14, 'triangle', 0.032, 0.01);
+      } else if (spec.accentStyle === 'bell' && step % 8 === 0) {
+        this.rawTone(523.25, 521.0, 0.85, 'sine', 0.028, 0);
+        this.rawTone(783.99, 780.0, 0.65, 'sine', 0.016, 0.02);
+      } else if (spec.accentStyle === 'woodblock' && step % 2 === 1) {
+        this.rawTone(step % 4 === 1 ? 820 : 660, 480, 0.055, 'triangle', 0.026, 0);
+      } else if (spec.accentStyle === 'war_tremolo') {
+        const tf = spec.melody[step % spec.melody.length] * 2;
+        this.rawTone(tf, tf * 0.99, 0.11, 'triangle', 0.032, 0);
+        this.rawTone(tf, tf * 0.99, 0.1, 'triangle', 0.024, 0.11);
+      }
+    }, spec.stepMs);
   }
 
   private stopBgmLoop(): void {
@@ -297,6 +491,158 @@ class SoundEngine {
   playDefeat(): void {
     this.tone(240, 140, 0.35, 'sawtooth', 0.12, 0);
     this.tone(160, 80, 0.45, 'sawtooth', 0.14, 0.22);
+  }
+
+  playHammer(): void {
+    this.noise(0.055, 2400, 0.08);
+    this.tone(860, 420, 0.075, 'triangle', 0.075);
+    this.tone(1320, 980, 0.055, 'sine', 0.045, 0.015);
+  }
+
+  playUpgrade(): void {
+    this.tone(392.0, 392.0, 0.11, 'triangle', 0.11, 0);
+    this.tone(523.25, 523.25, 0.13, 'triangle', 0.12, 0.07);
+    this.tone(659.25, 783.99, 0.24, 'sine', 0.13, 0.14);
+    this.tone(150, 72, 0.16, 'sine', 0.12, 0.12);
+  }
+
+  playCoin(): void {
+    this.tone(1046.5, 1318.5, 0.09, 'sine', 0.07, 0);
+    this.tone(1567.98, 1760.0, 0.11, 'sine', 0.06, 0.045);
+  }
+
+  sfxHammer(): void {
+    this.playHammer();
+  }
+
+  sfxUpgrade(): void {
+    this.playUpgrade();
+  }
+
+  sfxMagnetCollect(): void {
+    this.playCoin();
+  }
+
+  playHeal(): void {
+    this.tone(523.25, 523.25, 0.14, 'sine', 0.09, 0);
+    this.tone(659.25, 659.25, 0.15, 'sine', 0.09, 0.06);
+    this.tone(783.99, 783.99, 0.18, 'triangle', 0.08, 0.12);
+    this.tone(1046.5, 1174.66, 0.24, 'sine', 0.075, 0.18);
+  }
+
+  sfxHeal(): void {
+    this.playHeal();
+  }
+
+  sfxUiClick(): void {
+    this.tone(620, 840, 0.048, 'sine', 0.06);
+  }
+
+  getSpeakingHeroId(): HeroId | null {
+    return this.speakingHeroId;
+  }
+
+  stopHeroVoice(): void {
+    if (this.speakingTimer !== null) {
+      window.clearTimeout(this.speakingTimer);
+      this.speakingTimer = null;
+    }
+    if (this.activeVoiceAudio) {
+      try {
+        this.activeVoiceAudio.onended = null;
+        this.activeVoiceAudio.onerror = null;
+        this.activeVoiceAudio.pause();
+        this.activeVoiceAudio.currentTime = 0;
+      } catch {
+        // Ignore audio reset issues
+      }
+      this.activeVoiceAudio = null;
+    }
+    this.speakingHeroId = null;
+    this.setBgmDucking(false);
+  }
+
+  playHeroVoice(heroId: HeroId): HeroVoiceDef | null {
+    const def = HERO_VOICES[heroId];
+    if (!def) return null;
+
+    const now = Date.now();
+    // Prevent rapid double-triggers of the same hero within 2.0s; switching heroes always plays immediately!
+    if (this.lastVoiceHeroId === heroId && now - this.lastVoiceAtMs < 2000) {
+      return null;
+    }
+    this.lastVoiceHeroId = heroId;
+    this.lastVoiceAtMs = now;
+
+    this.stopHeroVoice();
+    this.speakingHeroId = heroId;
+    this.onHeroVoiceStart?.(def);
+
+    if (this.sfxMuted || typeof Audio === 'undefined') {
+      this.speakingTimer = window.setTimeout(() => {
+        this.speakingHeroId = null;
+        this.speakingTimer = null;
+      }, 3200);
+      return def;
+    }
+
+    try {
+      let audio = this.voiceCache.get(heroId);
+      if (!audio) {
+        const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || './';
+        audio = new Audio(`${base}${def.file}`);
+        audio.preload = 'auto';
+        this.voiceCache.set(heroId, audio);
+      }
+      audio.currentTime = 0;
+      audio.volume = Math.min(1, Math.max(0.05, this.volume * 1.15));
+      this.activeVoiceAudio = audio;
+      this.setBgmDucking(true);
+
+      const finish = () => {
+        if (this.activeVoiceAudio === audio) {
+          this.activeVoiceAudio = null;
+          this.speakingHeroId = null;
+          this.setBgmDucking(false);
+        }
+        if (this.speakingTimer !== null) {
+          window.clearTimeout(this.speakingTimer);
+          this.speakingTimer = null;
+        }
+      };
+
+      audio.onended = finish;
+      audio.onerror = finish;
+      // Fallback timer in case browser autoplay policy suppresses playback without firing onended
+      this.speakingTimer = window.setTimeout(finish, 4800);
+
+      const playRes = audio.play();
+      if (playRes && typeof playRes.catch === 'function') {
+        playRes.catch(() => {
+          // Swallow browser autoplay restriction gracefully; keep visual speaking badge for 3.2s
+          this.setBgmDucking(false);
+          if (this.speakingTimer !== null) {
+            window.clearTimeout(this.speakingTimer);
+          }
+          this.speakingTimer = window.setTimeout(() => {
+            if (this.speakingHeroId === heroId) {
+              this.speakingHeroId = null;
+            }
+            this.speakingTimer = null;
+          }, 3200);
+        });
+      }
+    } catch {
+      this.setBgmDucking(false);
+      this.speakingTimer = window.setTimeout(() => {
+        if (this.speakingHeroId === heroId) {
+          this.speakingHeroId = null;
+        }
+        this.speakingTimer = null;
+      }, 3200);
+    }
+
+    return def;
   }
 }
 

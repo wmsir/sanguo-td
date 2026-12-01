@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v2.1 — 四大模式、河山地形克制、军库神兵光环与跨平台实时联机对战。"
+      content="烽火三国：阵防奇谋 手游触控版 v2.2 — 四大模式大厅、12位名将中文配音、6套国风配乐、名将军医医治、四阶设施进阶与跨平台联机。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -21,7 +21,7 @@
   </head>
   <body>
     <div id="app" class="mobile-app">
-      <!-- Compact High-Contrast Mobile Top Resource & Control Strip -->
+      <!-- Compact High-Contrast Mobile Top Resource, Coins, Artisans & Controls Strip -->
       <header id="top-hud">
         <div class="hud-group hud-left">
           <div class="res-pill res-grain" aria-label="粮草">
@@ -34,6 +34,15 @@
             <span id="hud-iron" class="res-val">100</span>
             <span id="hud-iron-rate" class="res-rate">+2.2/s</span>
           </div>
+          <div class="res-pill res-coins" aria-label="钱财">
+            <span class="res-icon">💰</span>
+            <span id="hud-coins" class="res-val">80</span>
+          </div>
+          <button id="btn-hire-artisan" class="btn-artisan" type="button" aria-label="工匠数量与雇工">
+            <span class="art-icon">👷</span>
+            <span id="hud-artisans" class="art-val">3/3</span>
+            <span id="hud-artisan-plus" class="art-plus">+</span>
+          </button>
           <button id="btn-tech" class="btn-tech" type="button">
             <span id="tech-label">T1</span>
             <span id="tech-cost" class="tech-cost">⬆120/60</span>
@@ -60,10 +69,13 @@
         </div>
 
         <div class="hud-group hud-right">
+          <button id="btn-auto-collect" class="btn-hud btn-magnet active" type="button" aria-pressed="true" aria-label="磁吸自动拾取">
+            <span>🧲</span><span class="btn-lbl-short">自动</span>
+          </button>
           <button id="btn-speed" class="btn-hud btn-speed" type="button">1x</button>
           <button id="btn-pause" class="btn-hud btn-icon" type="button" aria-label="暂停或继续">⏸</button>
-          <button id="btn-pvp" class="btn-hud btn-pvp-entry" type="button">🌐 联机</button>
-          <button id="btn-settings" class="btn-hud btn-menu-entry" type="button" aria-label="菜单与设置">⚙ 菜单</button>
+          <button id="btn-pvp" class="btn-hud btn-pvp-entry" type="button"><span>🌐</span><span class="btn-lbl-short">联机</span></button>
+          <button id="btn-settings" class="btn-hud btn-menu-entry" type="button" aria-label="暂停菜单与退出"><span>🚪</span><span class="btn-lbl-short">菜单</span></button>
         </div>
       </header>
 
@@ -123,13 +135,27 @@
           <div id="rival-emotes" class="rival-emotes"></div>
         </aside>
 
-        <!-- Left-Thumb 1-Tap Ready Hero Ultimate Skill Pills -->
-        <div id="quick-skills" class="quick-skills"></div>
+        <!-- Left-Thumb Emergency Critical Hero Heal Pill (<=45% HP) + 1-Tap Ready Hero Ultimate Pills -->
+        <div id="left-quick-stack" class="quick-skills">
+          <button id="btn-quick-heal" class="quick-heal-btn hidden" type="button">
+            <span class="qh-icon">💊</span>
+            <span id="quick-heal-text" class="qh-text">急治 关羽</span>
+          </button>
+          <div id="quick-skills" class="quick-skills-list"></div>
+        </div>
 
-        <!-- Non-intrusive Guided Onboarding Bar (Stage 1 First Run) -->
-        <div id="tutorial-bar" class="tutorial-bar hidden">
-          <span id="tut-step-badge" class="tut-badge">指引 1/4</span>
-          <span id="tut-text" class="tut-text">拖动下方【屯田粮仓】到空地建粮草经济</span>
+        <!-- Non-Blocking 4-Step Beginner Military Guidance Bar (Easy Mode) -->
+        <div id="tutorial-bar" class="tutorial-bar hidden" role="status">
+          <div class="tut-head">
+            <span id="tut-step-badge" class="tut-badge">💡 新手军务</span>
+            <div id="tut-dots" class="tut-dots" aria-hidden="true">
+              <span class="tut-dot active"></span>
+              <span class="tut-dot"></span>
+              <span class="tut-dot"></span>
+              <span class="tut-dot"></span>
+            </div>
+          </div>
+          <span id="tut-text" class="tut-text">点击或拖动下方【屯田粮仓】到高亮空地，建立粮草经济！</span>
           <button id="tut-skip" class="tut-skip" type="button">跳过</button>
         </div>
 
@@ -141,6 +167,7 @@
               <div class="ctx-title-row">
                 <span id="insp-title" class="ctx-title">单位</span>
                 <span id="insp-badge" class="ctx-badge">Lv.1</span>
+                <span id="insp-health-tag" class="ctx-health-tag hidden">健康</span>
               </div>
               <div class="ctx-bars">
                 <div class="ctx-bar-track"><div id="insp-hp-fill" class="ctx-bar-fill hp"></div></div>
@@ -154,6 +181,8 @@
             <button id="insp-auto-btn" class="ctx-mini-toggle hidden" type="button">自动:开</button>
             <button id="insp-close" class="ctx-close" type="button" aria-label="关闭">✕</button>
           </div>
+          <!-- v2.2 Building Lv.X -> Lv.X+1 Tier Comparison & Live Artisan Crafting Progress -->
+          <div id="insp-tier-box" class="ctx-tier-box hidden"></div>
           <div id="insp-actions" class="ctx-actions"></div>
           <div id="insp-arrow" class="ctx-arrow"></div>
         </aside>
@@ -186,6 +215,13 @@
             </button>
           </div>
         </section>
+
+        <!-- Classical Ancient-Scroll Hero Voice Subtitle (12 Iconic Chinese Voices) -->
+        <div id="voice-subtitle" class="voice-subtitle hidden" role="status" aria-live="polite">
+          <span class="vs-icon">🎙</span>
+          <b id="vs-speaker" class="vs-speaker">关羽</b>
+          <span id="vs-line" class="vs-line">「插标卖首尔！」</span>
+        </div>
 
         <!-- Floating PvP Emote Speech Popup -->
         <div id="emote-popup" class="emote-popup hidden"></div>
@@ -220,72 +256,88 @@
         <span>📱 建议横屏游玩，畅享双拇指 15 格河山大战场</span>
       </div>
 
-      <!-- Mobile-First Title / Landing Screen (4 Modes + 4 Maps + Armory) -->
+      <!-- Mobile-First Commercial 4-Mode Interactive Showcase Lobby -->
       <section id="title-screen" class="title-screen">
         <div class="title-backdrop"></div>
         <div class="title-content">
+          <!-- Top Utility Bar: Badge + Logo + Armory + Codex + Audio + PC Switch -->
           <div class="title-top-row">
-            <span class="mobile-badge">📱 手游触控版 v2.1</span>
-            <span class="title-eyebrow">THREE KINGDOMS TACTICAL FRONTLINE</span>
-            <a id="link-desktop-edition" class="desktop-switch-link" href="./index.html">
-              🖥 PC 大屏版
-            </a>
-          </div>
-
-          <h1 class="title-logo">烽火三国：阵防奇谋</h1>
-
-          <!-- 4 Primary Game Modes -->
-          <div class="title-modes-grid">
-            <button id="btn-title-start" class="btn-title-primary mode-btn" type="button">
-              <span>🛡 守塔战役</span>
-              <small>4大史诗关</small>
-            </button>
-            <button id="btn-title-dev" class="btn-title-dev mode-btn" type="button">
-              <span>🌾 发展模式</span>
-              <small>开荒→攻城/联机</small>
-            </button>
-            <button id="btn-title-pvp" class="btn-title-pvp mode-btn" type="button">
-              <span>⚔ 极速 1v1</span>
-              <small>AI / 跨端联机</small>
-            </button>
-            <button id="btn-title-trial" class="btn-title-trial mode-btn" type="button">
-              <span>🔥 无双试炼</span>
-              <small>Boss速通爆神兵</small>
-            </button>
-          </div>
-
-          <!-- 4 River/Mountain Map Theme Picker + Compact Terrain Counter Tip -->
-          <div class="title-map-section">
-            <div id="title-map-strip" class="map-theme-strip" role="radiogroup" aria-label="河山地图主题"></div>
-            <div id="title-terrain-tip" class="terrain-counter-tip">
-              🌊 河道骑兵受阻 -65%速 · ⛰ 山峰阻道仅远程可驻 · 🔥 油草火攻 +35%
+            <div class="title-brand-wrap">
+              <span class="mobile-badge">📱 手游 v2.2</span>
+              <h1 class="title-logo">烽火三国：阵防奇谋</h1>
+            </div>
+            <div class="title-top-tools">
+              <button id="btn-title-armory" class="title-tool-btn armory" type="button">
+                ⚔ 军库 <span id="title-armory-badge" class="armory-pill-tag">💰200</span>
+              </button>
+              <button id="btn-title-codex" class="title-tool-btn" type="button">📜 图鉴</button>
+              <button id="btn-title-audio" class="title-tool-btn active" type="button" aria-label="开关音律">🔊 音律</button>
+              <a id="link-desktop-edition" class="desktop-switch-link" href="./index.html">🖥 PC版</a>
             </div>
           </div>
 
-          <!-- Secondary Utility Bar (Armory, Endless, Campaigns, Sandbox, Codex) -->
-          <div class="title-sub-actions">
-            <button id="btn-title-armory" class="btn-title-armory" type="button">
-              ⚔ 军库神兵 <span id="title-armory-badge" class="armory-pill-tag">💰200 · 2/12</span>
-            </button>
-            <button id="btn-title-endless" class="btn-title-endless" type="button">♾ 无尽守关</button>
-            <button id="btn-title-campaigns" class="btn-title-sub" type="button">🗺 选关</button>
-            <button id="btn-title-sandbox" class="btn-title-gold" type="button">🎯 演武场</button>
-            <button id="btn-title-codex" class="btn-title-sub" type="button">📜 图鉴</button>
+          <!-- Compact 3-Tier Difficulty Bar (Default Easy Mode!) -->
+          <div class="title-diff-section">
+            <div id="title-diff-strip" class="diff-strip" role="radiogroup" aria-label="游戏难度"></div>
+            <div id="title-diff-desc" class="diff-desc-line">
+              🌿 简单上手：初始资源+35% · 3名工匠 · 自动拾取 · 升级-20%
+            </div>
           </div>
 
-          <div class="title-heroes-strip" id="title-heroes-strip"></div>
+          <!-- 4 Interactive Mode Selector Cards -->
+          <div class="title-modes-grid" role="tablist" aria-label="四大玩法模式">
+            <button id="btn-lobby-mode-defense" class="btn-title-primary mode-btn active" type="button" role="tab">
+              <span>🛡 经典守塔战役</span>
+              <small>4大史诗关 · 专属地图配乐</small>
+            </button>
+            <button id="btn-lobby-mode-dev" class="btn-title-dev mode-btn" type="button" role="tab">
+              <span>🌾 发展争霸模式</span>
+              <small>开荒→招兵→攻城 / 联机</small>
+            </button>
+            <button id="btn-lobby-mode-pvp" class="btn-title-pvp mode-btn" type="button" role="tab">
+              <span>⚔ 极速 1v1 对战</span>
+              <small>人机 / 跨端好友联机</small>
+            </button>
+            <button id="btn-lobby-mode-trial" class="btn-title-trial mode-btn" type="button" role="tab">
+              <span>🔥 神兵无双试炼</span>
+              <small>全12将连斩Boss爆神兵</small>
+            </button>
+          </div>
+
+          <!-- Dynamic Mode Showcase Panel: Defense 4 Historic Campaigns vs Map/Match Launchers -->
+          <div id="lobby-panel-defense" class="lobby-panel">
+            <div id="title-campaign-cards" class="lobby-camp-grid"></div>
+            <div class="lobby-defense-foot">
+              <button id="btn-title-start" class="btn-title-primary lobby-cta" type="button">⚔ 继续征战</button>
+              <button id="btn-title-endless" class="btn-title-endless lobby-cta" type="button">♾ 无尽守关</button>
+              <button id="btn-title-sandbox" class="btn-title-gold lobby-cta" type="button">🎯 演武场(12将)</button>
+              <button id="btn-title-campaigns" class="btn-title-sub lobby-cta" type="button">🗺 全部战役</button>
+            </div>
+          </div>
+
+          <div id="lobby-panel-maps" class="lobby-panel hidden">
+            <div id="title-map-strip" class="map-theme-strip visual-maps" role="radiogroup" aria-label="河山地图主题"></div>
+            <div id="title-terrain-tip" class="terrain-counter-tip">
+              🌊 河道骑兵受阻 -65%速 · ⛰ 山峰阻道仅远程可驻 · 🔥 油草火攻 +35%
+            </div>
+            <div class="lobby-map-actions">
+              <button id="btn-title-dev" class="btn-title-dev lobby-cta hidden" type="button">🌾 开启发展争霸 (AI / 联机)</button>
+              <button id="btn-title-pvp" class="btn-title-pvp lobby-cta hidden" type="button">⚔ 进入 1v1 对战大厅 (AI / 联机)</button>
+              <button id="btn-title-trial" class="btn-title-trial lobby-cta hidden" type="button">🔥 立即开启神兵无双试炼</button>
+            </div>
+          </div>
 
           <div class="title-bottom-meta">
             <div id="title-load-wrap" class="title-load-wrap">
               <div class="load-track"><div id="title-load-fill" class="load-fill"></div></div>
-              <span id="title-load-txt" class="load-txt">正在加载写实战场资源...</span>
+              <span id="title-load-txt" class="load-txt">正在加载写实战场资源与 12 名将语音...</span>
             </div>
             <div id="title-record" class="title-record"></div>
           </div>
         </div>
       </section>
 
-      <!-- Divine Armory Modal (12 Relics, 3 Slots, Auto-Equip, Forge) -->
+      <!-- Divine Armory Modal (12 Relics, 3 Slots, Auto-Equip, Forge + Hero Voice Preview!) -->
       <div id="modal-armory" class="modal hidden">
         <div class="modal-card armory-card">
           <div class="modal-head armory-head">
@@ -336,7 +388,7 @@
         </div>
       </div>
 
-      <!-- Multiplayer & Development Mode Lobby Modal (AI + Online WebRTC P2P + 4 Map Themes) -->
+      <!-- Multiplayer & Development Mode Lobby Modal (3 Difficulties + AI + Online WebRTC P2P + 4 Map Themes) -->
       <div id="modal-multiplayer" class="modal hidden">
         <div class="modal-card mp-card">
           <div class="modal-head">
@@ -352,6 +404,12 @@
             <button id="mp-var-skirmish" class="mp-var-btn active" type="button">
               ⚔ 极速 1v1 <small>开局奇袭对推 · 速战决胜</small>
             </button>
+          </div>
+
+          <!-- v2.2 Difficulty Picker inside Lobby -->
+          <div class="mp-diff-box">
+            <div id="mp-diff-strip" class="diff-strip" role="radiogroup" aria-label="战局难度"></div>
+            <div id="mp-diff-desc" class="diff-desc-line"></div>
           </div>
 
           <!-- 4 Map Theme Selector inside Lobby (Synced Host -> Guest via WebRTC!) -->
@@ -440,21 +498,34 @@
             <button id="close-campaigns" class="btn-close-modal" type="button">✕</button>
           </div>
           <p class="modal-desc">
-            每关拥有专属河山地形（平原/山谷/长江/险关），通关星级与神兵战利品自动入库！
+            每关拥有专属河山地图与国风配乐，通关星级与神兵战利品自动入库！
           </p>
           <div id="campaign-list" class="campaign-grid"></div>
         </div>
       </div>
 
-      <!-- Mobile War-Room Menu & Settings Modal -->
-      <div id="modal-settings" class="modal hidden">
+      <!-- In-Match Pause, Audio/BGM & Exit-to-Lobby Modal (#modal-pause) -->
+      <div id="modal-pause" class="modal hidden">
         <div class="modal-card settings-card">
           <div class="modal-head">
-            <h2>⚙ 军机处 · 手游菜单与设置</h2>
+            <h2>⛺ 军帐暂停 · 音律与战局菜单</h2>
             <button id="close-settings" class="btn-close-modal" type="button">✕</button>
           </div>
           <div class="settings-body">
-            <!-- Quick War-Room Navigation (kept out of Top HUD for zero overflow on 667x375) -->
+            <!-- Primary Resume / Restart / Exit-to-Lobby Flow -->
+            <div class="pause-primary-row">
+              <button id="btn-pause-resume" class="btn-gold pause-main-btn" type="button">▶ 继续征战</button>
+              <button id="btn-pause-restart" class="btn-secondary pause-main-btn" type="button">🔄 重新开始</button>
+              <button id="btn-back-title" class="btn-danger-outline pause-main-btn" type="button">🚪 返回大厅</button>
+            </div>
+
+            <!-- Live BGM Track Display -->
+            <div class="pause-bgm-bar">
+              <span>🎵 当前战曲：</span>
+              <strong id="pause-bgm-label">《虎牢雄关·战鼓铁骑》</strong>
+            </div>
+
+            <!-- Quick War-Room Navigation -->
             <div class="settings-nav-row">
               <button id="btn-armory" class="btn-gold-outline nav-action-btn" type="button">⚔ 军库神兵</button>
               <button id="btn-campaigns" class="btn-gold-outline nav-action-btn" type="button">🗺 战役选关</button>
@@ -468,12 +539,19 @@
               <span id="opt-volume-txt">75%</span>
             </div>
             <div class="setting-row">
-              <span>古风战鼓背景乐 (BGM)</span>
+              <span>古风情景配乐 (BGM)</span>
               <button id="opt-bgm" class="btn-hud active" type="button">开启</button>
             </div>
             <div class="setting-row">
-              <span>战场兵器与技能音效 (SFX)</span>
+              <span>兵器音效与名将语音 (SFX)</span>
               <button id="opt-sfx" class="btn-hud active" type="button">开启</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label-col">
+                <span>🧲 磁吸自动拾取</span>
+                <small>掉落粮包/铁锭/神兵匣自动飞入库房（手点额外+20%）</small>
+              </div>
+              <button id="opt-auto-collect" class="btn-hud active" type="button">开启</button>
             </div>
             <div class="setting-row">
               <div class="setting-label-col">
@@ -490,13 +568,9 @@
               <button id="opt-power-save" class="btn-hud" type="button">关闭</button>
             </div>
 
-            <div class="setting-touch-tips">
-              <b>触控妙招：</b> 划屏扫荡粮草宝箱 · 拖拽卡牌上浮不遮挡 · 点选荒地直接开垦 · 点选武将或建筑就近弹出快捷环
-            </div>
-
             <div class="setting-footer">
-              <button id="btn-back-title" class="btn-secondary" type="button">返回主标题页</button>
-              <button id="btn-reset-save" class="btn-danger-outline" type="button">重置战绩存档</button>
+              <span class="setting-touch-hint">💡 残血名将可点【💊医治】或调回第0列城防医馆免费回血</span>
+              <button id="btn-reset-save" class="btn-danger-outline" type="button">重置存档</button>
             </div>
           </div>
         </div>
@@ -517,7 +591,7 @@
       <div id="modal-codex" class="modal hidden">
         <div class="modal-card modal-wide">
           <div class="modal-head">
-            <h2>📜 兵法图鉴 · 地形克制、元素反应与羁绊</h2>
+            <h2>📜 兵法图鉴 · 设施进阶、医治与地形克制</h2>
             <button id="close-codex" class="btn-close-modal" type="button">✕</button>
           </div>
           <div id="codex-body" class="codex-body"></div>
@@ -533,10 +607,10 @@
           <div id="result-stats" class="result-stats"></div>
           <div id="result-loot" class="result-loot hidden"></div>
           <div class="result-btns">
-            <button id="btn-retry" class="btn-primary" type="button">再战本局</button>
-            <button id="btn-result-armory" class="btn-gold" type="button">⚔ 前往军库配装</button>
-            <button id="btn-next-campaign" class="btn-gold" type="button">下一战役</button>
-            <button id="btn-open-campaigns" class="btn-secondary" type="button">返回选关</button>
+            <button id="btn-next-campaign" class="btn-gold" type="button">➡ 下一战役</button>
+            <button id="btn-retry" class="btn-primary" type="button">🔄 再战一局</button>
+            <button id="btn-result-armory" class="btn-gold" type="button">⚔ 前往军库</button>
+            <button id="btn-result-title" class="btn-secondary" type="button">🏠 返回大厅</button>
           </div>
         </div>
       </div>

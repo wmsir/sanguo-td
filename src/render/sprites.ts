@@ -116,6 +116,29 @@ export interface HeroGearVisual {
   count: number;
 }
 
+export interface BuildingRenderOptions {
+  canUpgrade?: boolean;
+  /** 0..1 active artisan upgrade construction progress */
+  upgradeProgress?: number;
+  upgradeTargetLevel?: number;
+}
+
+export interface ResourceOrbRenderInput {
+  uid?: number;
+  x: number;
+  y: number;
+  kind?: 'grain' | 'iron' | 'masterwork';
+  amount: number;
+  coinsAmount?: number;
+  ironAmount?: number;
+  tier?: number;
+  label?: string;
+  life?: number;
+  maxLife?: number;
+  age?: number;
+  flying?: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // Per-UID Movement & Gait Tracker (stateless API, zero allocations per frame)
 // ---------------------------------------------------------------------------
@@ -131,6 +154,53 @@ interface FootMotionTrack {
 
 const footMotionMap = new Map<number, FootMotionTrack>();
 let lastFootPruneTime = 0;
+
+interface HeroGhostHpTrack {
+  ghostRatio: number;
+  holdTimer: number;
+  lastRatio: number;
+  lastTime: number;
+}
+
+const heroGhostHpMap = new Map<number, HeroGhostHpTrack>();
+let lastGhostPruneTime = 0;
+
+function sampleHeroGhostHpRatio(uid: number, hpRatio: number, time: number): number {
+  const clamped = Math.max(0, Math.min(1, hpRatio));
+  let tr = heroGhostHpMap.get(uid);
+  if (!tr) {
+    tr = { ghostRatio: clamped, holdTimer: 0, lastRatio: clamped, lastTime: time };
+    heroGhostHpMap.set(uid, tr);
+    return clamped;
+  }
+
+  const rawDt = time - tr.lastTime;
+  if (rawDt > 0.0001) {
+    const dt = Math.min(0.08, rawDt);
+    if (clamped < tr.lastRatio - 0.002) {
+      // Fresh damage hit: briefly hold white-gold ghost trail before smoothly draining down
+      tr.holdTimer = 0.22;
+    }
+    if (clamped >= tr.ghostRatio) {
+      tr.ghostRatio = clamped;
+      tr.holdTimer = 0;
+    } else if (tr.holdTimer > 0) {
+      tr.holdTimer = Math.max(0, tr.holdTimer - dt);
+    } else {
+      tr.ghostRatio = Math.max(clamped, tr.ghostRatio - dt * 0.62);
+    }
+    tr.lastRatio = clamped;
+    tr.lastTime = time;
+  }
+
+  if (heroGhostHpMap.size > 96 && time - lastGhostPruneTime > 6) {
+    lastGhostPruneTime = time;
+    for (const [k, v] of heroGhostHpMap) {
+      if (time - v.lastTime > 12) heroGhostHpMap.delete(k);
+    }
+  }
+  return tr.ghostRatio;
+}
 
 function sampleFootMotion(
   uid: number,
@@ -202,16 +272,59 @@ interface AttackAnimState {
 }
 
 /**
- * Computes tactile anticipation + strike lunge + elastic recovery from attackTimer.
- * Works cleanly with game.ts: attackTimer resets to attackInterval ONLY when an attack fires.
+ * Computes tactile anticipation + strike lunge + elastic recovery.
+ * When `attackAnim !== undefined`, strictly driven by `attackAnim > 0` so idle heroes/units
+ * NEVER twitch, wind up, or swing weapons without a real enemy target!
  */
 function computeAttackMotion(
   attackTimer: number,
   attackInterval: number,
   facing: 1 | -1,
   isEngaged: boolean,
-  style: 'melee' | 'crossbow' | 'caster' | 'hero_melee'
+  style: 'melee' | 'crossbow' | 'caster' | 'hero_melee',
+  attackAnim?: number
 ): AttackAnimState {
+  // Explicit GameEngine attackAnim path (zero phantom motion when attackAnim <= 0!)
+  if (attackAnim !== undefined) {
+    if (attackAnim <= 0) {
+      return { lungeX: 0, tilt: 0, scaleX: 1, scaleY: 1, strikeGlow: 0 };
+    }
+    const animDur = 0.4;
+    const t = Math.max(0, Math.min(1, 1 - attackAnim / animDur));
+
+    if (style === 'crossbow') {
+      const kick = Math.sin(Math.pow(t, 0.5) * Math.PI);
+      return {
+        lungeX: -facing * kick * 3.8,
+        tilt: -facing * kick * 0.065,
+        scaleX: 1 - kick * 0.035,
+        scaleY: 1 + kick * 0.025,
+        strikeGlow: t < 0.48 ? 1 - t / 0.48 : 0
+      };
+    }
+
+    if (style === 'caster') {
+      const pulse = Math.sin(Math.pow(t, 0.55) * Math.PI);
+      return {
+        lungeX: facing * pulse * 3.5,
+        tilt: -facing * pulse * 0.065,
+        scaleX: 1 - pulse * 0.02,
+        scaleY: 1 + pulse * 0.04,
+        strikeGlow: pulse
+      };
+    }
+
+    const punch = Math.sin(Math.pow(t, 0.52) * Math.PI);
+    const amp = style === 'hero_melee' ? 8.5 : 7.2;
+    return {
+      lungeX: facing * punch * amp,
+      tilt: facing * punch * (style === 'hero_melee' ? 0.115 : 0.105),
+      scaleX: 1 + punch * 0.065,
+      scaleY: 1 - punch * 0.042,
+      strikeGlow: t < 0.52 ? Math.sin((t / 0.52) * Math.PI) : 0
+    };
+  }
+
   const elapsed = attackInterval - attackTimer;
 
   if (style === 'crossbow') {
@@ -551,6 +664,21 @@ function drawHeroCapeShimmer(
     ctx.moveTo(startX, startY);
     ctx.quadraticCurveTo(cpX, cpY, endX, endY);
     ctx.stroke();
+
+    // Subtle sunlit silk upper-fold sheen thread on primary cape ribbon
+    if (i === 0) {
+      const silkGrad = ctx.createLinearGradient(startX, startY - 1.2, endX, endY - 1.2);
+      silkGrad.addColorStop(0, 'rgba(255, 240, 196, 0.78)');
+      silkGrad.addColorStop(0.55, 'rgba(255, 214, 128, 0.32)');
+      silkGrad.addColorStop(1, 'rgba(255, 214, 128, 0)');
+      ctx.globalAlpha = (isAssault ? 0.34 : 0.24) + 0.06 * Math.sin(time * 4.2 + h.uid);
+      ctx.strokeStyle = silkGrad;
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(startX + 1, startY - 1.3);
+      ctx.quadraticCurveTo(cpX, cpY - 1.4, endX + 2, endY - 1.0);
+      ctx.stroke();
+    }
   }
 
   // Zhao Yun silver-dragon subtle spear aura sparks even while in Guard stance
@@ -625,70 +753,94 @@ function drawHeroForegroundAccent(
   attackInterval: number
 ): void {
   const heroId = h.defId as string;
+  const inCombat = Boolean((h as { inCombat?: boolean }).inCombat);
+  const isAttacking = (h.attackAnim ?? 0) > 0;
+  const activeCombat = inCombat || isAttacking;
 
   if (heroId === 'huangzhong') {
-    // Golden arrowhead sunlight glint + taut bowstring shimmer intensifying right before snipe release
-    const drawCharge = h.attackTimer < 0.35 ? 1 - h.attackTimer / 0.35 : 0;
-    const justFired = attackInterval - h.attackTimer >= 0 && attackInterval - h.attackTimer < 0.2;
-    const intensity = justFired ? 0.95 : 0.42 + drawCharge * 0.48 + 0.12 * Math.sin(time * 8 + h.uid);
+    // Calm sunlit arrowhead glimmer when idle; taut bowstring draw-charge & snipe glint ONLY in combat!
+    const drawCharge =
+      activeCombat && h.attackTimer < 0.35 && h.attackTimer > 0 ? 1 - h.attackTimer / 0.35 : 0;
+    const justFired = isAttacking || (activeCombat && attackInterval - h.attackTimer >= 0 && attackInterval - h.attackTimer < 0.2);
+    const intensity = !activeCombat
+      ? 0.24 + 0.06 * Math.sin(time * 2.8 + h.uid)
+      : justFired
+      ? 0.92
+      : 0.42 + drawCharge * 0.45 + 0.1 * Math.sin(time * 7 + h.uid);
     const tipX = h.x + 31;
     const tipY = footY - 54;
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(tipX, tipY, 1, tipX, tipY, 11 + drawCharge * 5);
+    const g = ctx.createRadialGradient(tipX, tipY, 1, tipX, tipY, (activeCombat ? 11 : 7.5) + drawCharge * 5);
     g.addColorStop(0, `rgba(255, 250, 198, ${intensity})`);
     g.addColorStop(0.5, `rgba(255, 196, 68, ${intensity * 0.55})`);
     g.addColorStop(1, 'rgba(255, 140, 24, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(tipX, tipY, 11 + drawCharge * 5, 0, Math.PI * 2);
+    ctx.arc(tipX, tipY, (activeCombat ? 11 : 7.5) + drawCharge * 5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp 4-point golden sniper star glint
-    ctx.strokeStyle = `rgba(255, 244, 178, ${intensity * 0.85})`;
-    ctx.lineWidth = 1.2;
-    const arm = 5 + drawCharge * 3.5;
-    ctx.beginPath();
-    ctx.moveTo(tipX - arm, tipY);
-    ctx.lineTo(tipX + arm, tipY);
-    ctx.moveTo(tipX, tipY - arm);
-    ctx.lineTo(tipX, tipY + arm);
-    ctx.stroke();
+    // 4-point sniper star glint ONLY when drawing/firing in combat
+    if (activeCombat) {
+      ctx.strokeStyle = `rgba(255, 244, 178, ${intensity * 0.85})`;
+      ctx.lineWidth = 1.2;
+      const arm = 5 + drawCharge * 3.5;
+      ctx.beginPath();
+      ctx.moveTo(tipX - arm, tipY);
+      ctx.lineTo(tipX + arm, tipY);
+      ctx.moveTo(tipX, tipY - arm);
+      ctx.lineTo(tipX, tipY + arm);
+      ctx.stroke();
+    }
     ctx.restore();
   } else if (heroId === 'sunshangxiang') {
-    // Crackling electric chakram sparks dancing around her twin gilded rings
     const rings = [
       { x: h.x + 23, y: footY - 60, r: 9.5 },
       { x: h.x - 14, y: footY - 34, r: 8.5 }
     ];
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    for (let idx = 0; idx < rings.length; idx++) {
-      const ring = rings[idx];
-      const baseAng = time * (5.8 + idx * 1.4) + h.uid + idx * 2.1;
-      for (let s = 0; s < 2; s++) {
-        const a1 = baseAng + s * Math.PI;
-        const a2 = a1 + 0.55;
-        const x1 = ring.x + Math.cos(a1) * ring.r;
-        const y1 = ring.y + Math.sin(a1) * ring.r;
-        const x2 = ring.x + Math.cos(a2) * ring.r;
-        const y2 = ring.y + Math.sin(a2) * ring.r;
-        const mx = (x1 + x2) * 0.5 + Math.sin(time * 26 + s + idx) * 2.4;
-        const my = (y1 + y2) * 0.5 + Math.cos(time * 24 + s) * 2.4;
-
-        ctx.strokeStyle = s === 0 ? 'rgba(165, 232, 255, 0.78)' : 'rgba(255, 226, 128, 0.75)';
-        ctx.lineWidth = 1.3;
+    if (!activeCombat) {
+      // Serene golden-azure sunlight shimmer on idle chakrams (zero combat crackling)
+      const calm = 0.22 + 0.08 * Math.sin(time * 3.2 + h.uid);
+      for (const ring of rings) {
+        const g = ctx.createRadialGradient(ring.x, ring.y, 1, ring.x, ring.y, ring.r);
+        g.addColorStop(0, `rgba(220, 244, 255, ${calm})`);
+        g.addColorStop(1, 'rgba(130, 210, 255, 0)');
+        ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(mx, my);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-
-        ctx.fillStyle = 'rgba(235, 248, 255, 0.9)';
-        ctx.beginPath();
-        ctx.arc(x2, y2, 1.3, 0, Math.PI * 2);
+        ctx.arc(ring.x, ring.y, ring.r, 0, Math.PI * 2);
         ctx.fill();
+      }
+    } else {
+      // Crackling electric chakram sparks dancing around her twin gilded rings during combat
+      for (let idx = 0; idx < rings.length; idx++) {
+        const ring = rings[idx];
+        const baseAng = time * (5.8 + idx * 1.4) + h.uid + idx * 2.1;
+        for (let s = 0; s < 2; s++) {
+          const a1 = baseAng + s * Math.PI;
+          const a2 = a1 + 0.55;
+          const x1 = ring.x + Math.cos(a1) * ring.r;
+          const y1 = ring.y + Math.sin(a1) * ring.r;
+          const x2 = ring.x + Math.cos(a2) * ring.r;
+          const y2 = ring.y + Math.sin(a2) * ring.r;
+          const mx = (x1 + x2) * 0.5 + Math.sin(time * 26 + s + idx) * 2.4;
+          const my = (y1 + y2) * 0.5 + Math.cos(time * 24 + s) * 2.4;
+
+          ctx.strokeStyle = s === 0 ? 'rgba(165, 232, 255, 0.78)' : 'rgba(255, 226, 128, 0.75)';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(mx, my);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(235, 248, 255, 0.9)';
+          ctx.beginPath();
+          ctx.arc(x2, y2, 1.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
     ctx.restore();
@@ -696,16 +848,18 @@ function drawHeroForegroundAccent(
     // Crimson-gold glint on Lu Bu's Sky Piercer Halberd crescent blades in Guard stance
     const gx = h.x + 31;
     const gy = footY - 52;
-    const flicker = 0.45 + 0.25 * Math.sin(time * 11 + h.uid);
+    const flicker = activeCombat
+      ? 0.45 + 0.25 * Math.sin(time * 11 + h.uid)
+      : 0.26 + 0.08 * Math.sin(time * 3.0 + h.uid);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(gx, gy, 1, gx, gy, 12);
+    const g = ctx.createRadialGradient(gx, gy, 1, gx, gy, activeCombat ? 12 : 9);
     g.addColorStop(0, `rgba(255, 224, 152, ${flicker})`);
     g.addColorStop(0.55, `rgba(255, 86, 38, ${flicker * 0.55})`);
     g.addColorStop(1, 'rgba(200, 24, 16, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(gx, gy, 12, 0, Math.PI * 2);
+    ctx.arc(gx, gy, activeCombat ? 12 : 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -1150,6 +1304,118 @@ function drawHeroGearForegroundAura(
 }
 
 // ---------------------------------------------------------------------------
+// Hero Silhouette Depth Separation, Top-Left Sun Rim-Light & Voice Ripples
+// ---------------------------------------------------------------------------
+
+/**
+ * Draws a restrained dark-gold ambient depth cushion beneath/behind a hero silhouette
+ * so all 12 warlords stay crisp and 3D across bright loess, blue river, dark oil-grass,
+ * or mountain terrain without cartoon outlines or visual glare.
+ */
+function drawHeroDepthContrastHalo(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  footY: number,
+  isMountedHero: boolean
+): void {
+  ctx.save();
+  // Grounded soft dark ambient pool merging smoothly into terrain
+  const baseRx = isMountedHero ? 40 : 32;
+  const baseRy = isMountedHero ? 15 : 12;
+  const floorGrad = ctx.createRadialGradient(x, footY - 2, 4, x, footY - 2, baseRx);
+  floorGrad.addColorStop(0, 'rgba(14, 9, 5, 0.36)');
+  floorGrad.addColorStop(0.62, 'rgba(30, 21, 12, 0.20)');
+  floorGrad.addColorStop(0.84, 'rgba(154, 118, 56, 0.14)');
+  floorGrad.addColorStop(1, 'rgba(154, 118, 56, 0)');
+  ctx.fillStyle = floorGrad;
+  ctx.beginPath();
+  ctx.ellipse(x, footY - 2, baseRx, baseRy, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ultra-subtle vertical torso backdrop contrast vignette (keeps armor edges razor-readable!)
+  const midY = footY - (isMountedHero ? 44 : 42);
+  const bodyR = isMountedHero ? 44 : 36;
+  const bodyGrad = ctx.createRadialGradient(x, midY, 6, x, midY, bodyR);
+  bodyGrad.addColorStop(0, 'rgba(14, 10, 6, 0.24)');
+  bodyGrad.addColorStop(0.62, 'rgba(22, 16, 10, 0.10)');
+  bodyGrad.addColorStop(1, 'rgba(22, 16, 10, 0)');
+  ctx.fillStyle = bodyGrad;
+  ctx.beginPath();
+  ctx.ellipse(x, midY, bodyR * 0.86, bodyR * 1.05, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Applies a delicate top-left warm golden-hour sunlight rim sheen along a hero's upper-left
+ * helmet, pauldron, and weapon shoulder contour to enhance 3D metallic & silk richness.
+ */
+function drawHeroSunRimAccent(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  footY: number,
+  isMountedHero: boolean,
+  time: number,
+  uid: number
+): void {
+  const shimmer = 0.86 + 0.14 * Math.sin(time * 2.6 + uid * 1.7);
+  const rx = x - (isMountedHero ? 14 : 11);
+  const ry = footY - (isMountedHero ? 62 : 59);
+  const rad = isMountedHero ? 25 : 21;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const rimGrad = ctx.createRadialGradient(rx - 3, ry - 4, 1.5, rx, ry, rad);
+  rimGrad.addColorStop(0, `rgba(255, 244, 204, ${0.24 * shimmer})`);
+  rimGrad.addColorStop(0.45, `rgba(255, 206, 114, ${0.11 * shimmer})`);
+  rimGrad.addColorStop(1, 'rgba(255, 178, 72, 0)');
+  ctx.fillStyle = rimGrad;
+  ctx.beginPath();
+  ctx.ellipse(rx, ry, rad, rad * 0.72, -0.58, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp subtle top-left pauldron/crest sunlight rim arc
+  ctx.strokeStyle = `rgba(255, 240, 188, ${0.28 * shimmer})`;
+  ctx.lineWidth = 1.15;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(x - 1, footY - (isMountedHero ? 56 : 53), isMountedHero ? 20 : 17, Math.PI * 1.08, Math.PI * 1.52);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draws graceful concentric golden ground acoustic ripples while a hero's voice line plays.
+ */
+function drawHeroVoiceRipples(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  footY: number,
+  isMountedHero: boolean,
+  time: number,
+  uid: number
+): void {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const baseRx = isMountedHero ? 34 : 28;
+  const baseRy = isMountedHero ? 12.5 : 10.5;
+
+  for (let i = 0; i < 2; i++) {
+    const p = (time * 1.25 + i * 0.5 + uid * 0.07) % 1;
+    const rx = baseRx + p * 22;
+    const ry = baseRy + p * 8.2;
+    const alpha = Math.sin(p * Math.PI) * 0.68;
+
+    ctx.strokeStyle = i === 0 ? `rgba(255, 232, 146, ${alpha})` : `rgba(255, 198, 84, ${alpha * 0.85})`;
+    ctx.lineWidth = 1.6 * (1 - p * 0.45);
+    ctx.beginPath();
+    ctx.ellipse(x, footY - 2, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
 // Public Sprite Draw Functions (100% compatible with canvasRenderer.ts)
 // ---------------------------------------------------------------------------
 
@@ -1159,7 +1425,8 @@ export function drawHeroSprite(
   time: number,
   isSelected: boolean,
   terrain: TerrainType = 'plain',
-  gearVisual?: HeroGearVisual
+  gearVisual?: HeroGearVisual,
+  isSpeaking = false
 ): void {
   const def = HERO_DEFS[h.defId];
   const heroId = h.defId as string;
@@ -1182,7 +1449,15 @@ export function drawHeroSprite(
     0.48
   );
 
+  // Subtle dark-gold depth contrast halo keeping hero silhouette crisp against any map biome
+  drawHeroDepthContrastHalo(ctx, h.x, footY, isMountedHero);
+
   ctx.save();
+  // Golden ground acoustic ripples when hero is delivering a voice line
+  if (isSpeaking) {
+    drawHeroVoiceRipples(ctx, h.x, footY, isMountedHero, time, h.uid);
+  }
+
   // Divine Equipment Ground Emblem (behind stance ring & hero sprite)
   if (gearVisual && gearVisual.count > 0) {
     drawHeroGearGroundAura(ctx, h.x, footY, h.uid, time, gearVisual, isMountedHero);
@@ -1256,6 +1531,92 @@ export function drawHeroSprite(
     ctx.lineWidth = 2.5;
     ctx.stroke();
   }
+
+  const hpPctGround = Math.max(0, Math.min(1, h.hp / Math.max(1, h.maxHp)));
+  const isWounded = hpPctGround <= 0.45;
+  const isHealing =
+    ((h as { healingTimer?: number }).healingTimer ?? 0) > 0 ||
+    Boolean((h as { inMedicalCamp?: boolean }).inMedicalCamp);
+
+  // Wounded Crimson Heartbeat Ground Warning Ring (`hp <= 45%`)
+  if (isWounded && !isHealing) {
+    const beatRaw = (time * 1.85 + h.uid * 0.13) % 1;
+    const doubleBeat =
+      beatRaw < 0.22
+        ? Math.sin((beatRaw / 0.22) * Math.PI)
+        : beatRaw > 0.3 && beatRaw < 0.52
+        ? Math.sin(((beatRaw - 0.3) / 0.22) * Math.PI) * 0.72
+        : 0;
+    const warnRx = (isMountedHero ? 38 : 33) + doubleBeat * 5.5;
+    const warnRy = (isMountedHero ? 14 : 12.5) + doubleBeat * 2.2;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const wg = ctx.createRadialGradient(h.x, footY - 2, 8, h.x, footY - 2, warnRx + 6);
+    wg.addColorStop(0, 'rgba(255, 45, 58, 0.02)');
+    wg.addColorStop(0.7, `rgba(255, 52, 66, ${0.22 + doubleBeat * 0.32})`);
+    wg.addColorStop(1, 'rgba(220, 20, 32, 0)');
+    ctx.fillStyle = wg;
+    ctx.beginPath();
+    ctx.ellipse(h.x, footY - 2, warnRx + 6, warnRy + 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = `rgba(255, 68, 78, ${0.52 + doubleBeat * 0.42})`;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.ellipse(h.x, footY - 2, warnRx, warnRy, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Medical Rejuvenation Ground Rotating Emerald-Gold Lotus Healing Ring (`healingTimer > 0` or `inMedicalCamp`)
+  if (isHealing) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const hRx = isMountedHero ? 42 : 36;
+    const hRy = isMountedHero ? 15.5 : 13.5;
+    const hpulse = 0.65 + 0.35 * Math.sin(time * 5.6 + h.uid);
+
+    const hg = ctx.createRadialGradient(h.x, footY - 2, 4, h.x, footY - 2, hRx * 1.15);
+    hg.addColorStop(0, `rgba(116, 255, 184, ${0.38 * hpulse})`);
+    hg.addColorStop(0.62, `rgba(42, 224, 134, ${0.28 * hpulse})`);
+    hg.addColorStop(1, 'rgba(28, 175, 96, 0)');
+    ctx.fillStyle = hg;
+    ctx.beginPath();
+    ctx.ellipse(h.x, footY - 2, hRx * 1.15, hRy * 1.15, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotating 6-petal emerald & pale-gold lotus healing emblem flat on ground
+    ctx.translate(h.x, footY - 2);
+    ctx.scale(1, hRy / hRx);
+    ctx.rotate(time * 0.95 + h.uid);
+    ctx.strokeStyle = `rgba(92, 255, 168, ${0.84 * hpulse})`;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.arc(0, 0, hRx, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 240, 172, 0.58)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.arc(0, 0, hRx * 0.72, 0, Math.PI * 2);
+    ctx.stroke();
+
+    for (let p = 0; p < 6; p++) {
+      const a = (p * Math.PI * 2) / 6;
+      ctx.save();
+      ctx.translate(Math.cos(a) * hRx * 0.85, Math.sin(a) * hRx * 0.85);
+      ctx.rotate(a);
+      ctx.fillStyle = p % 2 === 0 ? 'rgba(112, 255, 178, 0.82)' : 'rgba(255, 238, 158, 0.72)';
+      ctx.beginPath();
+      ctx.moveTo(6.5, 0);
+      ctx.quadraticCurveTo(0, 3.8, -5.2, 0);
+      ctx.quadraticCurveTo(0, -3.8, 6.5, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
   ctx.restore();
 
   // Route Assault Zhao Yun (白龙驹) & Assault Lu Bu (赤兔马) through articulated galloping cavalry renderer!
@@ -1284,7 +1645,7 @@ export function drawHeroSprite(
 
     drawAnimatedCavalry(ctx, cavalryParams);
   } else {
-    // Standing / Marching Hero Animation with breathing squash/stretch, attack swing recoil & cape shimmer
+    // Standing / Marching Hero Animation with calm idle poise & strict combat-only attack recoil
     const isMeleeHero =
       heroId === 'guanyu' ||
       heroId === 'zhangfei' ||
@@ -1297,13 +1658,16 @@ export function drawHeroSprite(
         : isMeleeHero || heroId === 'sunshangxiang'
         ? 'hero_melee'
         : 'caster';
+    const inCombat = Boolean((h as { inCombat?: boolean }).inCombat);
+    const isActivelyAttacking = (h.attackAnim ?? 0) > 0 || h.skillAnimTimer > 0;
     const footTrack = sampleFootMotion(h.uid, h.x, h.y, time, undefined, false, 8.6);
     const atkMotion = computeAttackMotion(
       h.attackTimer,
       def.attackInterval,
       h.facing,
-      h.stance === 'assault',
-      atkStyle
+      inCombat,
+      atkStyle,
+      h.attackAnim
     );
 
     // Advancing footstep shadows & dust puffs for melee heroes walking forward
@@ -1315,16 +1679,27 @@ export function drawHeroSprite(
     // Subtle fluttering cape / banner wind shimmer behind shoulders + distinctive hero auras
     drawHeroCapeShimmer(ctx, h, def, time, footY, footTrack.moveAmp);
 
-    // Multi-harmonic lively breathing + assault stride + skill surge + attack swing recoil
-    const breath = Math.sin(time * (h.stance === 'assault' ? 6.8 : 3.4) + h.uid);
+    // Dignified calm breathing when idle; dynamic assault breath & recoil strictly during combat/movement
+    const isCalmIdle = !inCombat && !isActivelyAttacking && footTrack.moveAmp < 0.08;
+    const breath = isCalmIdle
+      ? Math.sin(time * 2.4 + h.uid)
+      : Math.sin(time * (h.stance === 'assault' ? 6.2 : 3.4) + h.uid);
     const marchBounce =
       footTrack.moveAmp > 0.1 ? Math.abs(Math.sin(footTrack.stridePhase)) * 3.0 * footTrack.moveAmp : 0;
-    const scaleY = (1 + breath * 0.024) * atkMotion.scaleY;
-    const scaleX = (1 - breath * 0.014) * atkMotion.scaleX;
+    const breathScaleY = isCalmIdle ? 0.012 : 0.022;
+    const breathScaleX = isCalmIdle ? 0.007 : 0.013;
+    const scaleY = (1 + breath * breathScaleY) * (isActivelyAttacking ? atkMotion.scaleY : 1);
+    const scaleX = (1 - breath * breathScaleX) * (isActivelyAttacking ? atkMotion.scaleX : 1);
     const skillLungeX = h.skillAnimTimer > 0 ? Math.sin(h.skillAnimTimer * 18) * 6 : 0;
+    const atkLungeX = isActivelyAttacking ? atkMotion.lungeX : 0;
+    const atkTilt = isActivelyAttacking ? atkMotion.tilt : 0;
     const marchTilt = footTrack.moveAmp * Math.cos(footTrack.stridePhase) * 0.036;
-    const baseTilt = h.stance === 'assault' ? 0.04 + breath * 0.022 : breath * 0.012;
-    const tilt = baseTilt + marchTilt + atkMotion.tilt;
+    const baseTilt = isCalmIdle
+      ? 0
+      : h.stance === 'assault' && inCombat
+      ? 0.035 + breath * 0.016
+      : breath * 0.008;
+    const tilt = baseTilt + marchTilt + atkTilt;
 
     const spriteKey = `hero_${h.defId}` as AssetKey;
     const img = assets.get(spriteKey);
@@ -1351,8 +1726,8 @@ export function drawHeroSprite(
       drawBottomAnchoredSprite(
         ctx,
         img,
-        h.x + skillLungeX + atkMotion.lungeX,
-        footY - marchBounce - (h.stance === 'assault' ? Math.abs(breath) * 1.8 : 0),
+        h.x + skillLungeX + atkLungeX,
+        footY - marchBounce - (!isCalmIdle && h.stance === 'assault' ? Math.abs(breath) * 1.4 : 0),
         heroId === 'lubu' ? 96 : 88,
         heroId === 'lubu' ? 104 : 96,
         scaleX,
@@ -1360,10 +1735,10 @@ export function drawHeroSprite(
         tilt
       );
 
-      // Foreground distinctive weapon shimmer (Huang Zhong bow glint, Sun Shangxiang electric chakrams, Lu Bu halberd)
+      // Foreground distinctive weapon shimmer (calm when idle, heightened in combat)
       drawHeroForegroundAccent(ctx, h, time, footY, def.attackInterval);
 
-      // Bold 3-stage hero weapon swing / thrust / bow-draw / spell-fan overlay across all 12 heroes!
+      // Bold 3-stage hero weapon swing / thrust / bow-draw / spell-fan overlay strictly on real attacks!
       drawHeroAttackWeaponOverlay(
         ctx,
         heroId,
@@ -1379,9 +1754,9 @@ export function drawHeroSprite(
         def.accentColor
       );
 
-      // Subtle weapon swing / spell cast accent glint on attack
-      if (atkMotion.strikeGlow > 0.1) {
-        drawMeleeThrustGlint(ctx, h.x + atkMotion.lungeX * 0.6, h.y - 8, h.facing, atkMotion.strikeGlow, def.accentColor);
+      // Subtle weapon swing / spell cast accent glint strictly during active strike
+      if (isActivelyAttacking && atkMotion.strikeGlow > 0.1) {
+        drawMeleeThrustGlint(ctx, h.x + atkLungeX * 0.6, h.y - 8, h.facing, atkMotion.strikeGlow, def.accentColor);
       }
 
       // Hit flash rim glow (cheap & fast without ctx.filter)
@@ -1406,39 +1781,93 @@ export function drawHeroSprite(
     }
   }
 
+  // Warm top-left golden-hour rim light caressing hero armor & weapon contour
+  drawHeroSunRimAccent(ctx, h.x, footY, isMountedHero, time, h.uid);
+
   // Foreground divine equipment sheen & ember motes over the hero sprite
   if (gearVisual && gearVisual.count > 0) {
     drawHeroGearForegroundAura(ctx, h.x, footY, h.uid, time, gearVisual);
   }
 
-  // Sculpted Hero HP & Rage Bar + Nameplate
-  const barW = 54;
-  const bx = h.x - barW / 2;
-  const by = footY - (isMountedLubu ? 105 : isMountedZhaoyun ? 98 : heroId === 'lubu' ? 99 : 94);
+  // Foreground Medical Rejuvenation VFX: rising luminous emerald `✚` cross particles & soft green bloom!
+  if (isHealing) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const healGlow = ctx.createRadialGradient(h.x, footY - 38, 4, h.x, footY - 38, 38);
+    healGlow.addColorStop(0, 'rgba(128, 255, 188, 0.28)');
+    healGlow.addColorStop(0.6, 'rgba(42, 226, 134, 0.14)');
+    healGlow.addColorStop(1, 'rgba(30, 180, 100, 0)');
+    ctx.fillStyle = healGlow;
+    ctx.beginPath();
+    ctx.arc(h.x, footY - 38, 38, 0, Math.PI * 2);
+    ctx.fill();
 
-  // Name badge pill
+    // 5 rising bright emerald-jade `✚` medical cross motes
+    for (let i = 0; i < 5; i++) {
+      const p = (time * 1.12 + i * 0.2 + h.uid * 0.17) % 1;
+      const cx = h.x + Math.sin(time * 2.4 + i * 2.2 + h.uid) * 23;
+      const cy = footY - 10 - p * 74;
+      const a = Math.sin(p * Math.PI) * 0.94;
+      const arm = (3.4 + (i % 2) * 1.1) * (1 - p * 0.25);
+      const thick = Math.max(1.3, arm * 0.38);
+
+      ctx.fillStyle = i % 2 === 0 ? `rgba(128, 255, 182, ${a})` : `rgba(218, 255, 214, ${a})`;
+      ctx.fillRect(cx - arm, cy - thick / 2, arm * 2, thick);
+      ctx.fillRect(cx - thick / 2, cy - arm, thick, arm * 2);
+    }
+    ctx.restore();
+  }
+
+  // ==================== Commercial-Grade Hero HP Bar, Nameplate & Medical Badges ====================
+  const barW = 66;
+  const hpH = 7;
+  const rageH = 3;
+  const bx = h.x - barW / 2;
+  const rawBy = footY - (isMountedLubu ? 105 : isMountedZhaoyun ? 98 : heroId === 'lubu' ? 99 : 94);
+  // Top safe-zone clamp ensures Row-0 heroes NEVER clip their HP bar or nameplate off the top edge!
+  const by = Math.max(26, rawBy);
+
+  const hpPct = Math.max(0, Math.min(1, h.hp / Math.max(1, h.maxHp)));
+  const ghostPct = sampleHeroGhostHpRatio(h.uid, hpPct, time);
+
   ctx.save();
+  // Name badge pill
   ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
   ctx.textAlign = 'center';
   const label = `${def.name}·${h.stance === 'guard' ? '守' : '攻'}`;
   const tw = ctx.measureText(label).width + 10;
-  ctx.fillStyle = 'rgba(18, 12, 8, 0.82)';
+  ctx.fillStyle = 'rgba(18, 12, 8, 0.86)';
   ctx.beginPath();
   ctx.roundRect(h.x - tw / 2, by - 16, tw, 14, 4);
   ctx.fill();
   ctx.strokeStyle =
-    gearVisual && gearVisual.count > 0
+    isSpeaking
+      ? '#ffe278'
+      : isHealing
+      ? '#5ef5a8'
+      : isWounded
+      ? '#ff5e6c'
+      : gearVisual && gearVisual.count > 0
       ? gearVisual.rarity === 'legendary'
         ? '#ffd166'
         : gearVisual.rarity === 'epic'
         ? '#d48cff'
         : '#6ec4ff'
       : h.stance === 'guard'
-      ? 'rgba(116, 208, 255, 0.7)'
-      : 'rgba(255, 124, 92, 0.8)';
-  ctx.lineWidth = gearVisual && gearVisual.rarity === 'legendary' ? 1.4 : 1;
+      ? 'rgba(116, 208, 255, 0.72)'
+      : 'rgba(255, 124, 92, 0.82)';
+  ctx.lineWidth = isSpeaking || isWounded || isHealing || (gearVisual && gearVisual.rarity === 'legendary') ? 1.45 : 1;
   ctx.stroke();
-  ctx.fillStyle = h.stance === 'guard' ? '#b8e8ff' : '#ffd2b8';
+  ctx.fillStyle =
+    isSpeaking
+      ? '#fff6cc'
+      : isHealing
+      ? '#b8ffd8'
+      : isWounded
+      ? '#ffc2c8'
+      : h.stance === 'guard'
+      ? '#b8e8ff'
+      : '#ffd2b8';
   ctx.fillText(label, h.x, by - 5.5);
 
   // Subtle divine gear rarity diamond pips on left of nameplate when equipped
@@ -1468,22 +1897,123 @@ export function drawHeroSprite(
     }
   }
 
-  // Bronze-framed HP & Rage bar
-  ctx.fillStyle = 'rgba(12, 8, 6, 0.88)';
-  ctx.fillRect(bx - 1, by, barW + 2, 10);
-  ctx.strokeStyle = '#9c7840';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(bx - 1, by, barW + 2, 10);
+  // Urgent `➕ 需医治` First-Aid Alert Badge (when hp <= 45% & not currently healing)
+  // OR luminous emerald `✚ 医治中` badge while healing!
+  if (isWounded && !isHealing) {
+    const tremorX = Math.sin(time * 22 + h.uid) * 1.15;
+    const bobY = Math.sin(time * 6.5 + h.uid) * 1.6;
+    const medY = Math.max(8, by - 25 + bobY);
+    const medText = '➕ 需医治';
+    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+    const mw = ctx.measureText(medText).width + 10;
 
-  const hpPct = Math.max(0, h.hp / h.maxHp);
-  const hpGrad = ctx.createLinearGradient(bx, by, bx + barW, by);
-  hpGrad.addColorStop(0, '#2bb669');
-  hpGrad.addColorStop(1, '#6bf09d');
+    ctx.fillStyle = 'rgba(156, 20, 28, 0.94)';
+    ctx.beginPath();
+    ctx.roundRect(h.x - mw / 2 + tremorX, medY - 7, mw, 14, 4.5);
+    ctx.fill();
+    ctx.strokeStyle = '#52f59e';
+    ctx.lineWidth = 1.45;
+    ctx.stroke();
+
+    ctx.fillStyle = '#e8fff2';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(medText, h.x + tremorX, medY + 0.4);
+    ctx.textBaseline = 'alphabetic';
+  } else if (isHealing) {
+    const bobY = Math.sin(time * 5.2 + h.uid) * 1.4;
+    const medY = Math.max(8, by - 25 + bobY);
+    const medText = '✚ 医治中';
+    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+    const mw = ctx.measureText(medText).width + 10;
+
+    ctx.fillStyle = 'rgba(14, 72, 42, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(h.x - mw / 2, medY - 7, mw, 14, 4.5);
+    ctx.fill();
+    ctx.strokeStyle = '#7dffb8';
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
+
+    ctx.fillStyle = '#dcffeb';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(medText, h.x, medY + 0.4);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  // Gilded Dark-Bronze Framed 66×7 HP Bar + 3px Rage Bar
+  const totalBarH = hpH + 1 + rageH + 2;
+  ctx.fillStyle = 'rgba(10, 7, 5, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(bx - 1.5, by - 1, barW + 3, totalBarH + 1, 2.5);
+  ctx.fill();
+
+  // Outer gilded dark-bronze frame
+  ctx.strokeStyle = isWounded && !isHealing ? '#ff6b72' : '#c2964b';
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  // 1. White-Gold Delayed Damage Ghost Trail
+  if (ghostPct > hpPct + 0.004) {
+    const ghostGrad = ctx.createLinearGradient(bx, by, bx + barW, by);
+    ghostGrad.addColorStop(0, '#fff5cc');
+    ghostGrad.addColorStop(1, '#f2c76e');
+    ctx.fillStyle = ghostGrad;
+    ctx.fillRect(bx, by + 0.5, barW * ghostPct, hpH);
+  }
+
+  // 2. Dynamic Color HP Fill (>60% Emerald, 35–60% Amber Gold, <35% Breathing Pulse Crimson)
+  const hpGrad = ctx.createLinearGradient(bx, by + 0.5, bx + barW, by + hpH);
+  if (hpPct > 0.6) {
+    hpGrad.addColorStop(0, '#1ea85d');
+    hpGrad.addColorStop(0.55, '#46dd84');
+    hpGrad.addColorStop(1, '#84f7b2');
+  } else if (hpPct >= 0.35) {
+    hpGrad.addColorStop(0, '#cf7a12');
+    hpGrad.addColorStop(0.55, '#f4b436');
+    hpGrad.addColorStop(1, '#ffe078');
+  } else {
+    const critPulse = 0.5 + 0.5 * Math.sin(time * 9.5 + h.uid);
+    hpGrad.addColorStop(0, critPulse > 0.5 ? '#c41c28' : '#96121b');
+    hpGrad.addColorStop(0.55, critPulse > 0.5 ? '#ff4d5a' : '#df2a36');
+    hpGrad.addColorStop(1, critPulse > 0.5 ? '#ff8b8b' : '#ff5964');
+  }
   ctx.fillStyle = hpGrad;
-  ctx.fillRect(bx, by + 1, barW * hpPct, 4.5);
+  ctx.fillRect(bx, by + 0.5, barW * hpPct, hpH);
 
+  // Subtle top glass specular bevel across filled HP bar
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.fillRect(bx, by + 0.5, barW * hpPct, 2);
+
+  // 3. Crisp 250 HP Segment Tick Lines (heavier notch every 1000 HP)
+  if (h.maxHp >= 300) {
+    const stepHp = 250;
+    for (let mark = stepHp; mark < h.maxHp; mark += stepHp) {
+      const mx = bx + (mark / h.maxHp) * barW;
+      const isMajor = mark % 1000 === 0;
+      ctx.fillStyle = isMajor ? 'rgba(10, 6, 4, 0.72)' : 'rgba(12, 8, 5, 0.48)';
+      ctx.fillRect(mx - (isMajor ? 0.65 : 0.45), by + 0.5, isMajor ? 1.3 : 0.9, isMajor ? hpH : hpH * 0.72);
+    }
+  }
+
+  // 4. Crisp Compact Numeric HP Readout tucked cleanly on right edge of bar
+  ctx.font = 'bold 8.5px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const hpNum = `${Math.max(0, Math.ceil(h.hp))}`;
+  ctx.strokeStyle = 'rgba(10, 6, 4, 0.92)';
+  ctx.lineWidth = 2.4;
+  ctx.strokeText(hpNum, bx + barW + 3.5, by + hpH * 0.55);
+  ctx.fillStyle = hpPct < 0.35 ? '#ff99a0' : hpPct < 0.6 ? '#ffe494' : '#d8ffea';
+  ctx.fillText(hpNum, bx + barW + 3.5, by + hpH * 0.55);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+
+  // 5. Crisp 3px Rage Bar directly below HP bar
+  const rageY = by + hpH + 1.5;
+  ctx.fillStyle = 'rgba(24, 16, 10, 0.9)';
+  ctx.fillRect(bx, rageY, barW, rageH);
   ctx.fillStyle = h.rage >= 100 ? '#fff099' : '#e89d2b';
-  ctx.fillRect(bx, by + 6.5, barW * (h.rage / 100), 2.5);
+  ctx.fillRect(bx, rageY, barW * Math.max(0, Math.min(1, h.rage / 100)), rageH);
 
   // Ready-to-cast floating golden skill seal directly on battlefield
   if (h.rage >= 100) {
@@ -1501,6 +2031,171 @@ export function drawHeroSprite(
     ctx.fillText('技', h.x + tw / 2 + 7, bobY + 12.5);
     ctx.textBaseline = 'alphabetic';
   }
+
+  // Luminous golden voice indicator `🔊` + animated acoustic wave arcs beside nameplate while speaking
+  if (isSpeaking) {
+    const voicePulse = 0.78 + 0.22 * Math.sin(time * 10 + h.uid);
+    const vx = h.x + tw / 2 + (h.rage >= 100 ? 22 : 9.5);
+    const vy = by - 9.2;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const vg = ctx.createRadialGradient(vx, vy, 1, vx, vy, 12);
+    vg.addColorStop(0, `rgba(255, 236, 150, ${0.58 * voicePulse})`);
+    vg.addColorStop(1, 'rgba(255, 184, 52, 0)');
+    ctx.fillStyle = vg;
+    ctx.beginPath();
+    ctx.arc(vx, vy, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(42, 26, 10, 0.92)';
+    ctx.strokeStyle = '#ffe278';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(vx, vy, 7.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = '9px "Segoe UI Emoji", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff5be';
+    ctx.fillText('🔊', vx, vy + 0.4);
+
+    // Delicate pulsing golden soundwave arc radiating outward
+    const arcP = (time * 2.2 + h.uid * 0.2) % 1;
+    ctx.strokeStyle = `rgba(255, 234, 142, ${Math.sin(arcP * Math.PI) * 0.85})`;
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.arc(vx + 2, vy, 7.5 + arcP * 4.5, -0.7, 0.7);
+    ctx.stroke();
+    ctx.textBaseline = 'alphabetic';
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws wooden scaffolding poles, cross-braces, hammering sparks, and a high-contrast
+ * golden construction progress bar while an Artisan is upgrading a building.
+ */
+function drawBuildingScaffoldingAndProgress(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  footY: number,
+  drawW: number,
+  drawH: number,
+  progress: number,
+  targetLevel: number,
+  time: number,
+  uid: number
+): void {
+  const halfW = Math.max(36, drawW * 0.46);
+  const topY = footY - Math.max(58, drawH * 0.84);
+
+  ctx.save();
+  // Translucent timber scaffolding poles & cross-braces framing the building
+  ctx.globalAlpha = 0.72;
+  ctx.strokeStyle = '#9c7140';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  // Left & right vertical bamboo/timber poles
+  ctx.moveTo(cx - halfW, footY - 2);
+  ctx.lineTo(cx - halfW + 2, topY);
+  ctx.moveTo(cx + halfW, footY - 2);
+  ctx.lineTo(cx + halfW - 2, topY);
+  // Two horizontal walkway beams
+  const midY = footY - (footY - topY) * 0.52;
+  ctx.moveTo(cx - halfW - 3, midY);
+  ctx.lineTo(cx + halfW + 3, midY);
+  ctx.moveTo(cx - halfW - 1, topY + 6);
+  ctx.lineTo(cx + halfW + 1, topY + 6);
+  ctx.stroke();
+
+  // Diagonal X-bracing & rope lashings
+  ctx.strokeStyle = '#734f28';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(cx - halfW, footY - 4);
+  ctx.lineTo(cx - halfW + 16, midY);
+  ctx.moveTo(cx + halfW, footY - 4);
+  ctx.lineTo(cx + halfW - 16, midY);
+  ctx.moveTo(cx - halfW + 2, midY);
+  ctx.lineTo(cx - halfW + 14, topY + 6);
+  ctx.moveTo(cx + halfW - 2, midY);
+  ctx.lineTo(cx + halfW - 14, topY + 6);
+  ctx.stroke();
+
+  // Hemp rope knots at beam joints
+  ctx.fillStyle = '#d4b274';
+  for (const [kx, ky] of [
+    [cx - halfW, midY],
+    [cx + halfW, midY],
+    [cx - halfW + 1, topY + 6],
+    [cx + halfW - 1, topY + 6]
+  ]) {
+    ctx.beginPath();
+    ctx.arc(kx, ky, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Continuous golden forging/carpentry sparks bursting during construction
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const sparkCount = 6;
+  for (let i = 0; i < sparkCount; i++) {
+    const sp = (time * 2.4 + i / sparkCount + uid * 0.23) % 1;
+    const side = i % 2 === 0 ? -1 : 1;
+    const sx = cx + side * (12 + sp * 20) + Math.sin(time * 9 + i) * 4;
+    const sy = footY - 22 - Math.sin(sp * Math.PI) * 26 - sp * 10;
+    const a = Math.sin(sp * Math.PI) * 0.95;
+    ctx.fillStyle = i % 2 === 0 ? `rgba(255, 240, 162, ${a})` : `rgba(255, 168, 56, ${a})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.9 * (1 - sp * 0.4), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // High-contrast golden construction progress bar above roofline
+  const pct = Math.max(0, Math.min(1, progress));
+  const barW = 78;
+  const barH = 17;
+  const bx = cx - barW / 2;
+  const by = topY - 22;
+
+  ctx.fillStyle = 'rgba(18, 12, 6, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(bx, by, barW, barH, 5);
+  ctx.fill();
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  // Fill bar
+  const fillW = Math.max(2, (barW - 4) * pct);
+  const fGrad = ctx.createLinearGradient(bx + 2, by, bx + barW - 2, by);
+  fGrad.addColorStop(0, '#d98a1e');
+  fGrad.addColorStop(0.6, '#ffd166');
+  fGrad.addColorStop(1, '#fff3b0');
+  ctx.fillStyle = fGrad;
+  ctx.beginPath();
+  ctx.roundRect(bx + 2, by + barH - 5.5, fillW, 3.5, 1.5);
+  ctx.fill();
+
+  // Crisp progress label
+  ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff5cc';
+  const label =
+    pct <= 0.005
+      ? `👷 工匠赶赴 Lv.${targetLevel}`
+      : `🔨 进阶 Lv.${targetLevel} ${Math.round(pct * 100)}%`;
+  ctx.fillText(label, cx, by + 6.5);
+  ctx.textBaseline = 'alphabetic';
+
   ctx.restore();
 }
 
@@ -1509,9 +2204,23 @@ export function drawBuildingSprite(
   b: BuildingInstance,
   isSelected: boolean,
   time: number,
-  terrain: TerrainType = 'plain'
+  terrain: TerrainType = 'plain',
+  options?: BuildingRenderOptions
 ): void {
   const footY = b.y + 30;
+  const level = Math.max(1, Math.min(4, Number(b.level) || 1));
+  const rawProgress =
+    options?.upgradeProgress ?? (b as { upgradeProgress?: number }).upgradeProgress ?? 0;
+  const upgradeProgress = Math.max(0, Math.min(1, rawProgress));
+  const hasDispatchedArtisan =
+    (b as { assignedArtisanUid?: number | null }).assignedArtisanUid != null &&
+    (b as { upgradeTargetLevel?: number }).upgradeTargetLevel != null;
+  const isUpgrading = (upgradeProgress > 0 && upgradeProgress < 1) || hasDispatchedArtisan;
+  const targetLevel =
+    options?.upgradeTargetLevel ??
+    (b as { upgradeTargetLevel?: number }).upgradeTargetLevel ??
+    Math.min(4, level + 1);
+  const canUpgrade = Boolean(options?.canUpgrade) && !isUpgrading && level < 4;
 
   if (terrain === 'water') {
     drawPontoonRaft(ctx, b.x, footY - 4, 80, 26);
@@ -1542,27 +2251,78 @@ export function drawBuildingSprite(
   }
 
   // Deep directional ground contact shadow anchoring structure to battlefield
-  drawGroundShadow(ctx, b.x, footY, 40, 14.5, 0.52);
+  drawGroundShadow(ctx, b.x, footY, 40 + (level - 1) * 1.6, 14.5 + (level - 1) * 0.5, 0.52);
 
   ctx.save();
   // Foundry Lv2+ Forge Aura ring
-  if (b.defId === 'foundry' && b.level >= 2) {
+  if (b.defId === 'foundry' && level >= 2) {
     ctx.beginPath();
-    ctx.ellipse(b.x, footY - 3, 46, 17, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 168, 76, 0.38)';
-    ctx.lineWidth = 1.5;
+    ctx.ellipse(b.x, footY - 3, 46 + (level - 2) * 3, 17 + (level - 2) * 1.2, 0, 0, Math.PI * 2);
+    ctx.strokeStyle =
+      level >= 4
+        ? 'rgba(255, 214, 102, 0.62)'
+        : level === 3
+        ? 'rgba(255, 148, 66, 0.52)'
+        : 'rgba(255, 168, 76, 0.38)';
+    ctx.lineWidth = level >= 3 ? 1.8 : 1.5;
     ctx.setLineDash([5, 4]);
     ctx.stroke();
     ctx.setLineDash([]);
   }
 
-  // Upgraded Lv2/Lv3 stone/gold foundation plinth
-  if (b.level >= 2) {
-    ctx.fillStyle = b.level === 3 ? 'rgba(218, 165, 55, 0.24)' : 'rgba(155, 130, 95, 0.22)';
-    ctx.strokeStyle = b.level === 3 ? 'rgba(255, 214, 102, 0.82)' : 'rgba(205, 178, 128, 0.62)';
-    ctx.lineWidth = b.level === 3 ? 1.9 : 1.3;
+  // Lv.2 / Lv.3 / Lv.4 tiered foundation plinth & Lv.4 Royal Imperial Golden-Dragon Ground Emblem!
+  if (level >= 4) {
+    // Lv.4 Royal Imperial Golden-Dragon 8-petal ground magic ring
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const pulse = 0.68 + 0.32 * Math.sin(time * 4.8 + b.uid);
+    const rg = ctx.createRadialGradient(b.x, footY - 3, 8, b.x, footY - 3, 52);
+    rg.addColorStop(0, `rgba(255, 232, 132, ${0.34 * pulse})`);
+    rg.addColorStop(0.62, `rgba(255, 176, 48, ${0.28 * pulse})`);
+    rg.addColorStop(1, 'rgba(255, 110, 20, 0)');
+    ctx.fillStyle = rg;
     ctx.beginPath();
-    ctx.ellipse(b.x, footY - 3, 39, 14.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(b.x, footY - 3, 52, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.translate(b.x, footY - 3);
+    ctx.scale(1, 0.38);
+    ctx.rotate(time * 0.5 + b.uid);
+    ctx.strokeStyle = `rgba(255, 218, 102, ${0.85 * pulse})`;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 44, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 244, 180, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 35, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 8 rotating imperial dragon-lotus spokes
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI * 2) / 8;
+      ctx.save();
+      ctx.translate(Math.cos(a) * 39.5, Math.sin(a) * 39.5);
+      ctx.rotate(a);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 234, 130, 0.8)' : 'rgba(255, 152, 54, 0.65)';
+      ctx.beginPath();
+      ctx.moveTo(6.5, 0);
+      ctx.quadraticCurveTo(0, 3.6, -5.5, 0);
+      ctx.quadraticCurveTo(0, -3.6, 6.5, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  } else if (level >= 2) {
+    // Lv.2 bronze-trimmed plinth / Lv.3 vermilion-gold ornate plinth
+    ctx.fillStyle = level === 3 ? 'rgba(218, 148, 52, 0.28)' : 'rgba(155, 130, 95, 0.22)';
+    ctx.strokeStyle = level === 3 ? 'rgba(255, 198, 92, 0.86)' : 'rgba(205, 178, 128, 0.68)';
+    ctx.lineWidth = level === 3 ? 2.1 : 1.4;
+    ctx.beginPath();
+    ctx.ellipse(b.x, footY - 3, level === 3 ? 41 : 39, level === 3 ? 15.5 : 14.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
@@ -1617,8 +2377,10 @@ export function drawBuildingSprite(
   ctx.restore();
 
   const img = assets.get(`bld_${b.defId}` as AssetKey);
+  let renderedW = 86;
+  let renderedH = 82;
   if (img) {
-    const scaleBoost = b.level === 3 ? 1.07 : b.level === 2 ? 1.03 : 1;
+    const scaleBoost = level >= 4 ? 1.13 : level === 3 ? 1.08 : level === 2 ? 1.035 : 1;
 
     // Subtle building mechanical micro-motion (Trebuchet recoil wheels & arm whip, Arrow Tower shot recoil, Hit shake)
     let tilt = 0;
@@ -1635,11 +2397,14 @@ export function drawBuildingSprite(
       tilt = trebState.tilt;
       bScaleX = trebState.scaleX;
       bScaleY = trebState.scaleY;
-    } else if (b.defId === 'arrow_tower' && (b.actionTimer > 0.65 || (b.attackAnim ?? 0) > 0)) {
-      // Subtle ballista bowstring kickback right on shot
+    } else if (
+      b.defId === 'arrow_tower' &&
+      (b.attackAnim !== undefined ? b.attackAnim > 0 : b.actionTimer > 0.65)
+    ) {
+      // Subtle ballista bowstring kickback strictly on actual shot
       const recoil =
-        (b.attackAnim ?? 0) > 0
-          ? Math.min(1, (b.attackAnim ?? 0) / 0.35)
+        b.attackAnim !== undefined
+          ? Math.min(1, b.attackAnim / 0.35)
           : Math.min(1, (b.actionTimer - 0.65) / 0.2);
       offsetX = -recoil * 1.6;
       bScaleY = 1 + recoil * 0.012;
@@ -1665,6 +2430,8 @@ export function drawBuildingSprite(
       bScaleY,
       tilt
     );
+    renderedW = drawW;
+    renderedH = drawH;
 
     const leftX = b.x + offsetX - drawW / 2;
     const topY = footY - drawH;
@@ -1672,6 +2439,83 @@ export function drawBuildingSprite(
       x: leftX + u * drawW,
       y: topY + v * drawH
     });
+
+    // Lv.2+ Bronze eave edge trim & fluttering auxiliary battle pennant on upgraded non-flag buildings
+    if (level >= 2 && b.defId !== 'barracks' && b.defId !== 'arrow_tower') {
+      const pole = pt(0.84, 0.22);
+      ctx.save();
+      ctx.fillStyle = '#5c4228';
+      ctx.fillRect(pole.x - 1, pole.y, 2, 16);
+      drawFlutteringPennant(
+        ctx,
+        pole.x + 0.6,
+        pole.y + 1,
+        level >= 4 ? 17 : level === 3 ? 14 : 11,
+        level >= 4 ? 9 : 7,
+        1,
+        time,
+        b.uid * 1.9,
+        level >= 4 ? '#8a1c14' : level === 3 ? '#5e2278' : '#264f78',
+        level >= 4 ? '#e84828' : level === 3 ? '#a94ad8' : '#4a88c4',
+        '#ffe078'
+      );
+      ctx.restore();
+    }
+
+    // Tasteful top-left golden-hour sunlit roof eave highlight across all Lv.1–4 structures (clean, zero overexposure)
+    {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const eaveX = leftX + drawW * 0.34;
+      const eaveY = topY + drawH * 0.24;
+      const eaveAlpha = 0.13 + level * 0.028;
+      const eg = ctx.createRadialGradient(eaveX, eaveY, 2, eaveX, eaveY, drawW * 0.34);
+      eg.addColorStop(0, `rgba(255, 242, 194, ${eaveAlpha})`);
+      eg.addColorStop(0.55, `rgba(255, 206, 118, ${eaveAlpha * 0.42})`);
+      eg.addColorStop(1, 'rgba(255, 180, 72, 0)');
+      ctx.fillStyle = eg;
+      ctx.beginPath();
+      ctx.ellipse(eaveX, eaveY, drawW * 0.34, drawH * 0.16, -0.32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Lv.3 Vermilion-gold carved eave glow / Lv.4 Imperial gilded rooftop halo + rising golden light motes (balanced, non-glaring)
+    if (level >= 3) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const eavePulse = 0.16 + 0.07 * Math.sin(time * 4.4 + b.uid);
+      const roofY = topY + drawH * 0.24;
+      const rg = ctx.createRadialGradient(b.x, roofY, 3, b.x, roofY, level >= 4 ? 38 : 27);
+      if (level >= 4) {
+        rg.addColorStop(0, `rgba(255, 242, 174, ${eavePulse * 1.05})`);
+        rg.addColorStop(0.55, `rgba(255, 186, 64, ${eavePulse * 0.6})`);
+        rg.addColorStop(1, 'rgba(255, 120, 20, 0)');
+      } else {
+        rg.addColorStop(0, `rgba(255, 214, 128, ${eavePulse * 0.78})`);
+        rg.addColorStop(0.55, `rgba(235, 102, 52, ${eavePulse * 0.38})`);
+        rg.addColorStop(1, 'rgba(200, 48, 24, 0)');
+      }
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.ellipse(b.x, roofY, level >= 4 ? 38 : 27, level >= 4 ? 19 : 13, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rising golden radiance motes on Lv.4 Royal Imperial structures
+      if (level >= 4) {
+        for (let m = 0; m < 4; m++) {
+          const mp = (time * 0.88 + m * 0.25 + b.uid * 0.17) % 1;
+          const mx = b.x + Math.sin(time * 2.3 + m * 2.1 + b.uid) * 24;
+          const my = footY - 14 - mp * (drawH + 12);
+          const ma = Math.sin(mp * Math.PI) * 0.74;
+          ctx.fillStyle = m % 2 === 0 ? `rgba(255, 244, 178, ${ma})` : `rgba(255, 196, 78, ${ma})`;
+          ctx.beginPath();
+          ctx.arc(mx, my, 1.55 * (1 - mp * 0.35), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
 
     // Building-specific lively micro-animations anchored to exact sprite landmarks
     if (b.defId === 'barracks') {
@@ -1721,12 +2565,12 @@ export function drawBuildingSprite(
         '#9f232c',
         '#f0cf72'
       );
-      // Ballista firing spark glint when shooting
-      if (b.actionTimer > 0.65 || (b.attackAnim ?? 0) > 0) {
+      // Ballista firing spark glint strictly when shooting
+      if (b.attackAnim !== undefined ? b.attackAnim > 0 : b.actionTimer > 0.65) {
         const prod = pt(0.87, 0.34);
         const a =
-          ((b.attackAnim ?? 0) > 0
-            ? Math.min(1, (b.attackAnim ?? 0) / 0.35)
+          (b.attackAnim !== undefined
+            ? Math.min(1, b.attackAnim / 0.35)
             : Math.min(1, (b.actionTimer - 0.65) / 0.2)) * 0.6;
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
@@ -1784,73 +2628,220 @@ export function drawBuildingSprite(
     ctx.restore();
   }
 
-  // Level Gold Stars
-  ctx.save();
-  for (let l = 0; l < b.level; l++) {
-    const sx = b.x - ((b.level - 1) * 11) / 2 + l * 11;
-    const sy = footY + 3;
-    ctx.fillStyle = '#24180d';
-    ctx.beginPath();
-    ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffd166';
-    ctx.beginPath();
-    ctx.arc(sx, sy, 3, 0, Math.PI * 2);
-    ctx.fill();
+  // Active Artisan Upgrade Construction Scaffolding + Hammering Sparks + Progress Bar
+  if (isUpgrading) {
+    drawBuildingScaffoldingAndProgress(
+      ctx,
+      b.x,
+      footY,
+      renderedW,
+      renderedH,
+      upgradeProgress,
+      targetLevel,
+      time,
+      b.uid
+    );
   }
+
+  // Gentle Floating Golden Roof Upgrade Indicator (`⬆`) when ready to upgrade
+  if (canUpgrade) {
+    const bob = Math.sin(time * 5.4 + b.uid) * 3.0;
+    const ux = b.x + renderedW * 0.34;
+    const uy = footY - renderedH * 0.86 + bob;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const ug = ctx.createRadialGradient(ux, uy, 2, ux, uy, 14);
+    ug.addColorStop(0, 'rgba(255, 232, 128, 0.58)');
+    ug.addColorStop(1, 'rgba(255, 180, 40, 0)');
+    ctx.fillStyle = ug;
+    ctx.beginPath();
+    ctx.arc(ux, uy, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(34, 22, 8, 0.9)';
+    ctx.strokeStyle = '#ffd666';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(ux, uy, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Crisp golden upward arrow chevron
+    ctx.fillStyle = '#fff099';
+    ctx.beginPath();
+    ctx.moveTo(ux, uy - 4.5);
+    ctx.lineTo(ux + 4.2, uy + 0.5);
+    ctx.lineTo(ux + 1.6, uy + 0.5);
+    ctx.lineTo(ux + 1.6, uy + 4.3);
+    ctx.lineTo(ux - 1.6, uy + 4.3);
+    ctx.lineTo(ux - 1.6, uy + 0.5);
+    ctx.lineTo(ux - 4.2, uy + 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Distinct 4-Tier Building Rank Badge (Lv.1 Bronze / Lv.2 Silver-Gold / Lv.3 Purple-Gold / Lv.4 Imperial Crown)
+  ctx.save();
+  const badgeStyle =
+    level >= 4
+      ? { bg: 'rgba(64, 18, 12, 0.92)', border: '#ffe066', text: '#fff5b8', label: '👑Lv.4' }
+      : level === 3
+      ? { bg: 'rgba(42, 18, 56, 0.90)', border: '#e0aaff', text: '#f8e1ff', label: 'Lv.3' }
+      : level === 2
+      ? { bg: 'rgba(24, 34, 46, 0.88)', border: '#d4dce6', text: '#f0f6ff', label: 'Lv.2' }
+      : { bg: 'rgba(32, 22, 14, 0.85)', border: '#a87d4b', text: '#e8cfa6', label: 'Lv.1' };
+  ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const btw = ctx.measureText(badgeStyle.label).width + 10;
+  const bty = footY + 4.5;
+  ctx.fillStyle = badgeStyle.bg;
+  ctx.beginPath();
+  ctx.roundRect(b.x - btw / 2, bty - 6.5, btw, 13, 4);
+  ctx.fill();
+  ctx.strokeStyle = badgeStyle.border;
+  ctx.lineWidth = level >= 4 ? 1.5 : 1.05;
+  ctx.stroke();
+  ctx.fillStyle = badgeStyle.text;
+  ctx.fillText(badgeStyle.label, b.x, bty + 0.4);
+  ctx.textBaseline = 'alphabetic';
   ctx.restore();
 
   // HP Bar when damaged
   if (b.hp < b.maxHp) {
     const bw = 50;
+    const hpBarY = isUpgrading ? b.y - 54 : b.y - 46;
     ctx.fillStyle = 'rgba(12, 8, 6, 0.85)';
-    ctx.fillRect(b.x - bw / 2 - 1, b.y - 46, bw + 2, 6);
+    ctx.fillRect(b.x - bw / 2 - 1, hpBarY, bw + 2, 6);
     ctx.fillStyle = '#4ad67f';
-    ctx.fillRect(b.x - bw / 2, b.y - 45, bw * Math.max(0, b.hp / b.maxHp), 4);
+    ctx.fillRect(b.x - bw / 2, hpBarY + 1, bw * Math.max(0, b.hp / b.maxHp), 4);
   }
+}
+
+/**
+ * Draws a sleek compact unit rank emblem (`Ⅰ` / `Ⅱ` / `Ⅲ` / `👑Ⅳ`) neatly beside an ally troop.
+ */
+function drawAllyTierBadge(ctx: CanvasRenderingContext2D, x: number, y: number, tier: 1 | 2 | 3 | 4): void {
+  const cfg =
+    tier === 4
+      ? { bg: 'rgba(56, 18, 10, 0.92)', border: '#ffe066', text: '#fff5b8', label: '👑Ⅳ' }
+      : tier === 3
+      ? { bg: 'rgba(42, 16, 54, 0.88)', border: '#e0aaff', text: '#f6d8ff', label: 'Ⅲ' }
+      : tier === 2
+      ? { bg: 'rgba(22, 34, 48, 0.86)', border: '#d2dce6', text: '#eef6ff', label: 'Ⅱ' }
+      : { bg: 'rgba(28, 22, 16, 0.80)', border: '#9c7e58', text: '#e0cba8', label: 'Ⅰ' };
+
+  ctx.save();
+  ctx.font = 'bold 8.5px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const w = Math.max(15, ctx.measureText(cfg.label).width + 7);
+  ctx.fillStyle = cfg.bg;
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, y - 5.5, w, 11, 3.5);
+  ctx.fill();
+  ctx.strokeStyle = cfg.border;
+  ctx.lineWidth = tier === 4 ? 1.3 : 0.95;
+  ctx.stroke();
+  ctx.fillStyle = cfg.text;
+  ctx.fillText(cfg.label, x, y + 0.4);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
 }
 
 export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time: number): void {
   const footY = a.y + 18;
+  const rawTier = (a as { tier?: number }).tier ?? (a.kind === 'cavalry' ? 3 : a.kind === 'elite' ? 2 : 1);
+  const tier = Math.max(1, Math.min(4, Math.round(rawTier))) as 1 | 2 | 3 | 4;
 
-  // Route Ally Cavalry through true 4-beat articulated galloping warhorse renderer!
-  if (a.kind === 'cavalry') {
-    drawGroundShadow(ctx, a.x, footY, 27, 9, 0.36);
+  // Route Ally Cavalry (Tier 3 Tiger-Leopard Bronze Cavalry / Tier 4 Royal Obsidian-Gold Guard Cavalry)
+  if (a.kind === 'cavalry' || tier >= 3) {
+    const isRoyal = tier >= 4;
+    drawGroundShadow(ctx, a.x, footY, isRoyal ? 32 : 28, isRoyal ? 10.5 : 9.2, isRoyal ? 0.46 : 0.38);
+
+    // Tier-3 bronze-amethyst subtle tactical footing / Tier-4 Royal Guard dark-gold war ring
+    if (isRoyal) {
+      ctx.save();
+      const pulse = 0.76 + 0.24 * Math.sin(time * 5.2 + a.uid);
+      ctx.strokeStyle = `rgba(240, 196, 86, ${0.68 * pulse})`;
+      ctx.lineWidth = 1.75;
+      ctx.beginPath();
+      ctx.ellipse(a.x, footY - 1.5, 33, 11, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.globalCompositeOperation = 'lighter';
+      const rg = ctx.createRadialGradient(a.x, footY - 1.5, 5, a.x, footY - 1.5, 34);
+      rg.addColorStop(0, 'rgba(255, 198, 72, 0.04)');
+      rg.addColorStop(0.74, `rgba(248, 178, 56, ${0.2 * pulse})`);
+      rg.addColorStop(1, 'rgba(200, 110, 20, 0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.ellipse(a.x, footY - 1.5, 34, 11.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(218, 176, 112, 0.36)';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.ellipse(a.x, footY - 1.2, 26, 8.8, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     drawAnimatedCavalry(ctx, {
       x: a.x,
       y: a.y,
       footY,
       uid: a.uid,
       time,
-      theme: 'ally_cavalry',
+      theme: isRoyal ? 'royal_cavalry' : 'ally_cavalry',
       speedHint: a.speed,
       attackTimer: a.attackTimer,
       attackInterval: a.attackInterval,
       attackAnim: a.attackAnim,
       hitFlash: a.hitFlash,
-      facing: 1
+      facing: 1,
+      scale: isRoyal ? 1.18 : 1.07
     });
 
+    const badgeY = footY - (isRoyal ? 90 : 81);
+    drawAllyTierBadge(ctx, a.x, badgeY, isRoyal ? 4 : 3);
+
     if (a.hp < a.maxHp) {
+      const hpY = badgeY - 11;
       ctx.fillStyle = 'rgba(0,0,0,0.78)';
-      ctx.fillRect(a.x - 18, footY - 78, 36, 4.5);
-      ctx.fillStyle = '#56e38f';
-      ctx.fillRect(a.x - 17.5, footY - 77.5, 35 * Math.max(0, a.hp / a.maxHp), 3.5);
+      ctx.fillRect(a.x - 19, hpY, 38, 4.5);
+      ctx.fillStyle = isRoyal ? '#ffd166' : '#56e38f';
+      ctx.fillRect(a.x - 18.5, hpY + 0.5, 37 * Math.max(0, a.hp / a.maxHp), 3.5);
     }
     return;
   }
 
-  // Footman & Elite Infantry: articulated 2-leg marching stride, boot dust puffs & 3-stage weapon slash/thrust!
-  drawGroundShadow(ctx, a.x, footY, 15, 7, 0.4);
-  const isElite = a.kind === 'elite';
-  const h = isElite ? 62 : 56;
+  // Tier-1 Light Footman (1.0x) & Tier-2 Heavy Silver-Armored Spearman (1.07x)
+  const isTier2 = tier === 2 || a.kind === 'elite';
+  drawGroundShadow(ctx, a.x, footY, isTier2 ? 17 : 15, 7, 0.42);
+  if (isTier2) {
+    // Subtle silver-steel elite rank footing ring (clean contrast without visual clutter)
+    ctx.save();
+    ctx.strokeStyle = 'rgba(196, 218, 238, 0.42)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.ellipse(a.x, footY - 1, 18, 6.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  const h = isTier2 ? 64 : 56;
   const res = drawArticulatedHumanoid(ctx, {
     x: a.x,
     y: a.y,
     footY,
     uid: a.uid,
     time,
-    assetKey: `ally_${a.kind}` as AssetKey,
+    assetKey: (isTier2 ? 'ally_elite' : 'ally_footman') as AssetKey,
     facing: 1,
     spriteH: h,
     maxW: h * 1.25,
@@ -1858,24 +2849,27 @@ export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time:
     attackInterval: a.attackInterval,
     attackAnim: a.attackAnim,
     hitFlash: a.hitFlash,
-    weaponKind: isElite ? 'saber' : 'spear',
-    accentColor: isElite ? '#9bf5c6' : '#ffe49e',
-    legPalette: isElite ? LEG_PALETTES.ally_elite : LEG_PALETTES.ally_footman,
-    torsoFadeStart: isElite ? 0.69 : 0.66,
-    torsoFadeEnd: isElite ? 0.77 : 0.74,
+    weaponKind: isTier2 ? 'spear' : 'saber',
+    accentColor: isTier2 ? '#dceeff' : '#ffe49e',
+    legPalette: isTier2 ? LEG_PALETTES.ally_elite : LEG_PALETTES.ally_footman,
+    torsoFadeStart: isTier2 ? 0.69 : 0.66,
+    torsoFadeEnd: isTier2 ? 0.77 : 0.74,
     hipNormX: 0.45,
-    legThickness: isElite ? 1.08 : 0.96
+    legThickness: isTier2 ? 1.12 : 0.96,
+    tier: isTier2 ? 2 : 1
   });
 
   if (res.moveAmp > 0.15) {
-    drawFootDustPuffs(ctx, a.x, footY, res.stridePhase, 1, res.moveAmp, a.uid, 0.85);
+    drawFootDustPuffs(ctx, a.x, footY, res.stridePhase, 1, res.moveAmp, a.uid, isTier2 ? 0.92 : 0.82);
   }
+
+  drawAllyTierBadge(ctx, a.x, footY + 5, isTier2 ? 2 : 1);
 
   if (a.hp < a.maxHp) {
     ctx.fillStyle = 'rgba(0,0,0,0.78)';
-    ctx.fillRect(a.x - 16, footY - 64, 32, 4.5);
+    ctx.fillRect(a.x - 16, footY - h - 6, 32, 4.5);
     ctx.fillStyle = '#56e38f';
-    ctx.fillRect(a.x - 15.5, footY - 63.5, 31 * Math.max(0, a.hp / a.maxHp), 3.5);
+    ctx.fillRect(a.x - 15.5, footY - h - 5.5, 31 * Math.max(0, a.hp / a.maxHp), 3.5);
   }
 }
 
@@ -2005,7 +2999,7 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     // 4. Cao Cao Giant Warship (`boss_caocao_ship`): gentle water-bobbing hull + volley recoil
     const atk = isStunned
       ? { lungeX: 0, tilt: 0, scaleX: 1, scaleY: 1, strikeGlow: 0 }
-      : computeAttackMotion(e.attackTimer, e.attackInterval, -1, e.blockedByUid !== null, 'crossbow');
+      : computeAttackMotion(e.attackTimer, e.attackInterval, -1, e.blockedByUid !== null, 'crossbow', e.attackAnim);
     const stunJitter = isStunned ? Math.sin(time * 34 + e.uid) * 1.4 : 0;
     const img = assets.get('boss_caocao_ship');
 
@@ -2144,54 +3138,7 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
 }
 
 export function drawGrainOrb(ctx: CanvasRenderingContext2D, orb: GrainOrb, time: number): void {
-  const pulse = 1 + Math.sin(time * 6 + orb.uid) * 0.09;
-  ctx.save();
-  ctx.translate(orb.x, orb.y);
-  ctx.scale(pulse, pulse);
-
-  // Additive sunlit golden glow
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  const g = ctx.createRadialGradient(0, 0, 3, 0, 0, 26);
-  g.addColorStop(0, 'rgba(255, 224, 110, 0.72)');
-  g.addColorStop(1, 'rgba(255, 180, 40, 0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(0, 0, 26, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Realistic tied burlap grain sack icon
-  ctx.fillStyle = '#c89948';
-  ctx.strokeStyle = '#5c3c10';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.ellipse(0, 2, 12, 10, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Tied neck & golden grain top
-  ctx.fillStyle = '#a8762c';
-  ctx.beginPath();
-  ctx.moveTo(-6, -7);
-  ctx.lineTo(6, -7);
-  ctx.lineTo(4, -12);
-  ctx.lineTo(-4, -12);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#ffd166';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(-5, -6);
-  ctx.lineTo(5, -6);
-  ctx.stroke();
-
-  ctx.fillStyle = '#fff3c4';
-  ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('粮', 0, 3);
-  ctx.restore();
+  drawResourceOrb(ctx, orb, time);
 }
 
 /**
@@ -2839,6 +3786,551 @@ export function drawWastelandPlot(
     ctx.fillText(bonusLabel, 0, 26.8);
     ctx.textBaseline = 'alphabetic';
   }
+
+  ctx.restore();
+}
+
+/**
+ * Renders an animated 2.5D Three Kingdoms Master Craftsman (`巧匠`) who marches out to
+ * buildings, hammers rhythmically with golden forging sparks during upgrades, and returns.
+ */
+export function drawArtisanSprite(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  state: 'idle' | 'walking_to' | 'working' | 'returning',
+  facing: 1 | -1,
+  phase: number,
+  time: number
+): void {
+  const footY = y + 14;
+  const isWalking = state === 'walking_to' || state === 'returning';
+  const isWorking = state === 'working';
+  // GameEngine advances `artisan.phase` by `dt * 7.5`; fallback cleanly to `time` if a static seed is passed.
+  const animClock = phase > 0.001 ? phase : time * 7.5;
+  const walkCycle = isWalking ? animClock * 1.55 : 0;
+  const hammerCycle = ((animClock * 0.278) % 1 + 1) % 1;
+  const stepBounce = isWalking
+    ? Math.abs(Math.sin(walkCycle)) * 2.6
+    : Math.sin(time * 3.8 + animClock * 0.2) * 0.6;
+  const bodyLean = isWalking
+    ? 0.1
+    : isWorking
+    ? 0.08 + Math.sin(hammerCycle * Math.PI * 2) * 0.085
+    : 0;
+
+  // Ground shadow
+  drawGroundShadow(ctx, x, footY, 11, 4.5, 0.42);
+
+  // Tiny boot dust puffs while briskly walking to/from job site
+  if (isWalking) {
+    drawFootDustPuffs(ctx, x, footY, walkCycle, facing, 0.8, Math.round(phase * 100), 0.62);
+  }
+
+  ctx.save();
+  ctx.translate(x, footY);
+  ctx.scale(facing, 1);
+
+  // 1. Articulated striding craftsman legs (cloth trousers + laced straw/leather boots)
+  const strideSin = isWalking ? Math.sin(walkCycle) : 0;
+  const drawLeg = (hipX: number, swing: number, isFar: boolean) => {
+    const hipY = -14 - stepBounce * 0.5;
+    const kneeX = hipX + swing * 5.2;
+    const kneeY = -7.5 - Math.max(0, swing) * 2.2;
+    const footX = hipX + swing * 7.8;
+    const footPosY = Math.min(-1, -1.5 - Math.max(0, swing) * 3.4);
+
+    ctx.strokeStyle = isFar ? '#362b21' : '#574534';
+    ctx.lineWidth = 3.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(hipX, hipY);
+    ctx.lineTo(kneeX, kneeY);
+    ctx.lineTo(footX, footPosY);
+    ctx.stroke();
+
+    // Cloth leg-wrap & boot
+    ctx.fillStyle = isFar ? '#241a12' : '#3d2a1c';
+    ctx.beginPath();
+    ctx.ellipse(footX + 1.4, footPosY + 0.5, 3.2, 1.7, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  drawLeg(-1.5, -strideSin, true);
+  drawLeg(1.8, strideSin, false);
+
+  // 2. Torso + Back Wooden Tool Satchel + Leather Craftsman Apron
+  ctx.save();
+  ctx.translate(0, -14 - stepBounce);
+  ctx.rotate(bodyLean);
+
+  // Wooden tool pack slung on back (mallet & saw handle peeking out)
+  ctx.fillStyle = '#5c3c20';
+  ctx.beginPath();
+  ctx.roundRect(-9.5, -13, 6.2, 10.5, 2);
+  ctx.fill();
+  ctx.fillStyle = '#a87d4b';
+  ctx.fillRect(-8.6, -17.5, 2.0, 5.2); // wooden saw handle
+  ctx.fillStyle = '#8b93a0';
+  ctx.fillRect(-6.0, -16.8, 1.8, 4.5); // chisel tip
+
+  // Coarse hemp linen tunic
+  const tunicGrad = ctx.createLinearGradient(-5, -15, 6, 1);
+  tunicGrad.addColorStop(0, '#c8ac7d');
+  tunicGrad.addColorStop(0.6, '#967950');
+  tunicGrad.addColorStop(1, '#5e482e');
+  ctx.fillStyle = tunicGrad;
+  ctx.beginPath();
+  ctx.roundRect(-5.2, -15.5, 10.8, 15.8, 3.2);
+  ctx.fill();
+
+  // Deep brown leather blacksmith/carpenter apron + brass belt buckle
+  const apronGrad = ctx.createLinearGradient(-3, -12, 5, 2);
+  apronGrad.addColorStop(0, '#6e3f22');
+  apronGrad.addColorStop(1, '#361c0d');
+  ctx.fillStyle = apronGrad;
+  ctx.beginPath();
+  ctx.moveTo(-2.5, -12);
+  ctx.lineTo(5.2, -12);
+  ctx.lineTo(5.8, 1.5);
+  ctx.lineTo(-3.2, 1.5);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#24140b';
+  ctx.fillRect(-5.2, -5.8, 10.8, 2.2);
+  ctx.fillStyle = '#e8c15e';
+  ctx.fillRect(1.2, -6.1, 2.8, 2.7);
+
+  // 3. Craftsman Head + Traditional Han Linen Cap (`工匠巾帽`) with trailing ribbon
+  ctx.fillStyle = '#e0ac82';
+  ctx.beginPath();
+  ctx.arc(0.8, -19.8, 4.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle shaded cloth headband / craftsman cap
+  const capGrad = ctx.createLinearGradient(-4, -26, 5, -20);
+  capGrad.addColorStop(0, '#4f6d82');
+  capGrad.addColorStop(0.55, '#2e4658');
+  capGrad.addColorStop(1, '#1a2a36');
+  ctx.fillStyle = capGrad;
+  ctx.beginPath();
+  ctx.arc(0.4, -21.2, 5.1, Math.PI * 0.95, Math.PI * 2.08);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#d4a94e';
+  ctx.fillRect(-4.5, -21.8, 9.8, 1.5);
+
+  // Fluttering cloth cap ribbon tail behind head
+  const ribSway = Math.sin(time * 8 + phase) * 2.2;
+  ctx.strokeStyle = '#3c586c';
+  ctx.lineWidth = 1.7;
+  ctx.beginPath();
+  ctx.moveTo(-4.4, -21);
+  ctx.quadraticCurveTo(-7.5, -20 + ribSway * 0.5, -10.5, -18.5 + ribSway);
+  ctx.stroke();
+
+  // Friendly focused eye dot
+  ctx.fillStyle = '#1a120c';
+  ctx.beginPath();
+  ctx.arc(3.0, -19.6, 0.75, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 4. Arm & Forging Iron Hammer (rhythmic overhead hammering + sparks when working!)
+  let armAngle = -0.35;
+  let strikeFlash = 0;
+
+  if (isWorking) {
+    if (hammerCycle < 0.48) {
+      // Raise iron hammer high overhead
+      const u = hammerCycle / 0.48;
+      armAngle = -0.25 - 1.75 * u * (2 - u);
+    } else if (hammerCycle < 0.72) {
+      // Snap hammer down onto timber/anvil!
+      const u = (hammerCycle - 0.48) / 0.24;
+      armAngle = -2.0 + 2.35 * Math.pow(u, 0.55);
+      if (u > 0.65) strikeFlash = Math.sin(((u - 0.65) / 0.35) * Math.PI);
+    } else {
+      // Small rebound
+      const u = (hammerCycle - 0.72) / 0.28;
+      armAngle = 0.35 - 0.6 * u;
+    }
+  } else if (isWalking) {
+    armAngle = -0.45 + strideSin * 0.42;
+  } else {
+    armAngle = -1.15 + Math.sin(time * 3.2 + phase) * 0.08;
+  }
+
+  ctx.save();
+  ctx.translate(2.5, -11.5);
+  ctx.rotate(armAngle);
+
+  // Tunic sleeve + forearm
+  ctx.strokeStyle = '#b39568';
+  ctx.lineWidth = 3.0;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(7.5, 0);
+  ctx.stroke();
+
+  // Wooden hammer handle + heavy iron hammer head
+  ctx.strokeStyle = '#6e4722';
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.moveTo(6.5, 2.5);
+  ctx.lineTo(13.5, -9.5);
+  ctx.stroke();
+
+  const headGrad = ctx.createLinearGradient(9, -13, 17, -7);
+  headGrad.addColorStop(0, '#c8d0dc');
+  headGrad.addColorStop(0.5, '#59606d');
+  headGrad.addColorStop(1, '#262930');
+  ctx.fillStyle = headGrad;
+  ctx.beginPath();
+  ctx.roundRect(9.2, -12.8, 7.6, 4.6, 1.2);
+  ctx.fill();
+  ctx.restore();
+
+  // Dazzling golden hammering sparks on every strike impact!
+  if (isWorking && strikeFlash > 0.06) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const ix = 16;
+    const iy = -6;
+    const sg = ctx.createRadialGradient(ix, iy, 1, ix, iy, 13);
+    sg.addColorStop(0, `rgba(255, 250, 195, ${strikeFlash * 0.95})`);
+    sg.addColorStop(0.5, `rgba(255, 178, 52, ${strikeFlash * 0.65})`);
+    sg.addColorStop(1, 'rgba(255, 96, 20, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(ix, iy, 13, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let s = 0; s < 5; s++) {
+      const a = -2.3 + s * 0.72;
+      const dist = 5 + (1 - strikeFlash) * 11 + (s % 2) * 3;
+      ctx.fillStyle = s % 2 === 0 ? '#fff5b8' : '#ffaa38';
+      ctx.beginPath();
+      ctx.arc(ix + Math.cos(a) * dist, iy + Math.sin(a) * dist, 1.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore(); // end torso
+  ctx.restore(); // end artisan
+}
+
+/**
+ * Renders tiered collectible battlefield resource drops (`drawResourceOrb`):
+ * - `grain`: Lv.1 Small Sack → Lv.2 Gold-Trimmed Official Pouch → Lv.3 Jade Harvest Chest → Lv.4 Royal Imperial Coffer
+ * - `iron`: Lv.1 Rough Pig Iron → Lv.2 Gleaming Steel Ingot → Lv.3 Violet-Gold Dark Iron → Lv.4 Blazing Celestial Meteor Iron
+ * - `masterwork`: Blazing Crimson-Gold `🔥 淬火神兵匣` buff reliquary!
+ */
+export function drawResourceOrb(
+  ctx: CanvasRenderingContext2D,
+  orb: ResourceOrbRenderInput,
+  time: number
+): void {
+  const kind = orb.kind ?? 'grain';
+  const tier = Math.max(1, Math.min(4, Math.round(orb.tier ?? 1)));
+  const fadeAlpha =
+    orb.life !== undefined && orb.life < 1.2 ? Math.max(0.2, orb.life / 1.2) : 1;
+  const seed = orb.uid !== undefined ? orb.uid * 1.37 : orb.x * 0.07 + orb.y * 0.11;
+  const bob = orb.flying ? 0 : Math.sin(time * 5.2 + seed) * 2.4;
+  const pulse = 0.8 + 0.2 * Math.sin(time * 6.5 + seed);
+
+  ctx.save();
+  ctx.globalAlpha = fadeAlpha;
+
+  // Ground contact shadow (hidden while magnetized and flying toward treasury HUD)
+  if (!orb.flying) {
+    drawGroundShadow(ctx, orb.x, orb.y + 13, 12 + tier * 1.4, 4.8, 0.36);
+  }
+
+  ctx.translate(orb.x, orb.y + bob);
+  if (orb.flying) {
+    ctx.scale(1.08, 1.08);
+    // Subtle golden magnetic comet halo while flying toward HUD
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const fg = ctx.createRadialGradient(0, 0, 2, 0, 0, 24);
+    fg.addColorStop(0, 'rgba(255, 244, 180, 0.55)');
+    fg.addColorStop(1, 'rgba(255, 196, 68, 0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.arc(0, 0, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  if (kind === 'masterwork') {
+    // Blazing Crimson-Gold `🔥 淬火神兵匣`
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const halo = ctx.createRadialGradient(0, 0, 3, 0, 0, 34);
+    halo.addColorStop(0, `rgba(255, 236, 152, ${0.78 * pulse})`);
+    halo.addColorStop(0.5, `rgba(255, 96, 36, ${0.48 * pulse})`);
+    halo.addColorStop(1, 'rgba(220, 24, 16, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, 34, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pulsing crimson-gold beacon ring
+    ctx.strokeStyle = `rgba(255, 210, 92, ${0.72 * pulse})`;
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.arc(0, 0, 17 + Math.sin(time * 8) * 2.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Ornate crimson-lacquered & gilded iron weapon reliquary box
+    const cg = ctx.createLinearGradient(-13, -10, 13, 10);
+    cg.addColorStop(0, '#c82d22');
+    cg.addColorStop(0.5, '#781414');
+    cg.addColorStop(1, '#3b090c');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.roundRect(-13, -8, 26, 17, 3);
+    ctx.fill();
+
+    // Gilded gold frame & molten core clasp
+    ctx.strokeStyle = '#ffe078';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = '#ffd166';
+    ctx.fillRect(-12, -2, 24, 2.2);
+    ctx.beginPath();
+    ctx.arc(0, -1, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff5cc';
+    ctx.beginPath();
+    ctx.arc(0, -1, 2.0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'grain') {
+    // 4-Tier Granary Drops
+    const glowR = 20 + tier * 4.5;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, glowR);
+    if (tier >= 4) {
+      g.addColorStop(0, `rgba(255, 244, 165, ${0.86 * pulse})`);
+      g.addColorStop(0.55, `rgba(255, 192, 56, ${0.46 * pulse})`);
+      g.addColorStop(1, 'rgba(255, 140, 20, 0)');
+    } else if (tier === 3) {
+      g.addColorStop(0, `rgba(182, 255, 196, ${0.72 * pulse})`);
+      g.addColorStop(0.55, `rgba(255, 214, 96, ${0.38 * pulse})`);
+      g.addColorStop(1, 'rgba(90, 210, 120, 0)');
+    } else {
+      g.addColorStop(0, `rgba(255, 224, 118, ${(0.52 + tier * 0.1) * pulse})`);
+      g.addColorStop(1, 'rgba(255, 180, 40, 0)');
+    }
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (tier <= 2) {
+      // Lv.1 Small Burlap Grain Sack / Lv.2 Gold-Trimmed Official Grain Pouch
+      const sGrad = ctx.createLinearGradient(-11, -8, 11, 10);
+      sGrad.addColorStop(0, tier === 2 ? '#e2b862' : '#cf9f4e');
+      sGrad.addColorStop(1, tier === 2 ? '#916420' : '#7a5218');
+      ctx.fillStyle = sGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, 2, tier === 2 ? 12.5 : 11, tier === 2 ? 10 : 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      if (tier === 2) {
+        ctx.strokeStyle = '#ffe078';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+      // Tied sack neck
+      ctx.fillStyle = '#9c6e26';
+      ctx.beginPath();
+      ctx.moveTo(-5.5, -6.5);
+      ctx.lineTo(5.5, -6.5);
+      ctx.lineTo(4, -11.5);
+      ctx.lineTo(-4, -11.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = tier === 2 ? '#fff099' : '#ffd166';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-5.5, -6);
+      ctx.lineTo(5.5, -6);
+      ctx.stroke();
+    } else {
+      // Lv.3 Jade Abundant Grain Chest / Lv.4 Royal Imperial Gilded Tribute Coffer
+      const w = tier >= 4 ? 26 : 23;
+      const h = tier >= 4 ? 17 : 15;
+      const boxGrad = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
+      if (tier >= 4) {
+        boxGrad.addColorStop(0, '#ffe37a');
+        boxGrad.addColorStop(0.5, '#c9881e');
+        boxGrad.addColorStop(1, '#753f0c');
+      } else {
+        boxGrad.addColorStop(0, '#5ad69a');
+        boxGrad.addColorStop(0.5, '#268a5e');
+        boxGrad.addColorStop(1, '#124a34');
+      }
+      ctx.fillStyle = boxGrad;
+      ctx.beginPath();
+      ctx.roundRect(-w / 2, -h / 2 + 1, w, h, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#ffe896';
+      ctx.lineWidth = tier >= 4 ? 1.8 : 1.35;
+      ctx.stroke();
+
+      // Imperial clasp / jade seal
+      ctx.fillStyle = tier >= 4 ? '#d92e2e' : '#ffe078';
+      ctx.beginPath();
+      ctx.arc(0, 1, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // 4-Tier Foundry Iron Drops (`iron`)
+    const glowR = 18 + tier * 4.5;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, glowR);
+    if (tier >= 4) {
+      g.addColorStop(0, `rgba(255, 232, 146, ${0.84 * pulse})`);
+      g.addColorStop(0.55, `rgba(255, 118, 42, ${0.48 * pulse})`);
+      g.addColorStop(1, 'rgba(200, 36, 18, 0)');
+    } else if (tier === 3) {
+      g.addColorStop(0, `rgba(214, 162, 255, ${0.76 * pulse})`);
+      g.addColorStop(0.6, `rgba(148, 92, 224, ${0.36 * pulse})`);
+      g.addColorStop(1, 'rgba(110, 60, 190, 0)');
+    } else if (tier === 2) {
+      g.addColorStop(0, `rgba(192, 232, 255, ${0.68 * pulse})`);
+      g.addColorStop(1, 'rgba(100, 175, 235, 0)');
+    } else {
+      g.addColorStop(0, `rgba(176, 196, 218, ${0.46 * pulse})`);
+      g.addColorStop(1, 'rgba(110, 130, 155, 0)');
+    }
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (tier === 1) {
+      // Lv.1 Rough Pig-Iron Ore Chunk
+      const ig = ctx.createLinearGradient(-10, -8, 10, 8);
+      ig.addColorStop(0, '#96a2b2');
+      ig.addColorStop(0.5, '#596370');
+      ig.addColorStop(1, '#2a3038');
+      ctx.fillStyle = ig;
+      ctx.beginPath();
+      ctx.moveTo(-10, 4);
+      ctx.lineTo(-7, -7);
+      ctx.lineTo(3, -9);
+      ctx.lineTo(10, -2);
+      ctx.lineTo(8, 7);
+      ctx.lineTo(-5, 8);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Lv.2 Gleaming Steel Ingot / Lv.3 Violet-Gold Dark Iron / Lv.4 Celestial Meteor Iron
+      const ig = ctx.createLinearGradient(-12, -9, 12, 9);
+      if (tier >= 4) {
+        ig.addColorStop(0, '#fff0a6');
+        ig.addColorStop(0.45, '#e87e28');
+        ig.addColorStop(1, '#681c14');
+      } else if (tier === 3) {
+        ig.addColorStop(0, '#e6b8ff');
+        ig.addColorStop(0.5, '#6b3fa0');
+        ig.addColorStop(1, '#26173d');
+      } else {
+        ig.addColorStop(0, '#e8f4ff');
+        ig.addColorStop(0.5, '#8fa6be');
+        ig.addColorStop(1, '#3d4d5e');
+      }
+      ctx.fillStyle = ig;
+      ctx.beginPath();
+      ctx.moveTo(-13, 6);
+      ctx.lineTo(-9, -7);
+      ctx.lineTo(9, -7);
+      ctx.lineTo(13, 6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Specular ingot top facet + molten veins on Lv.4
+      ctx.fillStyle = tier >= 4 ? 'rgba(255, 246, 185, 0.78)' : 'rgba(255, 255, 255, 0.42)';
+      ctx.beginPath();
+      ctx.moveTo(-7.5, -5.2);
+      ctx.lineTo(7.5, -5.2);
+      ctx.lineTo(9.5, -0.5);
+      ctx.lineTo(-9.5, -0.5);
+      ctx.closePath();
+      ctx.fill();
+
+      if (tier >= 3) {
+        ctx.strokeStyle = '#ffe078';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Rising golden sparkle motes on Tier 3+ or Masterwork drops
+  if (tier >= 3 || kind === 'masterwork') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 3; i++) {
+      const sp = (time * 1.4 + i * 0.33 + seed) % 1;
+      const sx = -8 + i * 8 + Math.sin(time * 5 + i) * 2;
+      const sy = -7 - sp * 15;
+      ctx.fillStyle = `rgba(255, 242, 168, ${Math.sin(sp * Math.PI) * 0.9})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Crisp compact value/type tag below drop (respects optional custom label)
+  let tagText = orb.label;
+  if (!tagText) {
+    if (kind === 'masterwork') {
+      tagText = '🔥淬火神兵';
+    } else if (kind === 'grain') {
+      const parts = [`+${orb.amount}粮`];
+      if (orb.coinsAmount && orb.coinsAmount > 0) parts.push(`+${orb.coinsAmount}钱`);
+      if (orb.ironAmount && orb.ironAmount > 0) parts.push(`+${orb.ironAmount}铁`);
+      tagText = parts.join(' ');
+    } else {
+      const parts = [`+${orb.amount}铁`];
+      if (orb.coinsAmount && orb.coinsAmount > 0) parts.push(`+${orb.coinsAmount}钱`);
+      tagText = parts.join(' ');
+    }
+  }
+
+  ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(tagText).width + 8;
+  ctx.fillStyle = 'rgba(16, 11, 7, 0.84)';
+  ctx.beginPath();
+  ctx.roundRect(-tw / 2, 11, tw, 13, 3.5);
+  ctx.fill();
+  ctx.strokeStyle =
+    kind === 'masterwork'
+      ? '#ff8547'
+      : kind === 'grain'
+      ? '#ffd166'
+      : tier >= 3
+      ? '#d896ff'
+      : '#9ec8e8';
+  ctx.lineWidth = 0.95;
+  ctx.stroke();
+  ctx.fillStyle =
+    kind === 'masterwork' ? '#ffe0b8' : kind === 'grain' ? '#fff0b3' : '#d8eeff';
+  ctx.fillText(tagText, 0, 17.8);
+  ctx.textBaseline = 'alphabetic';
 
   ctx.restore();
 }

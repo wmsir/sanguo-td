@@ -1,5 +1,7 @@
+import { getBuildingTierSpec } from '../data/buildings';
 import { COMBO_DEFS } from '../data/combos';
 import { HERO_DEFS } from '../data/heroes';
+import { sound } from '../engine/audio';
 import {
   CELL_H,
   CELL_W,
@@ -17,10 +19,11 @@ import {
 import { AssetKey, assets } from './assets';
 import {
   drawAllySprite,
+  drawArtisanSprite,
   drawBuildingSprite,
   drawEnemySprite,
-  drawGrainOrb,
   drawHeroSprite,
+  drawResourceOrb,
   drawStrategicOutpost,
   drawSupplyCrate,
   drawWastelandPlot
@@ -200,6 +203,9 @@ export function renderGame(
   // 2. Photorealistic Special Terrain Tiles (Water Shoals, Oil Grass, Stone Highlands) + Tactical Grid Markers
   drawGridAndTerrain(ctx, game, timeSec);
 
+  // 2a. Col 0 City Wall Medical Camp Emerald Recovery Zone (visible when any deployed hero is wounded!)
+  drawMedicalCampZone(ctx, game, timeSec);
+
   // 2b. Mid-Map Capturable Strategic Outposts (烽火据点)
   for (const op of game.outposts) {
     drawStrategicOutpost(ctx, op, timeSec);
@@ -211,37 +217,53 @@ export function renderGame(
   // 3b. Incoming Enemy Lane Warnings (2.4s tactical telegraph before spawns)
   drawIncomingWarnings(ctx, game, timeSec);
 
-  // 4. Synergy Bond Energy Leylines
+  // 4. Synergy Bond Energy Leylines & Multi-Hero Co-op Focus Fire Arcs
   drawSynergyLines(ctx, game, timeSec);
+  drawCoopFocusLinks(ctx, game, timeSec);
 
   // 4b. Inspected Unit Live Range & Aura Overlay
   drawSelectedRangeOverlay(ctx, game);
 
-  // 5. Placement Hover Preview, Hero Reposition Preview & Commander Tactical Reticle
+  // 5. Placement Hover Preview, Hero Reposition Preview, Commander Tactical Reticle & Guided Tutorial Highlight
+  drawTutorialHighlights(ctx, game, timeSec);
   drawPlacementPreview(ctx, game);
   drawRepositionPreview(ctx, game, timeSec);
   drawCommanderReticle(ctx, game, timeSec);
 
-  // 6. Depth-sorted 2.5D Entities (Buildings, Heroes, Allies, Enemies)
+  // 6. Depth-sorted 2.5D Entities (Buildings, Artisans, Heroes, Allies, Enemies)
   type DrawItem = { y: number; fn: () => void };
   const items: DrawItem[] = [];
 
   for (const b of game.buildings) {
     const isSel = game.inspect?.kind === 'building' && game.inspect.uid === b.uid;
     const terrain = game.tiles[b.row]?.[b.col]?.terrain ?? 'plain';
+    const canUpgrade = !b.upgradeTargetLevel && game.canUpgradeBuilding(b.uid).ok;
     items.push({
       y: b.y,
-      fn: () => drawBuildingSprite(ctx, b, isSel, timeSec, terrain)
+      fn: () =>
+        drawBuildingSprite(ctx, b, isSel, timeSec, terrain, {
+          canUpgrade,
+          upgradeProgress: b.upgradeProgress,
+          upgradeTargetLevel: b.upgradeTargetLevel
+        })
     });
   }
+  for (const art of game.artisans) {
+    items.push({
+      y: art.y + 0.5,
+      fn: () => drawArtisanSprite(ctx, art.x, art.y, art.state, art.facing, art.phase, timeSec)
+    });
+  }
+  const speakingHeroId = sound.getSpeakingHeroId();
   for (const h of game.heroes) {
     const isSel =
       (game.inspect?.kind === 'hero' && game.inspect.uid === h.uid) ||
       game.selectedHeroUids.has(h.uid);
     const terrain = game.tiles[h.row]?.[h.col]?.terrain ?? 'plain';
+    const isSpeaking = speakingHeroId === h.defId;
     items.push({
       y: h.y + 1,
-      fn: () => drawHeroSprite(ctx, h, timeSec, isSel, terrain, h.gearVisual)
+      fn: () => drawHeroSprite(ctx, h, timeSec, isSel, terrain, h.gearVisual, isSpeaking)
     });
   }
   for (const a of game.allies) {
@@ -264,9 +286,9 @@ export function renderGame(
   // 7. Realistic Projectiles with Motion Trails & Glow
   drawProjectiles(ctx, game, timeSec);
 
-  // 8. Collectible Golden Grain Pouches & Mid-Map Supply Crates
+  // 8. 4-Tier Collectible Resource Drops (Grain / Iron / Masterwork) & Mid-Map Supply Crates
   for (const orb of game.orbs) {
-    drawGrainOrb(ctx, orb, timeSec);
+    drawResourceOrb(ctx, orb, timeSec);
   }
   for (const crate of game.crates) {
     if (!crate.collected) {
@@ -295,11 +317,33 @@ export function renderGame(
   ctx.restore();
   // ==================== SCREEN SPACE (anchored to 1280x560 viewport) ====================
 
-  // 10. Atmospheric Golden-Hour Sunbeams, Drifting Battlefield Embers & Vignette
-  drawAtmosphere(ctx, timeSec, game.cameraX, Boolean(options?.lowPower));
+  // 10. Map-Specific Atmospheric Sunbeams, Biome Ambiance Particles & Vignette
+  drawAtmosphere(ctx, timeSec, game.cameraX, game.selectedMapTheme, Boolean(options?.lowPower));
 
   // 10b. Red-Alert Scroll Edge Indicators & Offscreen Threat Arrows
   drawEdgePanHints(ctx, game, timeSec);
+
+  // 10c. Active Foundry Masterwork Army-Wide Buff Pill
+  if (game.masterworkBuffTimer > 0) {
+    ctx.save();
+    const label = `🔥 淬火神兵 · 全军+15%攻 (${Math.ceil(game.masterworkBuffTimer)}s)`;
+    const pw = 232;
+    const ph = 26;
+    const px = VIEW_W / 2 - pw / 2;
+    const py = 12;
+    ctx.fillStyle = 'rgba(54, 24, 10, 0.88)';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pw, ph, 13);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffe599';
+    ctx.fillText(label, VIEW_W / 2, py + 17);
+    ctx.restore();
+  }
 
   // 11. Hero / Combo Cut-In Banner
   if (game.vfx.bannerTimer > 0) {
@@ -322,26 +366,130 @@ export function renderGame(
 function drawIncomingWarnings(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
   const rows = game.getIncomingLaneWarnings();
   if (rows.length === 0) return;
-  const pulse = 0.55 + 0.45 * Math.sin(time * 12);
+  const pulse = 0.58 + 0.42 * Math.sin(time * 11);
+  const slide = Math.sin(time * 8) * 5;
   ctx.save();
   for (const r of rows) {
     const cy = GRID_Y + r * CELL_H + CELL_H / 2;
-    const x = ENEMY_FORTRESS_X - 18;
+    const x = ENEMY_FORTRESS_X - 18 + slide;
+
+    // Subtle red danger lane wash telegraph near enemy camp edge
+    const laneGrad = ctx.createLinearGradient(ENEMY_FORTRESS_X - 150, cy, ENEMY_FORTRESS_X, cy);
+    laneGrad.addColorStop(0, 'rgba(235, 45, 45, 0)');
+    laneGrad.addColorStop(1, `rgba(235, 45, 45, ${0.24 * pulse})`);
+    ctx.fillStyle = laneGrad;
+    ctx.fillRect(ENEMY_FORTRESS_X - 150, GRID_Y + r * CELL_H + 6, 150, CELL_H - 12);
+
     ctx.globalAlpha = pulse;
-    ctx.fillStyle = 'rgba(205, 38, 45, 0.85)';
+    ctx.fillStyle = 'rgba(215, 36, 42, 0.92)';
     ctx.beginPath();
-    ctx.moveTo(x - 16, cy);
-    ctx.lineTo(x + 4, cy - 13);
-    ctx.lineTo(x + 4, cy + 13);
+    ctx.moveTo(x - 19, cy);
+    ctx.lineTo(x + 4, cy - 14);
+    ctx.lineTo(x + 4, cy + 14);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = '#ffd166';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.6;
     ctx.stroke();
-    ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
+
+    ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+    ctx.lineWidth = 2.8;
+    ctx.strokeText('⚠ 敌军来袭', x - 18, cy - 18);
     ctx.fillStyle = '#fff3d6';
-    ctx.fillText('敌袭', x - 3, cy - 16);
+    ctx.fillText('⚠ 敌军来袭', x - 18, cy - 18);
+  }
+  ctx.restore();
+}
+
+function drawMedicalCampZone(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+  const anyWounded = game.heroes.some((h) => h.hp > 0 && h.hp < h.maxHp * 0.88);
+  if (!anyWounded) return;
+
+  const pulse = 0.55 + 0.35 * Math.sin(time * 3.8);
+  const x = GRID_X + 2;
+  const y = GRID_Y + 2;
+  const w = CELL_W - 4;
+  const h = ROWS * CELL_H - 4;
+
+  ctx.save();
+  const grad = ctx.createLinearGradient(x, y, x + w, y);
+  grad.addColorStop(0, `rgba(48, 212, 132, ${0.18 * pulse})`);
+  grad.addColorStop(1, `rgba(48, 212, 132, ${0.05 * pulse})`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(x, y, w, h);
+
+  ctx.strokeStyle = `rgba(94, 240, 168, ${0.42 + 0.25 * pulse})`;
+  ctx.lineWidth = 1.6;
+  ctx.setLineDash([7, 5]);
+  ctx.lineDashOffset = -time * 18;
+  ctx.strokeRect(x, y, w, h);
+  ctx.setLineDash([]);
+
+  // Clean emerald header badge at top of Col 0
+  ctx.fillStyle = 'rgba(12, 42, 28, 0.88)';
+  ctx.strokeStyle = '#64f29b';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.roundRect(x + 4, y - 12, w - 8, 20, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#b7ffda';
+  ctx.fillText('🏥 医馆休整 +8%', x + w / 2, y + 1.5);
+  ctx.restore();
+}
+
+function drawTutorialHighlights(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+  const hint = game.getTutorialHint();
+  if (!hint) return;
+  const pulse = 0.65 + 0.35 * Math.sin(time * 6.5);
+  ctx.save();
+  if (hint.highlightCell) {
+    const { row, col } = hint.highlightCell;
+    const tile = game.tiles[row]?.[col];
+    if (tile && tile.occupantKind === 'none') {
+      const x = GRID_X + col * CELL_W;
+      const y = GRID_Y + row * CELL_H;
+      ctx.fillStyle = `rgba(74, 222, 128, ${0.14 + 0.1 * pulse})`;
+      ctx.fillRect(x + 3, y + 3, CELL_W - 6, CELL_H - 6);
+      ctx.strokeStyle = `rgba(110, 255, 160, ${0.75 + 0.25 * pulse})`;
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([8, 5]);
+      ctx.lineDashOffset = -time * 26;
+      ctx.strokeRect(x + 3, y + 3, CELL_W - 6, CELL_H - 6);
+      ctx.setLineDash([]);
+
+      const bob = Math.sin(time * 5.5) * 3;
+      ctx.font = 'bold 11.5px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+      ctx.lineWidth = 3.2;
+      ctx.strokeText('👇 推荐建粮仓', x + CELL_W / 2, y + 18 + bob);
+      ctx.fillStyle = '#9effc8';
+      ctx.fillText('👇 推荐建粮仓', x + CELL_W / 2, y + 18 + bob);
+    }
+  } else if (hint.highlightBuildingUid !== undefined) {
+    const b = game.buildings.find((x) => x.uid === hint.highlightBuildingUid);
+    if (b && b.level === 1 && !b.upgradeTargetLevel) {
+      const bob = Math.sin(time * 6) * 3.5;
+      ctx.strokeStyle = `rgba(255, 224, 102, ${0.7 + 0.3 * pulse})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 44 + pulse * 5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.font = 'bold 11.5px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+      ctx.lineWidth = 3.2;
+      ctx.strokeText('👆 点此进阶 Lv.2', b.x, b.y - 46 + bob);
+      ctx.fillStyle = '#ffe066';
+      ctx.fillText('👆 点此进阶 Lv.2', b.x, b.y - 46 + bob);
+    }
   }
   ctx.restore();
 }
@@ -373,8 +521,8 @@ function drawGridAndTerrain(ctx: CanvasRenderingContext2D, game: GameEngine, tim
           ctx.fillStyle = 'rgba(32, 102, 146, 0.55)';
           ctx.fillRect(x, y, CELL_W, CELL_H);
         }
-        // Animated sunlit river caustics & flowing current glints
-        ctx.strokeStyle = 'rgba(195, 240, 255, 0.34)';
+        // Animated sunlit river caustics, flowing current glints & fine shimmering water sparkles
+        ctx.strokeStyle = 'rgba(195, 240, 255, 0.36)';
         ctx.lineWidth = 1.6;
         for (let k = 0; k < 3; k++) {
           const offsetY = ((time * 18 + k * 34 + c * 17) % CELL_H);
@@ -384,6 +532,19 @@ function drawGridAndTerrain(ctx: CanvasRenderingContext2D, game: GameEngine, tim
           ctx.quadraticCurveTo(x + CELL_W * 0.5, y + offsetY + wave, x + CELL_W - 12, y + offsetY);
           ctx.stroke();
         }
+        // Fine sunlit specular water-surface glints
+        ctx.fillStyle = 'rgba(235, 252, 255, 0.58)';
+        for (let g = 0; g < 3; g++) {
+          const spark = 0.25 + 0.75 * Math.max(0, Math.sin(time * 4.2 + r * 3.1 + c * 2.3 + g * 2.1));
+          if (spark > 0.52) {
+            const gx = x + 16 + ((g * 29 + c * 13) % (CELL_W - 32));
+            const gy = y + 18 + ((g * 27 + r * 19) % (CELL_H - 36));
+            ctx.globalAlpha = spark * 0.65;
+            ctx.fillRect(gx - 5, gy, 10, 1.4);
+            ctx.fillRect(gx - 1, gy - 2, 2, 5.4);
+          }
+        }
+        ctx.globalAlpha = 1;
         ctx.restore();
 
         // Subtle bank shadow rim
@@ -463,9 +624,26 @@ function drawGridAndTerrain(ctx: CanvasRenderingContext2D, game: GameEngine, tim
         }
       } else if (tile.terrain === 'mountain') {
         // 2.5D Mountain Crag Peak (impassable to enemy march, ranged cliff perch!)
-        ctx.fillStyle = 'rgba(8, 7, 6, 0.52)';
+        // Soft directional cast ground shadow toward northeast/east from top-left sun
+        const mShadow = ctx.createRadialGradient(
+          x + CELL_W * 0.62,
+          y + CELL_H - 18,
+          8,
+          x + CELL_W * 0.68,
+          y + CELL_H - 14,
+          CELL_W * 0.64
+        );
+        mShadow.addColorStop(0, 'rgba(8, 6, 4, 0.48)');
+        mShadow.addColorStop(0.6, 'rgba(8, 6, 4, 0.22)');
+        mShadow.addColorStop(1, 'rgba(8, 6, 4, 0)');
+        ctx.fillStyle = mShadow;
         ctx.beginPath();
-        ctx.ellipse(x + CELL_W / 2 + 4, y + CELL_H - 12, CELL_W * 0.44, 16, 0, 0, Math.PI * 2);
+        ctx.ellipse(x + CELL_W * 0.64, y + CELL_H - 14, CELL_W * 0.56, 22, -0.14, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(8, 7, 6, 0.46)';
+        ctx.beginPath();
+        ctx.ellipse(x + CELL_W / 2 + 4, y + CELL_H - 12, CELL_W * 0.44, 15, 0, 0, Math.PI * 2);
         ctx.fill();
 
         if (mountainImg) {
@@ -709,6 +887,60 @@ function drawSynergyLines(ctx: CanvasRenderingContext2D, game: GameEngine, time:
   ctx.restore();
 }
 
+function drawCoopFocusLinks(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+  const byTarget = new Map<number, Array<{ x: number; y: number }>>();
+  for (const h of game.heroes) {
+    if (h.hp > 0 && h.inCombat && h.currentTargetUid != null) {
+      let arr = byTarget.get(h.currentTargetUid);
+      if (!arr) {
+        arr = [];
+        byTarget.set(h.currentTargetUid, arr);
+      }
+      arr.push({ x: h.x, y: h.y });
+    }
+  }
+  if (byTarget.size === 0) return;
+
+  ctx.save();
+  for (const [targetUid, attackers] of byTarget.entries()) {
+    if (attackers.length < 2) continue;
+    const enemy = game.enemies.find((e) => e.uid === targetUid && e.hp > 0);
+    if (!enemy) continue;
+
+    // 1. Graceful pale-gold translucent co-op assist arcs from each hero to the focused enemy
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 224, 128, 0.34)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 6]);
+    ctx.lineDashOffset = -time * 28;
+    for (const a of attackers) {
+      const mx = (a.x + enemy.x) * 0.5;
+      const my = (a.y + enemy.y) * 0.5 - 16;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y - 6);
+      ctx.quadraticCurveTo(mx, my, enemy.x, enemy.y + 4);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 2. Rotating refined pale-gold co-op targeting reticle under the focused enemy's feet
+    ctx.save();
+    ctx.translate(enemy.x, enemy.y + 12);
+    ctx.rotate(time * 2.1);
+    const rad = enemy.isBoss ? 32 : 22;
+    ctx.strokeStyle = 'rgba(255, 226, 132, 0.78)';
+    ctx.lineWidth = 1.8;
+    for (let k = 0; k < 4; k++) {
+      const ang = (k * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad, ang - 0.36, ang + 0.36);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawSelectedRangeOverlay(ctx: CanvasRenderingContext2D, game: GameEngine): void {
   if (!game.inspect) return;
   ctx.save();
@@ -718,8 +950,14 @@ function drawSelectedRangeOverlay(ctx: CanvasRenderingContext2D, game: GameEngin
       const def = HERO_DEFS[h.defId];
       const homeTile = game.tiles[h.homeRow]?.[h.homeCol];
       const elevBonus =
-        homeTile?.terrain === 'mountain' ? 2.0 : homeTile?.terrain === 'highland' ? 1.8 : 0;
-      const rangePx = (def.rangeTiles + elevBonus) * CELL_W;
+        homeTile?.terrain === 'mountain'
+          ? 2.0 * CELL_W
+          : homeTile?.terrain === 'highland'
+          ? 1.8 * CELL_W
+          : 0;
+      const baseRange = def.rangeTiles * CELL_W;
+      const rangePx =
+        (def.rangeTiles <= 1.8 ? Math.max(baseRange, CELL_H * 1.42) : baseRange) + elevBonus;
       ctx.beginPath();
       ctx.arc(h.x, h.y, rangePx, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255, 214, 102, 0.05)';
@@ -751,6 +989,7 @@ function drawSelectedRangeOverlay(ctx: CanvasRenderingContext2D, game: GameEngin
     const b = game.buildings.find((x) => x.uid === game.inspect!.uid);
     if (b) {
       const tile = game.tiles[b.row]?.[b.col];
+      const spec = getBuildingTierSpec(b.defId, b.level);
       const highBonus =
         tile?.terrain === 'mountain'
           ? 2.0 * CELL_W
@@ -759,11 +998,19 @@ function drawSelectedRangeOverlay(ctx: CanvasRenderingContext2D, game: GameEngin
           : 0;
       let rangePx = 0;
       let color = 'rgba(255, 214, 102, 0.45)';
-      if (b.defId === 'arrow_tower') rangePx = 4.2 * CELL_W + highBonus;
-      else if (b.defId === 'trebuchet') rangePx = 6.5 * CELL_W + highBonus;
-      else if (b.defId === 'foundry' && b.level >= 2) {
-        rangePx = 152;
-        color = 'rgba(255, 165, 72, 0.55)';
+      if (b.defId === 'arrow_tower') {
+        rangePx = (4.2 + (spec.rangeBonusTiles ?? 0)) * CELL_W + highBonus;
+      } else if (b.defId === 'trebuchet') {
+        rangePx = (6.5 + (spec.rangeBonusTiles ?? 0)) * CELL_W + highBonus;
+      } else if (b.defId === 'foundry' && spec.auraRadiusTiles) {
+        rangePx = spec.auraRadiusTiles * CELL_W;
+        color = 'rgba(255, 165, 72, 0.58)';
+      } else if (b.defId === 'granary' && (spec.magnetRadiusTiles || spec.auraRadiusTiles)) {
+        rangePx = (spec.magnetRadiusTiles ?? spec.auraRadiusTiles ?? 1.5) * CELL_W;
+        color = spec.magnetRadiusTiles ? 'rgba(255, 224, 102, 0.58)' : 'rgba(92, 230, 146, 0.55)';
+      } else if (b.defId === 'barricade' && spec.auraRadiusTiles) {
+        rangePx = spec.auraRadiusTiles * CELL_W;
+        color = 'rgba(108, 214, 255, 0.55)';
       }
       if (rangePx > 0) {
         ctx.beginPath();
@@ -1200,37 +1447,99 @@ function drawAtmosphere(
   ctx: CanvasRenderingContext2D,
   time: number,
   cameraX: number,
+  mapTheme: string,
   lowPower = false
 ): void {
   ctx.save();
-  // Subtle golden-hour volumetric sunbeams slanted from top-left
+  // Biome-adapted multi-shaft slanted golden Tyndall God-Rays from top-left sun
   ctx.globalCompositeOperation = 'lighter';
-  const beamGrad = ctx.createLinearGradient(0, 0, 760, 480);
-  beamGrad.addColorStop(0, 'rgba(255, 214, 130, 0.08)');
-  beamGrad.addColorStop(0.5, 'rgba(255, 190, 95, 0.03)');
-  beamGrad.addColorStop(1, 'rgba(255, 180, 90, 0)');
-  ctx.fillStyle = beamGrad;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(540, 0);
-  ctx.lineTo(960, STAGE_H);
-  ctx.lineTo(240, STAGE_H);
-  ctx.closePath();
-  ctx.fill();
+  const rayPalette =
+    mapTheme === 'yangtze_river'
+      ? ['rgba(165, 228, 255, 0.085)', 'rgba(255, 204, 134, 0.036)', 'rgba(120, 190, 240, 0)']
+      : mapTheme === 'mountain_valley'
+      ? ['rgba(255, 200, 132, 0.085)', 'rgba(225, 142, 86, 0.035)', 'rgba(190, 100, 60, 0)']
+      : mapTheme === 'frontier_bastion'
+      ? ['rgba(240, 248, 185, 0.085)', 'rgba(168, 228, 148, 0.034)', 'rgba(140, 210, 130, 0)']
+      : ['rgba(255, 218, 136, 0.09)', 'rgba(255, 190, 96, 0.036)', 'rgba(255, 180, 90, 0)'];
 
-  // Ambient drifting dust motes & warm war embers with subtle parallax (halved in mobile lowPower mode)
+  const rayShift = Math.sin(time * 0.35) * 18;
+  const shafts = [
+    { x0: -40 + rayShift, w0: 360, x1: 210 + rayShift, w1: 520, a: 1.0 },
+    { x0: 390 - rayShift * 0.7, w0: 210, x1: 690 - rayShift * 0.7, w1: 360, a: 0.62 }
+  ];
+  for (const sh of shafts) {
+    const beamGrad = ctx.createLinearGradient(sh.x0, 0, sh.x1 + sh.w1 * 0.5, STAGE_H * 0.92);
+    beamGrad.addColorStop(0, rayPalette[0]);
+    beamGrad.addColorStop(0.52, rayPalette[1]);
+    beamGrad.addColorStop(1, rayPalette[2]);
+    ctx.globalAlpha = sh.a;
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(sh.x0, 0);
+    ctx.lineTo(sh.x0 + sh.w0, 0);
+    ctx.lineTo(sh.x1 + sh.w1, STAGE_H);
+    ctx.lineTo(sh.x1, STAGE_H);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Map-specific ambient drifting particles (halved in mobile lowPower mode, 0 performance overhead)
   const step = lowPower ? 2 : 1;
   for (let i = 0; i < AMBIENT_MOTES.length; i += step) {
     const m = AMBIENT_MOTES[i];
-    const mx = ((m.x + time * m.vx - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
-    const my = (m.y + time * m.vy + STAGE_H * 4) % STAGE_H;
-    const pulse = 0.3 + 0.35 * Math.sin(time * 2.5 + m.x);
-    ctx.fillStyle = m.isEmber
-      ? `rgba(255, 148, 56, ${pulse * 0.7})`
-      : `rgba(255, 232, 186, ${pulse * 0.35})`;
-    ctx.beginPath();
-    ctx.arc(mx, my, m.size, 0, Math.PI * 2);
-    ctx.fill();
+    const pulse = 0.35 + 0.38 * Math.sin(time * 2.6 + m.x);
+    if (mapTheme === 'mountain_valley') {
+      // Drifting crimson & amber autumn leaves descending diagonally through the gorge
+      const mx = ((m.x + time * (m.vx * 0.95) - cameraX * 0.48) % VIEW_W + VIEW_W) % VIEW_W;
+      const my = (m.y + time * (11 + (i % 4) * 3.5) + Math.sin(time * 2.2 + i) * 10) % STAGE_H;
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.translate(mx, my);
+      ctx.rotate(time * (1.4 + (i % 3) * 0.4) + i);
+      ctx.fillStyle =
+        i % 2 === 0
+          ? `rgba(218, 76, 46, ${0.42 + pulse * 0.35})`
+          : `rgba(235, 152, 54, ${0.42 + pulse * 0.32})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, m.size * 2.2, m.size * 1.05, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (mapTheme === 'yangtze_river') {
+      // Shimmering river surface glints + floating warm naval-camp fire embers
+      const mx = ((m.x + time * m.vx - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
+      const my = (m.y + time * (m.isEmber ? m.vy * 1.6 : 4) + STAGE_H * 4) % STAGE_H;
+      if (m.isEmber) {
+        ctx.fillStyle = `rgba(255, 138, 48, ${pulse * 0.78})`;
+        ctx.beginPath();
+        ctx.arc(mx, my, m.size * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = `rgba(175, 238, 255, ${pulse * 0.45})`;
+        ctx.fillRect(mx - m.size * 2.4, my, m.size * 4.8, 1.4);
+      }
+    } else if (mapTheme === 'frontier_bastion') {
+      // Fresh grass/meadow wind pollen & sunlit emerald-gold wisps
+      const mx = ((m.x + time * (m.vx * 1.15) - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
+      const my = (m.y + Math.sin(time * 1.8 + i) * 18 + STAGE_H * 4) % STAGE_H;
+      ctx.fillStyle =
+        i % 3 === 0
+          ? `rgba(172, 248, 168, ${pulse * 0.55})`
+          : `rgba(255, 242, 178, ${pulse * 0.46})`;
+      ctx.beginPath();
+      ctx.arc(mx, my, m.size * 1.05, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Loess Pass: warm sunlit golden dust motes & gentle battlefield embers
+      const mx = ((m.x + time * m.vx - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
+      const my = (m.y + time * m.vy + STAGE_H * 4) % STAGE_H;
+      ctx.fillStyle = m.isEmber
+        ? `rgba(255, 152, 58, ${pulse * 0.72})`
+        : `rgba(255, 234, 182, ${pulse * 0.45})`;
+      ctx.beginPath();
+      ctx.arc(mx, my, m.size * 1.08, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 

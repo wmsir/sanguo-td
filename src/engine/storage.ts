@@ -1,3 +1,4 @@
+import { DifficultyMode, isDifficultyMode } from '../data/buildings';
 import {
   DUPLICATE_REFUND_COINS,
   FORGE_COST_COINS,
@@ -38,6 +39,8 @@ export type EquippedGearMap = Partial<Record<HeroId, Partial<Record<GearSlot, st
 export interface SaveData {
   version: 1;
   tutorialDone: boolean;
+  difficulty: DifficultyMode;
+  autoCollect: boolean;
   lastCampaignId: string;
   bestEndlessWave: number;
   records: Record<string, CampaignRecord>;
@@ -73,6 +76,12 @@ export interface BattleSpoilsInput {
   bossesKilled: number;
   reactions: number;
   difficultyTier: number;
+  /** Optional unspent in-match battle coins swept into treasury */
+  leftoverCoins?: number;
+  /** Optional bonus relic drop rate from Lv.4 Foundry (e.g. 0.18 = +18%) */
+  foundryDropBonusPct?: number;
+  /** Optional difficulty mode multiplier ('easy' | 'normal' | 'hard') */
+  difficulty?: DifficultyMode;
 }
 
 export interface BattleLootSummary {
@@ -98,6 +107,8 @@ function createDefaultSave(): SaveData {
   return {
     version: 1,
     tutorialDone: false,
+    difficulty: 'easy',
+    autoCollect: true,
     lastCampaignId: 'hulao',
     bestEndlessWave: 0,
     records: {},
@@ -182,6 +193,9 @@ class SaveStore {
       return {
         version: 1,
         tutorialDone: Boolean(parsed.tutorialDone),
+        difficulty: isDifficultyMode(parsed.difficulty) ? parsed.difficulty : base.difficulty,
+        autoCollect:
+          typeof parsed.autoCollect === 'boolean' ? parsed.autoCollect : base.autoCollect,
         lastCampaignId:
           typeof parsed.lastCampaignId === 'string' ? parsed.lastCampaignId : base.lastCampaignId,
         bestEndlessWave: Math.max(0, Math.floor(Number(parsed.bestEndlessWave) || 0)),
@@ -298,11 +312,62 @@ class SaveStore {
     this.save();
   }
 
+  getDifficulty(): DifficultyMode {
+    return this.data.difficulty;
+  }
+
+  setDifficulty(d: DifficultyMode): void {
+    if (!isDifficultyMode(d)) return;
+    if (this.data.difficulty !== d) {
+      this.data.difficulty = d;
+      this.save();
+    }
+  }
+
+  getAutoCollect(): boolean {
+    return this.data.autoCollect;
+  }
+
+  setAutoCollect(v: boolean): void {
+    const clean = Boolean(v);
+    if (this.data.autoCollect !== clean) {
+      this.data.autoCollect = clean;
+      this.save();
+    }
+  }
+
+  isTutorialDone(): boolean {
+    return this.data.tutorialDone;
+  }
+
   markTutorialDone(): void {
     if (!this.data.tutorialDone) {
       this.data.tutorialDone = true;
       this.save();
     }
+  }
+
+  getTreasury(): TreasuryData {
+    return {
+      coins: this.data.treasury.coins,
+      refinedIron: this.data.treasury.refinedIron
+    };
+  }
+
+  spendTreasuryCoins(amount: number): boolean {
+    const cost = Math.max(0, Math.floor(amount));
+    if (cost === 0) return true;
+    if (this.data.treasury.coins < cost) return false;
+    this.data.treasury.coins -= cost;
+    this.save();
+    return true;
+  }
+
+  addTreasuryCoins(amount: number): void {
+    const add = Math.max(0, Math.floor(amount));
+    if (add <= 0) return;
+    this.data.treasury.coins += add;
+    this.save();
   }
 
   updateAudio(partial: Partial<AudioSettings>): void {
@@ -506,6 +571,10 @@ class SaveStore {
     const sweptOrbs = Math.max(0, Math.floor(input.leftoverOrbsCount || 0));
     const sweptCrates = Math.max(0, Math.floor(input.leftoverCratesCount || 0));
     const leftoverGrain = Math.max(0, Math.floor(input.leftoverGrain || 0));
+    const leftoverCoins = Math.max(0, Math.floor(input.leftoverCoins || 0));
+    const foundryBonus = Math.max(0, Number(input.foundryDropBonusPct) || 0);
+    const diffMode = input.difficulty ?? this.data.difficulty;
+    const lootMult = diffMode === 'hard' ? 1.35 : diffMode === 'normal' ? 1.15 : 1.0;
 
     const modeBonus =
       input.mode === 'trial'
@@ -517,14 +586,18 @@ class SaveStore {
         : 0;
 
     const baseCoins = Math.round(
-      (input.won ? 85 + tier * 35 + modeBonus : 35 + tier * 12) +
+      ((input.won ? 85 + tier * 35 + modeBonus : 35 + tier * 12) +
         Math.min(180, kills * 2.2) +
         bossesKilled * 45 +
-        Math.min(90, reactions * 4)
+        Math.min(90, reactions * 4)) *
+        lootMult
     );
 
     const sweptBonusCoins =
-      sweptOrbs * 8 + sweptCrates * 24 + Math.min(60, Math.floor(leftoverGrain / 18));
+      sweptOrbs * 8 +
+      sweptCrates * 24 +
+      Math.min(60, Math.floor(leftoverGrain / 18)) +
+      leftoverCoins;
 
     const refinedIronEarned = Math.max(
       4,
@@ -537,7 +610,7 @@ class SaveStore {
       )
     );
 
-    // Roll Divine Relic drop
+    // Roll Divine Relic drop (Lv.4 Foundry adds bonus relic drop chance)
     let droppedGear: GearDef | null = null;
     let droppedGearDuplicate = false;
     let duplicateBonusCoins = 0;
@@ -547,9 +620,12 @@ class SaveStore {
       const dropTier = input.won
         ? input.mode === 'trial'
           ? Math.max(3, tier + 1)
-          : tier
+          : tier + (foundryBonus >= 0.15 ? 1 : 0)
         : Math.max(0, tier - 1);
       droppedGear = rollBattleLootGear(this.data.ownedGear, dropTier);
+      if (!droppedGear && foundryBonus > 0 && Math.random() < foundryBonus) {
+        droppedGear = rollBattleLootGear(this.data.ownedGear, Math.max(2, dropTier + 1));
+      }
       if (droppedGear) {
         if (this.data.ownedGear.includes(droppedGear.id)) {
           droppedGearDuplicate = true;

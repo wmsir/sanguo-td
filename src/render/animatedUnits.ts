@@ -94,8 +94,9 @@ export function sampleUnitMotion(
           st.stridePhase += dist * strideScale + dt * 3.8;
         }
 
-        // Detect fresh attack trigger whenever cooldown timer jumps upward (e.g. <=0 -> attackInterval)
-        if (!isStunned && timer > st.lastTimer + 0.14) {
+        // Only infer attack triggers from timer edge-jumps when caller does NOT provide explicit `attackAnim`.
+        // When `attackAnim !== undefined`, GameEngine is the single source of truth so idle units NEVER wave weapons!
+        if (attackAnim === undefined && !isStunned && timer > st.lastTimer + 0.14) {
           st.swingStartTime = time;
           st.swingDuration = swingDuration;
         }
@@ -117,8 +118,10 @@ export function sampleUnitMotion(
 
   let swingProgress = -1;
   if (!isStunned) {
-    if (attackAnim !== undefined && attackAnim > 0) {
-      swingProgress = Math.max(0, Math.min(1, 1 - attackAnim / swingDuration));
+    if (attackAnim !== undefined) {
+      if (attackAnim > 0) {
+        swingProgress = Math.max(0, Math.min(1, 1 - attackAnim / swingDuration));
+      }
     } else {
       const elapsed = time - st.swingStartTime;
       if (elapsed >= 0 && elapsed <= st.swingDuration) {
@@ -825,6 +828,8 @@ export interface ArticulatedUnitParams {
   hipNormX?: number;
   /** Leg thickness multiplier (e.g. 1.35 for heavy Boss warlords) */
   legThickness?: number;
+  /** Optional barracks unit tier (1..4) for silver-bronze pauldron / extended silver spear accents */
+  tier?: number;
 }
 
 /**
@@ -859,7 +864,8 @@ export function drawArticulatedHumanoid(
     torsoFadeStart = 0.67,
     torsoFadeEnd = 0.75,
     hipNormX = 0.5,
-    legThickness = 1.0
+    legThickness = 1.0,
+    tier = 1
   } = params;
 
   const motion = sampleUnitMotion(
@@ -969,6 +975,55 @@ export function drawArticulatedHumanoid(
     ctx.restore();
   }
 
+  // Tier-2 Heavy Spearman gleaming silver-bronze pauldron highlight & elongated silver spearpoint
+  if (tier === 2) {
+    ctx.save();
+    ctx.translate(0, -strideBounce);
+    // Silver-bronze armored shoulder specular gleam
+    const pGrad = ctx.createRadialGradient(3 * scale, -spriteH * 0.66, 1, 3 * scale, -spriteH * 0.66, 9 * scale);
+    pGrad.addColorStop(0, 'rgba(235, 246, 255, 0.52)');
+    pGrad.addColorStop(0.55, 'rgba(195, 214, 232, 0.24)');
+    pGrad.addColorStop(1, 'rgba(195, 214, 232, 0)');
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = pGrad;
+    ctx.beginPath();
+    ctx.arc(3 * scale, -spriteH * 0.66, 9 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Elongated gleaming silver spearhead when marching/idle (during attacks, 3-stage thrust renders full spear)
+    if (motion.swingProgress < 0) {
+      const sway = Math.sin(motion.stridePhase) * 1.8 * motion.moveAmp;
+      ctx.save();
+      ctx.translate(10 * scale + sway, -spriteH * 0.58 - strideBounce);
+      ctx.rotate(-0.24 + sway * 0.02);
+      ctx.fillStyle = '#4c321d';
+      ctx.fillRect(-10 * scale, -1.1 * scale, 32 * scale, 2.2 * scale);
+      const spGrad = ctx.createLinearGradient(20 * scale, -2.5 * scale, 34 * scale, 2.5 * scale);
+      spGrad.addColorStop(0, '#9eb0c4');
+      spGrad.addColorStop(0.5, '#f5fbff');
+      spGrad.addColorStop(1, '#6f8094');
+      ctx.fillStyle = spGrad;
+      ctx.beginPath();
+      ctx.moveTo(20 * scale, -1.4 * scale);
+      ctx.lineTo(25 * scale, -3.1 * scale);
+      ctx.lineTo(35 * scale, 0);
+      ctx.lineTo(25 * scale, 3.1 * scale);
+      ctx.lineTo(20 * scale, 1.4 * scale);
+      ctx.closePath();
+      ctx.fill();
+      // Subtle crimson spear tassel
+      ctx.fillStyle = '#c92e2e';
+      ctx.beginPath();
+      ctx.moveTo(19.5 * scale, 1.2 * scale);
+      ctx.quadraticCurveTo(17 * scale, 5.5 * scale, 13.5 * scale, 4.8 * scale);
+      ctx.quadraticCurveTo(17 * scale, 2.5 * scale, 18.5 * scale, 1.0 * scale);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   // 4. Foreground 3-stage weapon slash / spear thrust / bow draw-and-twang overlay!
   drawWeaponSwingOverlay(
     ctx,
@@ -1054,7 +1109,7 @@ export function drawHeroAttackWeaponOverlay(
     false,
     false,
     0.2,
-    Math.min(0.46, Math.max(0.32, attackInterval * 0.48))
+    attackAnim !== undefined ? 0.4 : Math.min(0.46, Math.max(0.32, attackInterval * 0.48))
   );
 
   if (motion.swingProgress < 0) return;
@@ -1082,7 +1137,7 @@ export function drawHeroAttackWeaponOverlay(
  */
 export function drawMountedAttackOverlay(
   ctx: CanvasRenderingContext2D,
-  theme: 'ally_cavalry' | 'enemy_cavalry' | 'zhaoyun_mount' | 'chitu_mount',
+  theme: 'ally_cavalry' | 'enemy_cavalry' | 'zhaoyun_mount' | 'chitu_mount' | 'royal_cavalry',
   uid: number,
   x: number,
   y: number,
@@ -1104,7 +1159,7 @@ export function drawMountedAttackOverlay(
     false,
     false,
     0.1,
-    Math.min(0.44, Math.max(0.3, attackInterval * 0.45))
+    attackAnim !== undefined ? 0.4 : Math.min(0.44, Math.max(0.3, attackInterval * 0.45))
   );
 
   if (motion.swingProgress < 0) return;
@@ -1113,7 +1168,8 @@ export function drawMountedAttackOverlay(
     ally_cavalry: { kind: 'spear', color: '#ffe08a', scale: 0.96 },
     enemy_cavalry: { kind: 'saber', color: '#e082a8', scale: 0.96 },
     zhaoyun_mount: { kind: 'spear', color: '#b8f0ff', scale: 1.15 },
-    chitu_mount: { kind: 'halberd', color: '#ff7838', scale: 1.2 }
+    chitu_mount: { kind: 'halberd', color: '#ff7838', scale: 1.2 },
+    royal_cavalry: { kind: 'halberd', color: '#ffba38', scale: 1.22 }
   };
   const cfg = spec[theme];
 
@@ -1481,7 +1537,19 @@ export function computeTrebuchetMotion(
   actionTimer: number,
   attackAnim: number | undefined
 ): TrebuchetMotionState {
-  const motion = sampleUnitMotion(uid + 700000, x, y, time, actionTimer, attackAnim, false, false, 0, 0.62, 9);
+  const motion = sampleUnitMotion(
+    uid + 700000,
+    x,
+    y,
+    time,
+    actionTimer,
+    attackAnim,
+    false,
+    false,
+    0,
+    attackAnim !== undefined ? 0.55 : 0.62,
+    9
+  );
   const p = motion.swingProgress;
   const idleRock = Math.sin(time * 2.3 + uid) * 0.013;
 

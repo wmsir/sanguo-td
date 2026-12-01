@@ -19,7 +19,22 @@ execSync('npm run build', { stdio: 'inherit', cwd: ROOT });
 execSync('node scripts/build-target.mjs desktop', { stdio: 'inherit', cwd: ROOT });
 execSync('node scripts/build-target.mjs mobile', { stdio: 'inherit', cwd: ROOT });
 
-console.log('2/5 Checking required production assets (incl. v2.1 biome maps & terrain) in unified dist/...');
+console.log('2/5 Checking required production assets (incl. v2.1 biome maps & v2.2 12 hero voices) in unified dist/...');
+const HERO_IDS = [
+  'liubei',
+  'guanyu',
+  'zhangfei',
+  'zhugeliang',
+  'zhouyu',
+  'zhaoyun',
+  'caocao',
+  'guojia',
+  'lubu',
+  'diaochan',
+  'huangzhong',
+  'sunshangxiang'
+];
+
 const requiredBiomeAndTerrainAssets = [
   'assets/map/battlefield_base.jpg',
   'assets/map/mountain_valley.jpg',
@@ -31,6 +46,18 @@ const requiredBiomeAndTerrainAssets = [
   'assets/terrain/mountain.png'
 ];
 
+const requiredHeroVoiceAssets = HERO_IDS.map((id) => `assets/voices/${id}.mp3`);
+
+function assertValidMp3(fullPath, label) {
+  assert(fs.existsSync(fullPath), `Missing voice MP3: ${label}`);
+  const stat = fs.statSync(fullPath);
+  assert(stat.size > 5000, `Voice MP3 unexpectedly small: ${label} (${stat.size} bytes)`);
+  const head = fs.readFileSync(fullPath).subarray(0, 3);
+  const isId3 = head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33;
+  const isMpegSync = head[0] === 0xff && (head[1] & 0xe0) === 0xe0;
+  assert(isId3 || isMpegSync, `Invalid MP3 header in ${label} (${head.toString('hex')})`);
+}
+
 const requiredSharedAssets = [
   'manifest.json',
   'sw.js',
@@ -39,24 +66,12 @@ const requiredSharedAssets = [
   'icons/icon-1024.png',
   'icons/icon.ico',
   ...requiredBiomeAndTerrainAssets,
+  ...requiredHeroVoiceAssets,
   ...['granary', 'foundry', 'barricade', 'arrow_tower', 'barracks', 'trebuchet'].flatMap((id) => [
     `assets/buildings/${id}.png`,
     `assets/portraits/bld_${id}.png`
   ]),
-  ...[
-    'liubei',
-    'guanyu',
-    'zhangfei',
-    'zhugeliang',
-    'zhouyu',
-    'zhaoyun',
-    'caocao',
-    'guojia',
-    'lubu',
-    'diaochan',
-    'huangzhong',
-    'sunshangxiang'
-  ].flatMap((id) => [`assets/heroes/${id}.png`, `assets/portraits/${id}.png`]),
+  ...HERO_IDS.flatMap((id) => [`assets/heroes/${id}.png`, `assets/portraits/${id}.png`]),
   ...['ally_footman', 'ally_elite', 'ally_cavalry', 'enemy_infantry', 'enemy_archer', 'enemy_cavalry', 'enemy_ram'].map(
     (id) => `assets/units/${id}.png`
   ),
@@ -70,6 +85,9 @@ for (const rel of requiredWebFiles) {
   const stat = fs.statSync(full);
   assert(stat.size > 100, `dist/ file unexpectedly tiny/empty: ${rel} (${stat.size} bytes)`);
 }
+for (const rel of requiredHeroVoiceAssets) {
+  assertValidMp3(path.join(DIST_WEB, rel), `dist/${rel}`);
+}
 
 console.log('3/5 Checking dist/index.html (Desktop) & dist/mobile.html (Mobile) v2.1 hooks & relative paths...');
 const webDesktopHtml = fs.readFileSync(path.join(DIST_WEB, 'index.html'), 'utf8');
@@ -79,11 +97,20 @@ const sharedV21Hooks = [
   'game-canvas',
   'modal-multiplayer',
   'modal-armory',
+  'modal-pause',
+  'voice-subtitle',
+  'btn-quick-heal',
+  'btn-title-audio',
   'btn-armory-forge',
   'btn-title-dev',
   'btn-title-trial',
   'dev-era-badge',
-  'result-loot'
+  'result-loot',
+  'hud-coins',
+  'hud-artisans',
+  'tutorial-bar',
+  'tut-dots',
+  'title-diff-desc'
 ];
 
 for (const [label, html] of [
@@ -113,6 +140,11 @@ const desktopOnlyHooks = [
   'btn-title-endless',
   'dev-era-banner',
   'mp-map-selector',
+  'hud-artisan-hire',
+  'btn-autocollect',
+  'insp-tier-compare',
+  'title-difficulty-bar',
+  'mp-difficulty-bar',
   'mobile.html'
 ];
 for (const hook of desktopOnlyHooks) {
@@ -127,6 +159,11 @@ const mobileOnlyHooks = [
   'dev-era-bar',
   'title-map-strip',
   'mp-map-strip',
+  'btn-hire-artisan',
+  'btn-auto-collect',
+  'insp-tier-box',
+  'title-diff-strip',
+  'mp-diff-strip',
   'index.html'
 ];
 for (const hook of mobileOnlyHooks) {
@@ -134,19 +171,31 @@ for (const hook of mobileOnlyHooks) {
 }
 assert(webDesktopHtml !== webMobileHtml, 'dist/index.html and dist/mobile.html must be distinct editions');
 
-console.log('4/5 Verifying isolated dist-desktop/ (Tauri) & dist-mobile/ (Capacitor) outputs & v2.1 assets...');
+console.log('4/5 Verifying isolated dist-desktop/ (Tauri) & dist-mobile/ (Capacitor) outputs & v2.2 assets...');
 const desktopIndex = path.join(DIST_DESKTOP, 'index.html');
 assert(fs.existsSync(desktopIndex), 'Missing dist-desktop/index.html');
 assert(!fs.existsSync(path.join(DIST_DESKTOP, 'mobile.html')), 'dist-desktop/ should not contain mobile.html');
 const desktopHtml = fs.readFileSync(desktopIndex, 'utf8');
 assert(!desktopHtml.includes('src="/assets/'), 'dist-desktop/index.html contains non-relative /assets/ JS link');
 assert(!desktopHtml.includes('href="/assets/'), 'dist-desktop/index.html contains non-relative /assets/ CSS link');
-for (const hook of [...sharedV21Hooks, 'pc-sidebar', 'dev-era-banner', 'mp-map-selector']) {
+for (const hook of [
+  ...sharedV21Hooks,
+  'pc-sidebar',
+  'dev-era-banner',
+  'mp-map-selector',
+  'hud-artisan-hire',
+  'btn-autocollect',
+  'insp-tier-compare',
+  'title-difficulty-bar'
+]) {
   assert(desktopHtml.includes(hook), `dist-desktop/index.html missing hook: ${hook}`);
 }
 for (const rel of requiredBiomeAndTerrainAssets) {
   const full = path.join(DIST_DESKTOP, rel);
   assert(fs.existsSync(full) && fs.statSync(full).size > 100, `dist-desktop/ missing or tiny asset: ${rel}`);
+}
+for (const rel of requiredHeroVoiceAssets) {
+  assertValidMp3(path.join(DIST_DESKTOP, rel), `dist-desktop/${rel}`);
 }
 
 const mobileIndex = path.join(DIST_MOBILE, 'index.html');
@@ -156,12 +205,25 @@ const mobileHtml = fs.readFileSync(mobileIndex, 'utf8');
 assert(!mobileHtml.includes('src="/assets/'), 'dist-mobile/index.html contains non-relative /assets/ JS link');
 assert(!mobileHtml.includes('href="/assets/'), 'dist-mobile/index.html contains non-relative /assets/ CSS link');
 assert(mobileHtml !== desktopHtml, 'dist-mobile/index.html must differ from dist-desktop/index.html');
-for (const hook of [...sharedV21Hooks, 'btn-auto-follow', 'dev-era-bar', 'title-map-strip', 'mp-map-strip']) {
+for (const hook of [
+  ...sharedV21Hooks,
+  'btn-auto-follow',
+  'dev-era-bar',
+  'title-map-strip',
+  'mp-map-strip',
+  'btn-hire-artisan',
+  'btn-auto-collect',
+  'insp-tier-box',
+  'title-diff-strip'
+]) {
   assert(mobileHtml.includes(hook), `dist-mobile/index.html missing hook: ${hook}`);
 }
 for (const rel of requiredBiomeAndTerrainAssets) {
   const full = path.join(DIST_MOBILE, rel);
   assert(fs.existsSync(full) && fs.statSync(full).size > 100, `dist-mobile/ missing or tiny asset: ${rel}`);
+}
+for (const rel of requiredHeroVoiceAssets) {
+  assertValidMp3(path.join(DIST_MOBILE, rel), `dist-mobile/${rel}`);
 }
 assert(fs.existsSync(path.join(DIST_MOBILE, 'manifest.json')), 'dist-mobile/ missing manifest.json');
 
@@ -196,6 +258,16 @@ for (const relIcon of tauriConf.bundle.icon) {
   }
 }
 
+const capDefaultPath = path.join(tauriDir, 'capabilities/default.json');
+assert(fs.existsSync(capDefaultPath), 'Missing src-tauri/capabilities/default.json');
+const capDefault = JSON.parse(fs.readFileSync(capDefaultPath, 'utf8'));
+assert(
+  Array.isArray(capDefault.permissions) &&
+    capDefault.permissions.includes('core:window:allow-close') &&
+    capDefault.permissions.includes('core:app:allow-exit'),
+  'src-tauri/capabilities/default.json missing window close / app exit permissions'
+);
+
 console.log(
-  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files + dist-desktop/ + dist-mobile/ + v2.1 biome/armory/dev hooks + Tauri v2 & Capacitor configs verified)!`
+  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files incl. 12 hero voices + dist-desktop/ + dist-mobile/ + v2.2 hooks + Tauri v2 & Capacitor configs verified)!`
 );

@@ -10,6 +10,12 @@ export type HeroStance = 'guard' | 'assault';
 
 export type GameMode = 'defense' | 'development' | 'pvp' | 'trial';
 
+export type DifficultyMode = 'easy' | 'normal' | 'hard';
+
+export type BuildingTier = 1 | 2 | 3 | 4;
+
+export type ArtisanState = 'idle' | 'walking_to' | 'working' | 'returning';
+
 export type HeroId =
   | 'liubei'
   | 'guanyu'
@@ -198,6 +204,26 @@ export interface HeroInstance {
   gearSpecials?: string[];
   gearVisual?: HeroGearVisual;
   attackAnim?: number;
+  inCombat?: boolean;
+  currentTargetUid?: number | null;
+  healingTimer?: number;
+  healCooldown?: number;
+  inMedicalCamp?: boolean;
+  autoMedicCooldown?: number;
+  woundedWarned?: boolean;
+}
+
+export interface HeroHealInfo {
+  canHeal: boolean;
+  needsHeal: boolean;
+  isCritical: boolean;
+  isHealing: boolean;
+  inMedicalCamp: boolean;
+  cooldown: number;
+  grainCost: number;
+  coinsCost: number;
+  healAmount: number;
+  reason?: string;
 }
 
 export interface BuildingInstance {
@@ -207,7 +233,7 @@ export interface BuildingInstance {
   col: number;
   x: number;
   y: number;
-  level: 1 | 2 | 3;
+  level: BuildingTier;
   hp: number;
   maxHp: number;
   actionTimer: number;
@@ -215,11 +241,30 @@ export interface BuildingInstance {
   totalSpentGrain: number;
   totalSpentIron: number;
   attackAnim?: number;
+  upgradeProgress?: number; // 0..1 while artisan is actively upgrading
+  upgradeDuration?: number;
+  upgradeTargetLevel?: 2 | 3 | 4;
+  assignedArtisanUid?: number | null;
+  foundryCycleCount?: number;
+}
+
+export interface ArtisanWorker {
+  uid: number;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  state: ArtisanState;
+  targetBuildingUid: number | null;
+  facing: 1 | -1;
+  phase: number;
+  hammerTimer: number;
 }
 
 export interface AllyUnit {
   uid: number;
   kind: 'footman' | 'elite' | 'cavalry';
+  tier?: BuildingTier;
   row: number;
   x: number;
   y: number;
@@ -232,6 +277,8 @@ export interface AllyUnit {
   hitFlash: number;
   color: string;
   attackAnim?: number;
+  armorPierce?: number;
+  cleaveRadius?: number;
 }
 
 export interface EnemyInstance {
@@ -351,6 +398,22 @@ export interface GrainOrb {
   age: number;
   collected: boolean;
   flying?: boolean;
+  kind?: 'grain' | 'iron' | 'masterwork';
+  tier?: BuildingTier;
+  coinsAmount?: number;
+  ironAmount?: number;
+  label?: string;
+}
+
+export type ResourceOrb = GrainOrb;
+
+export interface TutorialHint {
+  step: 0 | 1 | 2 | 3;
+  total: 4;
+  badge: string;
+  text: string;
+  highlightCell?: { row: number; col: number };
+  highlightBuildingUid?: number;
 }
 
 export interface FloatingText {

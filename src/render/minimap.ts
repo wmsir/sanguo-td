@@ -233,12 +233,28 @@ export class MinimapController {
       ctx.fill();
     }
 
-    // 5. Buildings (gold squares)
+    // 5. Buildings (gold squares; pulsing ring if an artisan is actively upgrading)
     for (const b of this.game.buildings) {
       const bx = b.x * sx;
       const by = b.y * sy;
-      ctx.fillStyle = '#ffd166';
+      ctx.fillStyle = b.level >= 4 ? '#fff1a6' : b.level >= 3 ? '#d59bff' : '#ffd166';
       ctx.fillRect(bx - 1.8, by - 1.8, 3.6, 3.6);
+      if (b.upgradeTargetLevel) {
+        ctx.strokeStyle = `rgba(255, 224, 102, ${0.55 + 0.45 * Math.sin(timeSec * 12)})`;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(bx, by, 4.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // 5b. Artisan workers (warm amber dots when walking/working)
+    for (const art of this.game.artisans) {
+      if (art.state === 'idle') continue;
+      const ax = art.x * sx;
+      const ay = art.y * sy;
+      ctx.fillStyle = art.state === 'working' ? '#ffe066' : '#7ef2c2';
+      ctx.fillRect(ax - 1.4, ay - 1.4, 2.8, 2.8);
     }
 
     // 6. Ally soldiers (green dots / violet cavalry)

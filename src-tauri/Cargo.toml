@@ -1,6 +1,6 @@
 [package]
 name = "sanguo-td"
-version = "2.1.0"
+version = "2.2.0"
 description = "Sanguo Frontline TD Desktop Edition"
 authors = ["Sanguo TD"]
 edition = "2021"

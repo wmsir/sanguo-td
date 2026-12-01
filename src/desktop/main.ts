@@ -536,11 +536,22 @@ window.addEventListener('keydown', (ev) => {
   }
 
   if (ev.key === 'Escape') {
-    game.cancelTargeting();
-    game.clearSquadSelection();
-    game.inspect = null;
-    hud.closeDpsOverlay();
-    hud.hideTooltip();
+    const hadActiveTool = Boolean(
+      game.selection ||
+        game.activeCommanderSkill ||
+        game.repositionHeroUid !== null ||
+        game.inspect ||
+        game.selectedHeroUids.size > 0
+    );
+    if (hadActiveTool) {
+      game.cancelTargeting();
+      game.clearSquadSelection();
+      game.inspect = null;
+      hud.closeDpsOverlay();
+      hud.hideTooltip();
+    } else {
+      hud.togglePauseMenu();
+    }
   } else if (ev.key === '0') {
     game.resetZoom();
     sound.playClick();
@@ -559,6 +570,10 @@ window.addEventListener('keydown', (ev) => {
     if (game.inspect?.kind === 'hero') {
       game.startRepositionHero(game.inspect.uid);
     }
+  } else if (ev.key === 'u' || ev.key === 'U') {
+    if (game.inspect?.kind === 'building') {
+      game.upgradeBuilding(game.inspect.uid);
+    }
   } else if (ev.key === 'q' || ev.key === 'Q') {
     hud.cycleDockTab();
     sound.playClick();
@@ -567,6 +582,13 @@ window.addEventListener('keydown', (ev) => {
   } else if (ev.key === 'x' || ev.key === 'X') {
     game.setSelectedHeroesStance('assault');
   } else if (ev.key === 'h' || ev.key === 'H') {
+    if (game.inspect?.kind === 'hero') {
+      const hi = game.getHeroHealInfo(game.inspect.uid);
+      if (hi && hi.needsHeal) {
+        game.healHero(game.inspect.uid);
+        return;
+      }
+    }
     game.setCameraX(0);
     sound.playClick();
   } else if (ev.key === 'j' || ev.key === 'J') {

@@ -417,6 +417,8 @@ export interface PeerStateSync {
   developmentEra?: DevelopmentEra;
   /** Optional shared battlefield biome map theme */
   mapTheme?: MapTheme;
+  /** Optional highest upgraded building tier (1..4) for v2.2 showcase */
+  maxBuildingTier?: number;
 }
 
 export const PVP_ARENA_CONFIG = {
@@ -456,7 +458,8 @@ export function createDefaultRivalState(
     commanderName,
     modeVariant,
     developmentEra: modeVariant === 'development' ? 1 : undefined,
-    mapTheme
+    mapTheme,
+    maxBuildingTier: 1
   };
 }
 
@@ -615,6 +618,12 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     obj.developmentEra === 2 ||
     obj.developmentEra === 3;
   const validMapTheme = obj.mapTheme === undefined || isMapTheme(obj.mapTheme);
+  const validMaxTier =
+    obj.maxBuildingTier === undefined ||
+    (typeof obj.maxBuildingTier === 'number' &&
+      Number.isFinite(obj.maxBuildingTier) &&
+      obj.maxBuildingTier >= 1 &&
+      obj.maxBuildingTier <= 4);
   return (
     typeof obj.citadelHp === 'number' &&
     typeof obj.citadelMaxHp === 'number' &&
@@ -627,7 +636,8 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     (obj.outcome === 'playing' || obj.outcome === 'won' || obj.outcome === 'lost') &&
     validVariant &&
     validEra &&
-    validMapTheme
+    validMapTheme &&
+    validMaxTier
   );
 }
 
@@ -782,7 +792,8 @@ export class PvpAiCommander {
       commanderName: this.commanderName,
       modeVariant: this.modeVariant,
       developmentEra: this.modeVariant === 'development' ? this.developmentEra : undefined,
-      mapTheme: this.mapTheme
+      mapTheme: this.mapTheme,
+      maxBuildingTier: Math.min(4, this.techLevel + (this.elapsedSec >= 115 ? 1 : 0))
     };
   }
 

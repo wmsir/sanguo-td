@@ -1,4 +1,16 @@
-import { BUILDING_DEFS } from '../data/buildings';
+import {
+  ArtisanHireCost,
+  BUILDING_DEFS,
+  BuildingTierSpec,
+  BuildingUpgradeCost,
+  DifficultyMode,
+  getArtisanHireCost,
+  getBuildingTierSpec,
+  getDifficultyConfig,
+  getNextUpgradeSpec,
+  MAX_ARTISAN_COUNT,
+  MAX_BUILDING_LEVEL
+} from '../data/buildings';
 import {
   ALL_HERO_IDS,
   CAMPAIGNS,
@@ -10,9 +22,11 @@ import { HERO_DEFS } from '../data/heroes';
 import { STRATAGEM_POOL } from '../data/stratagems';
 import {
   AllyUnit,
+  ArtisanWorker,
   BattleLogEntry,
   BuildingId,
   BuildingInstance,
+  BuildingTier,
   CampaignDef,
   ComboDef,
   ComboId,
@@ -21,6 +35,7 @@ import {
   EnemyKind,
   GameMode,
   GrainOrb,
+  HeroHealInfo,
   HeroId,
   HeroInstance,
   InspectSelection,
@@ -33,6 +48,7 @@ import {
   StratagemDef,
   SupplyCrate,
   TileState,
+  TutorialHint,
   WaveDef
 } from '../types';
 import { sound } from './audio';
@@ -194,6 +210,18 @@ export class GameEngine {
   private chituTrampleTimers = new Map<number, number>();
   private waterBogTextTimers = new Map<number, number>();
 
+  // v2.2 4-Tier Facility Progression, Artisans, Difficulty, Magnet Auto-Collect & Hero Medical System
+  difficulty: DifficultyMode = saveStore.getDifficulty();
+  coins = 80;
+  artisans: ArtisanWorker[] = [];
+  maxArtisans = 3;
+  autoCollect: boolean = saveStore.getAutoCollect();
+  masterworkBuffTimer = 0;
+  tutorialStep: 0 | 1 | 2 | 3 | null = null;
+  heroRecoveryTimers = new Map<HeroId, number>();
+  private heroHealTextTimers = new Map<number, number>();
+  private coopTextTimers = new Map<number, number>();
+
   // 1v1 PvP & Online Multiplayer state
   pvpMode: PvpMode = 'campaign';
   pvpDifficulty: 'normal' | 'hard' = 'normal';
@@ -222,6 +250,8 @@ export class GameEngine {
   onActionEvent?: (evt: 'build' | 'hero' | 'stance' | 'combo' | 'tech') => void;
   onSendPvpCommand?: (cmd: ClientCommand) => void;
   onSyncPvpState?: (state: PeerStateSync) => void;
+  onExitToTitle?: () => void;
+  onDisconnectMultiplayer?: () => void;
 
   constructor(campaignId?: string) {
     const camp = CAMPAIGNS.find((c) => c.id === campaignId) ?? CAMPAIGNS[0];
@@ -308,7 +338,7 @@ export class GameEngine {
 
   /**
    * Shared helper for Mobile & PC swipe/drag collection:
-   * Sweeps all Supply Crates and Grain Orbs within `radius` of `(worldX, worldY)`.
+   * Sweeps all Supply Crates and Resource Orbs within `radius` of `(worldX, worldY)`.
    */
   sweepCollectAt(worldX: number, worldY: number, radius = 75): boolean {
     let collectedAny = false;
@@ -319,23 +349,315 @@ export class GameEngine {
       }
     }
 
-    let orbBonus = 0;
+    let orbCount = 0;
     for (const orb of this.orbs) {
       if (!orb.flying && !orb.collected && Math.hypot(orb.x - worldX, orb.y - worldY) <= radius) {
-        orb.flying = true;
-        const amt = Math.round(orb.amount * 1.2);
-        this.grain += amt;
-        orbBonus += amt;
-        this.vfx.burst(orb.x, orb.y, '#ffe066', 6, 60, 3);
+        this.collectOrb(orb, true);
+        orbCount++;
+        collectedAny = true;
       }
     }
-    if (orbBonus > 0) {
-      this.vfx.addText(worldX, worldY - 12, `+${orbBonus} 粮草`, '#ffe066', 14);
-      sound.playGrain();
+    if (orbCount > 0) {
       this.haptic(10);
-      collectedAny = true;
     }
     return collectedAny;
+  }
+
+  // ==================== v2.2 Difficulty, Coins, Magnet Auto-Collect, Artisans & Onboarding ====================
+
+  setDifficulty(mode: DifficultyMode): void {
+    this.difficulty = mode;
+    saveStore.setDifficulty(mode);
+    const cfg = getDifficultyConfig(mode);
+    this.autoCollect = cfg.defaultAutoCollect;
+    saveStore.setAutoCollect(this.autoCollect);
+  }
+
+  toggleAutoCollect(): boolean {
+    this.autoCollect = !this.autoCollect;
+    saveStore.setAutoCollect(this.autoCollect);
+    this.showToast(
+      this.autoCollect
+        ? '🧲 磁吸自动拾取已开启（掉落物将自动飞入军库）'
+        : '🧲 自动拾取已关闭（手动点击/扫过拾取享 +20% 收益加成）',
+      2.4
+    );
+    sound.playClick();
+    return this.autoCollect;
+  }
+
+  getAvailableCoins(): number {
+    return Math.floor(this.coins) + saveStore.getTreasury().coins;
+  }
+
+  private spendCoins(cost: number): boolean {
+    const clean = Math.max(0, Math.floor(cost));
+    if (clean <= 0) return true;
+    if (this.getAvailableCoins() < clean) return false;
+    const fromMatch = Math.min(Math.floor(this.coins), clean);
+    this.coins -= fromMatch;
+    const rem = clean - fromMatch;
+    if (rem > 0) {
+      return saveStore.spendTreasuryCoins(rem);
+    }
+    return true;
+  }
+
+  private getArtisanHomePos(idx: number): { x: number; y: number } {
+    const colOff = (idx % 2) * 24;
+    const baseY = GRID_Y + 78 + idx * 82;
+    return {
+      x: 162 + colOff,
+      y: Math.max(GRID_Y + 56, Math.min(GRID_Y + ROWS * CELL_H - 56, baseY))
+    };
+  }
+
+  private initArtisans(count: number): void {
+    this.maxArtisans = Math.max(1, Math.min(MAX_ARTISAN_COUNT, Math.floor(count)));
+    this.artisans = [];
+    for (let i = 0; i < this.maxArtisans; i++) {
+      const home = this.getArtisanHomePos(i);
+      this.artisans.push({
+        uid: this.nextUid++,
+        x: home.x,
+        y: home.y,
+        homeX: home.x,
+        homeY: home.y,
+        state: 'idle',
+        targetBuildingUid: null,
+        facing: 1,
+        phase: i * 1.15,
+        hammerTimer: 0
+      });
+    }
+  }
+
+  getIdleArtisanCount(): number {
+    let n = 0;
+    for (const a of this.artisans) {
+      if (a.state === 'idle' || a.state === 'returning') n++;
+    }
+    return n;
+  }
+
+  getBusyArtisanCount(): number {
+    return Math.max(0, this.artisans.length - this.getIdleArtisanCount());
+  }
+
+  getArtisanHireInfo(): ArtisanHireCost & { affordable: boolean } {
+    const info = getArtisanHireCost(this.maxArtisans, this.difficulty);
+    const affordable =
+      info.canHire && this.grain >= info.grain && this.getAvailableCoins() >= info.coins;
+    return { ...info, affordable };
+  }
+
+  hireArtisan(): boolean {
+    const info = this.getArtisanHireInfo();
+    if (!info.canHire) {
+      this.showToast(`👷 工匠已满编 (${MAX_ARTISAN_COUNT}/${MAX_ARTISAN_COUNT})！`, 2.0);
+      return false;
+    }
+    if (this.grain < info.grain) {
+      this.showToast(`粮草不足！招募第 ${info.nextCount} 名工匠需 ${info.grain} 粮草`, 2.2);
+      return false;
+    }
+    if (this.getAvailableCoins() < info.coins) {
+      this.showToast(`钱财不足！招募第 ${info.nextCount} 名工匠需 ${info.coins} 钱财`, 2.2);
+      return false;
+    }
+    this.grain -= info.grain;
+    this.spendCoins(info.coins);
+    this.spawnAdditionalArtisan(`👷 新工匠入列 (${info.nextCount}/${MAX_ARTISAN_COUNT})！`);
+    this.showToast(
+      `👷 成功招募第 ${this.maxArtisans} 名工匠！可同时施工进阶多座设施！`,
+      2.6
+    );
+    this.logEvent('dev', `👷 招募第 ${this.maxArtisans} 名工匠 (-${info.grain}粮/-${info.coins}钱)！`);
+    return true;
+  }
+
+  private spawnAdditionalArtisan(label?: string): boolean {
+    if (this.maxArtisans >= MAX_ARTISAN_COUNT) return false;
+    const idx = this.artisans.length;
+    this.maxArtisans = Math.min(MAX_ARTISAN_COUNT, this.maxArtisans + 1);
+    const home = this.getArtisanHomePos(idx);
+    this.artisans.push({
+      uid: this.nextUid++,
+      x: home.x,
+      y: home.y,
+      homeX: home.x,
+      homeY: home.y,
+      state: 'idle',
+      targetBuildingUid: null,
+      facing: 1,
+      phase: idx * 1.15,
+      hammerTimer: 0
+    });
+    this.vfx.addWave(home.x, home.y, 68, '#ffd166', 0.36);
+    this.vfx.burst(home.x, home.y, '#ffe066', 12, 95, 3.6);
+    this.vfx.addText(home.x + 26, home.y - 24, label ?? '👷 +1 工匠!', '#ffe066', 14);
+    sound.playUpgrade();
+    return true;
+  }
+
+  getRequiredTechForBuildingLevel(targetLevel: 2 | 3 | 4): 1 | 2 | 3 {
+    if (targetLevel <= 2) return 1;
+    if (targetLevel === 3) return 2;
+    return 3;
+  }
+
+  canUpgradeBuilding(uid: number): {
+    ok: boolean;
+    reason?: string;
+    needsArtisan?: boolean;
+    requiredTech?: 1 | 2 | 3;
+    cost?: BuildingUpgradeCost;
+  } {
+    const b = this.buildings.find((x) => x.uid === uid);
+    if (!b) return { ok: false, reason: '建筑不存在' };
+    if (b.level >= MAX_BUILDING_LEVEL) return { ok: false, reason: '已达最高 4 阶' };
+    if (b.upgradeTargetLevel) {
+      const pct = Math.round((b.upgradeProgress ?? 0) * 100);
+      return { ok: false, reason: `工匠施工中 ${pct}%` };
+    }
+    const cost = getNextUpgradeSpec(b.defId, b.level, this.difficulty);
+    if (!cost) return { ok: false, reason: '已满阶' };
+    const reqTech = this.getRequiredTechForBuildingLevel(cost.toLevel);
+    if (this.techLevel < reqTech) {
+      return { ok: false, reason: `需先将主营升至 T${reqTech}`, requiredTech: reqTech, cost };
+    }
+    if (this.grain < cost.grain) {
+      return { ok: false, reason: `粮草不足 (需 ${cost.grain})`, requiredTech: reqTech, cost };
+    }
+    if (this.iron < cost.iron) {
+      return { ok: false, reason: `铁矿不足 (需 ${cost.iron})`, requiredTech: reqTech, cost };
+    }
+    if (this.getAvailableCoins() < cost.coins) {
+      return { ok: false, reason: `钱财不足 (需 ${cost.coins})`, requiredTech: reqTech, cost };
+    }
+    if (this.getIdleArtisanCount() <= 0) {
+      return {
+        ok: false,
+        reason: '工匠忙碌中，点击【+雇工】或稍候',
+        needsArtisan: true,
+        requiredTech: reqTech,
+        cost
+      };
+    }
+    return { ok: true, requiredTech: reqTech, cost };
+  }
+
+  getBuildingUpgradeInfo(uid: number): {
+    building: BuildingInstance;
+    currentSpec: BuildingTierSpec;
+    nextSpec: BuildingTierSpec | null;
+    cost: BuildingUpgradeCost | null;
+    requiredTech: 1 | 2 | 3;
+    isUpgrading: boolean;
+    progress: number;
+    canUpgrade: boolean;
+    reason?: string;
+    needsArtisan: boolean;
+  } | null {
+    const b = this.buildings.find((x) => x.uid === uid);
+    if (!b) return null;
+    const currentSpec = getBuildingTierSpec(b.defId, b.level);
+    const cost = getNextUpgradeSpec(b.defId, b.level, this.difficulty);
+    const chk = this.canUpgradeBuilding(uid);
+    return {
+      building: b,
+      currentSpec,
+      nextSpec: cost?.nextSpec ?? null,
+      cost,
+      requiredTech: chk.requiredTech ?? (cost ? this.getRequiredTechForBuildingLevel(cost.toLevel) : 3),
+      isUpgrading: Boolean(b.upgradeTargetLevel),
+      progress: b.upgradeProgress ?? 0,
+      canUpgrade: chk.ok,
+      reason: chk.reason,
+      needsArtisan: Boolean(chk.needsArtisan)
+    };
+  }
+
+  skipTutorial(): void {
+    this.tutorialStep = null;
+    saveStore.markTutorialDone();
+    sound.playClick();
+  }
+
+  getTutorialHint(): TutorialHint | null {
+    if (this.tutorialStep === null || this.outcome !== 'playing') return null;
+    if (this.tutorialStep === 0) {
+      return {
+        step: 0,
+        total: 4,
+        badge: '新手军务 1/4',
+        text: '选【屯田粮仓】建在发光推荐格，自动收粮赚钱财！',
+        highlightCell: { row: 2, col: 1 }
+      };
+    }
+    if (this.tutorialStep === 1) {
+      const targetBld = this.buildings[0];
+      return {
+        step: 1,
+        total: 4,
+        badge: '新手军务 2/4',
+        text: '点刚建好的建筑 → 点【⬆ 派遣工匠进阶】升 Lv.2 体验外观与产出进化！',
+        highlightBuildingUid: targetBld?.uid
+      };
+    }
+    if (this.tutorialStep === 2) {
+      return {
+        step: 2,
+        total: 4,
+        badge: '新手军务 3/4',
+        text: '切【三国名将】部署 1 位名将，或造 1 座【行军兵营】派兵反推！'
+      };
+    }
+    return {
+      step: 3,
+      total: 4,
+      badge: '新手军务 4/4',
+      text: '点【🔥炮火 / 🥁急援】释放统帅令，或再进阶任意建筑领新手大礼！'
+    };
+  }
+
+  private advanceTutorial(trigger: 'build' | 'upgrade' | 'hero' | 'barracks' | 'skill' | 'combo'): void {
+    if (this.tutorialStep === null) return;
+    if (this.tutorialStep === 0 && trigger === 'build') {
+      this.tutorialStep = 1;
+      return;
+    }
+    if (this.tutorialStep === 1 && trigger === 'upgrade') {
+      this.tutorialStep = 2;
+      return;
+    }
+    if (this.tutorialStep === 2 && (trigger === 'hero' || trigger === 'barracks')) {
+      this.tutorialStep = 3;
+      return;
+    }
+    if (this.tutorialStep === 3 && (trigger === 'skill' || trigger === 'combo' || trigger === 'upgrade')) {
+      this.tutorialStep = null;
+      saveStore.markTutorialDone();
+      this.coins += 120;
+      const gotArtisan = this.spawnAdditionalArtisan('🎉 新手军务奖 +1工匠!');
+      this.vfx.triggerFlash('#6df29c', 0.24);
+      this.vfx.showBanner(
+        '🎉 新手军务达成！',
+        gotArtisan
+          ? '赏赐 +120 钱财 与 +1 名工匠，尽情进阶 4 阶神工设施！'
+          : '赏赐 +120 钱财，尽情进阶 4 阶神工设施！',
+        '#6df29c',
+        2.6
+      );
+      this.showToast(
+        gotArtisan
+          ? '🎉 新手军务完成！获得 +120 钱财 +1 名工匠！'
+          : '🎉 新手军务完成！获得 +120 钱财！',
+        3.2
+      );
+      this.logEvent('dev', '🎉 完成新手军务，获得 +120 钱财' + (gotArtisan ? '与 +1 工匠！' : '！'));
+      sound.playVictory();
+    }
   }
 
   /**
@@ -533,17 +855,20 @@ export class GameEngine {
 
   getIncomeRates(): { grainPerSec: number; ironPerSec: number } {
     const econStratMult = this.hasStratagem('grain_harvest') ? 1.35 : 1;
+    const diffCfg = getDifficultyConfig(this.difficulty);
     const outpostInc = this.getOutpostIncome();
-    let grainPerSec = 7.0 + this.raidIncomeGrain + outpostInc.grainPerSec;
-    let ironPerSec = 2.2 + this.raidIncomeIron + outpostInc.ironPerSec;
+    let grainPerSec = 7.0 * diffCfg.incomeMult + this.raidIncomeGrain + outpostInc.grainPerSec;
+    let ironPerSec = 2.2 * diffCfg.incomeMult + this.raidIncomeIron + outpostInc.ironPerSec;
     for (const b of this.buildings) {
       const spd = this.getBuildingSpeedMult(b);
+      const spec = getBuildingTierSpec(b.defId, b.level);
       if (b.defId === 'granary') {
-        const yields = [30, 46, 66];
-        grainPerSec += (yields[b.level - 1] * econStratMult * spd) / 7.0;
+        grainPerSec += ((spec.grainYield ?? 30) * econStratMult * spd) / 7.0;
+        if (spec.ironYield) {
+          ironPerSec += (spec.ironYield * econStratMult * spd) / 7.0;
+        }
       } else if (b.defId === 'foundry') {
-        const yields = [16, 25, 38];
-        ironPerSec += (yields[b.level - 1] * econStratMult * spd) / 8.0;
+        ironPerSec += ((spec.ironYield ?? 14) * econStratMult * spd) / 8.0;
       }
     }
     return {
@@ -583,13 +908,14 @@ export class GameEngine {
   }
 
   getIncomingLaneWarnings(): number[] {
+    const warnWindow = this.difficulty === 'easy' ? 4.4 : 2.6;
     const rows = new Set<number>();
     for (const sp of this.pendingSpawns) {
       const rem = sp.triggerTime - this.waveElapsed;
-      if (rem >= 0 && rem <= 2.4 && sp.row >= 0 && sp.row < ROWS) {
+      if (rem >= 0 && rem <= warnWindow && sp.row >= 0 && sp.row < ROWS) {
         rows.add(sp.row);
       }
-      if (rem > 2.4) break;
+      if (rem > warnWindow) break;
     }
     return Array.from(rows);
   }
@@ -694,15 +1020,17 @@ export class GameEngine {
       this.developmentEra = 2;
       this.grain += 95;
       this.iron += 45;
+      this.coins += 40;
+      const gotArt = this.spawnAdditionalArtisan('👷 阶段2赏赐 +1工匠!');
       this.vfx.triggerFlash('#6df29c', 0.25);
       this.vfx.showBanner(
         '🌾 晋升阶段 2 · 招兵买马！',
-        '解锁中线烽火据点与奇袭对抗，赏赐军资 +95粮/+45铁！',
+        `解锁中线烽火据点与奇袭对抗，赏赐 +95粮/+45铁/+40钱${gotArt ? '/+1工匠' : ''}！`,
         '#6df29c',
         2.5
       );
-      this.showToast('🌾 晋升【阶段 2：招兵买马】！可派兵奇袭并争夺中线据点！', 3.0);
-      this.logEvent('dev', '🌾 达成拓荒里程碑！晋升【阶段2 · 招兵买马】(+95粮/+45铁)！');
+      this.showToast(`🌾 晋升【阶段 2：招兵买马】！赏赐军资与${gotArt ? '+1工匠' : '+40钱财'}！`, 3.0);
+      this.logEvent('dev', `🌾 达成拓荒里程碑！晋升【阶段2 · 招兵买马】(+95粮/+45铁/+40钱${gotArt ? '/+1工匠' : ''})！`);
       sound.playCombo();
       this.onModalStateChange?.();
       return true;
@@ -711,16 +1039,18 @@ export class GameEngine {
       this.developmentEra = 3;
       this.grain += 140;
       this.iron += 65;
+      this.coins += 65;
+      const gotArt = this.spawnAdditionalArtisan('👷 阶段3赏赐 +1工匠!');
       this.gainComboEnergy(35);
       this.vfx.triggerFlash('#ffd166', 0.32);
       this.vfx.showBanner(
         '⚔ 晋升阶段 3 · 攻城略地！',
-        '敌营铁盾解除！全线总攻 + 奇袭决战，赏赐 +140粮/+65铁！',
+        `敌营铁盾解除！全线总攻 + 奇袭决战，赏赐 +140粮/+65铁/+65钱${gotArt ? '/+1工匠' : ''}！`,
         '#ffd166',
         2.8
       );
       this.showToast('⚔ 晋升【阶段 3：攻城略地】！敌营护盾已破，吹响总攻号角！', 3.2);
-      this.logEvent('dev', '⚔ 晋升【阶段3 · 攻城略地】！敌营护盾已破，全线总攻开启！');
+      this.logEvent('dev', `⚔ 晋升【阶段3 · 攻城略地】！敌营护盾已破${gotArt ? '并增派+1工匠' : ''}！`);
       sound.playCombo();
       sound.playDrum();
       this.onModalStateChange?.();
@@ -743,12 +1073,13 @@ export class GameEngine {
     this.reclaimedCount++;
     this.grain += 45;
     this.iron += 15;
+    this.coins += 12;
     const pos = this.cellCenter(row, col);
     this.vfx.addWave(pos.x, pos.y, 70, '#7ef2a6', 0.35);
     this.vfx.burst(pos.x, pos.y, '#ffe066', 14, 105, 3.8);
-    this.vfx.addText(pos.x, pos.y - 24, '🌱 开垦沃土 +45粮/+15铁 (+35%产)', '#9effc8', 14);
+    this.vfx.addText(pos.x, pos.y - 24, '🌱 开垦沃土 +45粮/+15铁/+12钱', '#9effc8', 14);
     this.showToast(`🌱 成功开垦沃土良田（${this.reclaimedCount}/${this.reclaimTarget}）！粮仓/工坊建于此处产速 +35%！`, 2.5);
-    this.logEvent('dev', `🌱 开垦第 ${row + 1} 路沃土良田 (+45粮/+15铁)！`);
+    this.logEvent('dev', `🌱 开垦第 ${row + 1} 路沃土良田 (+45粮/+15铁/+12钱)！`);
     sound.playGrain();
     sound.playBuild();
     this.checkDevelopmentEraAutoAdvance();
@@ -841,13 +1172,19 @@ export class GameEngine {
 
     this.campaign = camp;
     saveStore.setLastCampaign(camp.id);
-    this.grain = camp.startGrain;
-    this.iron = camp.startIron;
+    const diffCfg = getDifficultyConfig(this.difficulty);
+    this.grain = Math.round(camp.startGrain * diffCfg.startResourceMult);
+    this.iron = Math.round(camp.startIron * diffCfg.startResourceMult);
+    this.coins = diffCfg.startCoins;
+    this.masterworkBuffTimer = 0;
     this.techLevel = camp.unlockAllTech ? 3 : 1;
     this.ownMaxHp = camp.unlockAllTech ? 1300 : 1000;
     this.ownHp = this.ownMaxHp;
     this.enemyFortressMaxHp = camp.enemyFortressHp;
     this.enemyFortressHp = camp.enemyFortressHp;
+    this.initArtisans(diffCfg.startArtisans);
+    this.tutorialStep =
+      this.difficulty === 'easy' && !saveStore.isTutorialDone() && camp.id === 'hulao' ? 0 : null;
 
     this.comboEnergy = camp.unlockAllTech ? 65 : 20;
     this.outcome = 'playing';
@@ -874,6 +1211,9 @@ export class GameEngine {
     this.orbs = [];
     this.vfx.clear();
     this.heroCooldowns = {};
+    this.heroRecoveryTimers.clear();
+    this.heroHealTextTimers.clear();
+    this.coopTextTimers.clear();
     this.arrowShotCounter.clear();
     this.caocaoAttackCounter = 0;
     this.frenzyTimer = 0;
@@ -921,8 +1261,64 @@ export class GameEngine {
     this.setupWave(0);
     this.logEvent('info', `⚔ ${camp.name} 开战，开始部署阵线！`);
     this.showToast(`${camp.name} — 开始布阵！`);
-    if (playIntroSound) sound.playDrum();
+    if (playIntroSound) {
+      sound.setBgmTheme(camp.mapTheme);
+      sound.playDrum();
+    } else {
+      sound.setBgmTheme('title');
+    }
     this.onModalStateChange?.();
+  }
+
+  exitToTitle(): void {
+    this.onDisconnectMultiplayer?.();
+    this.paused = false;
+    this.systemPaused = true;
+    this.awaitingStratagem = false;
+    this.stratagemChoices = [];
+    this.selection = null;
+    this.inspect = null;
+    this.repositionHeroUid = null;
+    this.activeCommanderSkill = null;
+    this.selectedHeroUids.clear();
+    this.marqueeRect = null;
+    this.toastTimer = 0;
+    this.activeEmotePopup = null;
+    sound.stopHeroVoice();
+    sound.setBossIntensity(false);
+    sound.setBgmTheme('title');
+    this.onExitToTitle?.();
+    this.onModalStateChange?.();
+  }
+
+  restartCurrentMatch(): void {
+    if (this.gameMode === 'trial') {
+      this.startTrialMode(this.selectedMapTheme);
+      return;
+    }
+    if (this.gameMode === 'development') {
+      const rival =
+        this.pvpMode === 'pvp_host'
+          ? 'p2p_host'
+          : this.pvpMode === 'pvp_guest'
+          ? 'p2p_guest'
+          : 'ai';
+      this.startDevelopmentMode(rival, this.pvpDifficulty, {
+        rivalName: this.rivalState.commanderName,
+        mapTheme: this.selectedMapTheme
+      });
+      return;
+    }
+    if (this.gameMode === 'pvp' || isPvpMode(this.pvpMode)) {
+      const mode = this.pvpMode === 'campaign' ? 'pvp_ai' : this.pvpMode;
+      this.startPvpMatch(mode, {
+        difficulty: this.pvpDifficulty,
+        rivalName: this.rivalState.commanderName,
+        mapTheme: this.selectedMapTheme
+      });
+      return;
+    }
+    this.startCampaign(this.campaign, true);
   }
 
   startTrialMode(mapTheme?: MapTheme): void {
@@ -936,6 +1332,7 @@ export class GameEngine {
     this.startCampaign(trialCamp, true);
     this.gameMode = 'trial';
     this.selectedMapTheme = theme;
+    sound.setBgmTheme('boss_trial');
     this.vfx.showBanner(
       '🔥 神兵无双试炼开启！',
       `${themeDef.name} · 连续斩杀四大 Boss，赢取双倍神兵掉率与丰厚铜钱！`,
@@ -967,10 +1364,14 @@ export class GameEngine {
     this.gameMode = 'development';
     this.developmentEra = 1;
     this.reclaimedCount = 0;
-    this.grain = 120;
-    this.iron = 20;
+    const devDiff = getDifficultyConfig(this.difficulty);
+    this.grain = Math.round(120 * devDiff.startResourceMult);
+    this.iron = Math.round(20 * devDiff.startResourceMult);
+    this.coins = devDiff.startCoins;
     this.techLevel = 1;
     this.comboEnergy = 10;
+    this.tutorialStep = null;
+    this.initArtisans(devDiff.startArtisans);
     this.campaign = {
       ...this.campaign,
       id: `dev_${mode}`,
@@ -1063,13 +1464,18 @@ export class GameEngine {
 
     this.pvpMode = mode;
     this.pvpDifficulty = opts?.difficulty ?? 'normal';
-    this.grain = PVP_ARENA_CONFIG.startGrain;
-    this.iron = PVP_ARENA_CONFIG.startIron;
+    const pvpDiff = getDifficultyConfig(this.difficulty);
+    this.grain = Math.round(PVP_ARENA_CONFIG.startGrain * (mode === 'pvp_ai' ? pvpDiff.startResourceMult : 1));
+    this.iron = Math.round(PVP_ARENA_CONFIG.startIron * (mode === 'pvp_ai' ? pvpDiff.startResourceMult : 1));
+    this.coins = pvpDiff.startCoins;
+    this.masterworkBuffTimer = 0;
+    this.tutorialStep = null;
     this.techLevel = 1;
     this.ownMaxHp = PVP_ARENA_CONFIG.citadelMaxHp;
     this.ownHp = this.ownMaxHp;
     this.enemyFortressMaxHp = PVP_ARENA_CONFIG.enemyFortressMaxHp;
     this.enemyFortressHp = this.enemyFortressMaxHp;
+    this.initArtisans(mode === 'pvp_ai' ? pvpDiff.startArtisans : 2);
 
     this.comboEnergy = 30;
     this.timeScale = 1;
@@ -1109,6 +1515,9 @@ export class GameEngine {
     this.orbs = [];
     this.vfx.clear();
     this.heroCooldowns = {};
+    this.heroRecoveryTimers.clear();
+    this.heroHealTextTimers.clear();
+    this.coopTextTimers.clear();
     this.arrowShotCounter.clear();
     this.caocaoAttackCounter = 0;
     this.frenzyTimer = 0;
@@ -1180,12 +1589,14 @@ export class GameEngine {
       const sub = '切换【⚔ 派兵奇袭】突袭对手并叠加经济，率先破城即胜！';
       this.vfx.showBanner(title, sub, '#ffd166', 2.4);
       this.showToast(`${title} — 准备布阵与派兵奇袭！`, 2.8);
+      sound.setBgmTheme(theme);
       sound.playDrum();
       this.onModalStateChange?.();
       if (isOnlinePvpMode(mode)) {
         this.onSyncPvpState?.(this.getLocalPeerState());
       }
     } else {
+      sound.setBgmTheme(theme);
       sound.playDrum();
     }
   }
@@ -1230,7 +1641,8 @@ export class GameEngine {
       commanderName: this.pvpMode === 'pvp_host' ? '房主统帅' : this.pvpMode === 'pvp_guest' ? '挑战统帅' : '汉军统帅',
       modeVariant: this.gameMode === 'development' ? 'development' : 'skirmish',
       developmentEra: this.developmentEra,
-      mapTheme: this.selectedMapTheme
+      mapTheme: this.selectedMapTheme,
+      maxBuildingTier: this.buildings.reduce((m, b) => Math.max(m, b.level), 1)
     };
   }
 
@@ -1572,10 +1984,12 @@ export class GameEngine {
     }
     if (!wave) return;
 
+    const prepShift = getDifficultyConfig(this.difficulty).prepBonusSec;
+    const waveDelayShift = idx === 0 ? prepShift : prepShift * 0.45;
     for (const sp of wave.spawns) {
       for (let i = 0; i < sp.count; i++) {
         this.pendingSpawns.push({
-          triggerTime: sp.delay + i * sp.spacing,
+          triggerTime: Math.max(0.6, sp.delay + waveDelayShift) + i * sp.spacing,
           row: sp.row,
           kind: sp.kind
         });
@@ -1664,6 +2078,99 @@ export class GameEngine {
     return true;
   }
 
+  // ==================== v2.2 Hero Military Medic Healing & Recovery System ====================
+
+  getHeroRecoveryRemaining(heroId: HeroId): number {
+    return Math.max(0, this.heroRecoveryTimers.get(heroId) ?? 0);
+  }
+
+  getMostWoundedHero(): HeroInstance | null {
+    let worst: HeroInstance | null = null;
+    let worstRatio = 0.4501;
+    for (const h of this.heroes) {
+      if (h.hp <= 0) continue;
+      const ratio = h.hp / Math.max(1, h.maxHp);
+      if (ratio <= 0.45 && ratio < worstRatio) {
+        worstRatio = ratio;
+        worst = h;
+      }
+    }
+    return worst;
+  }
+
+  getHeroHealInfo(uid: number): HeroHealInfo | null {
+    const h = this.heroes.find((x) => x.uid === uid && x.hp > 0);
+    if (!h) return null;
+    const grainCost = this.difficulty === 'easy' ? 20 : 30;
+    const coinsCost = this.difficulty === 'easy' ? 5 : 10;
+    const healAmount = Math.round(h.maxHp * 0.55);
+    const needsHeal = h.hp < h.maxHp * 0.96;
+    const isCritical = h.hp <= h.maxHp * 0.45;
+    const isHealing = (h.healingTimer ?? 0) > 0.05;
+    const inMedicalCamp = Boolean(h.inMedicalCamp);
+    const cooldown = Math.max(0, h.healCooldown ?? 0);
+
+    let canHeal = false;
+    let reason: string | undefined;
+    if (!needsHeal) {
+      reason = '血量充足';
+    } else if (isHealing) {
+      reason = '军医救治中';
+    } else if (cooldown > 0.05) {
+      reason = `冷却 ${Math.ceil(cooldown)}s`;
+    } else if (this.grain < grainCost) {
+      reason = `粮草不足 (${grainCost})`;
+    } else if (this.getAvailableCoins() < coinsCost) {
+      reason = `钱财不足 (${coinsCost})`;
+    } else {
+      canHeal = true;
+    }
+
+    return {
+      canHeal,
+      needsHeal,
+      isCritical,
+      isHealing,
+      inMedicalCamp,
+      cooldown,
+      grainCost,
+      coinsCost,
+      healAmount,
+      reason
+    };
+  }
+
+  healHero(uid: number): boolean {
+    const info = this.getHeroHealInfo(uid);
+    if (!info) return false;
+    if (!info.canHeal) {
+      if (info.reason) this.showToast(`💊 ${info.reason}`, 2.0);
+      return false;
+    }
+    const h = this.heroes.find((x) => x.uid === uid && x.hp > 0);
+    if (!h) return false;
+
+    this.grain -= info.grainCost;
+    this.spendCoins(info.coinsCost);
+    h.healingTimer = 2.6;
+    h.healCooldown = 8.0;
+    h.woundedWarned = false;
+    // Instant 10% stabilization pulse + remaining 45% smoothed over 2.6s (total 55% MaxHP)
+    const instantHeal = Math.round(h.maxHp * 0.1);
+    h.hp = Math.min(h.maxHp, h.hp + instantHeal);
+    this.heroHealTextTimers.set(h.uid, 0.85);
+
+    const def = HERO_DEFS[h.defId];
+    this.vfx.addWave(h.x, h.y, 76, '#4ee09c', 0.42);
+    this.vfx.burst(h.x, h.y, '#86efac', 14, 100, 3.6);
+    this.vfx.addText(h.x, h.y - 36, `💊 军医急救 +${instantHeal}`, '#86efac', 15);
+    this.showToast(`💊 已派军医急治【${def.name}】，2.6秒内恢复 ${info.healAmount} 生命！`, 2.4);
+    this.logEvent('info', `💊 军医急治【${def.name}】(-${info.grainCost}粮/-${info.coinsCost}钱)！`);
+    sound.sfxHeal();
+    this.haptic(14);
+    return true;
+  }
+
   canPlaceHero(id: HeroId): { ok: boolean; reason?: string } {
     const def = HERO_DEFS[id];
     if (!this.campaign.availableHeroes.includes(id)) {
@@ -1674,6 +2181,10 @@ export class GameEngine {
     }
     if (this.heroes.some((h) => h.defId === id)) {
       return { ok: false, reason: '场上已存在(唯一)' };
+    }
+    const rec = this.getHeroRecoveryRemaining(id);
+    if (rec > 0.05) {
+      return { ok: false, reason: `🏥 休养 ${Math.ceil(rec)}s` };
     }
     const cd = this.heroCooldowns[id] ?? 0;
     if (cd > 0.05) {
@@ -1759,8 +2270,9 @@ export class GameEngine {
       }
       this.grain -= def.grainCost;
       this.iron -= def.ironCost;
+      const tier1 = getBuildingTierSpec(def.id, 1);
       const hpBonus = this.hasStratagem('fortress_repair') ? 1.2 : 1;
-      const maxHp = Math.round(def.maxHp[0] * hpBonus);
+      const maxHp = Math.round(tier1.maxHp * hpBonus);
       const b: BuildingInstance = {
         uid: this.nextUid++,
         defId: def.id,
@@ -1775,7 +2287,10 @@ export class GameEngine {
         hitFlash: 0,
         totalSpentGrain: def.grainCost,
         totalSpentIron: def.ironCost,
-        attackAnim: 0
+        attackAnim: 0,
+        upgradeProgress: 0,
+        assignedArtisanUid: null,
+        foundryCycleCount: 0
       };
       this.buildings.push(b);
       tile.occupantKind = 'building';
@@ -1784,6 +2299,10 @@ export class GameEngine {
       this.vfx.burst(pos.x, pos.y, def.color, 10, 75, 4);
       sound.playBuild();
       this.selection = null;
+      this.advanceTutorial('build');
+      if (def.id === 'barracks') {
+        this.advanceTutorial('barracks');
+      }
       this.onActionEvent?.('build');
       this.checkDevelopmentEraAutoAdvance();
       return true;
@@ -1811,7 +2330,7 @@ export class GameEngine {
         rage: 35,
         stance: 'guard',
         autoSkill: false,
-        attackTimer: 0.25,
+        attackTimer: 0,
         healTimer: 1.2,
         skillAnimTimer: 0,
         invulnTimer: 0.5,
@@ -1823,7 +2342,13 @@ export class GameEngine {
         damageDealt: 0,
         kills: 0,
         deployTime: this.elapsedTotal,
-        attackAnim: 0
+        attackAnim: 0,
+        inCombat: false,
+        healingTimer: 0,
+        healCooldown: 0,
+        inMedicalCamp: col === 0,
+        autoMedicCooldown: 0,
+        woundedWarned: false
       };
       this.applyGearStatsToHero(h, true);
       this.heroes.push(h);
@@ -1835,8 +2360,10 @@ export class GameEngine {
       this.vfx.addText(pos.x, pos.y - 34, `${def.name} 登场！`, def.accentColor, 15);
       this.logEvent('info', `🎖 名将【${def.name}】镇守第 ${row + 1} 路！`);
       sound.playBuild();
+      sound.playHeroVoice(def.id);
       this.selection = null;
       this.recheckHeroMaxHpBonuses();
+      this.advanceTutorial('hero');
       this.onActionEvent?.('hero');
       this.checkDevelopmentEraAutoAdvance();
       return true;
@@ -2090,6 +2617,7 @@ export class GameEngine {
           }
         );
       }
+      this.advanceTutorial('skill');
       return true;
     }
 
@@ -2098,8 +2626,8 @@ export class GameEngine {
       this.activeCommanderSkill = null;
       const row = Math.max(0, Math.min(ROWS - 1, Math.floor((y - GRID_Y) / CELL_H)));
       const spawnX = Math.min(ENEMY_FORTRESS_X - 48, Math.max(GRID_X + 20, x));
-      this.spawnAllyUnit('elite', row, spawnX - 10);
-      this.spawnAllyUnit('elite', row, spawnX + 18);
+      this.spawnAllyUnit('elite', row, spawnX - 10, 2);
+      this.spawnAllyUnit('elite', row, spawnX + 18, 2);
       this.healArea(spawnX, GRID_Y + row * CELL_H + CELL_H / 2, 165, Math.round(165 * powMult));
       this.vfx.addWave(spawnX, GRID_Y + row * CELL_H + CELL_H / 2, 155, '#5ce69a', 0.44);
       this.vfx.burst(spawnX, GRID_Y + row * CELL_H + CELL_H / 2, '#ffd166', 16, 120, 4);
@@ -2107,6 +2635,7 @@ export class GameEngine {
       sound.playDrum();
       sound.playGrain();
       this.haptic(22);
+      this.advanceTutorial('skill');
       return true;
     }
 
@@ -2160,7 +2689,7 @@ export class GameEngine {
       }
     }
 
-    // 1. Check Grain Orbs (sweeps nearby orbs within 105px for juicy multi-collect!)
+    // 1. Check Resource Orbs (sweeps nearby orbs within 105px for juicy multi-collect with +20% manual bonus!)
     let sweptAny = false;
     for (const orb of this.orbs) {
       if (!orb.flying && !orb.collected && Math.hypot(orb.x - x, orb.y - y) <= 34) {
@@ -2169,18 +2698,11 @@ export class GameEngine {
       }
     }
     if (sweptAny) {
-      let totalBonus = 0;
       for (const orb of this.orbs) {
         if (!orb.flying && !orb.collected && Math.hypot(orb.x - x, orb.y - y) <= 105) {
-          orb.flying = true;
-          const bonusAmt = Math.round(orb.amount * 1.2);
-          this.grain += bonusAmt;
-          totalBonus += bonusAmt;
-          this.vfx.burst(orb.x, orb.y, '#ffe066', 7, 65, 3);
+          this.collectOrb(orb, true);
         }
       }
-      this.vfx.addText(x, y - 12, `+${totalBonus} 粮草`, '#ffe066', 14);
-      sound.playGrain();
       this.haptic(10);
       return true;
     }
@@ -2188,6 +2710,24 @@ export class GameEngine {
     // 1b. Active Commander Tactical Skill click-to-aim!
     if (this.activeCommanderSkill) {
       return this.castCommanderSkillAt(x, y);
+    }
+
+    // 1c. Intuitive 1-click on a wounded hero's overhead `➕ 需医治` badge triggers instant military medic heal!
+    if (!this.selection && this.repositionHeroUid === null) {
+      for (const h of this.heroes) {
+        if (
+          h.hp > 0 &&
+          h.hp <= h.maxHp * 0.45 &&
+          Math.abs(x - h.x) <= 42 &&
+          y >= h.y - 98 &&
+          y <= h.y - 40
+        ) {
+          this.inspect = { kind: 'hero', uid: h.uid };
+          this.selectedHeroUids = new Set([h.uid]);
+          this.healHero(h.uid);
+          return true;
+        }
+      }
     }
 
     const cell = this.worldToCell(x, y);
@@ -2223,6 +2763,7 @@ export class GameEngine {
         this.selectedHeroUids = new Set([h.uid]);
         this.selection = null;
         sound.playClick();
+        sound.playHeroVoice(h.defId);
         return true;
       }
     }
@@ -2240,6 +2781,8 @@ export class GameEngine {
       this.selectedHeroUids = new Set([tile.occupantId]);
       this.selection = null;
       sound.playClick();
+      const clickedHero = this.heroes.find((h) => h.uid === tile.occupantId);
+      if (clickedHero) sound.playHeroVoice(clickedHero.defId);
       return true;
     }
 
@@ -2249,34 +2792,94 @@ export class GameEngine {
   }
 
   upgradeBuilding(uid: number): boolean {
+    const check = this.canUpgradeBuilding(uid);
+    if (!check.ok || !check.cost) {
+      if (check.reason) {
+        this.showToast(check.needsArtisan ? `👷 ${check.reason}` : check.reason, 2.4);
+      }
+      return false;
+    }
     const b = this.buildings.find((x) => x.uid === uid);
-    if (!b || b.level >= 3) return false;
-    const def = BUILDING_DEFS[b.defId];
-    const nextLv = (b.level + 1) as 2 | 3;
-    if (this.techLevel < nextLv) {
-      this.showToast(`需先将主营升至 T${nextLv} 才能继续升级建筑！`);
+    if (!b) return false;
+
+    const cost = check.cost;
+    // Pick nearest assignable artisan ('idle' or 'returning')
+    let chosen: ArtisanWorker | null = null;
+    let bestDist = Infinity;
+    for (const a of this.artisans) {
+      if (a.state === 'idle' || a.state === 'returning') {
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (d < bestDist) {
+          bestDist = d;
+          chosen = a;
+        }
+      }
+    }
+    if (!chosen) {
+      this.showToast('👷 工匠忙碌中，点击【+雇工】或稍候！', 2.4);
       return false;
     }
-    const gCost = def.upgradeGrain[b.level - 1];
-    const iCost = def.upgradeIron[b.level - 1];
-    if (this.grain < gCost || this.iron < iCost) {
-      this.showToast('资源不足，无法升级！');
-      return false;
-    }
-    this.grain -= gCost;
-    this.iron -= iCost;
-    b.totalSpentGrain += gCost;
-    b.totalSpentIron += iCost;
+
+    this.grain -= cost.grain;
+    this.iron -= cost.iron;
+    this.spendCoins(cost.coins);
+    b.totalSpentGrain += cost.grain;
+    b.totalSpentIron += cost.iron;
+
+    chosen.state = 'walking_to';
+    chosen.targetBuildingUid = b.uid;
+    b.assignedArtisanUid = chosen.uid;
+    b.upgradeTargetLevel = cost.toLevel;
+    b.upgradeDuration = cost.craftTimeSec;
+    b.upgradeProgress = 0.01;
+
+    this.vfx.burst(b.x, b.y, '#ffd166', 8, 70, 3);
+    this.vfx.addText(
+      b.x,
+      b.y - 30,
+      `👷 工匠赴工 → Lv.${cost.toLevel} ${cost.nextSpec.title}`,
+      '#ffe08a',
+      13
+    );
+    sound.playBuild();
+    this.advanceTutorial('upgrade');
+    return true;
+  }
+
+  private completeBuildingUpgrade(b: BuildingInstance): void {
+    const nextLv = b.upgradeTargetLevel;
+    if (!nextLv) return;
     b.level = nextLv;
+    b.upgradeProgress = 0;
+    b.upgradeDuration = undefined;
+    b.upgradeTargetLevel = undefined;
+    b.assignedArtisanUid = null;
+
+    const spec = getBuildingTierSpec(b.defId, b.level);
     const hpBonus = this.hasStratagem('fortress_repair') ? 1.2 : 1;
-    const newMax = Math.round(def.maxHp[b.level - 1] * hpBonus);
+    const newMax = Math.round(spec.maxHp * hpBonus);
     const delta = newMax - b.maxHp;
     b.maxHp = newMax;
-    b.hp = Math.min(b.maxHp, b.hp + Math.max(80, delta));
-    this.vfx.burst(b.x, b.y, '#ffd166', 12, 90, 4);
-    this.vfx.addText(b.x, b.y - 30, `升至 ${b.level} 级！`, '#ffd166', 15);
-    sound.playBuild();
-    return true;
+    b.hp = Math.min(b.maxHp, b.hp + Math.max(100, delta));
+
+    this.vfx.addWave(b.x, b.y, 92, spec.accentColor, 0.45);
+    this.vfx.burst(b.x, b.y, '#ffd166', 18, 125, 4.2);
+    this.vfx.addText(b.x, b.y - 34, `✨ 进阶 Lv.${b.level} · ${spec.title}！`, '#ffe066', 15);
+    this.logEvent('dev', `🔨 设施进阶【Lv.${b.level} ${spec.title}】(${spec.outputBadge})！`);
+    sound.playUpgrade();
+    this.haptic(16);
+  }
+
+  private releaseBuildingArtisan(b: BuildingInstance): void {
+    if (b.assignedArtisanUid == null) return;
+    const art = this.artisans.find((a) => a.uid === b.assignedArtisanUid);
+    if (art && art.targetBuildingUid === b.uid) {
+      art.targetBuildingUid = null;
+      art.state = 'returning';
+    }
+    b.assignedArtisanUid = null;
+    b.upgradeProgress = 0;
+    b.upgradeTargetLevel = undefined;
   }
 
   repairBuilding(uid: number): boolean {
@@ -2300,6 +2903,7 @@ export class GameEngine {
     const idx = this.buildings.findIndex((x) => x.uid === uid);
     if (idx === -1) return false;
     const b = this.buildings[idx];
+    this.releaseBuildingArtisan(b);
     const refundG = Math.round(b.totalSpentGrain * 0.7);
     const refundI = Math.round(b.totalSpentIron * 0.7);
     this.grain += refundG;
@@ -2392,6 +2996,10 @@ export class GameEngine {
       case 'guanyu': {
         sound.playWater();
         this.vfx.triggerShake(4, 0.2);
+        const gTarget = this.findNearestEnemy(h.x, h.y, 480, ROWS);
+        const gAng = gTarget
+          ? Math.max(-0.52, Math.min(0.52, Math.atan2(gTarget.y - h.y, Math.max(40, gTarget.x - h.x))))
+          : 0;
         this.projectiles.push({
           uid: this.nextUid++,
           fromEnemy: false,
@@ -2399,8 +3007,8 @@ export class GameEngine {
           row: h.row,
           x: h.x + 18,
           y: h.y,
-          vx: 380,
-          vy: 0,
+          vx: Math.cos(gAng) * 380,
+          vy: Math.sin(gAng) * 380,
           dmg: Math.round(170 * skillMult),
           splashRadius: 65,
           pierce: 99,
@@ -2410,9 +3018,9 @@ export class GameEngine {
           life: 1.0,
           color: '#3ec9ff'
         });
-        // Also apply armorBreak along 3 tiles in front
+        // Also apply armorBreak along 3 tiles ahead in cone
         for (const e of this.enemies) {
-          if (e.row === h.row && e.x >= h.x - 30 && e.x <= h.x + 330) {
+          if (Math.abs(e.row - h.row) <= 1 && e.x >= h.x - 30 && e.x <= h.x + 330) {
             e.statuses.armorBreak = Math.max(e.statuses.armorBreak, 6);
           }
         }
@@ -2445,15 +3053,19 @@ export class GameEngine {
       case 'zhouyu': {
         sound.playFire();
         this.vfx.triggerShake(5, 0.25);
+        const zTarget = this.findNearestEnemy(h.x, h.y, 760, ROWS);
+        const zAng = zTarget
+          ? Math.max(-0.55, Math.min(0.55, Math.atan2(zTarget.y - h.y, Math.max(40, zTarget.x - h.x))))
+          : 0;
         this.projectiles.push({
           uid: this.nextUid++,
           fromEnemy: false,
           kind: 'fireboat',
-          row: h.row,
+          row: zTarget ? zTarget.row : h.row,
           x: h.x + 20,
           y: h.y,
-          vx: 360,
-          vy: 0,
+          vx: Math.cos(zAng) * 360,
+          vy: Math.sin(zAng) * 360,
           dmg: Math.round(190 * skillMult),
           splashRadius: 72,
           pierce: 99,
@@ -2643,6 +3255,7 @@ export class GameEngine {
     this.vfx.showBanner(`合体技 · ${def.ultName}`, def.ultDesc, def.color, 2.3);
     this.logEvent('combo', `🌟 释放合体技【${def.name} · ${def.ultName}】！`);
     this.bumpStreak(2);
+    this.advanceTutorial('combo');
     this.onActionEvent?.('combo');
     if (isPvpMode(this.pvpMode)) {
       const strikeKind: CommanderStrikeKind =
@@ -2850,8 +3463,9 @@ export class GameEngine {
     }
 
     const s = STRATAGEM_POOL.find((x) => x.id === id);
+    this.coins += 20;
     if (s) {
-      this.showToast(`已采纳奇谋【${s.name}】！`);
+      this.showToast(`已采纳奇谋【${s.name}】！波次清剿赏赐 +20 钱财！`);
     }
     sound.playCombo();
     this.setupWave(this.currentWaveIdx + 1);
@@ -3031,12 +3645,20 @@ export class GameEngine {
     }
     this.grain += enemy.grainReward;
     this.iron += enemy.ironReward;
+    const coinDrop = enemy.isBoss ? 40 : enemy.kind === 'ram' ? 8 : enemy.kind === 'cavalry' ? 5 : 3;
+    this.coins += coinDrop;
     this.gainComboEnergy(enemy.isBoss ? 25 : 4);
     this.vfx.burst(enemy.x, enemy.y, enemy.isBoss ? '#ffd166' : '#ff6b6b', enemy.isBoss ? 26 : 10, 130, 4);
     if (enemy.isBoss) {
       sound.playExplosion();
-      this.vfx.addText(enemy.x, enemy.y - 36, `击破 ${enemy.name}！+${enemy.grainReward}粮/+${enemy.ironReward}铁`, '#ffd166', 16);
-      this.logEvent('boss', `🏆 击破强敌【${enemy.name}】！掉落军需宝箱！`);
+      this.vfx.addText(
+        enemy.x,
+        enemy.y - 36,
+        `击破 ${enemy.name}！+${enemy.grainReward}粮/+${enemy.ironReward}铁/+${coinDrop}钱`,
+        '#ffd166',
+        16
+      );
+      this.logEvent('boss', `🏆 击破强敌【${enemy.name}】！获得 +${coinDrop} 钱财并掉落军需宝箱！`);
       this.spawnSupplyCrate(enemy.x, enemy.y);
     } else {
       this.crateKillAccum++;
@@ -3103,7 +3725,17 @@ export class GameEngine {
     for (const orb of this.orbs) {
       if (!orb.collected) {
         orb.collected = true;
-        this.grain += Math.round(orb.amount * 1.2);
+        const kind = orb.kind ?? 'grain';
+        if (kind === 'iron') {
+          this.iron += Math.round(orb.amount * 1.2);
+        } else if (kind === 'masterwork') {
+          this.iron += 18;
+          this.coins += 15;
+        } else {
+          this.grain += Math.round(orb.amount * 1.2);
+          if (orb.ironAmount) this.iron += orb.ironAmount;
+        }
+        if (orb.coinsAmount) this.coins += orb.coinsAmount;
         sweptOrbs++;
       }
     }
@@ -3115,11 +3747,24 @@ export class GameEngine {
         if (crate.kind === 'resources') {
           this.grain += 65;
           this.iron += 25;
+          this.coins += 18;
         }
       }
     }
     this.orbs = [];
     this.crates = [];
+
+    // Compute Foundry Lv.4神匠炉战后神兵掉率加成 (capped at +36%)
+    let foundryDropBonusPct = 0;
+    for (const b of this.buildings) {
+      if (b.defId === 'foundry') {
+        const spec = getBuildingTierSpec('foundry', b.level);
+        if (spec.lootDropBonusPct) {
+          foundryDropBonusPct += spec.lootDropBonusPct;
+        }
+      }
+    }
+    foundryDropBonusPct = Math.min(0.36, foundryDropBonusPct);
 
     const difficultyTier =
       this.gameMode === 'trial'
@@ -3138,13 +3783,17 @@ export class GameEngine {
       won,
       mode: this.gameMode,
       leftoverGrain: Math.floor(this.grain),
+      leftoverCoins: Math.floor(this.coins),
       leftoverOrbsCount: sweptOrbs,
       leftoverCratesCount: sweptCrates,
       kills: this.totalKills,
       bossesKilled: this.bossesKilled,
       reactions: this.totalReactions,
-      difficultyTier
+      difficultyTier,
+      foundryDropBonusPct,
+      difficulty: this.difficulty
     });
+    this.coins = 0;
 
     if (this.gameMode === 'development' && won) {
       saveStore.recordDevWin();
@@ -3210,19 +3859,29 @@ export class GameEngine {
     this.onModalStateChange?.();
   }
 
-  private spawnAllyUnit(kind: 'footman' | 'elite' | 'cavalry', row: number, x: number): void {
+  private spawnAllyUnit(
+    kind: 'footman' | 'elite' | 'cavalry',
+    row: number,
+    x: number,
+    tier?: BuildingTier
+  ): void {
     const cy = GRID_Y + row * CELL_H + CELL_H / 2;
     const stratMult = this.hasStratagem('double_barracks') ? 1.2 : 1;
+    const resolvedTier: BuildingTier =
+      tier ?? (kind === 'cavalry' ? 3 : kind === 'elite' ? 2 : 1);
     const cfg =
-      kind === 'cavalry'
-        ? { hp: 310, atk: 34, speed: 92, interval: 0.85, color: '#a84cff' }
+      resolvedTier >= 4
+        ? { hp: 460, atk: 52, speed: 104, interval: 0.78, color: '#ffd166', armorPierce: 0.3, cleaveRadius: 76 }
+        : kind === 'cavalry'
+        ? { hp: 330, atk: 36, speed: 94, interval: 0.84, color: '#a84cff', armorPierce: 0.15, cleaveRadius: 0 }
         : kind === 'elite'
-        ? { hp: 230, atk: 24, speed: 62, interval: 0.9, color: '#3bc47d' }
-        : { hp: 150, atk: 16, speed: 54, interval: 0.95, color: '#5fa8d3' };
+        ? { hp: 245, atk: 26, speed: 64, interval: 0.88, color: '#3bc47d', armorPierce: 0.2, cleaveRadius: 0 }
+        : { hp: 155, atk: 17, speed: 55, interval: 0.94, color: '#5fa8d3', armorPierce: 0, cleaveRadius: 0 };
 
     this.allies.push({
       uid: this.nextUid++,
       kind,
+      tier: resolvedTier,
       row,
       x,
       y: cy + (Math.random() - 0.5) * 14,
@@ -3230,10 +3889,13 @@ export class GameEngine {
       maxHp: Math.round(cfg.hp * stratMult),
       atk: Math.round(cfg.atk * stratMult),
       speed: cfg.speed,
-      attackTimer: 0.2,
+      attackTimer: 0,
       attackInterval: cfg.interval,
       hitFlash: 0,
-      color: cfg.color
+      color: cfg.color,
+      attackAnim: 0,
+      armorPierce: cfg.armorPierce,
+      cleaveRadius: cfg.cleaveRadius
     });
   }
 
@@ -3259,8 +3921,10 @@ export class GameEngine {
     };
 
     const sp = specs[kind];
+    const diffCfg = getDifficultyConfig(this.difficulty);
     const bossScale = this.campaign.isEndless ? 1 + Math.max(0, this.endlessWaveNum - 3) * 0.11 : 1;
-    const hp = Math.round(sp.hp * (sp.isBoss ? bossScale : waveScale));
+    const hp = Math.max(10, Math.round(sp.hp * (sp.isBoss ? bossScale : waveScale) * diffCfg.enemyHpMult));
+    const atk = Math.max(4, Math.round(sp.atk * (sp.isBoss ? bossScale : 1 + this.currentWaveIdx * 0.1) * diffCfg.enemyAtkMult));
     this.enemies.push({
       uid: this.nextUid++,
       kind,
@@ -3271,7 +3935,7 @@ export class GameEngine {
       y: cy + (sp.isBoss ? 0 : (Math.random() - 0.5) * 10),
       hp,
       maxHp: hp,
-      atk: Math.round(sp.atk * (sp.isBoss ? bossScale : 1 + this.currentWaveIdx * 0.1)),
+      atk,
       speed: sp.speed,
       rangePx: sp.range,
       attackTimer: 0.4,
@@ -3283,7 +3947,8 @@ export class GameEngine {
       ironReward: sp.iron,
       fortressDmg: sp.fortDmg,
       blockedByUid: null,
-      bossSkillTimer: 5.5
+      bossSkillTimer: 5.5,
+      attackAnim: 0
     });
   }
 
@@ -3332,6 +3997,7 @@ export class GameEngine {
 
     if (this.frenzyTimer > 0) this.frenzyTimer = Math.max(0, this.frenzyTimer - dt);
     if (this.taoyuanInvulnTimer > 0) this.taoyuanInvulnTimer = Math.max(0, this.taoyuanInvulnTimer - dt);
+    if (this.masterworkBuffTimer > 0) this.masterworkBuffTimer = Math.max(0, this.masterworkBuffTimer - dt);
     if (this.reactionStreakTimer > 0) {
       this.reactionStreakTimer = Math.max(0, this.reactionStreakTimer - rawDt);
       if (this.reactionStreakTimer === 0) {
@@ -3339,26 +4005,35 @@ export class GameEngine {
       }
     }
 
-    // Passive resource trickle (including PvP Send-Raid bonus + Captured Outpost income!)
+    // Passive resource trickle (including Difficulty mult, PvP Send-Raid bonus + Captured Outpost income!)
+    const diffIncomeMult = getDifficultyConfig(this.difficulty).incomeMult;
     const outpostInc = this.getOutpostIncome();
-    this.trickleGrainAccum += (7.0 + this.raidIncomeGrain + outpostInc.grainPerSec) * dt;
+    this.trickleGrainAccum += (7.0 * diffIncomeMult + this.raidIncomeGrain + outpostInc.grainPerSec) * dt;
     if (this.trickleGrainAccum >= 1) {
       const add = Math.floor(this.trickleGrainAccum);
       this.grain += add;
       this.trickleGrainAccum -= add;
     }
-    this.trickleIronAccum += (2.2 + this.raidIncomeIron + outpostInc.ironPerSec) * dt;
+    this.trickleIronAccum += (2.2 * diffIncomeMult + this.raidIncomeIron + outpostInc.ironPerSec) * dt;
     if (this.trickleIronAccum >= 1) {
       const add = Math.floor(this.trickleIronAccum);
       this.iron += add;
       this.trickleIronAccum -= add;
     }
 
-    // Cooldowns for heroes, reposition, commander skills & PvP raids
+    // Cooldowns for heroes, recovery timers, reposition, commander skills & PvP raids
     for (const key of Object.keys(this.heroCooldowns) as HeroId[]) {
       const v = this.heroCooldowns[key] ?? 0;
       if (v > 0) {
         this.heroCooldowns[key] = Math.max(0, v - dt);
+      }
+    }
+    for (const [hid, rem] of this.heroRecoveryTimers.entries()) {
+      const next = rem - dt;
+      if (next <= 0) {
+        this.heroRecoveryTimers.delete(hid);
+      } else {
+        this.heroRecoveryTimers.set(hid, next);
       }
     }
     for (const uidStr of Object.keys(this.heroMoveCooldowns)) {
@@ -3430,6 +4105,7 @@ export class GameEngine {
     this.updateOutposts(dt);
     this.updateCrates(dt);
     this.updateOrbs(dt);
+    this.updateArtisans(dt);
     this.updateBuildings(dt);
     this.updateHeroes(dt);
     this.updateAllies(dt);
@@ -3537,6 +4213,13 @@ export class GameEngine {
       if (c.y < c.targetY) {
         c.y = Math.min(c.targetY, c.y + 88 * dt);
       }
+      // Magnet auto-collect supply crates near Lv.4 Royal Granary or when autoCollect is ON
+      const nearMagnetGranary = this.isWithinGranaryMagnet(c.x, c.y);
+      if ((nearMagnetGranary && c.age >= 0.7) || (this.autoCollect && c.age >= 2.2)) {
+        this.collectCrate(c);
+        this.crates.splice(i, 1);
+        continue;
+      }
       if (c.age >= c.maxAge) {
         this.crates.splice(i, 1);
       }
@@ -3579,6 +4262,146 @@ export class GameEngine {
     }
   }
 
+  private isWithinGranaryMagnet(x: number, y: number): boolean {
+    for (const b of this.buildings) {
+      if (b.defId === 'granary') {
+        const spec = getBuildingTierSpec('granary', b.level);
+        if (spec.magnetRadiusTiles && Math.hypot(b.x - x, b.y - y) <= spec.magnetRadiusTiles * CELL_W) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private collectOrb(orb: GrainOrb, manualBonus: boolean): void {
+    if (orb.flying || orb.collected) return;
+    orb.flying = true;
+    const mult = manualBonus ? 1.2 : 1.0;
+    const kind = orb.kind ?? 'grain';
+
+    if (kind === 'masterwork') {
+      this.masterworkBuffTimer = Math.max(this.masterworkBuffTimer, 10.0);
+      this.iron += 18;
+      this.coins += 15;
+      this.vfx.addWave(orb.x, orb.y, 88, '#ffd166', 0.42);
+      this.vfx.burst(orb.x, orb.y, '#ff944d', 14, 110, 3.8);
+      this.vfx.addText(orb.x, orb.y - 16, '🔥 淬火神兵！全军+15%攻 (10s) +15钱', '#ffd166', 14);
+      sound.playUpgrade();
+      return;
+    }
+
+    if (kind === 'iron') {
+      const iAmt = Math.round(orb.amount * mult);
+      const cAmt = orb.coinsAmount ? Math.round(orb.coinsAmount * mult) : 0;
+      this.iron += iAmt;
+      if (cAmt > 0) this.coins += cAmt;
+      this.vfx.burst(orb.x, orb.y, '#90d5ff', 6, 60, 2.8);
+      this.vfx.addText(
+        orb.x,
+        orb.y - 12,
+        `+${iAmt}铁${cAmt > 0 ? ` +${cAmt}钱` : ''}`,
+        '#98dcff',
+        manualBonus ? 13 : 12
+      );
+      if (cAmt > 0) sound.playCoin();
+      else sound.playGrain();
+      return;
+    }
+
+    const gAmt = Math.round(orb.amount * mult);
+    const cAmt = orb.coinsAmount ? Math.round(orb.coinsAmount * mult) : 0;
+    const iAmt = orb.ironAmount ? Math.round(orb.ironAmount * mult) : 0;
+    this.grain += gAmt;
+    if (cAmt > 0) this.coins += cAmt;
+    if (iAmt > 0) this.iron += iAmt;
+    this.vfx.burst(orb.x, orb.y, '#ffe066', 6, 60, 2.8);
+    this.vfx.addText(
+      orb.x,
+      orb.y - 12,
+      `+${gAmt}粮${cAmt > 0 ? ` +${cAmt}钱` : ''}${iAmt > 0 ? ` +${iAmt}铁` : ''}`,
+      '#ffe066',
+      manualBonus ? 13 : 12
+    );
+    if (cAmt > 0) sound.playCoin();
+    else sound.playGrain();
+  }
+
+  private updateArtisans(dt: number): void {
+    for (const a of this.artisans) {
+      a.phase += dt * 7.5;
+      if (a.state === 'idle') {
+        a.x = a.homeX;
+        a.y = a.homeY;
+        continue;
+      }
+      if (a.state === 'walking_to') {
+        const b = this.buildings.find((x) => x.uid === a.targetBuildingUid && x.hp > 0);
+        if (!b || !b.upgradeTargetLevel) {
+          a.targetBuildingUid = null;
+          a.state = 'returning';
+          continue;
+        }
+        const tx = b.x - 30;
+        const ty = b.y + 14;
+        const dx = tx - a.x;
+        const dy = ty - a.y;
+        const dist = Math.hypot(dx, dy);
+        a.facing = dx >= -1 ? 1 : -1;
+        if (dist <= 6) {
+          a.x = tx;
+          a.y = ty;
+          a.state = 'working';
+          a.facing = 1;
+          a.hammerTimer = 0.08;
+        } else {
+          const step = Math.min(dist, 225 * dt);
+          a.x += (dx / dist) * step;
+          a.y += (dy / dist) * step;
+        }
+        continue;
+      }
+      if (a.state === 'working') {
+        const b = this.buildings.find((x) => x.uid === a.targetBuildingUid && x.hp > 0);
+        if (!b || !b.upgradeTargetLevel) {
+          a.targetBuildingUid = null;
+          a.state = 'returning';
+          continue;
+        }
+        const dur = Math.max(0.8, b.upgradeDuration ?? 2.4);
+        b.upgradeProgress = Math.min(1, (b.upgradeProgress ?? 0) + dt / dur);
+        a.hammerTimer -= dt;
+        if (a.hammerTimer <= 0) {
+          a.hammerTimer = 0.48;
+          sound.playHammer();
+          this.vfx.burst(b.x - 10, b.y - 6, '#ffe066', 4, 65, 2.5);
+        }
+        if (b.upgradeProgress >= 1) {
+          this.completeBuildingUpgrade(b);
+          a.targetBuildingUid = null;
+          a.state = 'returning';
+        }
+        continue;
+      }
+      if (a.state === 'returning') {
+        const dx = a.homeX - a.x;
+        const dy = a.homeY - a.y;
+        const dist = Math.hypot(dx, dy);
+        a.facing = dx >= -1 ? 1 : -1;
+        if (dist <= 5) {
+          a.x = a.homeX;
+          a.y = a.homeY;
+          a.state = 'idle';
+          a.facing = 1;
+        } else {
+          const step = Math.min(dist, 195 * dt);
+          a.x += (dx / dist) * step;
+          a.y += (dy / dist) * step;
+        }
+      }
+    }
+  }
+
   private updateOrbs(dt: number): void {
     for (let i = this.orbs.length - 1; i >= 0; i--) {
       const orb = this.orbs[i];
@@ -3587,8 +4410,9 @@ export class GameEngine {
         continue;
       }
       if (orb.flying) {
-        // Smooth glide toward visible top-left grain counter in current viewport (respecting zoom)
-        const tx = this.cameraX + 86 / Math.max(0.5, this.cameraZoom);
+        // Smooth glide toward visible top-left resource counter in current viewport (respecting zoom)
+        const hudOffX = orb.kind === 'iron' ? 168 : orb.kind === 'masterwork' ? 245 : 86;
+        const tx = this.cameraX + hudOffX / Math.max(0.5, this.cameraZoom);
         const ty = this.cameraY + 14 / Math.max(0.5, this.cameraZoom);
         const dx = tx - orb.x;
         const dy = ty - orb.y;
@@ -3597,7 +4421,7 @@ export class GameEngine {
           orb.collected = true;
           this.orbs.splice(i, 1);
         } else {
-          const spd = Math.max(460, dist * 5.2);
+          const spd = Math.max(480, dist * 5.4);
           orb.x += (dx / dist) * spd * dt;
           orb.y += (dy / dist) * spd * dt;
         }
@@ -3607,10 +4431,10 @@ export class GameEngine {
       if (orb.y < orb.targetY) {
         orb.y = Math.min(orb.targetY, orb.y + 42 * dt);
       }
-      if (orb.age >= 3.2) {
-        orb.flying = true;
-        this.grain += orb.amount;
-        this.vfx.addText(orb.x, orb.y - 10, `+${orb.amount}粮`, '#e7d06d', 12);
+      const magnetized = this.autoCollect || this.isWithinGranaryMagnet(orb.x, orb.y);
+      const collectAtAge = magnetized ? 0.55 : 3.2;
+      if (orb.age >= collectAtAge) {
+        this.collectOrb(orb, false);
       }
     }
   }
@@ -3624,6 +4448,21 @@ export class GameEngine {
     if (bTile?.fertile && (b.defId === 'granary' || b.defId === 'foundry')) {
       mult *= 1.35;
     }
+    // Lv.3 / Lv.4 Granary production speed aura for adjacent Granaries & Foundries!
+    if (b.defId === 'granary' || b.defId === 'foundry') {
+      let bestAura = 0;
+      for (const g of this.buildings) {
+        if (g.uid !== b.uid && g.defId === 'granary') {
+          const spec = getBuildingTierSpec('granary', g.level);
+          if (spec.auraProdSpeedPct && spec.auraRadiusTiles) {
+            if (Math.hypot(g.row - b.row, g.col - b.col) <= spec.auraRadiusTiles) {
+              bestAura = Math.max(bestAura, spec.auraProdSpeedPct);
+            }
+          }
+        }
+      }
+      if (bestAura > 0) mult *= 1 + bestAura;
+    }
     // Cao Cao Guard aura: adjacent economy/barracks +45% speed
     for (const h of this.heroes) {
       if (h.defId === 'caocao' && h.stance === 'guard') {
@@ -3636,15 +4475,21 @@ export class GameEngine {
     return mult;
   }
 
-  private getAdjacentFoundryAtkMult(row: number, col: number): number {
+  private getAdjacentFoundryBuff(row: number, col: number): { atkMult: number; critBonus: number } {
+    let bestAtk = 0;
+    let bestCrit = 0;
     for (const f of this.buildings) {
-      if (f.defId === 'foundry' && f.level >= 2) {
-        if (Math.abs(f.row - row) <= 1 && Math.abs(f.col - col) <= 1) {
-          return 1.15;
+      if (f.defId === 'foundry') {
+        const spec = getBuildingTierSpec('foundry', f.level);
+        const rad = spec.auraRadiusTiles ?? 1.5;
+        if (Math.hypot(f.row - row, f.col - col) <= rad) {
+          if (spec.auraAtkPct) bestAtk = Math.max(bestAtk, spec.auraAtkPct);
+          if (spec.auraCritPct) bestCrit = Math.max(bestCrit, spec.auraCritPct);
         }
       }
     }
-    return 1;
+    const masterworkMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
+    return { atkMult: (1 + bestAtk) * masterworkMult, critBonus: bestCrit };
   }
 
   private getLiubeiSpeedMult(x: number, y: number): number {
@@ -3666,6 +4511,7 @@ export class GameEngine {
     for (let i = this.buildings.length - 1; i >= 0; i--) {
       const b = this.buildings[i];
       if (b.hp <= 0) {
+        this.releaseBuildingArtisan(b);
         const tile = this.tiles[b.row]?.[b.col];
         if (tile) {
           tile.occupantKind = 'none';
@@ -3681,12 +4527,19 @@ export class GameEngine {
       if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt);
       if (b.attackAnim && b.attackAnim > 0) b.attackAnim = Math.max(0, b.attackAnim - dt);
 
+      const spec = getBuildingTierSpec(b.defId, b.level);
+      // Lv.3 & Lv.4 Barricade continuous self-regeneration
+      if (b.defId === 'barricade' && spec.regenPerSec && b.hp < b.maxHp) {
+        b.hp = Math.min(b.maxHp, b.hp + spec.regenPerSec * dt);
+      }
+
       const tile = this.tiles[b.row]?.[b.col];
       const isMountain = tile?.terrain === 'mountain';
       const isHighland = tile?.terrain === 'highland';
       const highlandRange = isMountain ? 2.0 * CELL_W : isHighland ? 1.8 * CELL_W : 0;
       const highlandDmg = isMountain || isHighland ? 1.2 : 1;
-      const foundryAtk = this.getAdjacentFoundryAtkMult(b.row, b.col);
+      const foundryBuff = this.getAdjacentFoundryBuff(b.row, b.col);
+      const foundryAtk = foundryBuff.atkMult;
       const speedMult = this.getBuildingSpeedMult(b);
 
       b.actionTimer -= dt * speedMult;
@@ -3695,14 +4548,17 @@ export class GameEngine {
       switch (b.defId) {
         case 'granary': {
           b.actionTimer = 7.0;
-          const yields = [30, 46, 66];
-          const amt = Math.round(yields[b.level - 1] * econStratMult);
+          const amt = Math.round((spec.grainYield ?? 30) * econStratMult);
           this.orbs.push({
             uid: this.nextUid++,
+            kind: 'grain',
+            tier: b.level,
             x: b.x + (Math.random() - 0.5) * 26,
             y: b.y - 26,
             targetY: b.y + 8,
             amount: amt,
+            coinsAmount: spec.coinsYield ?? 0,
+            ironAmount: spec.ironYield ?? 0,
             age: 0,
             collected: false
           });
@@ -3710,21 +4566,48 @@ export class GameEngine {
         }
         case 'foundry': {
           b.actionTimer = 8.0;
-          const yields = [16, 25, 38];
-          const amt = Math.round(yields[b.level - 1] * econStratMult);
-          this.iron += amt;
-          this.vfx.addText(b.x, b.y - 26, `+${amt} 铁`, '#98c1d9', 12);
+          const amt = Math.round((spec.ironYield ?? 14) * econStratMult);
+          this.orbs.push({
+            uid: this.nextUid++,
+            kind: 'iron',
+            tier: b.level,
+            x: b.x + (Math.random() - 0.5) * 24,
+            y: b.y - 26,
+            targetY: b.y + 10,
+            amount: amt,
+            coinsAmount: spec.coinsYield ?? 0,
+            age: 0,
+            collected: false
+          });
+          if (spec.masterworkEveryN) {
+            b.foundryCycleCount = (b.foundryCycleCount ?? 0) + 1;
+            if (b.foundryCycleCount % spec.masterworkEveryN === 0) {
+              this.orbs.push({
+                uid: this.nextUid++,
+                kind: 'masterwork',
+                tier: b.level,
+                x: b.x + (Math.random() > 0.5 ? 24 : -24),
+                y: b.y - 30,
+                targetY: b.y + 6,
+                amount: 18,
+                coinsAmount: 15,
+                age: 0,
+                collected: false
+              });
+            }
+          }
           break;
         }
         case 'barracks': {
-          b.actionTimer = 9.0 / barracksStratSpd;
-          const kind = b.level === 1 ? 'footman' : b.level === 2 ? 'elite' : 'cavalry';
-          this.spawnAllyUnit(kind, b.row, b.x + 26);
+          const baseTrainSec = b.level >= 4 ? 7.8 : 9.0;
+          b.actionTimer = baseTrainSec / barracksStratSpd;
+          const kind = spec.allyKind ?? (b.level === 1 ? 'footman' : b.level === 2 ? 'elite' : 'cavalry');
+          this.spawnAllyUnit(kind, b.row, b.x + 26, spec.allyTier ?? b.level);
           break;
         }
         case 'arrow_tower': {
-          const rangePx = 4.2 * CELL_W + highlandRange;
-          const target = this.findNearestEnemy(b.x, b.y, rangePx, 1);
+          const rangePx = (4.2 + (spec.rangeBonusTiles ?? 0)) * CELL_W + highlandRange;
+          const target = this.findNearestEnemy(b.x, b.y, rangePx, ROWS);
           if (!target) {
             b.actionTimer = 0.2;
             break;
@@ -3734,39 +4617,47 @@ export class GameEngine {
           const count = (this.arrowShotCounter.get(b.uid) ?? 0) + 1;
           this.arrowShotCounter.set(b.uid, count);
 
-          const baseDmg = [24, 21, 28][b.level - 1];
-          const dmg = Math.round(baseDmg * highlandDmg * foundryAtk * towerStratDmg * techAtkMult);
-          const shots = b.level >= 2 ? 2 : 1;
-          const isFire = b.level === 3 && count % 3 === 0;
+          const baseDmg = [24, 22, 26, 30][b.level - 1];
+          const isCrit = foundryBuff.critBonus > 0 && Math.random() < foundryBuff.critBonus;
+          const dmg = Math.round(
+            baseDmg * highlandDmg * foundryAtk * towerStratDmg * techAtkMult * (isCrit ? 1.45 : 1)
+          );
+          const shots = spec.shots ?? 1;
+          const isLv4Lightning = b.level >= 4;
+          const isLv3Fire = b.level === 3 && (count % 2 === 0 || shots >= 3);
 
           for (let s = 0; s < shots; s++) {
-            const ang = Math.atan2(target.y - b.y, target.x - b.x) + (s === 1 ? 0.08 : 0);
+            const spread = shots === 1 ? 0 : (s - (shots - 1) / 2) * 0.07;
+            const ang = Math.atan2(target.y - b.y, target.x - b.x) + spread;
+            const fireThis = isLv3Fire && (s === Math.floor(shots / 2) || count % 2 === 0);
             this.projectiles.push({
               uid: this.nextUid++,
               fromEnemy: false,
-              kind: isFire ? 'fire_arrow' : 'arrow',
+              kind: isLv4Lightning ? 'sniper_arrow' : fireThis ? 'fire_arrow' : 'arrow',
               row: b.row,
               x: b.x + 12,
               y: b.y - 12,
-              vx: Math.cos(ang) * 520,
-              vy: Math.sin(ang) * 520,
+              vx: Math.cos(ang) * (isLv4Lightning ? 620 : 520),
+              vy: Math.sin(ang) * (isLv4Lightning ? 620 : 520),
               dmg,
               splashRadius: 0,
-              pierce: isFire ? 2 : 1,
+              pierce: isLv4Lightning || fireThis ? 2 : 1,
               hitIds: new Set(),
-              applyStatus: isFire ? 'fire' : undefined,
-              siegeMult: 1,
-              life: 1.4,
-              color: isFire ? '#ff7034' : '#f2d388'
+              applyStatus: isLv4Lightning ? 'lightning' : fireThis ? 'fire' : undefined,
+              extraStatus: isLv4Lightning ? 'armorBreak' : undefined,
+              siegeMult: isLv4Lightning ? 1.25 : 1,
+              life: 1.5,
+              color: isLv4Lightning ? '#7ce8ff' : fireThis ? '#ff7034' : '#f2d388'
             });
           }
           b.attackAnim = 0.35;
-          sound.playArrow();
+          if (isLv4Lightning && count % 2 === 0) sound.playLightning();
+          else sound.playArrow();
           break;
         }
         case 'trebuchet': {
-          const rangePx = 6.5 * CELL_W + highlandRange;
-          const target = this.findNearestEnemy(b.x, b.y, rangePx, 2);
+          const rangePx = (6.5 + (spec.rangeBonusTiles ?? 0)) * CELL_W + highlandRange;
+          const target = this.findNearestEnemy(b.x, b.y, rangePx, ROWS);
           const canHitFort = ENEMY_FORTRESS_X - b.x <= rangePx;
           if (!target && !canHitFort) {
             b.actionTimer = 0.3;
@@ -3775,33 +4666,44 @@ export class GameEngine {
           const liubeiSpd = this.getLiubeiSpeedMult(b.x, b.y);
           b.actionTimer = 2.6 / (towerStratSpd * liubeiSpd);
           b.attackAnim = 0.55;
-          const tx = target ? target.x : ENEMY_FORTRESS_X + 20;
-          const ty = target ? target.y : b.y;
-          const baseDmg = [68, 96, 130][b.level - 1];
+          const baseTx = target ? target.x : ENEMY_FORTRESS_X + 20;
+          const baseTy = target ? target.y : b.y;
+          const baseDmg = [68, 94, 112, 145][b.level - 1];
           const dmg = Math.round(baseDmg * highlandDmg * foundryAtk * towerStratDmg * techAtkMult);
-          const ang = Math.atan2(ty - b.y, tx - b.x);
-          this.projectiles.push({
-            uid: this.nextUid++,
-            fromEnemy: false,
-            kind: 'boulder',
-            row: b.row,
-            x: b.x + 8,
-            y: b.y - 16,
-            startX: b.x + 8,
-            startY: b.y - 16,
-            vx: Math.cos(ang) * 330,
-            vy: Math.sin(ang) * 330,
-            targetX: tx,
-            targetY: ty,
-            arcHeight: 92,
-            dmg,
-            splashRadius: 72,
-            pierce: 1,
-            hitIds: new Set(),
-            siegeMult: 1.6,
-            life: 3.2,
-            color: '#a38d74'
-          });
+          const shots = spec.shots ?? 1;
+          const isFire = b.level >= 2;
+          const isMeteor = b.level >= 4;
+
+          for (let s = 0; s < shots; s++) {
+            const offset = shots === 1 ? 0 : s === 0 ? -26 : 30;
+            const tx = Math.min(ENEMY_FORTRESS_X + 20, Math.max(b.x + 120, baseTx + offset));
+            const ty = baseTy + (shots > 1 ? (s === 0 ? -14 : 14) : 0);
+            const ang = Math.atan2(ty - b.y, tx - b.x);
+            this.projectiles.push({
+              uid: this.nextUid++,
+              fromEnemy: false,
+              kind: 'boulder',
+              row: b.row,
+              x: b.x + 8,
+              y: b.y - 16,
+              startX: b.x + 8,
+              startY: b.y - 16,
+              vx: Math.cos(ang) * (isMeteor ? 360 : 330),
+              vy: Math.sin(ang) * (isMeteor ? 360 : 330),
+              targetX: tx,
+              targetY: ty,
+              arcHeight: isMeteor ? 108 : 92,
+              dmg,
+              splashRadius: isMeteor ? 104 : isFire ? 82 : 72,
+              pierce: 1,
+              hitIds: new Set(),
+              applyStatus: isFire ? 'fire' : undefined,
+              extraStatus: isMeteor ? 'water' : undefined,
+              siegeMult: isMeteor ? 2.0 : 1.6,
+              life: 3.4,
+              color: isMeteor ? '#ff9d3b' : isFire ? '#ff6d2e' : '#a38d74'
+            });
+          }
           sound.playExplosion();
           break;
         }
@@ -3828,10 +4730,15 @@ export class GameEngine {
           tile.occupantKind = 'none';
           tile.occupantId = null;
         }
-        this.heroCooldowns[h.defId] = 15;
+        this.heroRecoveryTimers.set(h.defId, 16);
+        this.heroCooldowns[h.defId] = 16;
+        this.heroHealTextTimers.delete(h.uid);
         if (this.inspect?.kind === 'hero' && this.inspect.uid === h.uid) this.inspect = null;
+        this.selectedHeroUids.delete(h.uid);
         this.vfx.burst(h.x, h.y, '#ff595e', 16, 100, 4);
-        this.vfx.addText(h.x, h.y - 30, `${def.name} 重伤退场 (15s)`, '#ff7b7b', 14);
+        this.vfx.addText(h.x, h.y - 30, `🏥 ${def.name} 重伤休养 (16s)`, '#ff8585', 14);
+        this.showToast(`🏥 【${def.name}】重伤回营休养（16秒后可重新出战）`, 2.8);
+        this.logEvent('combat', `🏥 名将【${def.name}】重伤回营休养 16 秒！`);
         this.heroes.splice(i, 1);
         this.recheckHeroMaxHpBonuses();
         continue;
@@ -3842,6 +4749,45 @@ export class GameEngine {
       if (h.skillAnimTimer > 0) h.skillAnimTimer = Math.max(0, h.skillAnimTimer - dt);
       if (h.dashTimer > 0) h.dashTimer = Math.max(0, h.dashTimer - dt);
       if (h.attackAnim && h.attackAnim > 0) h.attackAnim = Math.max(0, h.attackAnim - dt);
+      if (h.healCooldown && h.healCooldown > 0) h.healCooldown = Math.max(0, h.healCooldown - dt);
+      if (h.autoMedicCooldown && h.autoMedicCooldown > 0) {
+        h.autoMedicCooldown = Math.max(0, h.autoMedicCooldown - dt);
+      }
+
+      // Active Military Medic Healing over 2.6s (+45% remaining MaxHP + floating green +HP)
+      if (h.healingTimer && h.healingTimer > 0) {
+        h.healingTimer = Math.max(0, h.healingTimer - dt);
+        const healPerSec = (h.maxHp * 0.45) / 2.6;
+        h.hp = Math.min(h.maxHp, h.hp + healPerSec * dt);
+        const txtCd = (this.heroHealTextTimers.get(h.uid) ?? 0) - dt;
+        if (txtCd <= 0) {
+          this.heroHealTextTimers.set(h.uid, 0.9);
+          this.vfx.addText(h.x, h.y - 30, `+${Math.round(healPerSec)} ✚`, '#64f29b', 13);
+          this.vfx.burst(h.x, h.y - 8, '#64f29b', 4, 48, 2.6, -24);
+        } else {
+          this.heroHealTextTimers.set(h.uid, txtCd);
+        }
+      }
+
+      // Col 0 City Wall Medical Camp passive recovery (+8% MaxHP/sec free!)
+      const isInMedicalCamp = h.col === 0 && h.hp < h.maxHp * 0.995;
+      h.inMedicalCamp = isInMedicalCamp;
+      if (isInMedicalCamp) {
+        const campHealPerSec = h.maxHp * 0.08;
+        h.hp = Math.min(h.maxHp, h.hp + campHealPerSec * dt);
+        if (!(h.healingTimer && h.healingTimer > 0)) {
+          const txtCd = (this.heroHealTextTimers.get(h.uid) ?? 0) - dt;
+          if (txtCd <= 0) {
+            this.heroHealTextTimers.set(h.uid, 1.15);
+            this.vfx.addText(h.x, h.y - 30, `🏥 +${Math.round(campHealPerSec)}`, '#7ef2a6', 12);
+          } else {
+            this.heroHealTextTimers.set(h.uid, txtCd);
+          }
+        }
+      }
+      if (h.woundedWarned && h.hp >= h.maxHp * 0.65) {
+        h.woundedWarned = false;
+      }
 
       let rageMult = (h.defId === 'zhugeliang' && this.isComboPassiveActive('longdan') ? 1.25 : 1) * (1 + (h.gearRagePct ?? 0));
       // Diao Chan Assault rage aura: +35% rage regen to nearby heroes!
@@ -3926,14 +4872,34 @@ export class GameEngine {
           h.hp = Math.min(h.maxHp, h.hp + 6 * dt);
         }
       } else if (isMeleeAdvancer) {
-        const laneEnemy = this.findNearestEnemyInLane(h.row, h.x - 20);
-        const targetX = laneEnemy ? Math.max(homePos.x, laneEnemy.x - 42) : ENEMY_FORTRESS_X - 24;
+        let chaseEnemy = this.findNearestEnemyInLane(h.row, h.x - 20);
+        if (!chaseEnemy) {
+          // Cross-lane assist: if own lane is clear, move diagonally toward nearby adjacent-lane enemy!
+          let bestAssist: EnemyInstance | null = null;
+          let bestDist = 2.4 * CELL_W;
+          for (const e of this.enemies) {
+            if (e.hp > 0 && Math.abs(e.row - h.row) <= 1 && e.x >= h.x - 90) {
+              const d = Math.hypot(e.x - h.x, e.y - h.y);
+              if (d < bestDist) {
+                bestDist = d;
+                bestAssist = e;
+              }
+            }
+          }
+          chaseEnemy = bestAssist;
+        }
+        const targetX = chaseEnemy ? Math.max(homePos.x - 24, chaseEnemy.x - 42) : ENEMY_FORTRESS_X - 24;
+        const targetY = chaseEnemy ? chaseEnemy.y : homePos.y;
         const dx = targetX - h.x;
-        if (Math.abs(dx) > 6) {
+        const dy = targetY - h.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 6) {
           let moveSpd = (h.defId === 'zhaoyun' ? 115 : h.defId === 'lubu' ? 110 : 68) * cavMoveMult;
           if (h.defId === 'zhaoyun' && this.isComboPassiveActive('longdan')) moveSpd *= 1.3;
           if (this.frenzyTimer > 0) moveSpd *= 1.3;
-          h.x += Math.sign(dx) * Math.min(Math.abs(dx), moveSpd * dt);
+          const step = Math.min(dist, moveSpd * dt);
+          h.x += (dx / dist) * step;
+          h.y += (dy / dist) * step;
         }
       }
 
@@ -3966,7 +4932,10 @@ export class GameEngine {
           : homeTile?.terrain === 'highland'
           ? 1.2 * CELL_W
           : 0;
-      const foundryAtk = this.getAdjacentFoundryAtkMult(h.homeRow, h.homeCol);
+      const foundryBuff = this.getAdjacentFoundryBuff(h.homeRow, h.homeCol);
+      const foundryAtk = foundryBuff.atkMult;
+      const foundryCritMult =
+        foundryBuff.critBonus > 0 && Math.random() < foundryBuff.critBonus ? 1.4 : 1;
       const liubeiSpd = this.getLiubeiSpeedMult(h.x, h.y);
       let atkSpeedMult =
         liubeiSpd *
@@ -3982,25 +4951,37 @@ export class GameEngine {
         atkSpeedMult *= 1.25;
       }
 
-      h.attackTimer -= dt * atkSpeedMult;
-      if (h.attackTimer > 0) continue;
+      if (h.attackTimer > 0) {
+        h.attackTimer = Math.max(0, h.attackTimer - dt * atkSpeedMult);
+      }
 
-      const rangePx = def.rangeTiles * CELL_W + highlandRange;
-      const laneScope = def.rangeTiles >= 7 ? 4 : def.rangeTiles >= 3.5 ? 2 : 1;
+      // Full 2D circular target acquisition (matching the drawn range ring; melee guaranteed >= 1.42*CELL_H for adjacent-lane co-op!)
+      const rawRangePx = def.rangeTiles * CELL_W;
+      const rangePx =
+        (def.rangeTiles <= 1.8 ? Math.max(rawRangePx, CELL_H * 1.42) : rawRangePx) + highlandRange;
       const target =
         h.defId === 'huangzhong' && h.stance === 'guard'
           ? this.findPrioritySniperTarget(h.x, h.y, rangePx)
-          : this.findNearestEnemy(h.x, h.y, rangePx, laneScope);
+          : this.findNearestEnemy(h.x, h.y, rangePx, ROWS);
       const canHitFort =
         (h.stance === 'assault' || def.rangeTiles >= 4.5) && ENEMY_FORTRESS_X - h.x <= Math.max(rangePx, 54);
 
       if (!target && !canHitFort) {
-        h.attackTimer = 0.18;
+        // Strict idle poise when no enemy in range: hold attackTimer at 0 (no 0.18s reset jitter!)
+        h.inCombat = false;
+        h.currentTargetUid = null;
+        h.attackTimer = 0;
+        h.facing = 1;
         continue;
       }
 
+      h.inCombat = true;
+      h.currentTargetUid = target ? target.uid : null;
+      h.facing = target ? (target.x >= h.x ? 1 : -1) : 1;
+      if (h.attackTimer > 0) continue;
+
       h.attackTimer = def.attackInterval;
-      h.attackAnim = 0.38;
+      h.attackAnim = 0.4;
       h.rage = Math.min(100, h.rage + 12 * (1 + (h.gearRagePct ?? 0)));
       let comboAtkMult = 1;
       if (h.defId === 'lubu' && this.isComboPassiveActive('yingxiong')) {
@@ -4012,11 +4993,43 @@ export class GameEngine {
       ) {
         comboAtkMult *= this.isComboFullActive('wuhu') ? 1.2 : 1.15;
       }
+
+      // Co-op Focus Fire Bonus (⚔ 合力输出): 2 heroes x1.15, 3+ heroes x1.25!
+      let coopMult = 1;
+      if (target) {
+        let coopCount = 0;
+        for (const other of this.heroes) {
+          if (other.hp > 0 && other.inCombat && other.currentTargetUid === target.uid) {
+            coopCount++;
+          }
+        }
+        if (coopCount >= 3) {
+          coopMult = 1.25;
+        } else if (coopCount === 2) {
+          coopMult = 1.15;
+        }
+        if (coopCount >= 2) {
+          const lastCoop = this.coopTextTimers.get(target.uid) ?? -10;
+          if (this.elapsedTotal - lastCoop >= 1.8) {
+            this.coopTextTimers.set(target.uid, this.elapsedTotal);
+            this.vfx.addText(
+              target.x,
+              target.y - 38,
+              coopCount >= 3 ? `⚔ ${coopCount}将合围!` : '⚔ 合力!',
+              '#ffe08a',
+              13
+            );
+          }
+        }
+      }
+
       const baseDmg =
         h.atk *
         foundryAtk *
+        foundryCritMult *
         techAtkMult *
         comboAtkMult *
+        coopMult *
         cavDmgMult *
         (h.stance === 'assault' ? assaultStratDmg : 1);
 
@@ -4095,10 +5108,14 @@ export class GameEngine {
       return finalAmt;
     };
 
+    const aimAng = Math.atan2(ty - h.y, tx - h.x);
+    const slashX = h.x + Math.cos(aimAng) * 28;
+    const slashY = h.y + Math.sin(aimAng) * 24 - 4;
+
     switch (h.defId) {
       case 'liubei': {
         sound.playSlash();
-        this.vfx.addSlash(h.x + 22, h.y - 4, 34, 0, '#a8f0c6', 0.2);
+        this.vfx.addSlash(slashX, slashY, 34, aimAng, '#a8f0c6', 0.2);
         if (target) dealMelee(target, baseDmg * (isAssault ? 1.2 : 0.85));
         else if (canHitFort) this.damageEnemyFortress(baseDmg);
         break;
@@ -4106,10 +5123,15 @@ export class GameEngine {
       case 'guanyu': {
         sound.playSlash();
         const wide = h.gearSpecials?.includes('qinglong_wide');
-        this.vfx.addSlash(h.x + 28, h.y - 6, wide ? 68 : 54, -0.1, '#58dbff', 0.24);
-        this.vfx.addWave(h.x + 28, h.y, wide ? 88 : 68, '#3ec9ff', 0.22);
+        const gx = target ? (h.x + tx) * 0.5 : h.x + 28;
+        const gy = target ? (h.y + ty) * 0.5 : h.y;
+        this.vfx.addSlash(gx, gy - 6, wide ? 68 : 54, aimAng, '#58dbff', 0.24);
+        this.vfx.addWave(gx, gy, wide ? 88 : 68, '#3ec9ff', 0.22);
+        const cleaveRad = wide ? 155 : 112;
         const hits = this.enemies.filter(
-          (e) => Math.abs(e.row - h.row) <= 1 && Math.abs(e.x - h.x) <= (wide ? 185 : 130)
+          (e) =>
+            e.hp > 0 &&
+            (Math.hypot(e.x - tx, e.y - ty) <= cleaveRad || Math.hypot(e.x - gx, e.y - gy) <= cleaveRad)
         );
         if (hits.length > 0) {
           for (const e of hits.slice(0, wide ? 5 : 3)) {
@@ -4122,7 +5144,7 @@ export class GameEngine {
       }
       case 'zhangfei': {
         sound.playSlash();
-        this.vfx.addSlash(h.x + 24, h.y - 4, 42, 0.1, isAssault ? '#98e2ff' : '#ff9988', 0.2);
+        this.vfx.addSlash(slashX, slashY, 42, aimAng, isAssault ? '#98e2ff' : '#ff9988', 0.2);
         if (target) {
           dealMelee(target, baseDmg, isAssault ? 'lightning' : undefined);
           if (isAssault) {
@@ -4135,7 +5157,7 @@ export class GameEngine {
       }
       case 'zhaoyun': {
         sound.playSlash();
-        this.vfx.addSlash(h.x + 28, h.y - 6, 46, 0, '#c8f0ff', 0.18);
+        this.vfx.addSlash(slashX, slashY, 46, aimAng, '#c8f0ff', 0.18);
         if (target) {
           dealMelee(target, baseDmg * (isAssault ? 1.15 : 1), isAssault ? 'armorBreak' : undefined);
           this.vfx.burst(target.x, target.y, '#a8e4ff', 6, 85, 3);
@@ -4232,27 +5254,26 @@ export class GameEngine {
       }
       case 'guojia': {
         sound.playWater();
-        const lanes = isAssault ? [Math.max(0, h.row - 1), h.row, Math.min(ROWS - 1, h.row + 1)] : [h.row];
-        const uniqueLanes = Array.from(new Set(lanes));
-        uniqueLanes.forEach((r, idx) => {
-          const ly = GRID_Y + r * CELL_H + CELL_H / 2;
+        const spreads = isAssault ? [-0.22, 0, 0.22] : [0];
+        spreads.forEach((sp, idx) => {
+          const a = aimAng + sp;
           const status = isAssault && idx % 2 === 1 ? 'lightning' : 'water';
           this.projectiles.push({
             uid: this.nextUid++,
             fromEnemy: false,
             kind: status === 'lightning' ? 'lightning_orb' : 'frost_bolt',
-            row: r,
+            row: target ? target.row : h.row,
             x: h.x + 14,
             y: h.y - 8,
-            vx: 420,
-            vy: (ly - h.y) * 1.4,
+            vx: Math.cos(a) * 435,
+            vy: Math.sin(a) * 435,
             dmg: baseDmg * (isAssault ? 0.78 : 1.05),
             splashRadius: 34,
             pierce: 1,
             hitIds: new Set(),
             applyStatus: status,
             siegeMult: 1.0,
-            life: 1.6,
+            life: 1.7,
             color: status === 'lightning' ? '#b388ff' : '#7cf5e6'
           });
         });
@@ -4261,10 +5282,14 @@ export class GameEngine {
       case 'lubu': {
         sound.playSlash();
         if (isAssault) sound.playFire();
-        this.vfx.addSlash(h.x + 38, h.y - 6, 72, -0.05, isAssault ? '#ff5238' : '#e63946', 0.25);
-        this.vfx.addWave(h.x + 42, h.y, 82, '#ff4d38', 0.24);
+        const lx = target ? (h.x + tx) * 0.52 : h.x + 38;
+        const ly = target ? (h.y + ty) * 0.52 : h.y;
+        this.vfx.addSlash(lx, ly - 6, 72, aimAng, isAssault ? '#ff5238' : '#e63946', 0.25);
+        this.vfx.addWave(lx, ly, 82, '#ff4d38', 0.24);
         const hits = this.enemies.filter(
-          (e) => e.hp > 0 && Math.abs(e.row - h.row) <= 1 && e.x >= h.x - 36 && e.x <= h.x + 205
+          (e) =>
+            e.hp > 0 &&
+            (Math.hypot(e.x - tx, e.y - ty) <= 135 || Math.hypot(e.x - lx, e.y - ly) <= 125)
         );
         const yingxiong = this.isComboPassiveActive('yingxiong');
         let totalDealt = 0;
@@ -4456,21 +5481,51 @@ export class GameEngine {
         }
       }
 
-      a.attackTimer -= dt * (this.frenzyTimer > 0 ? 1.35 : 1) * cavAtkSpdMult;
+      if (a.attackTimer > 0) {
+        a.attackTimer = Math.max(0, a.attackTimer - dt * (this.frenzyTimer > 0 ? 1.35 : 1) * cavAtkSpdMult);
+      }
 
       const target = this.enemies.find((e) => e.hp > 0 && e.row === a.row && Math.abs(e.x - a.x) <= 38);
       if (target) {
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
-          this.damageEnemy(target, Math.round(a.atk * cavDmgMult), false);
-          this.vfx.burst(target.x - 10, target.y, '#eee', 3, 45, 2.5);
+          const mwMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
+          const hitDmg = Math.round(a.atk * cavDmgMult * mwMult);
+          const ignoreArmor = Boolean(a.armorPierce && a.armorPierce > 0);
+          if (a.cleaveRadius && a.cleaveRadius > 0) {
+            this.vfx.addSlash(a.x + 22, a.y - 4, 46, -0.08, '#ffd166', 0.22);
+            this.vfx.addWave(target.x, target.y, a.cleaveRadius, '#ffcf5c', 0.26);
+            for (const sub of this.enemies) {
+              if (sub.hp > 0 && Math.hypot(sub.x - target.x, sub.y - target.y) <= a.cleaveRadius) {
+                this.damageEnemy(
+                  sub,
+                  sub.uid === target.uid ? hitDmg : Math.round(hitDmg * 0.72),
+                  ignoreArmor,
+                  sub.uid === target.uid ? '玄甲顺劈!' : undefined,
+                  '#ffd166'
+                );
+                if (sub.uid === target.uid) {
+                  sub.statuses.armorBreak = Math.max(sub.statuses.armorBreak, 3.0);
+                }
+              }
+            }
+          } else {
+            this.damageEnemy(target, hitDmg, ignoreArmor);
+            if (a.armorPierce && a.armorPierce >= 0.2) {
+              target.statuses.armorBreak = Math.max(target.statuses.armorBreak, 2.2);
+            }
+            this.vfx.burst(target.x - 10, target.y, '#eee', 3, 45, 2.5);
+          }
         }
       } else if (a.x >= ENEMY_FORTRESS_X - 20) {
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
-          const fortDmg = a.kind === 'cavalry' ? a.atk * 1.8 : a.atk * 1.15;
+          const mwMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
+          const fortDmg =
+            (a.tier && a.tier >= 4 ? a.atk * 2.2 : a.kind === 'cavalry' ? a.atk * 1.8 : a.atk * 1.15) *
+            mwMult;
           this.damageEnemyFortress(fortDmg);
         }
       } else {
@@ -4569,6 +5624,17 @@ export class GameEngine {
         if (e.statuses.water > 0) speedMult *= shuiyanActive ? 0.55 : 0.72;
         if (e.statuses.wind > 0) speedMult *= 0.85;
         if (e.statuses.charm > 0) speedMult *= 0.25;
+        // Lv.4 Barricade (金汤八卦垒) nearby enemy slow aura (-30%)
+        for (const b of this.buildings) {
+          if (b.defId === 'barricade' && b.level >= 4) {
+            const bSpec = getBuildingTierSpec('barricade', b.level);
+            const rad = (bSpec.auraRadiusTiles ?? 1.5) * CELL_W;
+            if (bSpec.slowPct && Math.hypot(b.x - e.x, b.y - e.y) <= rad) {
+              speedMult *= 1 - bSpec.slowPct;
+              break;
+            }
+          }
+        }
         if (e.kind === 'cavalry') {
           if (eTerrain === 'water') {
             speedMult *= 0.35;
@@ -4735,7 +5801,8 @@ export class GameEngine {
       target.unit.hp -= dmg;
       target.unit.hitFlash = 0.14;
       if (target.unit.defId === 'barricade') {
-        const reflect = Math.round(dmg * 0.18);
+        const bSpec = getBuildingTierSpec('barricade', target.unit.level);
+        const reflect = Math.max(1, Math.round(dmg * (bSpec.reflectPct ?? 0.15)));
         this.damageEnemy(e, reflect, true);
       }
     }
@@ -4795,6 +5862,34 @@ export class GameEngine {
     h.hp -= appliedDmg;
     h.hitFlash = 0.15;
     h.rage = Math.min(100, h.rage + 8 * (1 + (h.gearRagePct ?? 0)));
+
+    if (h.hp > 0) {
+      const def = HERO_DEFS[h.defId];
+      // Easy-mode Hua Tuo Auto-Medic safety net (<22% HP, 28s CD)
+      if (
+        this.difficulty === 'easy' &&
+        h.hp <= h.maxHp * 0.22 &&
+        (h.autoMedicCooldown ?? 0) <= 0
+      ) {
+        h.autoMedicCooldown = 28.0;
+        const burstHeal = Math.round(h.maxHp * 0.4);
+        h.hp = Math.min(h.maxHp, h.hp + burstHeal);
+        h.healingTimer = Math.max(h.healingTimer ?? 0, 2.2);
+        this.heroHealTextTimers.set(h.uid, 0.85);
+        this.vfx.addWave(h.x, h.y, 96, '#4ee09c', 0.48);
+        this.vfx.burst(h.x, h.y, '#86efac', 16, 115, 4);
+        this.vfx.addText(h.x, h.y - 42, `💚 华佗随军急救 +${burstHeal}!`, '#86efac', 15);
+        this.showToast(`💚 简单模式触发【华佗随军急救】，为 ${def.name} 恢复 +${burstHeal} 生命！`, 2.8);
+        this.logEvent('info', `💚 华佗随军急救【${def.name}】恢复 +${burstHeal} 生命！`);
+        sound.sfxHeal();
+      } else if (h.hp <= h.maxHp * 0.4 && !h.woundedWarned) {
+        h.woundedWarned = true;
+        this.showToast(
+          `⚠ ${def.name} 伤重（<40%），点击【💊 军医医治】或调回第0列城防医馆休整！`,
+          3.2
+        );
+      }
+    }
   }
 
   private updateProjectiles(dt: number): void {
@@ -4876,13 +5971,40 @@ export class GameEngine {
       // Parabolic Boulder only explodes on arrival at targetX (flies cleanly over frontline blockers)
       if (p.kind === 'boulder') {
         if (p.targetX !== undefined && p.x >= p.targetX - 10) {
-          this.vfx.addWave(p.x, p.y, p.splashRadius, '#d9b07e', 0.32);
-          this.vfx.burst(p.x, p.y, '#a38d74', 12, 110, 4);
+          const isFire = p.applyStatus === 'fire';
+          const isMeteor = p.extraStatus === 'water';
+          this.vfx.addWave(p.x, p.y, p.splashRadius, isMeteor ? '#ff9d3b' : isFire ? '#ff7034' : '#d9b07e', 0.36);
+          this.vfx.burst(p.x, p.y, isFire ? '#ff7b29' : '#a38d74', isMeteor ? 18 : 12, 120, 4.2);
+          if (isMeteor) {
+            this.vfx.triggerShake(4, 0.2);
+          }
           sound.playExplosion();
+          if (isFire) {
+            const bc = this.worldToCell(p.x, p.y);
+            if (bc) {
+              const bt = this.tiles[bc.row]?.[bc.col];
+              if (bt && bt.terrain === 'grass_oil') {
+                bt.burningTimer = Math.max(bt.burningTimer, 7.5);
+              }
+            }
+          }
           for (const e of this.enemies) {
             if (e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= p.splashRadius) {
               const mult = e.kind === 'ram' ? p.siegeMult : 1;
-              this.damageEnemy(e, p.dmg * mult, false);
+              this.damageEnemy(
+                e,
+                p.dmg * mult,
+                false,
+                isMeteor ? '陨星震荡!' : undefined,
+                isMeteor ? '#ffb347' : '#fff',
+                p.sourceHeroUid,
+                isFire ? 'fire' : 'physical'
+              );
+              if (p.applyStatus) this.applyStatus(e, p.applyStatus, 5.0);
+              if (isMeteor) {
+                e.statuses.water = Math.max(e.statuses.water, 3.0);
+                e.stunTimer = Math.max(e.stunTimer, 0.45);
+              }
             }
           }
           this.projectiles.splice(i, 1);
