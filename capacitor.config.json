@@ -1,7 +1,7 @@
 {
   "appId": "com.sanguotd.game",
   "appName": "烽火三国",
-  "webDir": "dist",
+  "webDir": "dist-mobile",
   "bundledWebRuntime": false,
   "server": {
     "androidScheme": "https"

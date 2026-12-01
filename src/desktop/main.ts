@@ -1,14 +1,14 @@
 import './styles.css';
-import { BUILDING_DEFS } from './data/buildings';
-import { HERO_DEFS } from './data/heroes';
-import { sound } from './engine/audio';
-import { GameEngine, STAGE_H, VIEW_W, WORLD_W } from './engine/game';
-import { saveStore } from './engine/storage';
-import { assets } from './render/assets';
-import { renderGame } from './render/canvasRenderer';
-import { MinimapController } from './render/minimap';
-import { BuildingId, HeroId } from './types';
-import { HudManager } from './ui/hud';
+import { BUILDING_DEFS } from '../data/buildings';
+import { HERO_DEFS } from '../data/heroes';
+import { sound } from '../engine/audio';
+import { GameEngine, STAGE_H, VIEW_W } from '../engine/game';
+import { saveStore } from '../engine/storage';
+import { assets } from '../render/assets';
+import { renderGame } from '../render/canvasRenderer';
+import { MinimapController } from '../render/minimap';
+import { BuildingId, HeroId } from '../types';
+import { HudManager } from './hud';
 
 assets.preloadAll();
 
@@ -31,7 +31,7 @@ const game = new GameEngine(saveStore.data.lastCampaignId || 'hulao');
 const hud = new HudManager(game);
 const minimap = new MinimapController(minimapCanvas, game);
 
-// Quick camera jump buttons flanking the Top Radar Minimap
+// Quick camera jump buttons in Red-Alert Sidebar Radar
 document.getElementById('btn-cam-home')?.addEventListener('click', (ev) => {
   ev.stopPropagation();
   sound.unlock();
@@ -41,13 +41,13 @@ document.getElementById('btn-cam-home')?.addEventListener('click', (ev) => {
 document.getElementById('btn-cam-mid')?.addEventListener('click', (ev) => {
   ev.stopPropagation();
   sound.unlock();
-  game.centerCameraOnWorldX(WORLD_W / 2);
+  game.centerCameraOnWorldX(game.getFrontlineWorldX());
   sound.playClick();
 });
 document.getElementById('btn-cam-enemy')?.addEventListener('click', (ev) => {
   ev.stopPropagation();
   sound.unlock();
-  game.setCameraX(game.maxCameraX);
+  game.setCameraX(game.getMaxCameraX());
   sound.playClick();
 });
 
@@ -55,8 +55,8 @@ let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
 function resizeCanvas(): void {
   const rect = stageWrap.getBoundingClientRect();
-  const availW = Math.max(320, rect.width - 8);
-  const availH = Math.max(180, rect.height - 8);
+  const availW = Math.max(320, rect.width - 12);
+  const availH = Math.max(180, rect.height - 12);
   const aspect = VIEW_W / STAGE_H;
 
   let cssW = availW;
@@ -88,14 +88,21 @@ function clientToStage(clientX: number, clientY: number): { x: number; y: number
   return { x, y };
 }
 
+function clientToStageClamped(clientX: number, clientY: number): { x: number; y: number } {
+  const rect = canvas.getBoundingClientRect();
+  const rx = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+  const ry = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
+  return { x: rx * VIEW_W, y: ry * STAGE_H };
+}
+
 function stageToWorld(stagePos: { x: number; y: number }): { x: number; y: number } {
   return {
-    x: stagePos.x + game.cameraX,
-    y: stagePos.y
+    x: stagePos.x / game.cameraZoom + game.cameraX,
+    y: stagePos.y / game.cameraZoom + game.cameraY
   };
 }
 
-// Drag-to-place with floating portrait ghost from Bottom Command Dock onto Canvas cells
+// Drag-to-place with floating portrait ghost from Right Sidebar onto Canvas cells
 let activeDrag: {
   kind: 'building' | 'hero';
   id: BuildingId | HeroId;
@@ -123,9 +130,10 @@ hud.onStartCardDrag = (ev, kind, id) => {
 window.addEventListener('pointermove', (ev) => {
   if (!activeDrag) return;
   const dist = Math.hypot(ev.clientX - activeDrag.startX, ev.clientY - activeDrag.startY);
-  if (dist > 12) {
+  if (dist > 10) {
     if (!activeDrag.dragging) {
       activeDrag.dragging = true;
+      hud.hideTooltip();
       const base = import.meta.env.BASE_URL || './';
       elDragGhostImg.src =
         activeDrag.kind === 'building'
@@ -182,22 +190,36 @@ window.addEventListener('pointercancel', () => {
   elDragGhost.classList.add('hidden');
 });
 
-// Canvas Drag-to-Pan state (Red-Alert direct map panning when not placing a card)
-let panState: {
+// ==================== PC RTS Mouse Interaction States ====================
+// 1. Left-Button: Click/Double-Click OR Mouse Left-Drag Marquee Box Selection (touch falls back to pan)
+let leftAction: {
   pointerId: number;
+  pointerType: string;
+  startClientX: number;
+  startClientY: number;
+  startWorldX: number;
+  startWorldY: number;
+  startCameraX: number;
+  startCameraY: number;
+  mode: 'pending' | 'marquee' | 'touch_pan';
+} | null = null;
+
+// 2. Right-Button / Middle-Button: Drag to Pan 2D Camera OR Right-Click to Cancel/Toggle Hero Stance
+let rightPan: {
+  pointerId: number;
+  button: number;
   startClientX: number;
   startClientY: number;
   startCameraX: number;
+  startCameraY: number;
   moved: boolean;
 } | null = null;
 
-// Tap + Double-Tap on hero instant stance toggle
 let lastTapTime = 0;
 let lastTapX = 0;
 let lastTapY = 0;
 
 canvas.addEventListener('pointerdown', (ev) => {
-  if (ev.button === 2) return; // handled by contextmenu
   sound.unlock();
   const pos = clientToStage(ev.clientX, ev.clientY);
   if (!pos) return;
@@ -205,19 +227,46 @@ canvas.addEventListener('pointerdown', (ev) => {
   game.hoverWorldPos = world;
   game.hoverCell = game.worldToCell(world.x, world.y);
 
-  // When placing a card, aiming a Commander Skill, or Repositioning a hero, tap executes immediately with zero lag!
+  // Right-click or Middle-click drag camera pan (Red-Alert / StarCraft style!)
+  if (ev.button === 2 || ev.button === 1) {
+    ev.preventDefault();
+    hud.hideTooltip();
+    rightPan = {
+      pointerId: ev.pointerId,
+      button: ev.button,
+      startClientX: ev.clientX,
+      startClientY: ev.clientY,
+      startCameraX: game.cameraX,
+      startCameraY: game.cameraY,
+      moved: false
+    };
+    try {
+      canvas.setPointerCapture(ev.pointerId);
+    } catch {
+      // Ignore synthetic event
+    }
+    return;
+  }
+
+  if (ev.button !== 0) return;
+
+  // When placing a card, aiming a Commander Skill, or Repositioning a hero, left-click executes immediately!
   if (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null) {
+    hud.hideTooltip();
     game.handleCanvasClick(world.x, world.y);
     return;
   }
 
-  // Otherwise arm drag-to-pan (falls through to click/double-tap on pointerup if < 10px movement)
-  panState = {
+  leftAction = {
     pointerId: ev.pointerId,
+    pointerType: ev.pointerType,
     startClientX: ev.clientX,
     startClientY: ev.clientY,
+    startWorldX: world.x,
+    startWorldY: world.y,
     startCameraX: game.cameraX,
-    moved: false
+    startCameraY: game.cameraY,
+    mode: 'pending'
   };
   try {
     canvas.setPointerCapture(ev.pointerId);
@@ -232,44 +281,128 @@ canvas.addEventListener('pointermove', (ev) => {
     const world = stageToWorld(pos);
     game.hoverWorldPos = world;
     game.hoverCell = game.worldToCell(world.x, world.y);
+
+    // Rich PC battlefield entity hover tooltip (only when idle mouse hover, not dragging)
+    if (ev.pointerType === 'mouse' && !activeDrag && !leftAction && !rightPan) {
+      hud.updateFieldTooltip(ev.clientX, ev.clientY, world.x, world.y);
+    }
   } else if (!activeDrag) {
     game.hoverWorldPos = null;
     game.hoverCell = null;
+    hud.hideTooltip('field');
   }
 
-  if (panState && panState.pointerId === ev.pointerId) {
-    const dx = ev.clientX - panState.startClientX;
-    const dy = ev.clientY - panState.startClientY;
-    if (!panState.moved && Math.hypot(dx, dy) > 10) {
-      panState.moved = true;
+  // Handle Right/Middle-Drag Camera Panning
+  if (rightPan && rightPan.pointerId === ev.pointerId) {
+    const dx = ev.clientX - rightPan.startClientX;
+    const dy = ev.clientY - rightPan.startClientY;
+    if (!rightPan.moved && Math.hypot(dx, dy) > 8) {
+      rightPan.moved = true;
       canvas.classList.add('panning');
     }
-    if (panState.moved) {
+    if (rightPan.moved) {
       const rect = canvas.getBoundingClientRect();
-      const dxWorld = -(dx / Math.max(1, rect.width)) * VIEW_W;
-      game.setCameraX(panState.startCameraX + dxWorld, true);
+      const dxWorld = -(dx / Math.max(1, rect.width)) * game.getVisibleWorldW();
+      const dyWorld = -(dy / Math.max(1, rect.height)) * game.getVisibleWorldH();
+      game.targetCameraX = rightPan.startCameraX;
+      game.targetCameraY = rightPan.startCameraY;
+      game.panCamera(dxWorld, true, dyWorld);
+    }
+    return;
+  }
+
+  // Handle Left-Drag Marquee Box Selection (mouse) or Touch Pan
+  if (leftAction && leftAction.pointerId === ev.pointerId) {
+    const dx = ev.clientX - leftAction.startClientX;
+    const dy = ev.clientY - leftAction.startClientY;
+    if (leftAction.mode === 'pending' && Math.hypot(dx, dy) > 10) {
+      hud.hideTooltip();
+      if (leftAction.pointerType === 'mouse') {
+        leftAction.mode = 'marquee';
+        canvas.classList.add('marquee');
+      } else {
+        leftAction.mode = 'touch_pan';
+        canvas.classList.add('panning');
+      }
+    }
+
+    if (leftAction.mode === 'marquee') {
+      const curStage = clientToStageClamped(ev.clientX, ev.clientY);
+      const curWorld = stageToWorld(curStage);
+      game.marqueeRect = {
+        startX: leftAction.startWorldX,
+        startY: leftAction.startWorldY,
+        curX: curWorld.x,
+        curY: curWorld.y
+      };
+    } else if (leftAction.mode === 'touch_pan') {
+      const rect = canvas.getBoundingClientRect();
+      const dxWorld = -(dx / Math.max(1, rect.width)) * game.getVisibleWorldW();
+      const dyWorld = -(dy / Math.max(1, rect.height)) * game.getVisibleWorldH();
+      game.targetCameraX = leftAction.startCameraX;
+      game.targetCameraY = leftAction.startCameraY;
+      game.panCamera(dxWorld, true, dyWorld);
     }
   }
 });
 
 canvas.addEventListener('pointerup', (ev) => {
-  if (!panState || panState.pointerId !== ev.pointerId) return;
-  const wasMoved = panState.moved;
-  panState = null;
-  canvas.classList.remove('panning');
+  // Finalize Right / Middle button action
+  if (rightPan && rightPan.pointerId === ev.pointerId) {
+    const wasMoved = rightPan.moved;
+    const btn = rightPan.button;
+    rightPan = null;
+    canvas.classList.remove('panning');
+    try {
+      canvas.releasePointerCapture(ev.pointerId);
+    } catch {
+      // Ignore
+    }
+    if (!wasMoved && btn === 2) {
+      // Classic RTS Right-Click: cancel targeting OR instant-toggle hero stance under cursor!
+      if (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null) {
+        game.cancelTargeting();
+        sound.playClick();
+      } else {
+        const pos = clientToStage(ev.clientX, ev.clientY);
+        if (pos) {
+          const world = stageToWorld(pos);
+          game.toggleHeroStanceAtPoint(world.x, world.y);
+        }
+      }
+    }
+    return;
+  }
+
+  // Finalize Left button action
+  if (!leftAction || leftAction.pointerId !== ev.pointerId) return;
+  const act = leftAction;
+  leftAction = null;
+  canvas.classList.remove('panning', 'marquee');
   try {
     canvas.releasePointerCapture(ev.pointerId);
   } catch {
     // Ignore
   }
 
-  if (wasMoved) return;
+  if (act.mode === 'marquee') {
+    const rect = game.marqueeRect;
+    game.marqueeRect = null;
+    if (rect) {
+      const count = game.selectHeroesInWorldRect(rect.startX, rect.startY, rect.curX, rect.curY);
+      if (count >= 2) {
+        game.showToast(`🎖 已框选 ${count} 位名将 — 按 G 固守 / X 突击 / Shift+F1~F3 存编队！`, 2.4);
+      }
+    }
+    return;
+  }
+
+  if (act.mode === 'touch_pan') return;
 
   const pos = clientToStage(ev.clientX, ev.clientY);
   if (!pos) return;
   const world = stageToWorld(pos);
 
-  // Check if user tapped left/right scroll edge chevron when nothing is clicked
   const now = performance.now();
   const isDoubleTap =
     !game.selection &&
@@ -289,7 +422,7 @@ canvas.addEventListener('pointerup', (ev) => {
     if (pos.x <= 38 && game.cameraX > 12) {
       game.panCamera(-320);
       sound.playClick();
-    } else if (pos.x >= VIEW_W - 38 && game.cameraX < game.maxCameraX - 12) {
+    } else if (pos.x >= VIEW_W - 38 && game.cameraX < game.getMaxCameraX() - 12) {
       game.panCamera(320);
       sound.playClick();
     }
@@ -297,8 +430,13 @@ canvas.addEventListener('pointerup', (ev) => {
 });
 
 canvas.addEventListener('pointercancel', (ev) => {
-  if (panState && panState.pointerId === ev.pointerId) {
-    panState = null;
+  if (leftAction && leftAction.pointerId === ev.pointerId) {
+    leftAction = null;
+    game.marqueeRect = null;
+    canvas.classList.remove('panning', 'marquee');
+  }
+  if (rightPan && rightPan.pointerId === ev.pointerId) {
+    rightPan = null;
     canvas.classList.remove('panning');
   }
 });
@@ -307,38 +445,37 @@ canvas.addEventListener('pointerleave', () => {
   if (!activeDrag) {
     game.hoverCell = null;
     game.hoverWorldPos = null;
+    hud.hideTooltip('field');
   }
 });
 
-// Mouse wheel / Trackpad horizontal scroll pans the Red-Alert battlefield
+// Suppress native browser context menu on canvas (right-click & right-drag handled above)
+canvas.addEventListener('contextmenu', (ev) => {
+  ev.preventDefault();
+});
+
+// Mouse Wheel: Smooth Cursor-Anchored Zoom (0.82x..1.25x) | Shift+Wheel or Horizontal Trackpad Pans Camera
 canvas.addEventListener(
   'wheel',
   (ev) => {
     if (hud.isTitleVisible()) return;
     ev.preventDefault();
-    const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
-    game.panCamera(delta * 0.9);
+    hud.hideTooltip('field');
+
+    if (ev.shiftKey || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) {
+      const panDelta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+      game.panCamera(panDelta * 1.15);
+      return;
+    }
+
+    const pos = clientToStage(ev.clientX, ev.clientY) ?? { x: VIEW_W / 2, y: STAGE_H / 2 };
+    const zoomFactor = ev.deltaY < 0 ? 1.09 : 0.92;
+    game.setZoomAt(game.targetZoom * zoomFactor, pos.x, pos.y);
   },
   { passive: false }
 );
 
-// Right-click on canvas: cancel targeting/selection OR instant-toggle hero stance!
-canvas.addEventListener('contextmenu', (ev) => {
-  ev.preventDefault();
-  sound.unlock();
-  if (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null) {
-    game.cancelTargeting();
-    sound.playClick();
-    return;
-  }
-  const pos = clientToStage(ev.clientX, ev.clientY);
-  if (pos) {
-    const world = stageToWorld(pos);
-    game.toggleHeroStanceAtPoint(world.x, world.y);
-  }
-});
-
-// Continuous Camera Pan Keys (WASD / ArrowLeft / ArrowRight)
+// Continuous Camera Pan Keys (WASD / Arrow Keys)
 const heldPanKeys = new Set<string>();
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -347,18 +484,60 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
 }
 
-// Commercial Desktop Keyboard Shortcuts
+// Commercial PC RTS Keyboard Shortcuts
 window.addEventListener('keydown', (ev) => {
   if (hud.isTitleVisible() || isTypingTarget(ev.target)) return;
 
-  if (ev.code === 'ArrowLeft' || ev.code === 'ArrowRight' || ev.code === 'KeyA' || ev.code === 'KeyD') {
+  // Squad Control Groups: F1 / F2 / F3 (Recall) & Shift+F1..F3 (Assign)
+  if (ev.code === 'F1' || ev.code === 'F2' || ev.code === 'F3') {
+    ev.preventDefault();
+    const slot = Number(ev.code.slice(1)) as 1 | 2 | 3;
+    if (ev.shiftKey) {
+      game.assignSquadGroup(slot);
+    } else {
+      game.recallSquadGroup(slot);
+    }
+    return;
+  }
+
+  // Ctrl+1 / Ctrl+2 / Ctrl+3 also assigns Squad Control Groups
+  if (ev.ctrlKey && (ev.key === '1' || ev.key === '2' || ev.key === '3')) {
+    ev.preventDefault();
+    game.assignSquadGroup(Number(ev.key) as 1 | 2 | 3);
+    return;
+  }
+
+  // Tab toggles Live Combat DPS & Reaction Telemetry Overlay
+  if (ev.key === 'Tab') {
+    ev.preventDefault();
+    hud.toggleDpsOverlay();
+    return;
+  }
+
+  // 2D Camera Pan Keys (WASD / Arrow Keys)
+  if (
+    ev.code === 'ArrowLeft' ||
+    ev.code === 'ArrowRight' ||
+    ev.code === 'ArrowUp' ||
+    ev.code === 'ArrowDown' ||
+    ev.code === 'KeyA' ||
+    ev.code === 'KeyD' ||
+    ev.code === 'KeyW' ||
+    ev.code === 'KeyS'
+  ) {
     heldPanKeys.add(ev.code);
     return;
   }
 
   if (ev.key === 'Escape') {
     game.cancelTargeting();
+    game.clearSquadSelection();
     game.inspect = null;
+    hud.closeDpsOverlay();
+    hud.hideTooltip();
+  } else if (ev.key === '0') {
+    game.resetZoom();
+    sound.playClick();
   } else if (ev.key === ' ') {
     ev.preventDefault();
     game.paused = !game.paused;
@@ -378,17 +557,17 @@ window.addEventListener('keydown', (ev) => {
     hud.cycleDockTab();
     sound.playClick();
   } else if (ev.key === 'g' || ev.key === 'G' || ev.key === 'z' || ev.key === 'Z') {
-    game.setAllHeroesStance('guard');
+    game.setSelectedHeroesStance('guard');
   } else if (ev.key === 'x' || ev.key === 'X') {
-    game.setAllHeroesStance('assault');
+    game.setSelectedHeroesStance('assault');
   } else if (ev.key === 'h' || ev.key === 'H') {
     game.setCameraX(0);
     sound.playClick();
   } else if (ev.key === 'j' || ev.key === 'J') {
-    game.centerCameraOnWorldX(WORLD_W / 2);
+    game.centerCameraOnWorldX(game.getFrontlineWorldX());
     sound.playClick();
   } else if (ev.key === 'k' || ev.key === 'K') {
-    game.setCameraX(game.maxCameraX);
+    game.setCameraX(game.getMaxCameraX());
     sound.playClick();
   } else if (ev.key >= '1' && ev.key <= '9') {
     hud.selectSlotByIndex(Number(ev.key) - 1);
@@ -401,12 +580,14 @@ window.addEventListener('keyup', (ev) => {
 
 window.addEventListener('blur', () => {
   heldPanKeys.clear();
+  hud.hideTooltip();
 });
 
-// Auto-pause & audio suspend when user locks mobile screen or switches tabs
+// Auto-pause & audio suspend when user switches browser tabs
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     heldPanKeys.clear();
+    hud.hideTooltip();
     if (!hud.isTitleVisible() && game.outcome === 'playing') {
       game.paused = true;
     }
@@ -417,6 +598,9 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('resize', resizeCanvas);
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => resizeCanvas()).observe(stageWrap);
+}
 resizeCanvas();
 
 let lastTs = performance.now();
@@ -425,32 +609,37 @@ function loop(ts: number): void {
   lastTs = ts;
 
   try {
-    // Smooth keyboard camera panning (works even while paused!)
+    // Smooth 2D keyboard camera panning (works even while paused!)
     if (!hud.isTitleVisible()) {
+      const panSpeed = 820 / Math.max(0.75, game.cameraZoom);
       const panLeft = heldPanKeys.has('ArrowLeft') || heldPanKeys.has('KeyA');
       const panRight = heldPanKeys.has('ArrowRight') || heldPanKeys.has('KeyD');
-      if (panLeft && !panRight) {
-        game.panCamera(-780 * dt);
-      } else if (panRight && !panLeft) {
-        game.panCamera(780 * dt);
+      const panUp = heldPanKeys.has('ArrowUp') || heldPanKeys.has('KeyW');
+      const panDown = heldPanKeys.has('ArrowDown') || heldPanKeys.has('KeyS');
+      const dx = (panRight ? 1 : 0) - (panLeft ? 1 : 0);
+      const dy = (panDown ? 1 : 0) - (panUp ? 1 : 0);
+      if (dx !== 0 || dy !== 0) {
+        game.panCamera(dx * panSpeed * dt, false, dy * panSpeed * 0.72 * dt);
       }
     }
 
     // Edge auto-pan when dragging a card near left/right edge of the stage
     if (activeDrag?.dragging && activeDrag.lastStageX !== null && activeDrag.lastStageY !== null) {
       if (activeDrag.lastStageX < 92) {
-        game.panCamera(-540 * dt);
-        game.hoverCell = game.worldToCell(activeDrag.lastStageX + game.cameraX, activeDrag.lastStageY);
+        game.panCamera(-560 * dt);
+        const w = stageToWorld({ x: activeDrag.lastStageX, y: activeDrag.lastStageY });
+        game.hoverCell = game.worldToCell(w.x, w.y);
       } else if (activeDrag.lastStageX > VIEW_W - 92) {
-        game.panCamera(540 * dt);
-        game.hoverCell = game.worldToCell(activeDrag.lastStageX + game.cameraX, activeDrag.lastStageY);
+        game.panCamera(560 * dt);
+        const w = stageToWorld({ x: activeDrag.lastStageX, y: activeDrag.lastStageY });
+        game.hoverCell = game.worldToCell(w.x, w.y);
       }
     }
 
-    // Keep cursor crisp (crosshair while placing/aiming/repositioning, grab otherwise)
+    // Keep cursor crisp (crosshair while placing/aiming/repositioning)
     canvas.classList.toggle(
       'placing',
-      game.selection !== null || game.activeCommanderSkill !== null || game.repositionHeroUid !== null
+      Boolean(game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null)
     );
 
     game.update(dt);
@@ -463,8 +652,9 @@ function loop(ts: number): void {
     minimap.render(ts / 1000);
     hud.update();
   } catch (err) {
-    console.error('Frame error recovered:', err);
+    console.error('[SanguoTD PC] loop error:', err);
   }
+
   requestAnimationFrame(loop);
 }
 

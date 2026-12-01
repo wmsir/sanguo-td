@@ -9,7 +9,6 @@ import {
   PLAYER_CITADEL_X,
   ROWS,
   STAGE_H,
-  VIEW_W,
   WORLD_W
 } from '../engine/game';
 
@@ -297,18 +296,20 @@ export class MinimapController {
       }
     }
 
-    // 10. Crisp White Glowing Camera Viewport Rectangle
+    // 10. Crisp White Glowing Camera Viewport Rectangle (tracks live zoom & pan!)
     const vx = this.game.cameraX * sx;
-    const vw = VIEW_W * sx;
-    ctx.fillStyle = 'rgba(255, 252, 236, 0.08)';
-    ctx.fillRect(vx + 0.8, 1.2, vw - 1.6, h - 2.4);
+    const vw = Math.min(w - 1.6, this.game.getVisibleWorldW() * sx);
+    const vy = Math.max(1.2, this.game.cameraY * sy);
+    const vh = Math.min(h - 2.4, this.game.getVisibleWorldH() * sy);
+    ctx.fillStyle = 'rgba(255, 252, 236, 0.09)';
+    ctx.fillRect(vx + 0.8, vy, Math.max(8, vw - 1.6), Math.max(8, vh));
 
     ctx.save();
     ctx.shadowColor = 'rgba(255, 255, 255, 0.85)';
     ctx.shadowBlur = 4;
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(vx + 0.8, 1.2, vw - 1.6, h - 2.4);
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(vx + 0.8, vy, Math.max(8, vw - 1.6), Math.max(8, vh));
     ctx.restore();
 
     ctx.restore();

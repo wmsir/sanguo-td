@@ -122,12 +122,21 @@ function getStitchedPanorama(mapImg: HTMLImageElement): HTMLCanvasElement {
   return off;
 }
 
+export interface RenderGameOptions {
+  lowPower?: boolean;
+}
+
 export function renderGame(
   ctx: CanvasRenderingContext2D,
   game: GameEngine,
-  timeSec: number
+  timeSec: number,
+  options?: RenderGameOptions
 ): void {
   ctx.save();
+
+  // Warm dark obsidian slate backdrop (visible cleanly as subtle top/bottom matte when zoomed out < 1.0x)
+  ctx.fillStyle = '#140e0a';
+  ctx.fillRect(0, 0, VIEW_W, STAGE_H);
 
   // Camera shake on impact / combo
   if (game.vfx.shakeTimer > 0) {
@@ -136,16 +145,17 @@ export function renderGame(
     ctx.translate(sx, sy);
   }
 
-  // ==================== WORLD SPACE (translated by -game.cameraX) ====================
+  // ==================== WORLD SPACE (scaled by cameraZoom & translated by -cameraX, -cameraY) ====================
   ctx.save();
-  ctx.translate(-game.cameraX, 0);
+  ctx.scale(game.cameraZoom, game.cameraZoom);
+  ctx.translate(-game.cameraX, -game.cameraY);
 
   // 1. Photorealistic 2.5D Wide Panorama Base (1920x560 seamless Han Citadel -> 15-col Battlefield -> Enemy Fortress)
   const mapImg = assets.get('map_base');
   if (mapImg) {
     const pano = getStitchedPanorama(mapImg);
-    const visX = Math.max(0, Math.min(WORLD_W - VIEW_W, Math.floor(game.cameraX)));
-    const visW = Math.min(WORLD_W - visX, VIEW_W + 2);
+    const visX = Math.max(0, Math.min(WORLD_W, Math.floor(game.cameraX) - 2));
+    const visW = Math.min(WORLD_W - visX, Math.ceil(game.getVisibleWorldW()) + 6);
     ctx.drawImage(pano, visX, 0, visW, STAGE_H, visX, 0, visW, STAGE_H);
   } else {
     const bg = ctx.createLinearGradient(0, 0, WORLD_W, STAGE_H);
@@ -154,6 +164,18 @@ export function renderGame(
     bg.addColorStop(1, '#261a16');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, WORLD_W, STAGE_H);
+  }
+
+  // Subtle carved top/bottom parchment border lines when zoomed out to grand strategic view
+  if (game.cameraZoom < 0.995) {
+    ctx.strokeStyle = 'rgba(184, 138, 62, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.lineTo(WORLD_W, 1);
+    ctx.moveTo(0, STAGE_H - 1);
+    ctx.lineTo(WORLD_W, STAGE_H - 1);
+    ctx.stroke();
   }
 
   // 2. Photorealistic Special Terrain Tiles (Water Shoals, Oil Grass, Stone Highlands) + Tactical Grid Markers
@@ -194,7 +216,9 @@ export function renderGame(
     });
   }
   for (const h of game.heroes) {
-    const isSel = game.inspect?.kind === 'hero' && game.inspect.uid === h.uid;
+    const isSel =
+      (game.inspect?.kind === 'hero' && game.inspect.uid === h.uid) ||
+      game.selectedHeroUids.has(h.uid);
     const terrain = game.tiles[h.row]?.[h.col]?.terrain ?? 'plain';
     items.push({
       y: h.y + 1,
@@ -234,11 +258,26 @@ export function renderGame(
   // 9. Additive Combat VFX (Shockwaves, Multi-branch Lightning, Embers, Floating Damage)
   drawVfx(ctx, game);
 
+  // 9b. Red-Alert Left-Drag Marquee Box Selection Rectangle (World Space)
+  if (game.marqueeRect) {
+    const rx = Math.min(game.marqueeRect.startX, game.marqueeRect.curX);
+    const ry = Math.min(game.marqueeRect.startY, game.marqueeRect.curY);
+    const rw = Math.abs(game.marqueeRect.curX - game.marqueeRect.startX);
+    const rh = Math.abs(game.marqueeRect.curY - game.marqueeRect.startY);
+    ctx.save();
+    ctx.fillStyle = 'rgba(78, 224, 156, 0.16)';
+    ctx.fillRect(rx, ry, rw, rh);
+    ctx.strokeStyle = '#58f2a8';
+    ctx.lineWidth = 1.8 / game.cameraZoom;
+    ctx.strokeRect(rx, ry, rw, rh);
+    ctx.restore();
+  }
+
   ctx.restore();
   // ==================== SCREEN SPACE (anchored to 1280x560 viewport) ====================
 
   // 10. Atmospheric Golden-Hour Sunbeams, Drifting Battlefield Embers & Vignette
-  drawAtmosphere(ctx, timeSec, game.cameraX);
+  drawAtmosphere(ctx, timeSec, game.cameraX, Boolean(options?.lowPower));
 
   // 10b. Red-Alert Scroll Edge Indicators & Offscreen Threat Arrows
   drawEdgePanHints(ctx, game, timeSec);
@@ -1046,7 +1085,12 @@ function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
   }
 }
 
-function drawAtmosphere(ctx: CanvasRenderingContext2D, time: number, cameraX: number): void {
+function drawAtmosphere(
+  ctx: CanvasRenderingContext2D,
+  time: number,
+  cameraX: number,
+  lowPower = false
+): void {
   ctx.save();
   // Subtle golden-hour volumetric sunbeams slanted from top-left
   ctx.globalCompositeOperation = 'lighter';
@@ -1063,8 +1107,10 @@ function drawAtmosphere(ctx: CanvasRenderingContext2D, time: number, cameraX: nu
   ctx.closePath();
   ctx.fill();
 
-  // Ambient drifting dust motes & warm war embers with subtle parallax
-  for (const m of AMBIENT_MOTES) {
+  // Ambient drifting dust motes & warm war embers with subtle parallax (halved in mobile lowPower mode)
+  const step = lowPower ? 2 : 1;
+  for (let i = 0; i < AMBIENT_MOTES.length; i += step) {
+    const m = AMBIENT_MOTES[i];
     const mx = ((m.x + time * m.vx - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
     const my = (m.y + time * m.vy + STAGE_H * 4) % STAGE_H;
     const pulse = 0.3 + 0.35 * Math.sin(time * 2.5 + m.x);
@@ -1112,8 +1158,10 @@ function drawEdgePanHints(ctx: CanvasRenderingContext2D, game: GameEngine, time:
   }
 
   // Right edge scroll chevron when more battlefield exists to the right
-  if (game.cameraX < game.maxCameraX - 12) {
-    const offscreenRightEnemies = game.enemies.filter((e) => e.hp > 0 && e.x > game.cameraX + VIEW_W - 12);
+  const maxCamX = game.getMaxCameraX();
+  if (game.cameraX < maxCamX - 12) {
+    const visRight = game.cameraX + game.getVisibleWorldW();
+    const offscreenRightEnemies = game.enemies.filter((e) => e.hp > 0 && e.x > visRight - 12);
     const hasRightAlert = offscreenRightEnemies.length > 0 || game.getIncomingLaneWarnings().length > 0;
     ctx.fillStyle = hasRightAlert ? `rgba(185, 38, 34, ${0.65 + 0.2 * Math.sin(time * 10)})` : `rgba(20, 14, 9, ${pulse * 0.8})`;
     ctx.strokeStyle = hasRightAlert ? '#ffd166' : 'rgba(247, 206, 104, 0.55)';

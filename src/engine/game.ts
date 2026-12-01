@@ -5,6 +5,7 @@ import { HERO_DEFS } from '../data/heroes';
 import { STRATAGEM_POOL } from '../data/stratagems';
 import {
   AllyUnit,
+  BattleLogEntry,
   BuildingId,
   BuildingInstance,
   CampaignDef,
@@ -19,6 +20,7 @@ import {
   InspectSelection,
   PlacementSelection,
   Projectile,
+  ReactionKind,
   StatusEffect,
   StrategicOutpost,
   StratagemDef,
@@ -140,10 +142,26 @@ export class GameEngine {
   private crateKillAccum = 0;
   private endlessWaveDef: WaveDef | null = null;
 
-  // Red-Alert scrollable battlefield camera state
+  // Red-Alert scrollable & zoomable battlefield camera state
   cameraX = 0;
   targetCameraX = 0;
-  readonly maxCameraX = WORLD_W - VIEW_W; // 640
+  cameraY = 0;
+  targetCameraY = 0;
+  cameraZoom = 1;
+  targetZoom = 1;
+  readonly minZoom = 0.82;
+  readonly maxZoom = 1.25;
+  readonly maxCameraX = WORLD_W - VIEW_W; // 640 at 1.0x zoom
+
+  // PC Desktop RTS Box Selection, Squad Control Groups, Telemetry & War Chronicle
+  selectedHeroUids = new Set<number>();
+  squadGroups: Record<1 | 2 | 3, number[]> = { 1: [], 2: [], 3: [] };
+  marqueeRect: { startX: number; startY: number; curX: number; curY: number } | null = null;
+  reactionCounts: Record<ReactionKind, number> = { wildfire: 0, electro: 0, steam: 0, vortex: 0 };
+  battleLog: BattleLogEntry[] = [];
+  private nextLogId = 1;
+  private lastReactionLogSec = -10;
+  private activeHeroSourceUid: number | undefined = undefined;
 
   // 1v1 PvP & Online Multiplayer state
   pvpMode: PvpMode = 'campaign';
@@ -183,20 +201,290 @@ export class GameEngine {
     return this.elapsedTotal;
   }
 
+  getVisibleWorldW(zoom = this.cameraZoom): number {
+    return VIEW_W / Math.max(this.minZoom, zoom);
+  }
+
+  getVisibleWorldH(zoom = this.cameraZoom): number {
+    return STAGE_H / Math.max(this.minZoom, zoom);
+  }
+
+  getMaxCameraX(zoom = this.cameraZoom): number {
+    return Math.max(0, WORLD_W - VIEW_W / Math.max(this.minZoom, zoom));
+  }
+
+  private clampCameraValues(x: number, y: number, zoom: number): { x: number; y: number; zoom: number } {
+    const z = Math.max(this.minZoom, Math.min(this.maxZoom, zoom));
+    const visW = VIEW_W / z;
+    const visH = STAGE_H / z;
+    const maxX = Math.max(0, WORLD_W - visW);
+    const cx = Math.max(0, Math.min(maxX, x));
+    let cy: number;
+    if (z <= 1.001) {
+      cy = (STAGE_H - visH) / 2;
+    } else {
+      const maxY = Math.max(0, STAGE_H - visH);
+      cy = Math.max(0, Math.min(maxY, y));
+    }
+    return { x: cx, y: cy, zoom: z };
+  }
+
   setCameraX(x: number, instant = false): void {
-    const clamped = Math.max(0, Math.min(this.maxCameraX, x));
-    this.targetCameraX = clamped;
+    const c = this.clampCameraValues(x, this.targetCameraY, this.targetZoom);
+    this.targetCameraX = c.x;
+    this.targetCameraY = c.y;
     if (instant) {
-      this.cameraX = clamped;
+      this.cameraX = c.x;
+      this.cameraY = c.y;
     }
   }
 
-  panCamera(dx: number, instant = false): void {
-    this.setCameraX(this.targetCameraX + dx, instant);
+  panCamera(dx: number, instant = false, dy = 0): void {
+    const c = this.clampCameraValues(this.targetCameraX + dx, this.targetCameraY + dy, this.targetZoom);
+    this.targetCameraX = c.x;
+    this.targetCameraY = c.y;
+    if (instant) {
+      this.cameraX = c.x;
+      this.cameraY = c.y;
+    }
   }
 
   centerCameraOnWorldX(worldX: number, instant = false): void {
-    this.setCameraX(worldX - VIEW_W / 2, instant);
+    const visW = VIEW_W / this.targetZoom;
+    this.setCameraX(worldX - visW / 2, instant);
+  }
+
+  setZoomAt(newZoom: number, stageX = VIEW_W / 2, stageY = STAGE_H / 2, instant = false): void {
+    const clampedZ = Math.max(this.minZoom, Math.min(this.maxZoom, newZoom));
+    const anchorWx = stageX / this.targetZoom + this.targetCameraX;
+    const anchorWy = stageY / this.targetZoom + this.targetCameraY;
+    const nextX = anchorWx - stageX / clampedZ;
+    const nextY = anchorWy - stageY / clampedZ;
+    const c = this.clampCameraValues(nextX, nextY, clampedZ);
+    this.targetZoom = c.zoom;
+    this.targetCameraX = c.x;
+    this.targetCameraY = c.y;
+    if (instant) {
+      this.cameraZoom = c.zoom;
+      this.cameraX = c.x;
+      this.cameraY = c.y;
+    }
+  }
+
+  resetZoom(instant = false): void {
+    this.setZoomAt(1.0, VIEW_W / 2, STAGE_H / 2, instant);
+  }
+
+  /**
+   * Shared helper for Mobile & PC swipe/drag collection:
+   * Sweeps all Supply Crates and Grain Orbs within `radius` of `(worldX, worldY)`.
+   */
+  sweepCollectAt(worldX: number, worldY: number, radius = 75): boolean {
+    let collectedAny = false;
+    for (const crate of this.crates) {
+      if (!crate.collected && Math.hypot(crate.x - worldX, crate.y - worldY) <= Math.max(44, radius)) {
+        this.collectCrate(crate);
+        collectedAny = true;
+      }
+    }
+
+    let orbBonus = 0;
+    for (const orb of this.orbs) {
+      if (!orb.flying && !orb.collected && Math.hypot(orb.x - worldX, orb.y - worldY) <= radius) {
+        orb.flying = true;
+        const amt = Math.round(orb.amount * 1.2);
+        this.grain += amt;
+        orbBonus += amt;
+        this.vfx.burst(orb.x, orb.y, '#ffe066', 6, 60, 3);
+      }
+    }
+    if (orbBonus > 0) {
+      this.vfx.addText(worldX, worldY - 12, `+${orbBonus} 粮草`, '#ffe066', 14);
+      sound.playGrain();
+      this.haptic(10);
+      collectedAny = true;
+    }
+    return collectedAny;
+  }
+
+  /**
+   * Shared helper for Smart Frontline Auto-Follow Camera:
+   * Returns the world X coordinate of the active clash / leading frontline enemy.
+   */
+  getFrontlineWorldX(): number {
+    let leftmostEnemyX = Infinity;
+    for (const e of this.enemies) {
+      if (e.hp > 0 && e.x < leftmostEnemyX) {
+        leftmostEnemyX = e.x;
+      }
+    }
+    if (Number.isFinite(leftmostEnemyX)) {
+      return Math.max(VIEW_W / 2, Math.min(WORLD_W - VIEW_W / 2, leftmostEnemyX - 60));
+    }
+    let rightmostPushX = -Infinity;
+    for (const h of this.heroes) {
+      if (h.stance === 'assault' && h.x > rightmostPushX) rightmostPushX = h.x;
+    }
+    for (const a of this.allies) {
+      if (a.hp > 0 && a.x > rightmostPushX) rightmostPushX = a.x;
+    }
+    if (Number.isFinite(rightmostPushX)) {
+      return Math.max(VIEW_W / 2, Math.min(WORLD_W - VIEW_W / 2, rightmostPushX + 90));
+    }
+    return VIEW_W / 2;
+  }
+
+  logEvent(kind: BattleLogEntry['kind'], text: string): void {
+    const total = Math.max(0, Math.floor(this.elapsedTotal));
+    const mm = String(Math.floor(total / 60)).padStart(2, '0');
+    const ss = String(total % 60).padStart(2, '0');
+    this.battleLog.push({
+      id: this.nextLogId++,
+      timeStr: `${mm}:${ss}`,
+      text,
+      kind
+    });
+    if (this.battleLog.length > 40) {
+      this.battleLog.shift();
+    }
+  }
+
+  selectHeroesInWorldRect(x1: number, y1: number, x2: number, y2: number): number {
+    const minX = Math.min(x1, x2) - 26;
+    const maxX = Math.max(x1, x2) + 26;
+    const minY = Math.min(y1, y2) - 26;
+    const maxY = Math.max(y1, y2) + 26;
+    this.selectedHeroUids.clear();
+    for (const h of this.heroes) {
+      if (h.hp > 0 && h.x >= minX && h.x <= maxX && h.y >= minY && h.y <= maxY) {
+        this.selectedHeroUids.add(h.uid);
+      }
+    }
+    if (this.selectedHeroUids.size === 1) {
+      const onlyUid = Array.from(this.selectedHeroUids)[0];
+      this.inspect = { kind: 'hero', uid: onlyUid };
+    } else if (this.selectedHeroUids.size > 1) {
+      this.inspect = null;
+      sound.playClick();
+    }
+    return this.selectedHeroUids.size;
+  }
+
+  getSelectedHeroes(): HeroInstance[] {
+    if (this.selectedHeroUids.size === 0) return [];
+    const alive: HeroInstance[] = [];
+    for (const h of this.heroes) {
+      if (h.hp > 0 && this.selectedHeroUids.has(h.uid)) {
+        alive.push(h);
+      }
+    }
+    return alive;
+  }
+
+  clearSquadSelection(): void {
+    this.selectedHeroUids.clear();
+  }
+
+  setSelectedHeroesStance(stance: 'guard' | 'assault'): number {
+    const squad = this.getSelectedHeroes();
+    if (squad.length === 0) {
+      return this.setAllHeroesStance(stance);
+    }
+    let changed = 0;
+    for (const h of squad) {
+      if (h.stance !== stance) {
+        h.stance = stance;
+        changed++;
+        this.vfx.burst(h.x, h.y, stance === 'guard' ? '#6cc4ff' : '#ff6b6b', 6, 65, 2.8);
+      }
+    }
+    if (changed > 0) {
+      const label = stance === 'assault' ? '【突击】' : '【固守】';
+      this.showToast(`🎖 已命选中编队 (${squad.length}将) 切换${label}！`, 2.0);
+      sound.playDrum();
+      this.onActionEvent?.('stance');
+    }
+    return changed;
+  }
+
+  triggerSelectedHeroesSkills(): number {
+    const squad = this.getSelectedHeroes();
+    let fired = 0;
+    for (const h of squad) {
+      if (h.rage >= 100 && this.triggerHeroSkill(h.uid)) {
+        fired++;
+      }
+    }
+    if (fired === 0 && squad.length > 0) {
+      this.showToast('选中编队暂无满怒名将！', 1.6);
+    }
+    return fired;
+  }
+
+  assignSquadGroup(slot: 1 | 2 | 3): number {
+    let ids = this.getSelectedHeroes().map((h) => h.uid);
+    if (ids.length === 0 && this.inspect?.kind === 'hero') {
+      ids = [this.inspect.uid];
+    }
+    if (ids.length === 0) {
+      this.showToast(`请先框选或点选名将，再按 Shift+F${slot} / Ctrl+${slot} 编队！`, 2.2);
+      return 0;
+    }
+    this.squadGroups[slot] = ids;
+    this.showToast(`🎖 已编入【第${slot}编队】(${ids.length}名将) — 按 F${slot} 快速调度！`, 2.2);
+    sound.playClick();
+    return ids.length;
+  }
+
+  recallSquadGroup(slot: 1 | 2 | 3): number {
+    const aliveIds = this.squadGroups[slot].filter((uid) => this.heroes.some((h) => h.uid === uid && h.hp > 0));
+    this.squadGroups[slot] = aliveIds;
+    if (aliveIds.length === 0) {
+      this.showToast(`【第${slot}编队】暂无在场名将，请先框选后编队！`, 1.8);
+      return 0;
+    }
+    this.selectedHeroUids = new Set(aliveIds);
+    this.inspect = aliveIds.length === 1 ? { kind: 'hero', uid: aliveIds[0] } : null;
+    let sumX = 0;
+    for (const uid of aliveIds) {
+      const h = this.heroes.find((x) => x.uid === uid);
+      if (h) sumX += h.x;
+    }
+    this.centerCameraOnWorldX(sumX / aliveIds.length);
+    sound.playClick();
+    return aliveIds.length;
+  }
+
+  getHoverEntityAt(
+    worldX: number,
+    worldY: number
+  ):
+    | { kind: 'hero'; hero: HeroInstance }
+    | { kind: 'enemy'; enemy: EnemyInstance }
+    | { kind: 'building'; building: BuildingInstance }
+    | { kind: 'outpost'; outpost: StrategicOutpost }
+    | null {
+    for (const h of this.heroes) {
+      if (Math.hypot(h.x - worldX, h.y - worldY) <= 34) {
+        return { kind: 'hero', hero: h };
+      }
+    }
+    for (const e of this.enemies) {
+      if (e.hp > 0 && Math.hypot(e.x - worldX, e.y - worldY) <= (e.isBoss ? 44 : 28)) {
+        return { kind: 'enemy', enemy: e };
+      }
+    }
+    for (const b of this.buildings) {
+      if (Math.hypot(b.x - worldX, b.y - worldY) <= 34) {
+        return { kind: 'building', building: b };
+      }
+    }
+    for (const op of this.outposts) {
+      if (Math.hypot(op.x - worldX, op.y - worldY) <= 40) {
+        return { kind: 'outpost', outpost: op };
+      }
+    }
+    return null;
   }
 
   getOutpostIncome(): { grainPerSec: number; ironPerSec: number; capturedCount: number } {
@@ -390,6 +678,16 @@ export class GameEngine {
     this.endlessWaveDef = null;
     this.cameraX = 0;
     this.targetCameraX = 0;
+    this.cameraY = 0;
+    this.targetCameraY = 0;
+    this.cameraZoom = 1;
+    this.targetZoom = 1;
+    this.selectedHeroUids.clear();
+    this.squadGroups = { 1: [], 2: [], 3: [] };
+    this.marqueeRect = null;
+    this.reactionCounts = { wildfire: 0, electro: 0, steam: 0, vortex: 0 };
+    this.battleLog = [];
+    this.lastReactionLogSec = -10;
     this.elapsedTotal = 0;
 
     this.tiles = Array.from({ length: ROWS }, (_, r) =>
@@ -406,6 +704,7 @@ export class GameEngine {
 
     this.initOutposts();
     this.setupWave(0);
+    this.logEvent('info', `⚔ ${camp.name} 开战，开始部署阵线！`);
     this.showToast(`${camp.name} — 开始布阵！`);
     if (playIntroSound) sound.playDrum();
     this.onModalStateChange?.();
@@ -492,6 +791,16 @@ export class GameEngine {
     this.reactionStreakTimer = 0;
     this.cameraX = 0;
     this.targetCameraX = 0;
+    this.cameraY = 0;
+    this.targetCameraY = 0;
+    this.cameraZoom = 1;
+    this.targetZoom = 1;
+    this.selectedHeroUids.clear();
+    this.squadGroups = { 1: [], 2: [], 3: [] };
+    this.marqueeRect = null;
+    this.reactionCounts = { wildfire: 0, electro: 0, steam: 0, vortex: 0 };
+    this.battleLog = [];
+    this.lastReactionLogSec = -10;
     this.elapsedTotal = 0;
 
     this.tiles = Array.from({ length: ROWS }, (_, r) =>
@@ -506,6 +815,7 @@ export class GameEngine {
       }))
     );
     this.initOutposts();
+    this.logEvent('pvp', mode === 'pvp_ai' ? '⚔ 1v1 人机红警对决开始！' : '🌐 1v1 WebRTC 联机对战开始！');
 
     if (mode === 'pvp_ai') {
       this.pvpAi = new PvpAiCommander({
@@ -527,7 +837,7 @@ export class GameEngine {
     this.queuePvpAmbientWave(1, 3.0);
 
     const title = mode === 'pvp_ai' ? '1v1 人机对决开始' : '1v1 在线对战开始';
-    const sub = '切换底部【⚔ 派兵奇袭】突袭对手并叠加经济，率先破城即胜！';
+    const sub = '切换【⚔ 派兵奇袭】突袭对手并叠加经济，率先破城即胜！';
     this.vfx.showBanner(title, sub, '#ffd166', 2.4);
     this.showToast(`${title} — 准备布阵与派兵奇袭！`, 2.8);
     sound.playDrum();
@@ -626,6 +936,7 @@ export class GameEngine {
       `⚔ 派兵奇袭【${def.name}】！永久产粮 +${def.incomeGrainBonus}/s，产铁 +${def.incomeIronBonus}/s`,
       2.6
     );
+    this.logEvent('pvp', `⚔ 派出奇袭【${def.name}】！产粮 +${def.incomeGrainBonus}/s`);
     return true;
   }
 
@@ -667,6 +978,7 @@ export class GameEngine {
         sound.playDrum();
         this.vfx.triggerShake(cmd.raidId === 'raid_boss' ? 6 : 3.5, 0.22);
         this.showToast(`⚠ 对手奇袭！第${lane + 1}路【${def.name}】来袭！`, 2.8);
+        this.logEvent('pvp', `⚠ 对手在第 ${lane + 1} 路空降奇袭【${def.name}】！`);
         if (cmd.raidId === 'raid_boss') {
           this.vfx.showBanner('敌将奇袭压阵', `对手派出了【${def.name}】直冲第${lane + 1}路！`, '#ff595e', 2.2);
         }
@@ -893,9 +1205,11 @@ export class GameEngine {
 
     if (wave.bossAnnouncement) {
       this.vfx.showBanner('强敌来袭', wave.bossAnnouncement, '#ff595e', 2.4);
+      this.logEvent('boss', `⚠ ${wave.bossAnnouncement}`);
       sound.playDrum();
     } else if (idx > 0) {
       this.vfx.showBanner(wave.name, '整备阵线，迎战敌军！', '#ffd166', 1.6);
+      this.logEvent('info', `🚩 ${wave.name} 来袭！`);
       sound.playDrum();
     }
   }
@@ -1080,14 +1394,19 @@ export class GameEngine {
         hitFlash: 0,
         totalSpentGrain: def.grainCost,
         totalSpentIron: def.ironCost,
-        facing: 1
+        facing: 1,
+        damageDealt: 0,
+        kills: 0,
+        deployTime: this.elapsedTotal
       };
       this.heroes.push(h);
       tile.occupantKind = 'hero';
       tile.occupantId = h.uid;
       this.inspect = { kind: 'hero', uid: h.uid };
+      this.selectedHeroUids = new Set([h.uid]);
       this.vfx.burst(pos.x, pos.y, def.accentColor, 14, 95, 4.5);
       this.vfx.addText(pos.x, pos.y - 34, `${def.name} 登场！`, def.accentColor, 15);
+      this.logEvent('info', `🎖 名将【${def.name}】镇守第 ${row + 1} 路！`);
       sound.playBuild();
       this.selection = null;
       this.recheckHeroMaxHpBonuses();
@@ -1457,6 +1776,7 @@ export class GameEngine {
     for (const h of this.heroes) {
       if (Math.hypot(h.x - x, h.y - y) <= 36) {
         this.inspect = { kind: 'hero', uid: h.uid };
+        this.selectedHeroUids = new Set([h.uid]);
         this.selection = null;
         sound.playClick();
         return true;
@@ -1466,18 +1786,21 @@ export class GameEngine {
     const tile = this.tiles[cell.row][cell.col];
     if (tile.occupantKind === 'building' && tile.occupantId !== null) {
       this.inspect = { kind: 'building', uid: tile.occupantId };
+      this.selectedHeroUids.clear();
       this.selection = null;
       sound.playClick();
       return true;
     }
     if (tile.occupantKind === 'hero' && tile.occupantId !== null) {
       this.inspect = { kind: 'hero', uid: tile.occupantId };
+      this.selectedHeroUids = new Set([tile.occupantId]);
       this.selection = null;
       sound.playClick();
       return true;
     }
 
     this.inspect = null;
+    this.selectedHeroUids.clear();
     return false;
   }
 
@@ -1608,7 +1931,12 @@ export class GameEngine {
     this.bumpStreak(1);
     this.vfx.addText(h.x, h.y - 42, `${def.name}·${def.skillName}!`, def.accentColor, 16);
     this.vfx.addWave(h.x, h.y, 120, def.accentColor, 0.4);
+    this.logEvent('combat', `⚡ 名将【${def.name}】施放绝技「${def.skillName}」！`);
 
+    const prevSource = this.activeHeroSourceUid;
+    const prevProjLen = this.projectiles.length;
+    this.activeHeroSourceUid = h.uid;
+    try {
     switch (h.defId) {
       case 'liubei': {
         sound.playGrain();
@@ -1836,6 +2164,14 @@ export class GameEngine {
         break;
       }
     }
+    } finally {
+      for (let i = prevProjLen; i < this.projectiles.length; i++) {
+        if (!this.projectiles[i].fromEnemy && this.projectiles[i].sourceHeroUid === undefined) {
+          this.projectiles[i].sourceHeroUid = h.uid;
+        }
+      }
+      this.activeHeroSourceUid = prevSource;
+    }
     return true;
   }
 
@@ -1861,6 +2197,7 @@ export class GameEngine {
     const def = COMBO_DEFS.find((c) => c.id === comboId)!;
     this.vfx.triggerFlash(def.color, 0.32);
     this.vfx.showBanner(`合体技 · ${def.ultName}`, def.ultDesc, def.color, 2.3);
+    this.logEvent('combo', `🌟 释放合体技【${def.name} · ${def.ultName}】！`);
     this.bumpStreak(2);
     this.onActionEvent?.('combo');
     if (isPvpMode(this.pvpMode)) {
@@ -2122,6 +2459,19 @@ export class GameEngine {
         this.bumpStreak(1);
         this.gainComboEnergy(amt);
       },
+      onReactionTriggered: (kind) => {
+        this.reactionCounts[kind]++;
+        if (this.elapsedTotal - this.lastReactionLogSec >= 1.6) {
+          this.lastReactionLogSec = this.elapsedTotal;
+          const names: Record<ReactionKind, string> = {
+            wildfire: '🔥 触发【烈焰燎原】引燃火海！',
+            electro: '⚡ 触发【感电连锁】跨路麻痹！',
+            steam: '💨 触发【滚烫蒸汽】破甲真伤！',
+            vortex: '🌪 触发【雷暴聚怪】震退敌阵！'
+          };
+          this.logEvent('reaction', names[kind]);
+        }
+      },
       onIgniteTile: (r, c, dur) => {
         const t = this.tiles[r]?.[c];
         if (t && t.terrain === 'grass_oil') {
@@ -2142,7 +2492,8 @@ export class GameEngine {
     rawDmg: number,
     ignoreArmor = false,
     label?: string,
-    color = '#fff'
+    color = '#fff',
+    sourceHeroUid?: number
   ): void {
     if (enemy.hp <= 0) return;
     let dmg = rawDmg;
@@ -2154,17 +2505,27 @@ export class GameEngine {
       dmg *= 1.25;
     }
     const finalDmg = Math.max(1, Math.round(dmg));
+    const applied = Math.min(enemy.hp, finalDmg);
     enemy.hp -= finalDmg;
     enemy.hitFlash = 0.14;
+    const effectiveHeroUid = sourceHeroUid ?? this.activeHeroSourceUid;
+    if (effectiveHeroUid !== undefined) {
+      const srcHero = this.heroes.find((x) => x.uid === effectiveHeroUid);
+      if (srcHero) srcHero.damageDealt += applied;
+    }
     this.vfx.addText(enemy.x, enemy.y - 20, label ?? `-${finalDmg}`, color, label ? 14 : 12);
 
     if (enemy.hp <= 0) {
-      this.onEnemyKilled(enemy);
+      this.onEnemyKilled(enemy, effectiveHeroUid);
     }
   }
 
-  private onEnemyKilled(enemy: EnemyInstance): void {
+  private onEnemyKilled(enemy: EnemyInstance, sourceHeroUid?: number): void {
     this.totalKills++;
+    if (sourceHeroUid !== undefined) {
+      const srcHero = this.heroes.find((x) => x.uid === sourceHeroUid);
+      if (srcHero) srcHero.kills++;
+    }
     this.grain += enemy.grainReward;
     this.iron += enemy.ironReward;
     this.gainComboEnergy(enemy.isBoss ? 25 : 4);
@@ -2172,6 +2533,7 @@ export class GameEngine {
     if (enemy.isBoss) {
       sound.playExplosion();
       this.vfx.addText(enemy.x, enemy.y - 36, `击破 ${enemy.name}！+${enemy.grainReward}粮/+${enemy.ironReward}铁`, '#ffd166', 16);
+      this.logEvent('boss', `🏆 击破强敌【${enemy.name}】！掉落军需宝箱！`);
       this.spawnSupplyCrate(enemy.x, enemy.y);
     } else {
       this.crateKillAccum++;
@@ -2182,9 +2544,14 @@ export class GameEngine {
     }
   }
 
-  private damageEnemyFortress(rawDmg: number): void {
+  private damageEnemyFortress(rawDmg: number, sourceHeroUid?: number): void {
     if (this.outcome !== 'playing') return;
     const dmg = Math.max(1, Math.round(rawDmg));
+    const effectiveHeroUid = sourceHeroUid ?? this.activeHeroSourceUid;
+    if (effectiveHeroUid !== undefined) {
+      const srcHero = this.heroes.find((x) => x.uid === effectiveHeroUid);
+      if (srcHero) srcHero.damageDealt += dmg;
+    }
     this.enemyFortressHp = Math.max(0, this.enemyFortressHp - dmg);
     this.vfx.addText(ENEMY_FORTRESS_X + 34, STAGE_H / 2 - 40 + (Math.random() - 0.5) * 80, `-${dmg}`, '#ff944d', 14);
     this.vfx.burst(ENEMY_FORTRESS_X + 18, STAGE_H / 2 + (Math.random() - 0.5) * 140, '#ff8833', 6, 80, 3.5);
@@ -2341,12 +2708,22 @@ export class GameEngine {
   }
 
   update(rawDt: number): void {
-    // Smooth camera lerp works even while paused for tactical battlefield inspection!
+    // Smooth camera pan & zoom lerp works even while paused for tactical battlefield inspection!
     const camAlpha = 1 - Math.exp(-14 * rawDt);
+    if (Math.abs(this.targetZoom - this.cameraZoom) < 0.0015) {
+      this.cameraZoom = this.targetZoom;
+    } else {
+      this.cameraZoom += (this.targetZoom - this.cameraZoom) * camAlpha;
+    }
     if (Math.abs(this.targetCameraX - this.cameraX) < 0.35) {
       this.cameraX = this.targetCameraX;
     } else {
       this.cameraX += (this.targetCameraX - this.cameraX) * camAlpha;
+    }
+    if (Math.abs(this.targetCameraY - this.cameraY) < 0.35) {
+      this.cameraY = this.targetCameraY;
+    } else {
+      this.cameraY += (this.targetCameraY - this.cameraY) * camAlpha;
     }
 
     if (this.toastTimer > 0) {
@@ -2534,13 +2911,16 @@ export class GameEngine {
           this.vfx.burst(op.x, op.y, '#ffd166', 16, 110, 4);
           this.vfx.addText(op.x, op.y - 34, `⚑ 占领${op.label}！+4粮/+1.5铁/s`, '#7ef2a6', 14);
           this.showToast(`⚑ 已占领【${op.label}】！持续提供 +4 粮/s 与 +1.5 铁/s！`, 2.6);
+          this.logEvent('outpost', `⚑ 成功占领【${op.label}】(+4粮/+1.5铁/s)！`);
           sound.playCombo();
         } else if (op.progress <= -100 && prevOwner !== 'enemy') {
           op.owner = 'enemy';
           this.vfx.addText(op.x, op.y - 32, `敌占${op.label}!`, '#ff6b6b', 13);
+          this.logEvent('outpost', `⚠ 敌军夺占【${op.label}】！`);
         } else if (prevOwner === 'player' && op.progress <= 20) {
           op.owner = 'neutral';
           this.showToast(`⚠ 【${op.label}】陷入争夺，失去资源加成！`, 2.2);
+          this.logEvent('outpost', `⚠ 【${op.label}】陷入敌我争夺！`);
         } else if (prevOwner === 'enemy' && op.progress >= -20) {
           op.owner = 'neutral';
         }
@@ -2614,9 +2994,9 @@ export class GameEngine {
         continue;
       }
       if (orb.flying) {
-        // Smooth glide toward visible top-left grain counter in current viewport
-        const tx = this.cameraX + 86;
-        const ty = 14;
+        // Smooth glide toward visible top-left grain counter in current viewport (respecting zoom)
+        const tx = this.cameraX + 86 / Math.max(0.5, this.cameraZoom);
+        const ty = this.cameraY + 14 / Math.max(0.5, this.cameraZoom);
         const dx = tx - orb.x;
         const dy = ty - orb.y;
         const dist = Math.hypot(dx, dy);
@@ -2984,6 +3364,27 @@ export class GameEngine {
     baseDmg: number,
     canHitFort: boolean
   ): void {
+    const prevSource = this.activeHeroSourceUid;
+    const prevProjLen = this.projectiles.length;
+    this.activeHeroSourceUid = h.uid;
+    try {
+      this.executeHeroAttackInner(h, target, baseDmg, canHitFort);
+    } finally {
+      for (let i = prevProjLen; i < this.projectiles.length; i++) {
+        if (!this.projectiles[i].fromEnemy && this.projectiles[i].sourceHeroUid === undefined) {
+          this.projectiles[i].sourceHeroUid = h.uid;
+        }
+      }
+      this.activeHeroSourceUid = prevSource;
+    }
+  }
+
+  private executeHeroAttackInner(
+    h: HeroInstance,
+    target: EnemyInstance | null,
+    baseDmg: number,
+    canHitFort: boolean
+  ): void {
     const isAssault = h.stance === 'assault';
     const tx = target ? target.x : ENEMY_FORTRESS_X + 18;
     const ty = target ? target.y : h.y;
@@ -3008,7 +3409,7 @@ export class GameEngine {
         critLabel = '五虎暴击!';
       }
       const finalAmt = dmg * mult;
-      this.damageEnemy(enemy, finalAmt, false, critLabel, critLabel ? '#ff595e' : '#fff');
+      this.damageEnemy(enemy, finalAmt, false, critLabel, critLabel ? '#ff595e' : '#fff', h.uid);
       if (status) this.applyStatus(enemy, status, 5.5);
       return finalAmt;
     };
@@ -3665,7 +4066,7 @@ export class GameEngine {
 
       // Friendly projectile: Check Enemy Fortress collision
       if (p.x >= ENEMY_FORTRESS_X) {
-        this.damageEnemyFortress(p.dmg * p.siegeMult);
+        this.damageEnemyFortress(p.dmg * p.siegeMult, p.sourceHeroUid);
         this.vfx.burst(p.x, p.y, p.color, 8, 90, 3.5);
         this.projectiles.splice(i, 1);
         continue;
@@ -3706,13 +4107,20 @@ export class GameEngine {
             }
             for (const sub of this.enemies) {
               if (sub.hp > 0 && Math.hypot(sub.x - p.x, sub.y - p.y) <= p.splashRadius) {
-                this.damageEnemy(sub, p.dmg, ignoreArmor, sub.uid === e.uid ? hitLabel : undefined, p.color);
+                this.damageEnemy(
+                  sub,
+                  p.dmg,
+                  ignoreArmor,
+                  sub.uid === e.uid ? hitLabel : undefined,
+                  p.color,
+                  p.sourceHeroUid
+                );
                 if (p.applyStatus) this.applyStatus(sub, p.applyStatus, p.applyStatus === 'charm' ? 2.6 : 5.5);
                 if (p.extraStatus) this.applyStatus(sub, p.extraStatus, p.extraStatus === 'charm' ? 1.8 : 5.5);
               }
             }
           } else {
-            this.damageEnemy(e, p.dmg, ignoreArmor, hitLabel, hitLabel ? p.color : '#fff');
+            this.damageEnemy(e, p.dmg, ignoreArmor, hitLabel, hitLabel ? p.color : '#fff', p.sourceHeroUid);
             if (p.applyStatus) this.applyStatus(e, p.applyStatus, p.applyStatus === 'charm' ? 2.6 : 5.5);
             if (p.extraStatus) this.applyStatus(e, p.extraStatus, p.extraStatus === 'charm' ? 1.8 : 5.5);
           }

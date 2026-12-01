@@ -171,6 +171,9 @@ export interface HeroInstance {
   totalSpentGrain: number;
   totalSpentIron: number;
   facing: 1 | -1;
+  damageDealt: number;
+  kills: number;
+  deployTime: number;
 }
 
 export interface BuildingInstance {
@@ -264,11 +267,21 @@ export interface Projectile {
   hitIds: Set<number>;
   applyStatus?: StatusEffect;
   extraStatus?: StatusEffect;
+  sourceHeroUid?: number;
   siegeMult: number;
   isAssaultCrit?: boolean;
   life: number;
   color: string;
 }
+
+export interface BattleLogEntry {
+  id: number;
+  timeStr: string;
+  text: string;
+  kind: 'info' | 'combat' | 'boss' | 'reaction' | 'combo' | 'outpost' | 'pvp';
+}
+
+export type ReactionKind = 'wildfire' | 'electro' | 'steam' | 'vortex';
 
 export interface StrategicOutpost {
   id: number;

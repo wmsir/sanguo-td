@@ -4,7 +4,7 @@ import { COMBO_DEFS } from '../data/combos';
 import { HERO_DEFS, HERO_LIST } from '../data/heroes';
 import { STRATAGEM_POOL } from '../data/stratagems';
 import { sound } from '../engine/audio';
-import { GameEngine } from '../engine/game';
+import { GameEngine, STAGE_H, VIEW_W } from '../engine/game';
 import {
   isOnlinePvpMode,
   isPvpMode,
@@ -16,14 +16,43 @@ import { ConnectionStatus, MultiplayerManager } from '../net/p2p';
 import { assets } from '../render/assets';
 import { BuildingId, ComboId, HeroId } from '../types';
 
+const MOBILE_PREFS_KEY = 'sanguo_td_mobile_prefs_v2';
+
+export interface MobilePrefs {
+  autoFollow: boolean;
+  powerSave: boolean;
+}
+
+export function loadMobilePrefs(): MobilePrefs {
+  try {
+    const raw = window.localStorage.getItem(MOBILE_PREFS_KEY);
+    if (!raw) return { autoFollow: true, powerSave: false };
+    const parsed = JSON.parse(raw) as Partial<MobilePrefs>;
+    return {
+      autoFollow: parsed.autoFollow !== undefined ? Boolean(parsed.autoFollow) : true,
+      powerSave: Boolean(parsed.powerSave)
+    };
+  } catch {
+    return { autoFollow: true, powerSave: false };
+  }
+}
+
+export function saveMobilePrefs(prefs: MobilePrefs): void {
+  try {
+    window.localStorage.setItem(MOBILE_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage errors in private browsing
+  }
+}
+
 const TUTORIAL_STEPS = [
-  { badge: '军师指引 1/4', text: '点击下方【屯田粮仓】（或直接拖上战场），建立红警粮草经济！' },
-  { badge: '军师指引 2/4', text: '切换左侧【三国名将】页签，派遣关羽 / 张飞 / 刘备上阵迎敌！' },
-  { badge: '军师指引 3/4', text: '点击场上名将，可在右下角一键切换【固守】抗线或【突击】冲锋推营！' },
-  { badge: '军师指引 4/4', text: '交战攒满右下角【合体战意 100%】即可一键释放名将合体大招！' }
+  { badge: '指引 1/4', text: '按住下方【屯田粮仓】向上拖到空地（自动上浮不挡视线）建经济！' },
+  { badge: '指引 2/4', text: '切换左侧【名将】页签，拖出关羽 / 张飞 / 刘备上阵迎敌！' },
+  { badge: '指引 3/4', text: '轻点场上名将，就近弹出快捷操作环一键切换【固守/突击】与放技！' },
+  { badge: '指引 4/4', text: '划屏扫荡粮草，蓄满右下角【⚡合体技】即可一键引爆合体大招！' }
 ];
 
-export class HudManager {
+export class MobileHudManager {
   private activeTab: 'buildings' | 'heroes' | 'raids' = 'buildings';
   private mpDifficulty: 'normal' | 'hard' = 'normal';
   private mp = new MultiplayerManager();
@@ -38,7 +67,14 @@ export class HudManager {
   private tutorialStep = saveStore.data.tutorialDone ? 99 : 0;
   private resetConfirmArmed = false;
 
-  // Cached DOM refs
+  prefs: MobilePrefs = loadMobilePrefs();
+  private autoFollowPausedSec = 0;
+
+  // Stage / Canvas refs for anchoring Contextual Pill next to selected unit
+  private canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+  private stageWrap = document.getElementById('stage-wrap') as HTMLElement;
+
+  // Top HUD refs
   private elGrain = document.getElementById('hud-grain')!;
   private elGrainRate = document.getElementById('hud-grain-rate')!;
   private elIron = document.getElementById('hud-iron')!;
@@ -55,11 +91,26 @@ export class HudManager {
   private elBtnSpeed = document.getElementById('btn-speed') as HTMLButtonElement;
   private elBtnPause = document.getElementById('btn-pause') as HTMLButtonElement;
 
+  // Mini-Radar Auto-Follow Toggle
+  private elBtnAutoFollow = document.getElementById('btn-auto-follow') as HTMLButtonElement;
+  private elAutoFollowLabel = document.getElementById('auto-follow-label')!;
+
+  // Bottom Deck refs
   private elDockTabs = document.getElementById('dock-tabs')!;
   private elTabBuildings = document.getElementById('tab-buildings') as HTMLButtonElement;
   private elTabHeroes = document.getElementById('tab-heroes') as HTMLButtonElement;
   private elTabRaids = document.getElementById('tab-raids') as HTMLButtonElement;
   private elCardDeck = document.getElementById('card-deck')!;
+
+  // Floating Right-Thumb Cluster refs
+  private elBtnAllGuard = document.getElementById('btn-all-guard') as HTMLButtonElement;
+  private elBtnAllAssault = document.getElementById('btn-all-assault') as HTMLButtonElement;
+  private elBtnArtillery = document.getElementById('btn-cmd-artillery') as HTMLButtonElement;
+  private elCdArtillery = document.getElementById('cd-artillery')!;
+  private elBtnReinforce = document.getElementById('btn-cmd-reinforce') as HTMLButtonElement;
+  private elCdReinforce = document.getElementById('cd-reinforce')!;
+  private elBtnComboMain = document.getElementById('btn-combo-main') as HTMLButtonElement;
+  private elComboMainLabel = document.getElementById('combo-main-label')!;
   private elComboTxt = document.getElementById('combo-energy-txt')!;
   private elComboFill = document.getElementById('combo-energy-fill')!;
   private elComboSlots = document.getElementById('combo-slots')!;
@@ -95,31 +146,30 @@ export class HudManager {
   private elMpPingBadge = document.getElementById('mp-ping-badge')!;
   private elBtnMpDisconnect = document.getElementById('btn-mp-disconnect') as HTMLButtonElement;
 
+  // Stage Overlays
   private elTutorialBar = document.getElementById('tutorial-bar')!;
   private elTutBadge = document.getElementById('tut-step-badge')!;
   private elTutText = document.getElementById('tut-text')!;
   private elStratStrip = document.getElementById('stratagem-strip')!;
   private elBtnEarlyWave = document.getElementById('btn-early-wave') as HTMLButtonElement;
   private elStreakBadge = document.getElementById('streak-badge')!;
-  private elBtnArtillery = document.getElementById('btn-cmd-artillery') as HTMLButtonElement;
-  private elCdArtillery = document.getElementById('cd-artillery')!;
-  private elBtnReinforce = document.getElementById('btn-cmd-reinforce') as HTMLButtonElement;
-  private elCdReinforce = document.getElementById('cd-reinforce')!;
   private elQuickSkills = document.getElementById('quick-skills')!;
   private elBtnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement;
+  private elToast = document.getElementById('stage-toast')!;
 
+  // Floating Contextual Action Pill (near tapped unit)
   private elInspector = document.getElementById('inspector')!;
   private elInspAvatar = document.getElementById('insp-avatar') as HTMLImageElement;
   private elInspTitle = document.getElementById('insp-title')!;
   private elInspBadge = document.getElementById('insp-badge')!;
-  private elInspSub = document.getElementById('insp-sub')!;
   private elInspHpFill = document.getElementById('insp-hp-fill')!;
   private elInspHpTxt = document.getElementById('insp-hp-txt')!;
-  private elInspRageRow = document.getElementById('insp-rage-row')!;
+  private elInspRageWrap = document.getElementById('insp-rage-wrap')!;
   private elInspRageFill = document.getElementById('insp-rage-fill')!;
   private elInspRageTxt = document.getElementById('insp-rage-txt')!;
+  private elInspAutoBtn = document.getElementById('insp-auto-btn') as HTMLButtonElement;
   private elInspActions = document.getElementById('insp-actions')!;
-  private elToast = document.getElementById('stage-toast')!;
+  private elInspArrow = document.getElementById('insp-arrow')!;
 
   // Title Screen
   private elTitleScreen = document.getElementById('title-screen')!;
@@ -137,6 +187,8 @@ export class HudManager {
   private elOptVolumeTxt = document.getElementById('opt-volume-txt')!;
   private elOptBgm = document.getElementById('opt-bgm') as HTMLButtonElement;
   private elOptSfx = document.getElementById('opt-sfx') as HTMLButtonElement;
+  private elOptAutoFollow = document.getElementById('opt-auto-follow') as HTMLButtonElement;
+  private elOptPowerSave = document.getElementById('opt-power-save') as HTMLButtonElement;
   private elBtnResetSave = document.getElementById('btn-reset-save') as HTMLButtonElement;
   private elModalStrat = document.getElementById('modal-stratagem')!;
   private elStratChoices = document.getElementById('stratagem-choices')!;
@@ -150,8 +202,11 @@ export class HudManager {
   private elBtnNextCamp = document.getElementById('btn-next-campaign') as HTMLButtonElement;
 
   onStartCardDrag?: (ev: PointerEvent, kind: 'building' | 'hero', id: BuildingId | HeroId) => void;
+  onAutoFollowToggle?: (enabled: boolean) => void;
+  onPowerSaveToggle?: (enabled: boolean) => void;
 
   constructor(private game: GameEngine) {
+    this.hideDesktopSwitchInNativeShell();
     this.bindStaticControls();
     this.bindMultiplayer();
     this.buildRivalEmotes();
@@ -159,8 +214,10 @@ export class HudManager {
     this.buildCodex();
     this.buildCampaignList();
     this.syncSettingsUi();
+    this.syncAutoFollowButton(0);
     this.updateTitleRecord();
     this.syncSystemPause();
+
     this.game.onModalStateChange = () => {
       this.buildCampaignList();
       this.updateTitleRecord();
@@ -170,8 +227,57 @@ export class HudManager {
     this.game.onActionEvent = (evt) => this.handleTutorialAction(evt);
   }
 
+  private hideDesktopSwitchInNativeShell(): void {
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    if (cap?.isNativePlatform?.()) {
+      document.getElementById('link-desktop-edition')?.classList.add('hidden');
+    }
+  }
+
   isTitleVisible(): boolean {
     return !this.elTitleScreen.classList.contains('hidden');
+  }
+
+  setAutoFollowPausedSec(sec: number): void {
+    this.autoFollowPausedSec = Math.max(0, sec);
+    this.syncAutoFollowButton(this.autoFollowPausedSec);
+  }
+
+  private syncAutoFollowButton(pausedSec: number): void {
+    const enabled = this.prefs.autoFollow;
+    const isPaused = enabled && pausedSec > 0.1;
+    this.elBtnAutoFollow.classList.toggle('active', enabled);
+    this.elBtnAutoFollow.classList.toggle('paused', isPaused);
+    this.elBtnAutoFollow.setAttribute('aria-pressed', String(enabled));
+    this.elAutoFollowLabel.textContent = !enabled
+      ? '手动'
+      : isPaused
+      ? `${Math.ceil(pausedSec)}s`
+      : '跟焦';
+  }
+
+  private toggleAutoFollow(): void {
+    this.prefs.autoFollow = !this.prefs.autoFollow;
+    saveMobilePrefs(this.prefs);
+    this.autoFollowPausedSec = 0;
+    this.syncAutoFollowButton(0);
+    this.syncSettingsUi();
+    this.onAutoFollowToggle?.(this.prefs.autoFollow);
+    this.game.showToast(
+      this.prefs.autoFollow ? '🎥 智能前线跟焦：已开启' : '🎥 智能前线跟焦：已切换手动拖屏',
+      1.8
+    );
+  }
+
+  private togglePowerSave(): void {
+    this.prefs.powerSave = !this.prefs.powerSave;
+    saveMobilePrefs(this.prefs);
+    this.syncSettingsUi();
+    this.onPowerSaveToggle?.(this.prefs.powerSave);
+    this.game.showToast(
+      this.prefs.powerSave ? '🔋 省电流畅模式：已开启（粒子减半）' : '🔋 省电流畅模式：已关闭（全特效）',
+      2.0
+    );
   }
 
   private syncSystemPause(): void {
@@ -230,6 +336,7 @@ export class HudManager {
     this.elTabRaids.classList.toggle('hidden', !inPvp);
     this.elDockTabs.classList.toggle('has-raids', inPvp);
     this.elRivalBar.classList.toggle('hidden', !inPvp);
+    this.stageWrap.classList.toggle('pvp-active', inPvp);
     this.elBtnPvp.classList.toggle('live', inPvp);
     if (!inPvp && this.activeTab === 'raids') {
       this.switchTab('buildings');
@@ -247,36 +354,6 @@ export class HudManager {
       this.game.selection = null;
     }
     this.lastDeckKey = '';
-  }
-
-  cycleDockTab(): void {
-    if (isPvpMode(this.game.pvpMode)) {
-      const next =
-        this.activeTab === 'buildings'
-          ? 'heroes'
-          : this.activeTab === 'heroes'
-          ? 'raids'
-          : 'buildings';
-      this.switchTab(next);
-    } else {
-      this.switchTab(this.activeTab === 'buildings' ? 'heroes' : 'buildings');
-    }
-  }
-
-  selectSlotByIndex(idx: number): void {
-    if (this.activeTab === 'buildings') {
-      const b = BUILDING_LIST[idx];
-      if (b) this.selectBuildingCard(b.id);
-    } else if (this.activeTab === 'heroes') {
-      const h = HERO_LIST[idx];
-      if (h) this.selectHeroCard(h.id);
-    } else if (this.activeTab === 'raids') {
-      const r = RAID_LIST[idx];
-      if (r) {
-        this.game.sendRaid(r.id);
-        this.lastDeckKey = '';
-      }
-    }
   }
 
   private handleTutorialAction(evt: 'build' | 'hero' | 'stance' | 'combo' | 'tech'): void {
@@ -312,6 +389,11 @@ export class HudManager {
   }
 
   private bindStaticControls(): void {
+    // Prevent stage UI overlay touches from leaking into canvas pan/click
+    for (const el of [this.elInspector, document.getElementById('thumb-cluster')!, this.elRivalBar]) {
+      el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    }
+
     // Title Screen buttons
     document.getElementById('btn-title-start')!.addEventListener('click', () => {
       const campId = saveStore.data.lastCampaignId || 'hulao';
@@ -341,6 +423,37 @@ export class HudManager {
       sound.unlock();
       this.game.armCommanderSkill('reinforce');
     });
+
+    // Primary 1-tap Right-Thumb Combo Ultimate Button
+    this.elBtnComboMain.addEventListener('click', () => {
+      sound.unlock();
+      const combos = this.game.getActiveCombos();
+      const ready = combos.find((c) => c.fullReady && this.game.comboEnergy >= 100);
+      if (ready) {
+        this.game.triggerComboUltimate(ready.def.id as ComboId);
+        this.lastComboKey = '';
+        return;
+      }
+      const linked = combos.find((c) => c.fullReady);
+      if (linked) {
+        this.game.showToast(
+          `⚡ 战意 ${Math.floor(this.game.comboEnergy)}% · 满 100% 一键释放【${linked.def.name}】`,
+          2.0
+        );
+      } else {
+        this.game.showToast('⚡ 派遣羁绊名将（如刘关张、周瑜+诸葛亮）激活合体大招！', 2.2);
+      }
+      sound.playClick();
+    });
+
+    // Top-Right Mini-Radar Auto-Follow Toggle
+    this.elBtnAutoFollow.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      sound.unlock();
+      this.toggleAutoFollow();
+      sound.playClick();
+    });
+
     document.getElementById('btn-title-campaigns')!.addEventListener('click', () => {
       sound.unlock();
       this.buildCampaignList();
@@ -355,7 +468,6 @@ export class HudManager {
       sound.playClick();
     });
 
-    // Tutorial skip
     document.getElementById('tut-skip')!.addEventListener('click', () => {
       this.tutorialStep = 99;
       saveStore.markTutorialDone();
@@ -389,27 +501,28 @@ export class HudManager {
           void document.exitFullscreen?.();
         }
       } catch {
-        // Ignore on unsupported iOS Safari
+        // Ignore on iOS Safari
       }
       sound.playClick();
     });
 
-    document.getElementById('btn-all-guard')!.addEventListener('click', () => {
+    this.elBtnAllGuard.addEventListener('click', () => {
       sound.unlock();
       this.game.setAllHeroesStance('guard');
       this.lastInspKey = '';
     });
 
-    document.getElementById('btn-all-assault')!.addEventListener('click', () => {
+    this.elBtnAllAssault.addEventListener('click', () => {
       sound.unlock();
       this.game.setAllHeroesStance('assault');
       this.lastInspKey = '';
     });
 
+    // Settings / War-Room Menu Modal
     document.getElementById('btn-settings')!.addEventListener('click', () => {
       sound.unlock();
       this.resetConfirmArmed = false;
-      this.elBtnResetSave.textContent = '重置全部战绩存档';
+      this.elBtnResetSave.textContent = '重置战绩存档';
       this.syncSettingsUi();
       this.elModalSettings.classList.remove('hidden');
       this.syncSystemPause();
@@ -441,6 +554,18 @@ export class HudManager {
       sound.playClick();
     });
 
+    this.elOptAutoFollow.addEventListener('click', () => {
+      sound.unlock();
+      this.toggleAutoFollow();
+      sound.playClick();
+    });
+
+    this.elOptPowerSave.addEventListener('click', () => {
+      sound.unlock();
+      this.togglePowerSave();
+      sound.playClick();
+    });
+
     document.getElementById('btn-back-title')!.addEventListener('click', () => {
       if (this.mp.status !== 'idle') {
         this.mp.disconnect(true);
@@ -456,7 +581,7 @@ export class HudManager {
     this.elBtnResetSave.addEventListener('click', () => {
       if (!this.resetConfirmArmed) {
         this.resetConfirmArmed = true;
-        this.elBtnResetSave.textContent = '再次点击确认清空存档';
+        this.elBtnResetSave.textContent = '再点一次确认清空';
         return;
       }
       saveStore.resetAll();
@@ -468,6 +593,7 @@ export class HudManager {
       sound.playClick();
     });
 
+    // Bottom Dock Category Tabs
     this.elTabBuildings.addEventListener('click', () => {
       sound.unlock();
       this.switchTab('buildings');
@@ -486,13 +612,23 @@ export class HudManager {
       sound.playClick();
     });
 
+    // Contextual Pill Close & Auto-Skill Toggle
     document.getElementById('insp-close')!.addEventListener('click', () => {
       this.game.inspect = null;
       sound.playClick();
     });
 
+    this.elInspAutoBtn.addEventListener('click', () => {
+      if (this.game.inspect?.kind === 'hero') {
+        this.game.toggleHeroAutoSkill(this.game.inspect.uid);
+        this.lastInspKey = '';
+      }
+    });
+
+    // Campaigns & Codex (accessible from Settings War-Room Menu + Title Screen)
     document.getElementById('btn-campaigns')!.addEventListener('click', () => {
       sound.unlock();
+      this.elModalSettings.classList.add('hidden');
       this.buildCampaignList();
       this.elModalCamp.classList.remove('hidden');
       this.syncSystemPause();
@@ -505,6 +641,7 @@ export class HudManager {
 
     document.getElementById('btn-codex')!.addEventListener('click', () => {
       sound.unlock();
+      this.elModalSettings.classList.add('hidden');
       this.elModalCodex.classList.remove('hidden');
       this.syncSystemPause();
       sound.playClick();
@@ -531,12 +668,14 @@ export class HudManager {
         this.syncTutorialBanner();
       }
     });
+
     document.getElementById('btn-open-campaigns')!.addEventListener('click', () => {
       this.elModalResult.classList.add('hidden');
       this.buildCampaignList();
       this.elModalCamp.classList.remove('hidden');
       this.syncSystemPause();
     });
+
     this.elBtnNextCamp.addEventListener('click', () => {
       const next = CAMPAIGNS.find((c) => c.index === this.game.campaign.index + 1);
       if (next) {
@@ -549,6 +688,7 @@ export class HudManager {
 
   private openMultiplayerModal(initialTab?: 'ai' | 'online'): void {
     sound.unlock();
+    this.elModalSettings.classList.add('hidden');
     this.elModalMp.classList.remove('hidden');
     if (initialTab) {
       this.switchMpTab(initialTab);
@@ -568,8 +708,8 @@ export class HudManager {
     this.elRivalEmotes.innerHTML = '';
     for (const em of PVP_EMOTES) {
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'emote-btn';
-      btn.title = `快捷战吼：${em.text}`;
       btn.textContent = em.shortLabel;
       btn.addEventListener('click', () => {
         sound.unlock();
@@ -602,7 +742,6 @@ export class HudManager {
   }
 
   private bindMultiplayer(): void {
-    // Wire GameEngine <-> MultiplayerManager bidirectional bridge
     this.game.onSendPvpCommand = (cmd) => {
       this.mp.sendCommand(cmd);
     };
@@ -625,7 +764,7 @@ export class HudManager {
       const rivalName = info.role === 'host' ? '好友统帅 (客)' : '房主统帅 (主)';
       this.mp.sendCommand({
         type: 'ready',
-        playerName: info.role === 'host' ? '房主统帅' : '好友统帅',
+        playerName: info.role === 'host' ? '手游房主' : '手游挑战者',
         sentAt: Date.now()
       });
       this.enterPvpBattle(mode, { rivalName });
@@ -651,7 +790,6 @@ export class HudManager {
       this.elMpStatusText.textContent = message;
     };
 
-    // Modal DOM controls
     document.getElementById('close-multiplayer')!.addEventListener('click', () => {
       this.elModalMp.classList.add('hidden');
       this.syncSystemPause();
@@ -698,7 +836,7 @@ export class HudManager {
         this.elMpRoomCode.textContent = code;
         this.elMpRoomCodeBox.classList.remove('hidden');
       } catch {
-        // Error message already displayed via onStatusChange / onError
+        // Handled by onStatusChange
       }
     });
 
@@ -728,13 +866,13 @@ export class HudManager {
       sound.playClick();
       const raw = this.elMpRoomInput.value.trim();
       if (!raw) {
-        this.updateMpStatusUi('error', '请先输入好友分享的 6 位房间号（如 SG-A7K2）');
+        this.updateMpStatusUi('error', '请先输入好友的 6 位房间号（如 SG-A7K2）');
         return;
       }
       try {
         await this.mp.joinRoom(raw);
       } catch {
-        // Error surfaced cleanly via onStatusChange / onError
+        // Handled by onStatusChange
       }
     };
 
@@ -765,17 +903,21 @@ export class HudManager {
     this.elOptBgm.classList.toggle('active', bgmOn);
     this.elOptSfx.textContent = sfxOn ? '开启' : '已静音';
     this.elOptSfx.classList.toggle('active', sfxOn);
+    this.elOptAutoFollow.textContent = this.prefs.autoFollow ? '开启' : '关闭';
+    this.elOptAutoFollow.classList.toggle('active', this.prefs.autoFollow);
+    this.elOptPowerSave.textContent = this.prefs.powerSave ? '开启' : '关闭';
+    this.elOptPowerSave.classList.toggle('active', this.prefs.powerSave);
   }
 
   private buildTitleHeroStrip(): void {
     const base = import.meta.env.BASE_URL || './';
     const backdrop = document.querySelector<HTMLElement>('.title-backdrop');
     if (backdrop) {
-      backdrop.style.backgroundImage = `linear-gradient(180deg, rgba(14, 9, 6, 0.72) 0%, rgba(16, 10, 7, 0.88) 100%), url('${base}assets/map/battlefield_base.jpg')`;
+      backdrop.style.backgroundImage = `linear-gradient(180deg, rgba(14, 9, 6, 0.72) 0%, rgba(16, 10, 7, 0.9) 100%), url('${base}assets/map/battlefield_base.jpg')`;
     }
     this.elTitleHeroes.innerHTML = HERO_LIST.map(
       (h) => `
-      <div class="title-hero-chip" title="${h.name} · ${h.title}">
+      <div class="title-hero-chip">
         <img src="${base}assets/portraits/${h.id}.png" alt="${h.name}" />
         <span>${h.name}</span>
       </div>
@@ -791,10 +933,10 @@ export class HudManager {
     const bestEndless = saveStore.data.bestEndlessWave;
     if (t.wins === 0 && t.kills === 0 && bestEndless === 0) {
       this.elTitleRecord.textContent =
-        '首次出征 · 推荐【虎牢关前哨】，或直入【自由演武场】与【无尽守关】体验全 12 名将！';
+        '首次出征 · 推荐【虎牢关前哨】，或体验【跨端 1v1 联机】与【无尽守关】！';
     } else {
-      const endlessTag = bestEndless > 0 ? ` · <span>无尽最高 第${bestEndless}波</span>` : '';
-      this.elTitleRecord.innerHTML = `累计战绩：<span>⭐ ${totalStars}/${maxStars}</span>${endlessTag} · <span>胜场 ${t.wins}</span> · <span>歼敌 ${t.kills}</span> · <span>元素反应 ${t.reactions}</span> · <span>合体技 ${t.combos}</span>`;
+      const endlessTag = bestEndless > 0 ? ` · <span>无尽 第${bestEndless}波</span>` : '';
+      this.elTitleRecord.innerHTML = `战绩：<span>⭐ ${totalStars}/${maxStars}</span>${endlessTag} · <span>胜 ${t.wins}</span> · <span>歼敌 ${t.kills}</span> · <span>反应 ${t.reactions}</span>`;
     }
   }
 
@@ -805,11 +947,12 @@ export class HudManager {
       const starStr = c.isEndless
         ? `🏆 第${saveStore.data.bestEndlessWave}波`
         : '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars);
-      const timeStr = rec.bestTimeSec !== null ? ` · 最快 ${rec.bestTimeSec}s` : '';
+      const timeStr = rec.bestTimeSec !== null ? ` · ${rec.bestTimeSec}s` : '';
       const badgeText = c.isEndless
         ? `${c.difficulty} · 全12名将 · 无限波次`
-        : `${c.difficulty} · 敌营 ${c.enemyFortressHp} 耐久${timeStr}`;
+        : `${c.difficulty} · 敌营 ${c.enemyFortressHp}${timeStr}`;
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = `camp-card${this.game.campaign.id === c.id ? ' current' : ''}`;
       btn.innerHTML = `
         <div class="camp-head-row">
@@ -832,12 +975,12 @@ export class HudManager {
       <div class="codex-sec">
         <h3>元素反应链与【魅惑】控制</h3>
         <ul>
-          <li><b>风 + 火 → 烈焰燎原</b>：3×3爆燃并引燃荒草/火油地，风吹可扩散火海。</li>
+          <li><b>风 + 火 → 烈焰燎原</b>：3×3爆燃并引燃荒草/火油地，风吹扩散火海。</li>
           <li><b>水 + 雷 → 感电连锁</b>：跨路线弹跳闪电（4~6次）并附加眩晕。</li>
           <li><b>水 + 火 → 滚烫蒸汽</b>：无视防御高伤并施加【破甲】(+35%受伤害)。</li>
           <li><b>风 + 雷 → 雷暴聚怪</b>：震退并聚拢敌军，配合AoE收割。</li>
           <li><b>貂蝉【魅惑】</b>：敌军移速 -75%、伤害 -60%、受到伤害 +25%！</li>
-          <li><b>破甲 + 【突击】→ 斩将破阵</b>：突击武将命中破甲目标造成 +45% 斩杀暴击！</li>
+          <li><b>破甲 + 【突击】→ 斩将破阵</b>：突击名将命中破甲目标 +45% 斩杀暴击！</li>
         </ul>
       </div>
       <div class="codex-sec">
@@ -857,24 +1000,23 @@ export class HudManager {
         </ul>
       </div>
       <div class="codex-sec">
-        <h3>红警大沙盘与战术交互</h3>
+        <h3>手游触控实战秘籍</h3>
         <ul>
-          <li><b>武将移形换位 (M)</b>：点选场上名将点击【📍 移形换位】，0消耗移动至空地或与友方名将互换阵位（5s冷却）。</li>
-          <li><b>统帅战术指令 (E/R)</b>：点击【🔥炮火齐射】或【🥁急援先锋】，再点选15格战场任意位置精准打击或空降增援！</li>
-          <li><b>中线烽火据点与军需宝箱</b>：前推占领中线2座烽火台持续提供 <b>+4粮/+1.5铁/s</b>；点击掉落的【军需宝箱】赢取海量资源或合体战意！</li>
-          <li><b>1x/2x/3x 倍速与提前召波</b>：支持三档倍速，波末可点【⚡提前召波】赢取 +45粮/+15铁 风险奖赏！</li>
-          <li><b>1v1 联机与无尽守关</b>：支持 WebRTC 房间直连 / AI 派兵奇袭对抗，及全12将无限波次【无尽守关】！</li>
+          <li><b>上浮拖拽布阵</b>：按住底部卡牌向上拖动，目标落点自动位于手指上方，视野零遮挡。</li>
+          <li><b>划屏扫荡资源</b>：手指滑过战场即可沿途自动收取粮草与中线军需宝箱（额外 +20% 粮草）。</li>
+          <li><b>就近快捷操作环</b>：轻点场上名将或建筑，直接在身旁弹出【攻守/大招/换位/升级/修理】大按钮。</li>
+          <li><b>智能前线跟焦</b>：右上雷达自带【🎥 跟焦】，手划看图后暂停 5 秒再平滑恢复追踪战线。</li>
         </ul>
       </div>
     `;
   }
 
   syncModals(): void {
-    // Stratagem picker
     if (this.game.awaitingStratagem && this.game.stratagemChoices.length > 0) {
       this.elStratChoices.innerHTML = '';
       for (const s of this.game.stratagemChoices) {
         const card = document.createElement('button');
+        card.type = 'button';
         card.className = 'strat-card';
         card.innerHTML = `
           <div class="strat-title">${s.name}</div>
@@ -892,7 +1034,6 @@ export class HudManager {
       this.elModalStrat.classList.add('hidden');
     }
 
-    // End result
     if (this.game.outcome !== 'playing') {
       const won = this.game.outcome === 'won';
       const inPvp = isPvpMode(this.game.pvpMode);
@@ -915,23 +1056,23 @@ export class HudManager {
             ? `历时 ${Math.round(this.game.getElapsedSec())} 秒压制对手，累计奇袭 ${this.game.raidsSent} 次！`
             : `历时 ${Math.round(this.game.getElapsedSec())} 秒防线被破，调整奇袭与固守节奏再战！`)
         : isEndless
-        ? `成功坚守至第 ${this.game.endlessWaveNum} 波（历史最高纪录：第 ${saveStore.data.bestEndlessWave} 波），历时 ${Math.round(this.game.getElapsedSec())} 秒！`
+        ? `成功坚守至第 ${this.game.endlessWaveNum} 波（最高纪录：第 ${saveStore.data.bestEndlessWave} 波），历时 ${Math.round(this.game.getElapsedSec())} 秒！`
         : won
-        ? `成功平定【${this.game.campaign.name}】，耗时 ${Math.round(this.game.getElapsedSec())} 秒，获得 ${this.game.lastStars} 星评价！`
-        : `防线已被击溃，建议前置拒马与张飞阻挡敌骑、及时切换【固守】并引爆元素反应！`;
+        ? `平定【${this.game.campaign.name}】，耗时 ${Math.round(this.game.getElapsedSec())} 秒，获得 ${this.game.lastStars} 星！`
+        : '防线失守，前置拒马与张飞挡骑兵、善用就近操作环切换攻守！';
       this.elResultStats.innerHTML = inPvp
         ? `
-        <span>派兵奇袭：<b>${this.game.raidsSent}</b></span>
-        <span>奇袭产粮：<b>+${this.game.raidIncomeGrain.toFixed(1)}/s</b></span>
+        <span>奇袭：<b>${this.game.raidsSent}</b></span>
+        <span>产粮：<b>+${this.game.raidIncomeGrain.toFixed(1)}/s</b></span>
         <span>歼敌：<b>${this.game.totalKills}</b></span>
-        <span>对手残血：<b>${Math.round(this.game.rivalState.citadelHp)}</b></span>
+        <span>敌城残血：<b>${Math.round(this.game.rivalState.citadelHp)}</b></span>
       `
         : isEndless
         ? `
-        <span>抵达波次：<b>第 ${this.game.endlessWaveNum} 波</b></span>
-        <span>最高纪录：<b>第 ${saveStore.data.bestEndlessWave} 波</b></span>
+        <span>波次：<b>第 ${this.game.endlessWaveNum} 波</b></span>
+        <span>纪录：<b>第 ${saveStore.data.bestEndlessWave} 波</b></span>
         <span>歼敌：<b>${this.game.totalKills}</b></span>
-        <span>元素反应：<b>${this.game.totalReactions}</b></span>
+        <span>反应：<b>${this.game.totalReactions}</b></span>
       `
         : `
         <span>歼敌：<b>${this.game.totalKills}</b></span>
@@ -949,19 +1090,18 @@ export class HudManager {
   }
 
   update(): void {
-    // Update Title Screen Asset Loading Progress if visible
     if (this.isTitleVisible()) {
       const prog = Math.round(assets.getProgress() * 100);
       this.elTitleLoadFill.style.width = `${prog}%`;
       if (prog >= 100) {
-        this.elTitleLoadTxt.textContent = '全部写实 2.5D 战场材质与 12 位名将立绘已就绪 ✓';
+        this.elTitleLoadTxt.textContent = '写实 2.5D 战场材质与 12 名将已就绪 ✓';
         this.elTitleLoadWrap.classList.add('done');
       } else {
         this.elTitleLoadTxt.textContent = `正在加载写实战场资源... ${prog}%`;
       }
     }
 
-    // Sync Speed (1x/2x/3x) & Pause button states cleanly (including keyboard shortcuts)
+    // Speed & Pause buttons
     const spdTxt = `${this.game.timeScale}x`;
     if (this.elBtnSpeed.textContent !== spdTxt) {
       this.elBtnSpeed.textContent = spdTxt;
@@ -973,7 +1113,7 @@ export class HudManager {
       this.elBtnPause.classList.toggle('active', this.game.paused);
     }
 
-    // Top resource & live income rates
+    // Resources & income
     this.elGrain.textContent = String(Math.floor(this.game.grain));
     this.elIron.textContent = String(Math.floor(this.game.iron));
 
@@ -986,30 +1126,31 @@ export class HudManager {
     }
 
     const techCost = this.game.getTechUpgradeCost();
-    this.elTechLabel.textContent = `主营 T${this.game.techLevel}`;
+    this.elTechLabel.textContent = `T${this.game.techLevel}${techCost ? '⬆' : ''}`;
     if (techCost) {
-      this.elTechCost.textContent = `升T${techCost.next} ${techCost.grain}粮/${techCost.iron}铁`;
+      this.elTechCost.textContent = `${techCost.grain}/${techCost.iron}`;
       this.elBtnTech.disabled = this.game.grain < techCost.grain || this.game.iron < techCost.iron;
     } else {
-      this.elTechCost.textContent = '已满阶';
+      this.elTechCost.textContent = '满';
       this.elBtnTech.disabled = true;
     }
 
-    this.elCampName.textContent = this.game.campaign.name;
+    this.elCampName.textContent = this.game.campaign.name.slice(0, 4);
     const remEnemies = this.game.getRemainingWaveEnemies();
     if (isPvpMode(this.game.pvpMode)) {
-      this.elWave.textContent = `对抗第 ${this.game.pvpWaveNumber} 波 · 奇袭${this.game.raidsSent}`;
+      this.elWave.textContent = `对决W${this.game.pvpWaveNumber}`;
     } else if (this.game.campaign.isEndless) {
-      this.elWave.textContent = `无尽第 ${this.game.endlessWaveNum} 波 · 剩${remEnemies}敌`;
+      this.elWave.textContent = `无尽${this.game.endlessWaveNum}波·${remEnemies}`;
     } else {
-      this.elWave.textContent = `第 ${this.game.currentWaveIdx + 1}/${this.game.campaign.waves.length} 波 · 剩${remEnemies}敌`;
+      this.elWave.textContent = `${this.game.currentWaveIdx + 1}/${this.game.campaign.waves.length}波·${remEnemies}`;
     }
+
     this.elOwnBar.style.width = `${Math.max(0, (this.game.ownHp / this.game.ownMaxHp) * 100)}%`;
     this.elOwnTxt.textContent = String(Math.round(this.game.ownHp));
     this.elEnemyBar.style.width = `${Math.max(0, (this.game.enemyFortressHp / this.game.enemyFortressMaxHp) * 100)}%`;
     this.elEnemyTxt.textContent = String(Math.round(this.game.enemyFortressHp));
 
-    // Call Wave Early button & Reaction Streak counter
+    // Early wave & streak
     const showEarly = !this.isTitleVisible() && this.game.canCallWaveEarly();
     this.elBtnEarlyWave.classList.toggle('hidden', !showEarly);
 
@@ -1028,7 +1169,15 @@ export class HudManager {
       this.elStreakBadge.classList.add('hidden');
     }
 
-    // Commander Tactical Skills (Artillery / Reinforce) status & cooldowns
+    // Global Stance active indicator
+    if (this.game.heroes.length > 0) {
+      const assaultCount = this.game.heroes.filter((h) => h.stance === 'assault').length;
+      const mostlyAssault = assaultCount > this.game.heroes.length / 2;
+      this.elBtnAllGuard.classList.toggle('active', !mostlyAssault);
+      this.elBtnAllAssault.classList.toggle('active', mostlyAssault);
+    }
+
+    // Commander Tactical Skills (Artillery / Reinforce)
     const artCd = this.game.commanderCooldowns.artillery;
     this.elCdArtillery.textContent = artCd > 0.05 ? `${Math.ceil(artCd)}s` : '就绪';
     this.elBtnArtillery.classList.toggle('cooling', artCd > 0.05);
@@ -1039,11 +1188,11 @@ export class HudManager {
     this.elBtnReinforce.classList.toggle('cooling', reinCd > 0.05);
     this.elBtnReinforce.classList.toggle('armed', this.game.activeCommanderSkill === 'reinforce');
 
-    // Rival Status Bar & Quick Emote Popup (PvP only)
+    // PvP Rival Bar & Emote Popup
     if (isPvpMode(this.game.pvpMode)) {
       const r = this.game.rivalState;
       this.elRivalName.textContent = r.commanderName;
-      this.elRivalMeta.textContent = `T${r.techLevel} · 奇袭${r.raidsSent}`;
+      this.elRivalMeta.textContent = `T${r.techLevel}·奇袭${r.raidsSent}`;
       this.elRivalPing.textContent = isOnlinePvpMode(this.game.pvpMode)
         ? this.game.pvpPingMs > 0
           ? `${this.game.pvpPingMs}ms`
@@ -1074,16 +1223,15 @@ export class HudManager {
       this.elToast.classList.add('hidden');
     }
 
-    // Combo Energy
+    // Right-Thumb Combo Ultimate Meter & Popout
     const pct = Math.floor(this.game.comboEnergy);
-    this.elComboTxt.textContent = `${pct}%`;
-    this.elComboFill.style.width = `${pct}%`;
+    this.elComboFill.style.height = `${Math.min(100, pct)}%`;
 
     this.updateQuickSkills();
     this.updateStratagemStrip();
     this.updateDeck();
-    this.updateComboSlots();
-    this.updateInspector();
+    this.updateComboCluster(pct);
+    this.updateContextualPill();
   }
 
   private updateQuickSkills(): void {
@@ -1097,8 +1245,8 @@ export class HudManager {
     for (const h of readyHeroes) {
       const def = HERO_DEFS[h.defId];
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'quick-skill-btn';
-      btn.title = `一键释放 ${def.name} · ${def.skillName}`;
       btn.innerHTML = `
         <img src="${base}assets/portraits/${h.defId}.png" alt="${def.name}" />
         <div class="qs-text">
@@ -1106,6 +1254,7 @@ export class HudManager {
           <span>${def.skillName}</span>
         </div>
       `;
+      btn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
       btn.addEventListener('click', () => {
         sound.unlock();
         this.game.triggerHeroSkill(h.uid);
@@ -1131,7 +1280,7 @@ export class HudManager {
     this.elStratStrip.innerHTML = ids
       .map((id) => {
         const s = STRATAGEM_POOL.find((x) => x.id === id);
-        return s ? `<span class="strat-pill" title="${s.desc}">✦ ${s.name}</span>` : '';
+        return s ? `<span class="strat-pill">✦ ${s.name}</span>` : '';
       })
       .join('');
   }
@@ -1162,8 +1311,8 @@ export class HudManager {
     this.lastDeckKey = fullKey;
 
     this.elCardDeck.innerHTML = '';
-
     const base = import.meta.env.BASE_URL || './';
+
     if (this.activeTab === 'buildings') {
       for (const b of BUILDING_LIST) {
         const check = this.game.canPlaceBuilding(b.id);
@@ -1232,7 +1381,6 @@ export class HudManager {
           () => undefined
         );
         card.classList.add('raid-card');
-        card.title = `${r.name}：${r.desc}`;
         this.elCardDeck.appendChild(card);
       }
     }
@@ -1249,6 +1397,7 @@ export class HudManager {
     onPointerDragStart: (ev: PointerEvent) => void
   ): HTMLButtonElement {
     const btn = document.createElement('button');
+    btn.type = 'button';
     btn.className = `unit-card${selected ? ' selected' : ''}${lockReason ? ' locked' : ''}`;
     btn.innerHTML = `
       <div class="card-thumb-wrap">
@@ -1304,39 +1453,94 @@ export class HudManager {
     sound.playClick();
   }
 
-  private updateComboSlots(): void {
+  private updateComboCluster(pct: number): void {
     const combos = this.game.getActiveCombos();
     const readyEnergy = this.game.comboEnergy >= 100;
-    const sig = combos
-      .map((c) => `${c.def.id}:${c.activeCount}/${c.def.heroes.length}:${readyEnergy && c.fullReady ? 'R' : 'W'}`)
-      .join('|');
+    const readyCombos = combos.filter((c) => c.fullReady && readyEnergy);
+    const linkedCombos = combos.filter((c) => c.fullReady);
+
+    const sig = `${pct}|${readyCombos.map((c) => c.def.id).join(',')}|${linkedCombos.map((c) => c.def.id).join(',')}`;
     if (sig === this.lastComboKey) return;
     this.lastComboKey = sig;
 
-    this.elComboSlots.innerHTML = '';
-    for (const item of combos) {
-      const btn = document.createElement('button');
-      const isReady = readyEnergy && item.fullReady;
-      const reqFull = item.def.minCountForFull ?? item.def.heroes.length;
-      btn.className = `combo-btn${item.fullReady ? ' linked' : ''}${isReady ? ' ready' : ''}`;
-      btn.title = `${item.def.name}（${item.def.heroes.map((id) => HERO_DEFS[id].name).join('+')}）：${item.def.ultDesc}`;
-      btn.textContent = item.fullReady
-        ? `${item.def.name}`
-        : `${item.def.name}(${item.activeCount}/${reqFull})`;
-      btn.addEventListener('click', () => {
-        sound.unlock();
-        this.game.triggerComboUltimate(item.def.id as ComboId);
-      });
-      this.elComboSlots.appendChild(btn);
+    const isReady = readyCombos.length > 0;
+    this.elBtnComboMain.classList.toggle('ready', isReady);
+    this.elBtnComboMain.classList.toggle('linked', linkedCombos.length > 0);
+
+    if (isReady) {
+      this.elComboMainLabel.textContent = readyCombos[0].def.name;
+      this.elComboTxt.textContent = '一键释放';
+    } else if (linkedCombos.length > 0) {
+      this.elComboMainLabel.textContent = linkedCombos[0].def.name;
+      this.elComboTxt.textContent = `${pct}%`;
+    } else {
+      this.elComboMainLabel.textContent = '合体技';
+      this.elComboTxt.textContent = `${pct}%`;
+    }
+
+    // Pop out secondary chips only when 2+ combos are simultaneously ready
+    if (readyCombos.length > 1) {
+      this.elComboSlots.classList.remove('hidden');
+      this.elComboSlots.innerHTML = '';
+      for (const item of readyCombos) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'combo-chip';
+        chip.textContent = `⚡${item.def.name}`;
+        chip.addEventListener('click', () => {
+          sound.unlock();
+          this.game.triggerComboUltimate(item.def.id as ComboId);
+          this.lastComboKey = '';
+        });
+        this.elComboSlots.appendChild(chip);
+      }
+    } else {
+      this.elComboSlots.classList.add('hidden');
+      this.elComboSlots.innerHTML = '';
     }
   }
 
-  private updateInspector(): void {
+  private positionContextualPill(worldX: number, worldY: number): void {
+    const cRect = this.canvas.getBoundingClientRect();
+    const sRect = this.stageWrap.getBoundingClientRect();
+    if (cRect.width <= 0 || sRect.width <= 0) return;
+
+    const sx = (worldX - this.game.cameraX) * this.game.cameraZoom;
+    const sy = (worldY - this.game.cameraY) * this.game.cameraZoom;
+    const anchorX = cRect.left - sRect.left + (sx / VIEW_W) * cRect.width;
+    const anchorY = cRect.top - sRect.top + (sy / STAGE_H) * cRect.height;
+
+    const pillW = this.elInspector.offsetWidth || 260;
+    const pillH = this.elInspector.offsetHeight || 76;
+
+    const pad = 8;
+    const topSafe = 46;
+    const left = Math.max(pad, Math.min(sRect.width - pillW - pad, anchorX - pillW / 2));
+
+    let top = anchorY - pillH - 28;
+    let placeBelow = false;
+    if (top < topSafe) {
+      top = anchorY + 26;
+      placeBelow = true;
+    }
+    top = Math.max(topSafe, Math.min(sRect.height - pillH - pad, top));
+
+    this.elInspector.style.left = `${Math.round(left)}px`;
+    this.elInspector.style.top = `${Math.round(top)}px`;
+    this.elInspector.classList.toggle('below', placeBelow);
+
+    const arrowX = Math.max(18, Math.min(pillW - 18, anchorX - left));
+    this.elInspArrow.style.left = `${Math.round(arrowX)}px`;
+  }
+
+  private updateContextualPill(): void {
     if (!this.game.inspect) {
       this.elInspector.classList.add('hidden');
       this.lastInspKey = '';
       return;
     }
+
+    const base = import.meta.env.BASE_URL || './';
 
     if (this.game.inspect.kind === 'building') {
       const b = this.game.buildings.find((x) => x.uid === this.game.inspect!.uid);
@@ -1346,132 +1550,157 @@ export class HudManager {
         return;
       }
       const def = BUILDING_DEFS[b.defId];
-      const base = import.meta.env.BASE_URL || './';
       this.elInspector.classList.remove('hidden');
       this.elInspAvatar.src = `${base}assets/portraits/bld_${b.defId}.png`;
       this.elInspTitle.textContent = def.name;
       this.elInspBadge.textContent = `Lv.${b.level}`;
-      this.elInspSub.textContent = def.desc;
       this.elInspHpFill.style.width = `${Math.max(0, (b.hp / b.maxHp) * 100)}%`;
       this.elInspHpTxt.textContent = `${Math.round(b.hp)}/${b.maxHp}`;
-      this.elInspRageRow.classList.add('hidden');
+      this.elInspRageWrap.classList.add('hidden');
+      this.elInspAutoBtn.classList.add('hidden');
 
       const upG = b.level < 3 ? def.upgradeGrain[b.level - 1] : 0;
       const upI = b.level < 3 ? def.upgradeIron[b.level - 1] : 0;
       const repairCost = b.hp < b.maxHp ? Math.max(10, Math.round((b.maxHp - b.hp) * 0.08)) : 0;
-      const canUp = b.level < 3 && this.game.techLevel >= b.level + 1 && this.game.grain >= upG && this.game.iron >= upI;
+      const canUp =
+        b.level < 3 && this.game.techLevel >= b.level + 1 && this.game.grain >= upG && this.game.iron >= upI;
       const key = `b:${b.uid}:${b.level}:${canUp}:${repairCost}:${this.game.grain >= repairCost}`;
-      if (key === this.lastInspKey) return;
-      this.lastInspKey = key;
 
-      this.elInspActions.innerHTML = '';
-      if (b.level < 3) {
+      if (key !== this.lastInspKey) {
+        this.lastInspKey = key;
+        this.elInspActions.innerHTML = '';
+
+        // [⬆升级]
         const upBtn = document.createElement('button');
-        upBtn.className = 'insp-btn gold';
+        upBtn.type = 'button';
+        upBtn.className = 'ctx-btn gold';
         upBtn.disabled = !canUp;
-        upBtn.textContent = `升级 (${upG}粮/${upI}铁)`;
+        upBtn.innerHTML =
+          b.level < 3
+            ? `<span>⬆升级</span><small>${upG}粮${upI > 0 ? `/${upI}铁` : ''}</small>`
+            : `<span>⬆满级</span><small>Lv.3</small>`;
         upBtn.addEventListener('click', () => {
           this.game.upgradeBuilding(b.uid);
           this.lastInspKey = '';
         });
         this.elInspActions.appendChild(upBtn);
+
+        // [🔧修]
+        const repBtn = document.createElement('button');
+        repBtn.type = 'button';
+        repBtn.className = 'ctx-btn repair';
+        repBtn.disabled = b.hp >= b.maxHp || this.game.grain < repairCost;
+        repBtn.innerHTML =
+          b.hp >= b.maxHp
+            ? `<span>🔧修</span><small>满血</small>`
+            : `<span>🔧修</span><small>${repairCost}粮</small>`;
+        repBtn.addEventListener('click', () => {
+          this.game.repairBuilding(b.uid);
+          this.lastInspKey = '';
+        });
+        this.elInspActions.appendChild(repBtn);
+
+        // [💰卖]
+        const sellBtn = document.createElement('button');
+        sellBtn.type = 'button';
+        sellBtn.className = 'ctx-btn danger';
+        sellBtn.innerHTML = `<span>💰卖</span><small>返70%</small>`;
+        sellBtn.addEventListener('click', () => {
+          this.game.sellBuilding(b.uid);
+        });
+        this.elInspActions.appendChild(sellBtn);
       }
 
-      const repBtn = document.createElement('button');
-      repBtn.className = 'insp-btn';
-      repBtn.disabled = b.hp >= b.maxHp || this.game.grain < repairCost;
-      repBtn.textContent = b.hp >= b.maxHp ? '满耐久' : `修理 (${repairCost}粮)`;
-      repBtn.addEventListener('click', () => {
-        this.game.repairBuilding(b.uid);
-        this.lastInspKey = '';
-      });
-      this.elInspActions.appendChild(repBtn);
+      this.positionContextualPill(b.x, b.y);
+      return;
+    }
 
-      const sellBtn = document.createElement('button');
-      sellBtn.className = 'insp-btn primary';
-      sellBtn.textContent = '变卖 (返还70%)';
-      sellBtn.addEventListener('click', () => {
-        this.game.sellBuilding(b.uid);
-      });
-      this.elInspActions.appendChild(sellBtn);
-    } else {
-      const h = this.game.heroes.find((x) => x.uid === this.game.inspect!.uid);
-      if (!h) {
-        this.game.inspect = null;
-        this.elInspector.classList.add('hidden');
-        return;
-      }
-      const def = HERO_DEFS[h.defId];
-      const base = import.meta.env.BASE_URL || './';
-      this.elInspector.classList.remove('hidden');
-      this.elInspAvatar.src = `${base}assets/portraits/${h.defId}.png`;
-      this.elInspTitle.textContent = `${def.name} · ${def.title}`;
-      this.elInspBadge.textContent = h.stance === 'guard' ? '【固守】' : '【突击】';
-      this.elInspSub.textContent = h.stance === 'guard' ? def.guardDesc : def.assaultDesc;
-      this.elInspHpFill.style.width = `${Math.max(0, (h.hp / h.maxHp) * 100)}%`;
-      this.elInspHpTxt.textContent = `${Math.round(h.hp)}/${h.maxHp}`;
-      this.elInspRageRow.classList.remove('hidden');
-      this.elInspRageFill.style.width = `${Math.min(100, h.rage)}%`;
-      this.elInspRageTxt.textContent = `${Math.floor(h.rage)}/100`;
+    // Hero contextual pill
+    const h = this.game.heroes.find((x) => x.uid === this.game.inspect!.uid);
+    if (!h) {
+      this.game.inspect = null;
+      this.elInspector.classList.add('hidden');
+      return;
+    }
+    const def = HERO_DEFS[h.defId];
+    this.elInspector.classList.remove('hidden');
+    this.elInspAvatar.src = `${base}assets/portraits/${h.defId}.png`;
+    this.elInspTitle.textContent = def.name;
+    this.elInspBadge.textContent = h.stance === 'guard' ? '🛡固守' : '⚔突击';
+    this.elInspHpFill.style.width = `${Math.max(0, (h.hp / h.maxHp) * 100)}%`;
+    this.elInspHpTxt.textContent = `${Math.round(h.hp)}/${h.maxHp}`;
+    this.elInspRageWrap.classList.remove('hidden');
+    this.elInspRageFill.style.width = `${Math.min(100, h.rage)}%`;
+    this.elInspRageTxt.textContent = `${Math.floor(h.rage)}%`;
+    this.elInspAutoBtn.classList.remove('hidden');
+    this.elInspAutoBtn.textContent = `自动:${h.autoSkill ? '开' : '关'}`;
+    this.elInspAutoBtn.classList.toggle('on', h.autoSkill);
 
-      const ready = h.rage >= 100;
-      const moveCd = Math.ceil(this.game.heroMoveCooldowns[h.uid] ?? 0);
-      const isMoving = this.game.repositionHeroUid === h.uid;
-      const key = `h:${h.uid}:${h.stance}:${ready}:${h.autoSkill}:${moveCd}:${isMoving}`;
-      if (key === this.lastInspKey) return;
+    const ready = h.rage >= 100;
+    const moveCd = Math.ceil(this.game.heroMoveCooldowns[h.uid] ?? 0);
+    const isMoving = this.game.repositionHeroUid === h.uid;
+    const rageBucket = ready ? 100 : Math.floor(h.rage / 10) * 10;
+    const key = `h:${h.uid}:${h.stance}:${ready}:${rageBucket}:${moveCd}:${isMoving}`;
+
+    if (key !== this.lastInspKey) {
       this.lastInspKey = key;
-
       this.elInspActions.innerHTML = '';
+
+      // [🛡守 / ⚔攻]
       const stanceBtn = document.createElement('button');
-      stanceBtn.className = 'insp-btn gold';
-      stanceBtn.textContent = h.stance === 'guard' ? '切为【突击】' : '切为【固守】';
+      stanceBtn.type = 'button';
+      stanceBtn.className = `ctx-btn ${h.stance === 'guard' ? 'assault' : 'guard'}`;
+      stanceBtn.innerHTML =
+        h.stance === 'guard'
+          ? `<span>⚔攻</span><small>切突击</small>`
+          : `<span>🛡守</span><small>切固守</small>`;
       stanceBtn.addEventListener('click', () => {
         this.game.toggleHeroStance(h.uid);
         this.lastInspKey = '';
       });
       this.elInspActions.appendChild(stanceBtn);
 
+      // [🔥大招]
       const skillBtn = document.createElement('button');
-      skillBtn.className = 'insp-btn primary';
+      skillBtn.type = 'button';
+      skillBtn.className = `ctx-btn primary${ready ? ' ready' : ''}`;
       skillBtn.disabled = !ready;
-      skillBtn.textContent = ready ? `释放: ${def.skillName}` : `${def.skillName} (蓄怒中)`;
+      skillBtn.innerHTML = ready
+        ? `<span>🔥大招</span><small>${def.skillName.slice(0, 4)}</small>`
+        : `<span>🔥大招</span><small>${Math.floor(h.rage)}%</small>`;
       skillBtn.addEventListener('click', () => {
         this.game.triggerHeroSkill(h.uid);
         this.lastInspKey = '';
       });
       this.elInspActions.appendChild(skillBtn);
 
+      // [📍换位]
       const moveBtn = document.createElement('button');
-      moveBtn.className = `insp-btn cyan${isMoving ? ' active' : ''}`;
+      moveBtn.type = 'button';
+      moveBtn.className = `ctx-btn cyan${isMoving ? ' active' : ''}`;
       moveBtn.disabled = moveCd > 0;
-      moveBtn.title = '零消耗移动至空地，或点击另一位友方名将互换阵位 (快捷键 M)';
-      moveBtn.textContent = isMoving
-        ? '📍 点选目标格...'
+      moveBtn.innerHTML = isMoving
+        ? `<span>📍选格</span><small>点空地</small>`
         : moveCd > 0
-        ? `📍 移位 (${moveCd}s)`
-        : '📍 移形换位';
+        ? `<span>📍换位</span><small>${moveCd}s</small>`
+        : `<span>📍换位</span><small>0消耗</small>`;
       moveBtn.addEventListener('click', () => {
         this.game.startRepositionHero(h.uid);
         this.lastInspKey = '';
       });
       this.elInspActions.appendChild(moveBtn);
 
-      const autoBtn = document.createElement('button');
-      autoBtn.className = 'insp-btn';
-      autoBtn.textContent = `自动放技: ${h.autoSkill ? '开' : '关'}`;
-      autoBtn.addEventListener('click', () => {
-        this.game.toggleHeroAutoSkill(h.uid);
-        this.lastInspKey = '';
-      });
-      this.elInspActions.appendChild(autoBtn);
-
+      // [撤退]
       const retBtn = document.createElement('button');
-      retBtn.className = 'insp-btn';
-      retBtn.textContent = '撤退整备 (返50%)';
+      retBtn.type = 'button';
+      retBtn.className = 'ctx-btn danger';
+      retBtn.innerHTML = `<span>↩撤退</span><small>返50%</small>`;
       retBtn.addEventListener('click', () => {
         this.game.retreatHero(h.uid);
       });
       this.elInspActions.appendChild(retBtn);
     }
+
+    this.positionContextualPill(h.x, h.y);
   }
 }

@@ -1,4 +1,4 @@
-name: Deploy Mobile PWA to GitHub Pages
+name: Deploy Sanguo TD (Desktop + Mobile Web) to GitHub Pages
 
 on:
   push:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Build & Deploy Sanguo TD PWA
+    name: Build & Deploy Unified Web Edition (Desktop + Mobile)
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
-      - name: Install dependencies & verify production build
+      - name: Install dependencies & verify all targets
         run: |
           npm ci --no-audit --no-fund
           npm run verify

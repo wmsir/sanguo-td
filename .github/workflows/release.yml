@@ -1,4 +1,4 @@
-name: Build & Release Sanguo TD (Android APK + iOS IPA + Web PWA)
+name: Build & Release Sanguo TD (Win + macOS + Android + iOS + Web)
 
 on:
   push:
@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.2.0)'
+        description: 'Release tag (e.g. v2.0.0)'
         required: false
-        default: 'v1.2.0'
+        default: 'v2.0.0'
 
 permissions:
   contents: write
 
 jobs:
   verify:
-    name: Typecheck, Build & Asset Integrity Verify
+    name: Typecheck, Dual-Target Build & Asset Integrity Verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,13 +24,13 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
-      - name: Install & Verify
+      - name: Install & Verify all 3 build targets
         run: |
           npm ci --no-audit --no-fund
           npm run verify
 
   build-web:
-    name: Package Web / PWA Offline ZIP
+    name: Package Web All-In-One ZIP (Desktop + Mobile)
     needs: verify
     runs-on: ubuntu-latest
     steps:
@@ -39,23 +39,124 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
-      - name: Build & Zip Web PWA
+      - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
           mkdir -p release-artifacts
           cd dist
-          zip -qry "../release-artifacts/SanguoTD-Web-PWA-${TAG}.zip" .
-          ls -lh "../release-artifacts/SanguoTD-Web-PWA-${TAG}.zip"
+          zip -qry "../release-artifacts/SanguoTD-Web-AllInOne-${TAG}.zip" .
+          ls -lh "../release-artifacts/SanguoTD-Web-AllInOne-${TAG}.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: web-pwa-zip
+          name: web-all-in-one-zip
           path: release-artifacts/*.zip
 
+  build-windows:
+    name: Build Windows x64 Desktop App (Tauri v2 NSIS + Portable)
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - name: Install dependencies & Tauri v2 CLI
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows NSIS Setup & Standalone Portable ZIP
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
+        run: |
+          npx tauri build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tag = $env:TAG
+          New-Item -ItemType Directory -Force -Path "release-artifacts" | Out-Null
+
+          $setup = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $setup) {
+            throw "NSIS installer not found in src-tauri/target/release/bundle/nsis"
+          }
+          Copy-Item $setup.FullName "release-artifacts/SanguoTD-Windows-x64-Setup-$tag.exe"
+
+          $exe = Get-ChildItem -Path "src-tauri/target/release" -Filter "*.exe" | Where-Object { $_.Name -in @("sanguo-td.exe", "SanguoTD.exe") } | Select-Object -First 1
+          if (-not $exe) {
+            throw "Compiled Windows binary not found in src-tauri/target/release"
+          }
+          Remove-Item -Recurse -Force "portable-stage" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path "portable-stage" | Out-Null
+          Copy-Item $exe.FullName "portable-stage/SanguoTD.exe"
+          Get-ChildItem -Path "src-tauri/target/release" -Filter "WebView2Loader.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName "portable-stage/"
+          }
+          Compress-Archive -Path "portable-stage/*" -DestinationPath "release-artifacts/SanguoTD-Windows-x64-Portable-$tag.zip" -Force
+
+          Get-ChildItem "release-artifacts" | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-desktop
+          path: release-artifacts/*
+
+  build-macos:
+    name: Build macOS arm64 Desktop App (Tauri v2 DMG)
+    needs: verify
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - name: Install dependencies & Tauri v2 CLI
+        run: |
+          npm ci --no-audit --no-fund
+          npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
+      - name: Build macOS arm64 .app & Package .dmg
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
+        run: |
+          npx tauri build --bundles app
+          APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Expected app bundle not found at $APP_PATH"
+            ls -la src-tauri/target/release/bundle/macos/ || true
+            exit 1
+          fi
+          codesign --force --deep --sign - "$APP_PATH"
+          rm -rf dmg-stage
+          mkdir -p dmg-stage release-artifacts
+          cp -R "$APP_PATH" dmg-stage/SanguoTD.app
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create \
+            -volname "SanguoTD" \
+            -srcfolder dmg-stage \
+            -ov \
+            -format UDZO \
+            "release-artifacts/SanguoTD-macOS-arm64-${TAG}.dmg"
+          ls -lh "release-artifacts/SanguoTD-macOS-arm64-${TAG}.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-desktop
+          path: release-artifacts/*.dmg
+
   build-android:
-    name: Build Signed Android APK (Landscape)
+    name: Build Signed Android Mobile APK (Landscape)
     needs: verify
     runs-on: ubuntu-latest
     steps:
@@ -68,10 +169,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Build web dist & scaffold Capacitor Android
+      - name: Build dist-mobile & scaffold Capacitor Android
         run: |
           npm ci --no-audit --no-fund
-          npm run build
+          npm run build:mobile
           npm install --no-save --no-audit --no-fund @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/android@^6.2.0
           npx cap add android
           npx cap sync android
@@ -104,7 +205,7 @@ jobs:
           ./gradlew assembleRelease --no-daemon
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -123,18 +224,18 @@ jobs:
             --ks-key-alias sanguotd \
             --ks-pass pass:sanguotd123 \
             --key-pass pass:sanguotd123 \
-            --out "release-artifacts/SanguoTD-Android-${TAG}.apk" \
+            --out "release-artifacts/SanguoTD-Android-Mobile-${TAG}.apk" \
             "release-artifacts/aligned.apk"
-          "$BUILD_TOOLS/apksigner" verify --verbose "release-artifacts/SanguoTD-Android-${TAG}.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose "release-artifacts/SanguoTD-Android-Mobile-${TAG}.apk"
           rm -f release-artifacts/aligned.apk
-          ls -lh "release-artifacts/SanguoTD-Android-${TAG}.apk"
+          ls -lh "release-artifacts/SanguoTD-Android-Mobile-${TAG}.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
           path: release-artifacts/*.apk
 
   build-ios:
-    name: Build iOS IPA (arm64 Landscape)
+    name: Build iOS Mobile IPA (arm64 Landscape)
     needs: verify
     runs-on: macos-15
     steps:
@@ -143,10 +244,10 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
-      - name: Build web dist & scaffold Capacitor iOS
+      - name: Build dist-mobile & scaffold Capacitor iOS
         run: |
           npm ci --no-audit --no-fund
-          npm run build
+          npm run build:mobile
           npm install --no-save --no-audit --no-fund @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/ios@^6.2.0
           npx cap add ios
           npx cap sync ios
@@ -162,7 +263,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -193,16 +294,16 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/App.app Payload/App.app
           mkdir -p ../../release-artifacts
-          zip -qry "../../release-artifacts/SanguoTD-iOS-${TAG}.ipa" Payload
-          ls -lh "../../release-artifacts/SanguoTD-iOS-${TAG}.ipa"
+          zip -qry "../../release-artifacts/SanguoTD-iOS-Mobile-${TAG}.ipa" Payload
+          ls -lh "../../release-artifacts/SanguoTD-iOS-Mobile-${TAG}.ipa"
       - uses: actions/upload-artifact@v4
         with:
           name: ios-ipa
           path: release-artifacts/*.ipa
 
   publish-release:
-    name: Publish GitHub Release
-    needs: [build-web, build-android, build-ios]
+    name: Publish Unified 5-Platform GitHub Release
+    needs: [build-web, build-windows, build-macos, build-android, build-ios]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -213,38 +314,40 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
-          ## ⚔️ 烽火三国：阵防奇谋 (Sanguo Frontline TD) v1.2.0 史诗大更新
+          ## ⚔️ 烽火三国：阵防奇谋 (Sanguo Frontline TD) __TAG__ 全端旗舰版
 
-          融合 **红警 15 格超宽滚屏大沙盘 × 顶部交互战术雷达 × 12 位写实三国名将与 8 大合体技 × 四肢关节真实奔腾战马 × WebRTC P2P 在线 1v1 联机对抗** 的横屏策略塔防手游！
+          单仓双目录架构（**PC 端游红警指挥部** × **手机触控专属版**），共享 100% 战斗引擎、12 位写实名将、8 大合体技与 **PC / 手机跨端 WebRTC P2P 实时 1v1 联机**！
 
-          ### 📲 下载与畅玩方式
+          ### 🖥 PC 端游版（Windows & macOS 独立原生桌面客户端 · Tauri v2）
 
-          - **🌐 在线即玩（手机/电脑浏览器免安装）**：打开 [https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)，手机 Safari / Chrome 点击「添加到主屏幕」即享离线全屏横屏 App 体验。
-          - **🤖 安卓手机（直接安装）**：下载附件中的 **`SanguoTD-Android-v1.2.0.apk`**（已签名 Release 横屏安装包），安装即可离线畅玩。
-          - **🍎 iPhone / iPad**：下载 **`SanguoTD-iOS-v1.2.0.ipa`**（arm64 Release 包），可通过 AltStore / Sideloadly / TrollStore 或个人证书签名安装，或直接用 Safari 添加上方在线 PWA 到主屏幕。
-          - **📦 独立离线网页包**：下载 **`SanguoTD-Web-PWA-v1.2.0.zip`** 解压部署到任意静态服务器即可运行。
+          - **🪟 Windows 10/11 (x64)**：
+            - **`SanguoTD-Windows-x64-Setup-__TAG__.exe`**：一键安装版（NSIS，无需管理员权限，自动创建快捷方式）。
+            - **`SanguoTD-Windows-x64-Portable-__TAG__.zip`**：绿色免安装便携版，解压即双击 `SanguoTD.exe` 畅玩。
+          - **🍎 macOS (Apple Silicon arm64)**：
+            - **`SanguoTD-macOS-arm64-__TAG__.dmg`**：打开后将 `SanguoTD.app` 拖入 `Applications` 即可运行（首次打开如遇未公证提示，可在系统设置「隐私与安全性」点击仍要打开）。
 
-          ### 🔥 v1.2.0 & v1.1.0 全新亮点
+          ### 📱 手机触控专属版（Android & iOS 原生横屏手游 · Capacitor）
 
-          - **十二位写实三国名将 × 八大羁绊合体技**：
-            - 全新加入 4 位写实名将：**吕布**（T3 火系，突击骑乘火焰**赤兔马**奔腾冲锋，方天画戟横扫与「天下无双」）、**貂蝉**（T2 风系，全新**【魅惑】**控制减速 75%/减伤 60%/易伤 +25% 与怒气加速光环）、**黄忠**（T2 火系，**8.5 格超远狙杀**专克 Boss/冲车，大招「定军斩将」全图流星金箭）、**孙尚香**（T1 雷系，流金乾坤圈弹射挂雷连环舞）！
-            - 全新 3 大合体技：**【英雄美人】无双闭月舞**（吕布+貂蝉）、**【五虎上将】五虎震天威**（关张赵黄任意 3 将）、**【江东豪杰】火凤雷凰舞**（周瑜+孙尚香），共 8 大全屏合体大招！
-          - **写实四肢关节奔腾战马 & 细节微动效**：
-            - 友军重骑、虎豹轻骑、突击赵云（白龙驹）与突击吕布（赤兔马）全面升级真实 4 拍关节奔腾动画与马蹄烟尘/熔岩火花；步兵行军步伐、名将挥砍回弹、城防战旗/铁匠炊烟/抛石车蓄力全面动画化！
-          - **红警 5×15 超宽滚屏大战场 × 顶部交互战术雷达**：
-            - 战场拓展至 15 列 1920px 无缝拼接大沙盘，支持直接拖拽滚屏、`A/D` 或 `←/→` 滚屏与拖拽卡片贴边自动滚屏；顶部常驻青铜框交互式战术雷达小地图，点拖即可秒切主城/中军/敌营视野！
-          - **深度战术交互 × 中线据点争夺 × 军需宝箱**：
-            - **📍 武将移形换位 (M)**：0 消耗（5s 冷却）自由移至空地或与友方名将互换阵位。
-            - **🔥 炮火齐射 (E) & 🥁 急援先锋 (R)**：点击后点选地图任意位置召唤 3×3 烈焰炮火轰炸引燃油草，或空降 2 名汉军精锐并范围回血！
-            - **中线烽火据点 & 军需宝箱**：占领中线 2 座烽火台持续提供 `+4 粮/+1.5 铁/s`，击杀 Boss 与定时空投可点拾【军需宝箱】赢取海量粮铁或 +22% 合体战意！
-          - **🌐 多人联机（WebRTC P2P）× 1v1 人机对决 × ♾ 无尽守关**：
-            - 免后端好友直连：一键生成 6 位房间号（`SG-XXXX`）与好友实时 1v1 联机，或离线挑战 1v1 AI 统帅；6 种【⚔ 派兵奇袭】卡（含 T3 铁壁曹仁）投放敌军同时永久叠加粮铁经济，配 6 项快捷战吼与统帅炮火跨屏同步！
-            - 新增 **♾ 无尽烽火 · 极限守关**（全 12 名将无限波次、每波奇谋三选一、每 3 波 Boss、持久化最高波次纪录）、**1x/2x/3x 倍速**、**⚡ 提前召波风险奖赏** 与动感 **🔥 连携 ×N** 计数！
+          - **🤖 安卓手机（直接安装）**：下载 **`SanguoTD-Android-Mobile-__TAG__.apk`**（已签名 Release 横屏手游版，拇指优先浮窗操作 + 54px 防遮挡拖拽 + 智能前线自动跟焦）。
+          - **🍎 iPhone / iPad**：下载 **`SanguoTD-iOS-Mobile-__TAG__.ipa`**（arm64 横屏手游包，支持 AltStore / Sideloadly / TrollStore 或自签名安装），也可直接用 Safari 打开下方在线手机版并「添加到主屏幕」。
+
+          ### 🌐 浏览器在线畅玩 & 离线部署包
+
+          - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
+          - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
+          - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### ✨ 全端架构核心特性
+
+          - **PC 端游专属体验**：经典红警右侧战术指挥栏（高精度大尺寸战术雷达 + 双列建造/名将/奇袭生产面板 + 实时战报日志）、鼠标滚轮无级缩放（`0.82x–1.25x`）、左键拉框多选名将与编队控制、右键/中键拖屏、全单位悬停属性卡片与 `Tab` 实时名将 DPS 统计面板！
+          - **手机端触控专属体验**：精简高对比度顶部信息栏、右上角紧凑迷你雷达 + `🎥 自动跟焦` 智能前线追踪、拖拽卡牌上移 `54px` 拇指防遮挡预览、滑屏一键收粮/开宝箱、点击单位就近弹出上下文快捷按钮，以及省电降帧模式！
+          - **全端跨平台 WebRTC P2P 联机**：Windows / macOS / 浏览器 / Android / iOS 全部共用同一 `SG-XXXX` 房间协议，电脑与手机随时跨端 1v1 好友直连！
           EOF
+          sed -i "s/__TAG__/${TAG}/g" release-notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" all-artifacts/* --clobber

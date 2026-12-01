@@ -1,4 +1,4 @@
-import { EnemyInstance, StatusEffect, TileState } from '../types';
+import { EnemyInstance, ReactionKind, StatusEffect, TileState } from '../types';
 import { sound } from './audio';
 import { VfxPool } from './particles';
 
@@ -15,6 +15,7 @@ export interface ReactionContext {
   shuiyanBonusActive: boolean;
   onDamageEnemy: (enemy: EnemyInstance, rawDamage: number, ignoreArmor?: boolean, label?: string, color?: string) => void;
   onGainComboEnergy: (amount: number) => void;
+  onReactionTriggered?: (kind: ReactionKind) => void;
   onIgniteTile: (row: number, col: number, duration: number) => void;
   worldToCell: (x: number, y: number) => { row: number; col: number } | null;
   maxKnockbackX: number;
@@ -101,6 +102,7 @@ export function applyElementalStatus(
         }
       }
     }
+    ctx.onReactionTriggered?.('wildfire');
     ctx.onGainComboEnergy(9);
     return;
   }
@@ -144,6 +146,7 @@ export function applyElementalStatus(
       current = nearest;
     }
 
+    ctx.onReactionTriggered?.('electro');
     ctx.onGainComboEnergy(9);
     return;
   }
@@ -167,6 +170,7 @@ export function applyElementalStatus(
         ctx.onDamageEnemy(e, dmg, true);
       }
     }
+    ctx.onReactionTriggered?.('steam');
     ctx.onGainComboEnergy(8);
     return;
   }
@@ -190,6 +194,7 @@ export function applyElementalStatus(
         ctx.onDamageEnemy(e, dmg, true);
       }
     }
+    ctx.onReactionTriggered?.('vortex');
     ctx.onGainComboEnergy(8);
     return;
   }
