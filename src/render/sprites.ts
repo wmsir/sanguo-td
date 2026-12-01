@@ -14,10 +14,107 @@ import {
   drawAnimatedCavalry,
   drawCavalryDashAfterimage
 } from './animatedCavalry';
+import {
+  computeTrebuchetMotion,
+  drawAnimatedSiegeRam,
+  drawArticulatedHumanoid,
+  drawHeroAttackWeaponOverlay,
+  drawTrebuchetMechanicalOverlay,
+  LegArmorPalette
+} from './animatedUnits';
 import { AssetKey, assets } from './assets';
 
 export { drawAnimatedCavalry, drawCavalryDashAfterimage };
 export type { CavalryRenderParams };
+
+const LEG_PALETTES: Record<
+  'ally_footman' | 'ally_elite' | 'enemy_infantry' | 'enemy_archer' | 'boss_huaxiong' | 'boss_xiahoudun' | 'boss_caoren',
+  LegArmorPalette
+> = {
+  ally_footman: {
+    thighLit: '#544a42',
+    thighMid: '#37302a',
+    thighDark: '#1d1815',
+    greaveLit: '#6c563f',
+    greaveMid: '#483726',
+    greaveDark: '#261c13',
+    kneeAccent: '#8e714c',
+    bootLit: '#59422e',
+    bootDark: '#241910'
+  },
+  ally_elite: {
+    thighLit: '#2c5c3e',
+    thighMid: '#1a3a26',
+    thighDark: '#0f2216',
+    greaveLit: '#c2cbd4',
+    greaveMid: '#7c8691',
+    greaveDark: '#3c434c',
+    kneeAccent: '#d9b566',
+    bootLit: '#4c382a',
+    bootDark: '#221811'
+  },
+  enemy_infantry: {
+    thighLit: '#464a5e',
+    thighMid: '#2c2f3e',
+    thighDark: '#171923',
+    greaveLit: '#7d8390',
+    greaveMid: '#4a4e59',
+    greaveDark: '#23262e',
+    kneeAccent: '#8e95a3',
+    bootLit: '#3a3430',
+    bootDark: '#181513'
+  },
+  enemy_archer: {
+    thighLit: '#4a3d5e',
+    thighMid: '#2f263d',
+    thighDark: '#191423',
+    greaveLit: '#757b88',
+    greaveMid: '#494d58',
+    greaveDark: '#23262d',
+    kneeAccent: '#877656',
+    bootLit: '#5c402a',
+    bootDark: '#261910'
+  },
+  boss_huaxiong: {
+    thighLit: '#54352c',
+    thighMid: '#36201a',
+    thighDark: '#1c100d',
+    greaveLit: '#7d6c58',
+    greaveMid: '#4b4034',
+    greaveDark: '#221c17',
+    kneeAccent: '#b08c54',
+    bootLit: '#4a382b',
+    bootDark: '#1d1510'
+  },
+  boss_xiahoudun: {
+    thighLit: '#3c3638',
+    thighMid: '#242022',
+    thighDark: '#131113',
+    greaveLit: '#787e8a',
+    greaveMid: '#444852',
+    greaveDark: '#1e2026',
+    kneeAccent: '#a28252',
+    bootLit: '#3c322c',
+    bootDark: '#181412'
+  },
+  boss_caoren: {
+    thighLit: '#612529',
+    thighMid: '#3d1619',
+    thighDark: '#210b0d',
+    greaveLit: '#9e8452',
+    greaveMid: '#594b34',
+    greaveDark: '#292218',
+    kneeAccent: '#d4af5e',
+    bootLit: '#4b3b2c',
+    bootDark: '#1f1812'
+  }
+};
+
+export interface HeroGearVisual {
+  rarity: 'rare' | 'epic' | 'legendary';
+  auraColor: string;
+  count: number;
+}
 
 // ---------------------------------------------------------------------------
 // Per-UID Movement & Gait Tracker (stateless API, zero allocations per frame)
@@ -829,6 +926,230 @@ function drawGranaryShimmer(
 }
 
 // ---------------------------------------------------------------------------
+// Hero Divine Equipment Cosmetic Auras (Rare / Epic / Legendary)
+// ---------------------------------------------------------------------------
+
+/**
+ * Draws the ground-plane divine gear rune / crescent / lotus emblem beneath an equipped hero.
+ */
+function drawHeroGearGroundAura(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  footY: number,
+  uid: number,
+  time: number,
+  gear: HeroGearVisual,
+  isMounted: boolean
+): void {
+  if (gear.count <= 0) return;
+  const rx = isMounted ? 38 : 33;
+  const ry = isMounted ? 14 : 12.2;
+  const cy = footY - 2;
+  const boost = Math.min(1.25, 0.85 + gear.count * 0.14);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  if (gear.rarity === 'rare') {
+    // Subtle sapphire-steel rune ring with gliding diamond pips
+    const pulse = (0.34 + 0.14 * Math.sin(time * 4.2 + uid)) * boost;
+    ctx.strokeStyle = gear.auraColor || '#58b4ff';
+    ctx.globalAlpha = pulse;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(x, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const pips = 6;
+    for (let i = 0; i < pips; i++) {
+      const a = time * 1.15 + (i * Math.PI * 2) / pips + uid;
+      const px = x + Math.cos(a) * rx;
+      const py = cy + Math.sin(a) * ry;
+      ctx.globalAlpha = 0.52 + 0.25 * Math.sin(time * 5 + i);
+      ctx.fillStyle = '#c2e6ff';
+      ctx.beginPath();
+      ctx.moveTo(px, py - 2.3);
+      ctx.lineTo(px + 2.3, py);
+      ctx.lineTo(px, py + 2.3);
+      ctx.lineTo(px - 2.3, py);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (gear.rarity === 'epic') {
+    // Violet-gold glowing ground wash + twin rotating crescent wisps
+    const pulse = (0.32 + 0.15 * Math.sin(time * 5.2 + uid)) * boost;
+    const g = ctx.createRadialGradient(x, cy, 4, x, cy, rx * 1.12);
+    g.addColorStop(0, 'rgba(198, 125, 255, 0.04)');
+    g.addColorStop(0.68, `rgba(186, 104, 255, ${pulse * 0.65})`);
+    g.addColorStop(1, 'rgba(255, 206, 102, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(x, cy, rx * 1.12, ry * 1.12, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Two rotating violet-gold sweeping crescent arcs in 2.5D perspective
+    ctx.save();
+    ctx.translate(x, cy);
+    ctx.scale(1, ry / rx);
+    for (let k = 0; k < 2; k++) {
+      const start = time * 1.9 + k * Math.PI + uid;
+      ctx.strokeStyle = k === 0 ? '#d896ff' : '#ffd166';
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, start, start + 1.25);
+      ctx.stroke();
+
+      // Bright leading wisp tip
+      const tx = Math.cos(start + 1.25) * rx;
+      const ty = Math.sin(start + 1.25) * rx;
+      ctx.fillStyle = '#fff2c2';
+      ctx.beginPath();
+      ctx.arc(tx, ty, 3.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else {
+    // Legendary: Molten imperial-gold sacred 8-petal lotus / dragon emblem flat on ground
+    const pulse = (0.42 + 0.18 * Math.sin(time * 5.5 + uid)) * boost;
+    const g = ctx.createRadialGradient(x, cy, 4, x, cy, rx * 1.22);
+    g.addColorStop(0, `rgba(255, 234, 140, ${pulse * 0.55})`);
+    g.addColorStop(0.58, `rgba(255, 174, 48, ${pulse * 0.5})`);
+    g.addColorStop(1, 'rgba(255, 110, 20, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(x, cy, rx * 1.22, ry * 1.22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(x, cy);
+    ctx.scale(1, ry / rx);
+    ctx.rotate(time * 0.65 + uid);
+
+    // Outer & inner sacred imperial rings
+    ctx.strokeStyle = gear.auraColor || '#ffd166';
+    ctx.globalAlpha = 0.78;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#fff0a6';
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx * 0.72, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 8 sacred lotus petals / imperial spokes
+    const petals = 8;
+    for (let i = 0; i < petals; i++) {
+      const a = (i * Math.PI * 2) / petals;
+      const midR = rx * 0.86;
+      const px = Math.cos(a) * midR;
+      const py = Math.sin(a) * midR;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(a);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 232, 130, 0.72)' : 'rgba(255, 168, 52, 0.62)';
+      ctx.beginPath();
+      ctx.moveTo(6.5, 0);
+      ctx.quadraticCurveTo(0, 3.8, -5.5, 0);
+      ctx.quadraticCurveTo(0, -3.8, 6.5, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws foreground weapon sheen wisps & rising divine ember motes around outfitted heroes.
+ */
+function drawHeroGearForegroundAura(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  footY: number,
+  uid: number,
+  time: number,
+  gear: HeroGearVisual
+): void {
+  if (gear.count <= 0) return;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  if (gear.rarity === 'rare') {
+    // Subtle crisp sapphire-steel sparkle near weapon/shoulder
+    const p = (time * 1.4 + uid * 0.27) % 1;
+    const sx = x + 16 + Math.sin(time * 2.5 + uid) * 6;
+    const sy = footY - 46 - p * 18;
+    const a = Math.sin(p * Math.PI) * 0.65;
+    ctx.fillStyle = `rgba(176, 228, 255, ${a})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (gear.rarity === 'epic') {
+    // Orbiting violet-gold crescent wisps + weapon sheen pulse
+    for (let i = 0; i < 3; i++) {
+      const ang = time * 2.6 + i * ((Math.PI * 2) / 3) + uid;
+      const wx = x + Math.cos(ang) * 24;
+      const wy = footY - 42 + Math.sin(ang * 1.3) * 16;
+      const a = 0.55 + 0.3 * Math.sin(time * 6 + i);
+      ctx.fillStyle = i === 0 ? `rgba(255, 224, 130, ${a})` : `rgba(218, 152, 255, ${a})`;
+      ctx.beginPath();
+      ctx.arc(wx, wy, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Periodic diagonal weapon sheen glint
+    const sheenPhase = (time * 0.9 + uid * 0.31) % 1;
+    if (sheenPhase < 0.32) {
+      const u = sheenPhase / 0.32;
+      const gx = x + 12 + u * 16;
+      const gy = footY - 58 + u * 14;
+      const a = Math.sin(u * Math.PI) * 0.72;
+      const g = ctx.createRadialGradient(gx, gy, 0.8, gx, gy, 10);
+      g.addColorStop(0, `rgba(255, 238, 195, ${a})`);
+      g.addColorStop(0.5, `rgba(204, 132, 255, ${a * 0.55})`);
+      g.addColorStop(1, 'rgba(180, 90, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Legendary: Rising molten imperial-gold ember motes + radiant crown shimmer
+    const moteCount = Math.min(7, 4 + gear.count);
+    for (let i = 0; i < moteCount; i++) {
+      const p = (time * 1.15 + i / moteCount + uid * 0.19) % 1;
+      const mx = x + Math.sin(time * 2.8 + i * 2.3 + uid) * 24;
+      const my = footY - 8 - p * 74;
+      const a = Math.sin(p * Math.PI) * 0.88;
+      const r = (1.7 + (i % 2) * 0.8) * (1 - p * 0.35);
+      ctx.fillStyle = i % 2 === 0 ? `rgba(255, 240, 158, ${a})` : `rgba(255, 174, 52, ${a})`;
+      ctx.beginPath();
+      ctx.arc(mx, my, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Subtle warm golden aura crown glimmer
+    const glowA = 0.22 + 0.12 * Math.sin(time * 6.2 + uid);
+    const cg = ctx.createRadialGradient(x, footY - 52, 2, x, footY - 52, 32);
+    cg.addColorStop(0, `rgba(255, 232, 136, ${glowA})`);
+    cg.addColorStop(1, 'rgba(255, 168, 38, 0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.arc(x, footY - 52, 32, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
 // Public Sprite Draw Functions (100% compatible with canvasRenderer.ts)
 // ---------------------------------------------------------------------------
 
@@ -837,7 +1158,8 @@ export function drawHeroSprite(
   h: HeroInstance,
   time: number,
   isSelected: boolean,
-  terrain: TerrainType = 'plain'
+  terrain: TerrainType = 'plain',
+  gearVisual?: HeroGearVisual
 ): void {
   const def = HERO_DEFS[h.defId];
   const heroId = h.defId as string;
@@ -861,6 +1183,11 @@ export function drawHeroSprite(
   );
 
   ctx.save();
+  // Divine Equipment Ground Emblem (behind stance ring & hero sprite)
+  if (gearVisual && gearVisual.count > 0) {
+    drawHeroGearGroundAura(ctx, h.x, footY, h.uid, time, gearVisual, isMountedHero);
+  }
+
   // Selection golden tactical ring
   if (isSelected) {
     ctx.beginPath();
@@ -943,6 +1270,7 @@ export function drawHeroSprite(
       speedHint: isMountedLubu ? 122 : 115,
       attackTimer: h.attackTimer,
       attackInterval: def.attackInterval,
+      attackAnim: h.attackAnim,
       dashTimer: h.dashTimer,
       skillAnimTimer: h.skillAnimTimer,
       hitFlash: h.hitFlash,
@@ -1035,6 +1363,22 @@ export function drawHeroSprite(
       // Foreground distinctive weapon shimmer (Huang Zhong bow glint, Sun Shangxiang electric chakrams, Lu Bu halberd)
       drawHeroForegroundAccent(ctx, h, time, footY, def.attackInterval);
 
+      // Bold 3-stage hero weapon swing / thrust / bow-draw / spell-fan overlay across all 12 heroes!
+      drawHeroAttackWeaponOverlay(
+        ctx,
+        heroId,
+        h.uid,
+        h.x,
+        h.y,
+        footY,
+        h.facing,
+        time,
+        h.attackTimer,
+        def.attackInterval,
+        h.attackAnim,
+        def.accentColor
+      );
+
       // Subtle weapon swing / spell cast accent glint on attack
       if (atkMotion.strikeGlow > 0.1) {
         drawMeleeThrustGlint(ctx, h.x + atkMotion.lungeX * 0.6, h.y - 8, h.facing, atkMotion.strikeGlow, def.accentColor);
@@ -1062,6 +1406,11 @@ export function drawHeroSprite(
     }
   }
 
+  // Foreground divine equipment sheen & ember motes over the hero sprite
+  if (gearVisual && gearVisual.count > 0) {
+    drawHeroGearForegroundAura(ctx, h.x, footY, h.uid, time, gearVisual);
+  }
+
   // Sculpted Hero HP & Rage Bar + Nameplate
   const barW = 54;
   const bx = h.x - barW / 2;
@@ -1077,11 +1426,47 @@ export function drawHeroSprite(
   ctx.beginPath();
   ctx.roundRect(h.x - tw / 2, by - 16, tw, 14, 4);
   ctx.fill();
-  ctx.strokeStyle = h.stance === 'guard' ? 'rgba(116, 208, 255, 0.7)' : 'rgba(255, 124, 92, 0.8)';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle =
+    gearVisual && gearVisual.count > 0
+      ? gearVisual.rarity === 'legendary'
+        ? '#ffd166'
+        : gearVisual.rarity === 'epic'
+        ? '#d48cff'
+        : '#6ec4ff'
+      : h.stance === 'guard'
+      ? 'rgba(116, 208, 255, 0.7)'
+      : 'rgba(255, 124, 92, 0.8)';
+  ctx.lineWidth = gearVisual && gearVisual.rarity === 'legendary' ? 1.4 : 1;
   ctx.stroke();
   ctx.fillStyle = h.stance === 'guard' ? '#b8e8ff' : '#ffd2b8';
   ctx.fillText(label, h.x, by - 5.5);
+
+  // Subtle divine gear rarity diamond pips on left of nameplate when equipped
+  if (gearVisual && gearVisual.count > 0) {
+    const pipColor =
+      gearVisual.rarity === 'legendary'
+        ? '#ffe066'
+        : gearVisual.rarity === 'epic'
+        ? '#dc99ff'
+        : '#76ccff';
+    const pips = Math.min(3, gearVisual.count);
+    for (let p = 0; p < pips; p++) {
+      const px = h.x - tw / 2 - 5 - p * 5.5;
+      const py = by - 9;
+      ctx.fillStyle = 'rgba(12, 8, 6, 0.88)';
+      ctx.beginPath();
+      ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = pipColor;
+      ctx.beginPath();
+      ctx.moveTo(px, py - 2.3);
+      ctx.lineTo(px + 2.3, py);
+      ctx.lineTo(px, py + 2.3);
+      ctx.lineTo(px - 2.3, py);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
 
   // Bronze-framed HP & Rage bar
   ctx.fillStyle = 'rgba(12, 8, 6, 0.88)';
@@ -1130,16 +1515,40 @@ export function drawBuildingSprite(
 
   if (terrain === 'water') {
     drawPontoonRaft(ctx, b.x, footY - 4, 80, 26);
+  } else {
+    // Grounded 2.5D isometric-elliptical earthen foundation pad blending building base into loess soil
+    ctx.save();
+    const padY = footY - 2;
+    const outerEarth = ctx.createRadialGradient(b.x, padY, 10, b.x, padY, 47);
+    outerEarth.addColorStop(0, 'rgba(62, 44, 27, 0.56)');
+    outerEarth.addColorStop(0.58, 'rgba(76, 55, 34, 0.34)');
+    outerEarth.addColorStop(1, 'rgba(76, 55, 34, 0)');
+    ctx.fillStyle = outerEarth;
+    ctx.beginPath();
+    ctx.ellipse(b.x, padY, 47, 17.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle sunlit top-left gravel/stone contact rim & bottom-right earth crease
+    const rimGrad = ctx.createLinearGradient(b.x - 36, padY - 12, b.x + 36, padY + 12);
+    rimGrad.addColorStop(0, 'rgba(206, 178, 134, 0.32)');
+    rimGrad.addColorStop(0.5, 'rgba(128, 102, 70, 0.16)');
+    rimGrad.addColorStop(1, 'rgba(18, 12, 7, 0.44)');
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(b.x, padY - 0.5, 39, 14.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
 
-  // Ground shadow
-  drawGroundShadow(ctx, b.x, footY, 38, 14, 0.48);
+  // Deep directional ground contact shadow anchoring structure to battlefield
+  drawGroundShadow(ctx, b.x, footY, 40, 14.5, 0.52);
 
   ctx.save();
   // Foundry Lv2+ Forge Aura ring
   if (b.defId === 'foundry' && b.level >= 2) {
     ctx.beginPath();
-    ctx.ellipse(b.x, footY - 4, 46, 17, 0, 0, Math.PI * 2);
+    ctx.ellipse(b.x, footY - 3, 46, 17, 0, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(255, 168, 76, 0.38)';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([5, 4]);
@@ -1149,21 +1558,61 @@ export function drawBuildingSprite(
 
   // Upgraded Lv2/Lv3 stone/gold foundation plinth
   if (b.level >= 2) {
-    ctx.fillStyle = b.level === 3 ? 'rgba(218, 165, 55, 0.28)' : 'rgba(155, 130, 95, 0.25)';
-    ctx.strokeStyle = b.level === 3 ? 'rgba(255, 214, 102, 0.85)' : 'rgba(205, 178, 128, 0.65)';
-    ctx.lineWidth = b.level === 3 ? 2 : 1.4;
+    ctx.fillStyle = b.level === 3 ? 'rgba(218, 165, 55, 0.24)' : 'rgba(155, 130, 95, 0.22)';
+    ctx.strokeStyle = b.level === 3 ? 'rgba(255, 214, 102, 0.82)' : 'rgba(205, 178, 128, 0.62)';
+    ctx.lineWidth = b.level === 3 ? 1.9 : 1.3;
     ctx.beginPath();
-    ctx.ellipse(b.x, footY - 4, 38, 14, 0, 0, Math.PI * 2);
+    ctx.ellipse(b.x, footY - 3, 39, 14.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   }
 
+  // Sleek grounded RTS glowing double-ellipse tactical selection ring beneath building base
   if (isSelected) {
-    ctx.strokeStyle = '#ffd166';
-    ctx.lineWidth = 2.4;
+    const selY = footY - 2.5;
+    const pulse = 0.72 + 0.28 * Math.sin(time * 6.5);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const selGlow = ctx.createRadialGradient(b.x, selY, 18, b.x, selY, 52);
+    selGlow.addColorStop(0, 'rgba(255, 214, 102, 0.03)');
+    selGlow.addColorStop(0.76, `rgba(255, 214, 102, ${0.22 * pulse})`);
+    selGlow.addColorStop(1, 'rgba(255, 188, 66, 0)');
+    ctx.fillStyle = selGlow;
     ctx.beginPath();
-    ctx.roundRect(b.x - 42, b.y - 38, 84, 74, 8);
+    ctx.ellipse(b.x, selY, 52, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Outer tactical gold ground ring
+    ctx.strokeStyle = `rgba(255, 214, 102, ${0.78 + 0.2 * pulse})`;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.ellipse(b.x, selY, 47.5, 18.2, 0, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Inner bright champagne companion ring
+    ctx.strokeStyle = `rgba(255, 242, 184, ${0.58 + 0.2 * pulse})`;
+    ctx.lineWidth = 1.15;
+    ctx.setLineDash([7, 5]);
+    ctx.lineDashOffset = -time * 14;
+    ctx.beginPath();
+    ctx.ellipse(b.x, selY, 41.5, 15.6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 4 crisp cardinal RTS ground bracket pips on the outer ellipse
+    ctx.fillStyle = '#ffe896';
+    for (const [dx, dy] of [
+      [-47.5, 0],
+      [47.5, 0],
+      [0, -18.2],
+      [0, 18.2]
+    ]) {
+      ctx.beginPath();
+      ctx.arc(b.x + dx, selY + dy, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 
@@ -1171,34 +1620,27 @@ export function drawBuildingSprite(
   if (img) {
     const scaleBoost = b.level === 3 ? 1.07 : b.level === 2 ? 1.03 : 1;
 
-    // Subtle building mechanical micro-motion (Trebuchet rocking arm tension, Arrow Tower shot recoil, Hit shake)
+    // Subtle building mechanical micro-motion (Trebuchet recoil wheels & arm whip, Arrow Tower shot recoil, Hit shake)
     let tilt = 0;
     let bScaleX = 1;
     let bScaleY = 1;
     let offsetX = 0;
-    let trebuchetTension = 0;
+    const trebState =
+      b.defId === 'trebuchet'
+        ? computeTrebuchetMotion(b.uid, b.x, b.y, time, b.actionTimer, b.attackAnim)
+        : null;
 
-    if (b.defId === 'trebuchet') {
-      // Gentle living tension sway + wind-up lean before launch + snappy launch recoil after firing
-      const idleRock = Math.sin(time * 2.3 + b.uid) * 0.015;
-      if (b.actionTimer > 2.2) {
-        // Fresh boulder launch recoil kick & damped wobble
-        const p = Math.min(1, (b.actionTimer - 2.2) / 0.4);
-        tilt = 0.048 * Math.sin(p * Math.PI) + idleRock;
-        bScaleY = 1 + p * 0.025;
-        bScaleX = 1 - p * 0.018;
-      } else if (b.actionTimer > 0.05 && b.actionTimer < 1.15) {
-        // Building winch tension as counterweight draws back
-        trebuchetTension = 1 - b.actionTimer / 1.15;
-        tilt = -0.026 * trebuchetTension + idleRock;
-        bScaleY = 1 - trebuchetTension * 0.018;
-        bScaleX = 1 + trebuchetTension * 0.014;
-      } else {
-        tilt = idleRock;
-      }
-    } else if (b.defId === 'arrow_tower' && b.actionTimer > 0.65) {
+    if (trebState) {
+      offsetX = trebState.recoilOffsetX;
+      tilt = trebState.tilt;
+      bScaleX = trebState.scaleX;
+      bScaleY = trebState.scaleY;
+    } else if (b.defId === 'arrow_tower' && (b.actionTimer > 0.65 || (b.attackAnim ?? 0) > 0)) {
       // Subtle ballista bowstring kickback right on shot
-      const recoil = Math.min(1, (b.actionTimer - 0.65) / 0.2);
+      const recoil =
+        (b.attackAnim ?? 0) > 0
+          ? Math.min(1, (b.attackAnim ?? 0) / 0.35)
+          : Math.min(1, (b.actionTimer - 0.65) / 0.2);
       offsetX = -recoil * 1.6;
       bScaleY = 1 + recoil * 0.012;
     } else if (b.defId === 'barracks' && b.actionTimer < 0.7) {
@@ -1280,9 +1722,12 @@ export function drawBuildingSprite(
         '#f0cf72'
       );
       // Ballista firing spark glint when shooting
-      if (b.actionTimer > 0.65) {
+      if (b.actionTimer > 0.65 || (b.attackAnim ?? 0) > 0) {
         const prod = pt(0.87, 0.34);
-        const a = Math.min(1, (b.actionTimer - 0.65) / 0.2) * 0.55;
+        const a =
+          ((b.attackAnim ?? 0) > 0
+            ? Math.min(1, (b.attackAnim ?? 0) / 0.35)
+            : Math.min(1, (b.actionTimer - 0.65) / 0.2)) * 0.6;
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         const g = ctx.createRadialGradient(prod.x, prod.y, 1, prod.x, prod.y, 11);
@@ -1299,12 +1744,15 @@ export function drawBuildingSprite(
       const chimney = pt(0.275, 0.14);
       const hearth = pt(0.35, 0.56);
       drawFoundryChimneyAndSparks(ctx, chimney.x, chimney.y, hearth.x, hearth.y, time, b.uid, b.level);
-    } else if (b.defId === 'trebuchet') {
+    } else if (b.defId === 'trebuchet' && trebState) {
+      // Live rotating spoked recoil wheels + overhead whipping throwing lever arm!
+      drawTrebuchetMechanicalOverlay(ctx, leftX, topY, drawW, drawH, trebState, time, b.uid);
       // Flickering flame & rising sparks on the hanging fireball sling
-      const sling = pt(0.088, 0.345);
-      // Follow slight arm tilt around base
-      const tiltDy = -tilt * drawW * 0.38;
-      drawTrebuchetFireSling(ctx, sling.x, sling.y + tiltDy, time, b.uid, trebuchetTension);
+      if (trebState.armLaunchProgress < 0) {
+        const sling = pt(0.088, 0.345);
+        const tiltDy = -tilt * drawW * 0.38;
+        drawTrebuchetFireSling(ctx, sling.x, sling.y + tiltDy, time, b.uid, trebState.tension);
+      }
     } else if (b.defId === 'granary') {
       // Shimmering sunlit golden grain glow & drifting harvest motes over open grain sacks
       const sacks = pt(0.515, 0.80);
@@ -1378,6 +1826,7 @@ export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time:
       speedHint: a.speed,
       attackTimer: a.attackTimer,
       attackInterval: a.attackInterval,
+      attackAnim: a.attackAnim,
       hitFlash: a.hitFlash,
       facing: 1
     });
@@ -1391,56 +1840,35 @@ export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time:
     return;
   }
 
-  // Footman & Elite Infantry: marching stride shadows, dust puffs & weapon thrust / shield bash recoil
+  // Footman & Elite Infantry: articulated 2-leg marching stride, boot dust puffs & 3-stage weapon slash/thrust!
   drawGroundShadow(ctx, a.x, footY, 15, 7, 0.4);
-  const track = sampleFootMotion(a.uid, a.x, a.y, time, undefined, false, 9.2);
-  const atk = computeAttackMotion(a.attackTimer, a.attackInterval, 1, track.moveAmp < 0.35, 'melee');
+  const isElite = a.kind === 'elite';
+  const h = isElite ? 62 : 56;
+  const res = drawArticulatedHumanoid(ctx, {
+    x: a.x,
+    y: a.y,
+    footY,
+    uid: a.uid,
+    time,
+    assetKey: `ally_${a.kind}` as AssetKey,
+    facing: 1,
+    spriteH: h,
+    maxW: h * 1.25,
+    attackTimer: a.attackTimer,
+    attackInterval: a.attackInterval,
+    attackAnim: a.attackAnim,
+    hitFlash: a.hitFlash,
+    weaponKind: isElite ? 'saber' : 'spear',
+    accentColor: isElite ? '#9bf5c6' : '#ffe49e',
+    legPalette: isElite ? LEG_PALETTES.ally_elite : LEG_PALETTES.ally_footman,
+    torsoFadeStart: isElite ? 0.69 : 0.66,
+    torsoFadeEnd: isElite ? 0.77 : 0.74,
+    hipNormX: 0.45,
+    legThickness: isElite ? 1.08 : 0.96
+  });
 
-  drawMarchStrideShadows(ctx, a.x, footY, track.stridePhase, track.moveAmp, 6.8);
-  drawFootDustPuffs(ctx, a.x, footY, track.stridePhase, 1, track.moveAmp, a.uid, 0.85);
-
-  const strideSin = Math.sin(track.stridePhase) * track.moveAmp;
-  const idleBreath = Math.sin(time * 4.2 + a.uid) * (1 - track.moveAmp) * 0.015;
-  const stepLift = Math.abs(strideSin) * 2.5;
-  const img = assets.get(`ally_${a.kind}` as AssetKey);
-
-  if (img) {
-    const h = a.kind === 'elite' ? 62 : 56;
-    drawBottomAnchoredSprite(
-      ctx,
-      img,
-      a.x + atk.lungeX,
-      footY - stepLift,
-      h,
-      h * 1.25,
-      atk.scaleX * (1 - idleBreath * 0.6),
-      (1 + strideSin * 0.022 + idleBreath) * atk.scaleY,
-      strideSin * 0.045 + atk.tilt
-    );
-
-    if (atk.strikeGlow > 0.1) {
-      drawMeleeThrustGlint(
-        ctx,
-        a.x + atk.lungeX * 0.5,
-        footY - h * 0.46,
-        1,
-        atk.strikeGlow,
-        a.kind === 'elite' ? 'rgba(180, 255, 210, 0.8)' : 'rgba(255, 240, 195, 0.75)'
-      );
-    }
-
-    if (a.hitFlash > 0) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const fg = ctx.createRadialGradient(a.x, footY - 26, 2, a.x, footY - 26, 22);
-      fg.addColorStop(0, 'rgba(255, 200, 160, 0.55)');
-      fg.addColorStop(1, 'rgba(255, 90, 50, 0)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.arc(a.x, footY - 26, 22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
+  if (res.moveAmp > 0.15) {
+    drawFootDustPuffs(ctx, a.x, footY, res.stridePhase, 1, res.moveAmp, a.uid, 0.85);
   }
 
   if (a.hp < a.maxHp) {
@@ -1454,9 +1882,9 @@ export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time:
 export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance, time: number): void {
   const isShip = e.kind === 'boss_caocao_ship';
   const isCavalry = e.kind === 'cavalry';
-  const isFootUnit = e.kind === 'infantry' || e.kind === 'archer';
-  const footY = e.y + (e.isBoss ? 32 : e.kind === 'ram' ? 26 : 20);
-  const shadowRx = isShip ? 52 : e.isBoss ? 32 : e.kind === 'ram' ? 36 : isCavalry ? 27 : 16;
+  const isRam = e.kind === 'ram';
+  const footY = e.y + (e.isBoss ? 32 : isRam ? 26 : 20);
+  const shadowRx = isShip ? 52 : e.isBoss ? 32 : isRam ? 36 : isCavalry ? 27 : 16;
   drawGroundShadow(ctx, e.x, footY, shadowRx, shadowRx * 0.36, isCavalry ? 0.42 : 0.48);
 
   // Boss sinister crimson warlord ring
@@ -1478,7 +1906,7 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
   } else if (e.isBoss) {
     spriteH = 104;
     maxW = 112;
-  } else if (e.kind === 'ram') {
+  } else if (isRam) {
     spriteH = 74;
     maxW = 98;
   } else if (isCavalry) {
@@ -1486,7 +1914,10 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     maxW = 94;
   }
 
-  // Route Enemy Tiger-Leopard Cavalry through true 4-beat articulated galloping black warhorse renderer!
+  const isMoving = e.blockedByUid === null && e.stunTimer <= 0;
+  const isStunned = e.stunTimer > 0;
+
+  // 1. Route Enemy Tiger-Leopard Cavalry through true 4-beat articulated galloping black warhorse renderer!
   if (isCavalry) {
     drawAnimatedCavalry(ctx, {
       x: e.x,
@@ -1495,54 +1926,92 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       uid: e.uid,
       time,
       theme: 'enemy_cavalry',
-      isMoving: e.blockedByUid === null && e.stunTimer <= 0,
+      isMoving,
       speedHint: e.speed,
-      isStunned: e.stunTimer > 0,
+      isStunned,
       attackTimer: e.attackTimer,
       attackInterval: e.attackInterval,
+      attackAnim: e.attackAnim,
       hitFlash: e.hitFlash,
       facing: -1
     });
-  } else {
-    const isMoving = e.blockedByUid === null && e.stunTimer <= 0;
-    const isStunned = e.stunTimer > 0;
-    const track = sampleFootMotion(
-      e.uid,
-      e.x,
-      e.y,
+  } else if (isRam) {
+    // 2. Route Enemy Heavy Siege Ram through rotating spoked-wheel + slamming ramming-log renderer!
+    drawAnimatedSiegeRam(ctx, {
+      x: e.x,
+      y: e.y,
+      footY,
+      uid: e.uid,
       time,
+      attackTimer: e.attackTimer,
+      attackInterval: e.attackInterval,
+      attackAnim: e.attackAnim,
       isMoving,
       isStunned,
-      e.isBoss ? 6.2 : e.kind === 'ram' ? 5.2 : 8.2
-    );
+      hitFlash: e.hitFlash
+    });
+  } else if (!isShip) {
+    // 3. Route ALL humanoid enemies & land Bosses through articulated striding-leg + 3-stage weapon slash/bow renderer!
+    const isArcher = e.kind === 'archer';
+    const assetKey = (e.isBoss ? e.kind : `enemy_${e.kind}`) as AssetKey;
+    const legPalette =
+      e.kind === 'boss_huaxiong'
+        ? LEG_PALETTES.boss_huaxiong
+        : e.kind === 'boss_xiahoudun'
+        ? LEG_PALETTES.boss_xiahoudun
+        : e.kind === 'boss_caoren'
+        ? LEG_PALETTES.boss_caoren
+        : isArcher
+        ? LEG_PALETTES.enemy_archer
+        : LEG_PALETTES.enemy_infantry;
+    const weaponKind = isArcher
+      ? 'crossbow'
+      : e.kind === 'boss_caoren'
+      ? 'halberd'
+      : e.isBoss
+      ? 'axe_glaive'
+      : 'saber';
+    const hipNormX = isArcher ? 0.65 : e.kind === 'boss_caoren' ? 0.5 : 0.55;
 
-    const atkStyle = e.kind === 'archer' || isShip ? 'crossbow' : 'melee';
+    const res = drawArticulatedHumanoid(ctx, {
+      x: e.x,
+      y: e.y,
+      footY,
+      uid: e.uid,
+      time,
+      assetKey,
+      facing: -1,
+      spriteH,
+      maxW,
+      attackTimer: e.attackTimer,
+      attackInterval: e.attackInterval,
+      attackAnim: e.attackAnim,
+      isMoving,
+      isStunned,
+      hitFlash: e.hitFlash,
+      weaponKind,
+      accentColor: e.isBoss ? '#ff7666' : isArcher ? '#ffd480' : '#ffb8a8',
+      legPalette,
+      torsoFadeStart: e.isBoss ? 0.69 : 0.67,
+      torsoFadeEnd: e.isBoss ? 0.77 : 0.75,
+      hipNormX,
+      legThickness: e.isBoss ? 1.32 : 0.96
+    });
+
+    if (res.moveAmp > 0.15) {
+      drawFootDustPuffs(ctx, e.x, footY, res.stridePhase, -1, res.moveAmp, e.uid, e.isBoss ? 1.2 : 0.85);
+    }
+  } else {
+    // 4. Cao Cao Giant Warship (`boss_caocao_ship`): gentle water-bobbing hull + volley recoil
     const atk = isStunned
       ? { lungeX: 0, tilt: 0, scaleX: 1, scaleY: 1, strikeGlow: 0 }
-      : computeAttackMotion(e.attackTimer, e.attackInterval, -1, e.blockedByUid !== null, atkStyle);
-
-    // Marching leg stride shadows & subtle boot dust puffs for foot units & bosses
-    if (isFootUnit) {
-      drawMarchStrideShadows(ctx, e.x, footY, track.stridePhase, track.moveAmp, 6.8);
-      drawFootDustPuffs(ctx, e.x, footY, track.stridePhase, -1, track.moveAmp, e.uid, 0.85);
-    } else if (!isShip && track.moveAmp > 0.2) {
-      // Heavy siege ram wheel dust / warlord stride dust
-      drawFootDustPuffs(ctx, e.x, footY, track.stridePhase, -1, track.moveAmp, e.uid, e.isBoss ? 1.2 : 1.05);
-    }
-
-    const stride = isStunned ? 0 : Math.sin(track.stridePhase) * track.moveAmp;
-    const idleBreath = isStunned ? 0 : Math.sin(time * 3.8 + e.uid) * (1 - track.moveAmp) * 0.014;
+      : computeAttackMotion(e.attackTimer, e.attackInterval, -1, e.blockedByUid !== null, 'crossbow');
     const stunJitter = isStunned ? Math.sin(time * 34 + e.uid) * 1.4 : 0;
-    const assetKey = (e.isBoss ? e.kind : `enemy_${e.kind}`) as AssetKey;
-    const img = assets.get(assetKey);
+    const img = assets.get('boss_caocao_ship');
 
     if (img) {
-      const bobY = isShip
-        ? Math.sin(time * 2.4 + e.uid) * 2.2
-        : e.kind === 'ram'
-        ? Math.abs(stride) * 1.1
-        : Math.abs(stride) * 2.6;
-
+      const bobY = Math.sin(time * 2.4 + e.uid) * 2.4;
+      const sway = Math.cos(time * 2.0 + e.uid) * 0.015;
       drawBottomAnchoredSprite(
         ctx,
         img,
@@ -1550,48 +2019,20 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
         footY - bobY,
         spriteH,
         maxW,
-        atk.scaleX * (1 - idleBreath * 0.5),
-        (1 + stride * 0.02 + idleBreath) * atk.scaleY,
-        (isShip || e.kind === 'ram' ? stride * 0.012 : -stride * 0.042) + atk.tilt
+        atk.scaleX,
+        atk.scaleY,
+        sway + atk.tilt
       );
-
-      // Subtle weapon thrust / crossbow spark glint on attack
-      if (atk.strikeGlow > 0.12 && !isShip) {
-        if (e.kind === 'archer') {
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-          const gx = e.x - 20;
-          const gy = footY - spriteH * 0.62;
-          const g = ctx.createRadialGradient(gx, gy, 1, gx, gy, 9);
-          g.addColorStop(0, `rgba(255, 224, 150, ${atk.strikeGlow * 0.72})`);
-          g.addColorStop(1, 'rgba(255, 130, 60, 0)');
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(gx, gy, 9, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        } else {
-          drawMeleeThrustGlint(
-            ctx,
-            e.x + atk.lungeX * 0.5,
-            footY - spriteH * 0.46,
-            -1,
-            atk.strikeGlow,
-            e.isBoss ? 'rgba(255, 140, 120, 0.85)' : 'rgba(255, 218, 192, 0.72)'
-          );
-        }
-      }
 
       if (e.hitFlash > 0) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        const r = e.isBoss ? 48 : 28;
-        const fg = ctx.createRadialGradient(e.x, e.y - 8, 2, e.x, e.y - 8, r);
+        const fg = ctx.createRadialGradient(e.x, e.y - 8, 2, e.x, e.y - 8, 48);
         fg.addColorStop(0, 'rgba(255, 220, 180, 0.6)');
         fg.addColorStop(1, 'rgba(255, 90, 60, 0)');
         ctx.fillStyle = fg;
         ctx.beginPath();
-        ctx.arc(e.x, e.y - 8, r, 0, Math.PI * 2);
+        ctx.arc(e.x, e.y - 8, 48, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -2166,5 +2607,238 @@ export function drawStrategicOutpost(
   ctx.textBaseline = 'middle';
   ctx.fillText(text, outpost.x, pillY + 0.5);
   ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+}
+
+/**
+ * Renders a Development Mode (`发展模式`) wasteland / reclaimed fertile farmland tile centered at `(x, y)`.
+ * - `!reclaimed` (荒地待开垦): dry swaying weeds, scattered weathered fieldstones, and a pulsing `🌱 开垦` badge.
+ * - `reclaimed` (沃土良田): lush tilled dark-loam furrows, swaying golden wheat shoots, and a subtle `+30%产` marker.
+ */
+export function drawWastelandPlot(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  col: number,
+  row: number,
+  reclaimed: boolean,
+  time: number,
+  bonusLabel = '+30%产'
+): void {
+  const seed = col * 37 + row * 19 + 7;
+  const rand = (n: number) => {
+    const s = Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  };
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  if (!reclaimed) {
+    // 1. Parched irregular earth stain + subtle dry soil fissures
+    const earthGrad = ctx.createRadialGradient(0, 2, 6, 0, 2, 46);
+    earthGrad.addColorStop(0, 'rgba(96, 74, 48, 0.46)');
+    earthGrad.addColorStop(0.68, 'rgba(112, 88, 56, 0.24)');
+    earthGrad.addColorStop(1, 'rgba(112, 88, 56, 0)');
+    ctx.fillStyle = earthGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 46, 34, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Faint dry mud-crack fissures
+    ctx.strokeStyle = 'rgba(42, 29, 17, 0.34)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 3; i++) {
+      const cx = (rand(i * 3 + 1) - 0.5) * 44;
+      const cy = (rand(i * 3 + 2) - 0.5) * 28;
+      ctx.beginPath();
+      ctx.moveTo(cx - 8, cy - 3);
+      ctx.lineTo(cx, cy + 1);
+      ctx.lineTo(cx + 9, cy - 2);
+      ctx.moveTo(cx, cy + 1);
+      ctx.lineTo(cx + 3, cy + 7);
+      ctx.stroke();
+    }
+
+    // Pulsing subtle emerald-gold interactive reclaim boundary so players spot clickable plots immediately
+    const pulse = 0.55 + 0.45 * Math.sin(time * 4.2 + seed);
+    ctx.strokeStyle = `rgba(176, 232, 118, ${0.24 + pulse * 0.26})`;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.roundRect(-42, -33, 84, 66, 9);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 2. Scattered weathered fieldstones (shaded with sunlit top-left bevel, no dark outlines)
+    const stones = [
+      { ox: -22 + (rand(11) - 0.5) * 8, oy: -12 + (rand(12) - 0.5) * 6, rx: 7.5, ry: 4.8 },
+      { ox: 18 + (rand(13) - 0.5) * 9, oy: -15 + (rand(14) - 0.5) * 6, rx: 6.2, ry: 4.0 },
+      { ox: -14 + (rand(15) - 0.5) * 8, oy: 18 + (rand(16) - 0.5) * 6, rx: 5.5, ry: 3.6 },
+      { ox: 24 + (rand(17) - 0.5) * 8, oy: 10 + (rand(18) - 0.5) * 6, rx: 6.8, ry: 4.2 }
+    ];
+    for (const st of stones) {
+      // Ground shadow under rock
+      ctx.fillStyle = 'rgba(18, 12, 7, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(st.ox + 2.2, st.oy + 2.2, st.rx * 1.05, st.ry * 0.85, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sunlit weathered granite-ochre stone volume
+      const sg = ctx.createLinearGradient(st.ox - st.rx, st.oy - st.ry, st.ox + st.rx, st.oy + st.ry);
+      sg.addColorStop(0, '#b5a892');
+      sg.addColorStop(0.55, '#7e7262');
+      sg.addColorStop(1, '#433b32');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.moveTo(st.ox - st.rx, st.oy + st.ry * 0.4);
+      ctx.quadraticCurveTo(st.ox - st.rx * 0.6, st.oy - st.ry, st.ox + st.rx * 0.15, st.oy - st.ry * 0.9);
+      ctx.quadraticCurveTo(st.ox + st.rx * 0.95, st.oy - st.ry * 0.4, st.ox + st.rx, st.oy + st.ry * 0.5);
+      ctx.quadraticCurveTo(st.ox, st.oy + st.ry * 1.05, st.ox - st.rx, st.oy + st.ry * 0.4);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 3. Dry swaying wild-grass & shrub weed tufts
+    const tufts = [
+      { ox: -28, oy: 4 },
+      { ox: -4, oy: -20 },
+      { ox: 27, oy: -2 },
+      { ox: 10, oy: 21 },
+      { ox: -18, oy: -22 }
+    ];
+    for (let t = 0; t < tufts.length; t++) {
+      const tf = tufts[t];
+      const sway = Math.sin(time * 2.2 + seed + t * 1.3) * 2.4;
+      for (let b = -2; b <= 2; b++) {
+        const bh = 8 + ((t + Math.abs(b)) % 3) * 3.5;
+        const spread = b * 2.6;
+        ctx.strokeStyle = b % 2 === 0 ? '#9c864e' : '#736538';
+        ctx.lineWidth = 1.4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(tf.ox + b * 1.1, tf.oy + 1);
+        ctx.quadraticCurveTo(
+          tf.ox + spread * 0.6 + sway * 0.5,
+          tf.oy - bh * 0.55,
+          tf.ox + spread + sway,
+          tf.oy - bh
+        );
+        ctx.stroke();
+      }
+    }
+
+    // 4. Pulsing golden-green `🌱 开垦` badge
+    const badgeY = Math.sin(time * 4.4 + seed) * 2.2;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const bGlow = ctx.createRadialGradient(0, badgeY, 2, 0, badgeY, 24);
+    bGlow.addColorStop(0, `rgba(176, 240, 118, ${0.24 + pulse * 0.2})`);
+    bGlow.addColorStop(1, 'rgba(120, 210, 70, 0)');
+    ctx.fillStyle = bGlow;
+    ctx.beginPath();
+    ctx.ellipse(0, badgeY, 24, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(20, 30, 14, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(-27, badgeY - 10, 54, 20, 10);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(178, 240, 116, ${0.65 + pulse * 0.35})`;
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
+
+    ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#e7ffbe';
+    ctx.fillText('🌱 开垦', 0, badgeY + 0.5);
+    ctx.textBaseline = 'alphabetic';
+  } else {
+    // Reclaimed Fertile Farmland (`沃土良田`): rich dark tilled loam + furrows + swaying golden wheat shoots
+    const loamGrad = ctx.createLinearGradient(-42, -32, 42, 32);
+    loamGrad.addColorStop(0, 'rgba(92, 62, 34, 0.62)');
+    loamGrad.addColorStop(0.5, 'rgba(68, 44, 23, 0.68)');
+    loamGrad.addColorStop(1, 'rgba(52, 33, 17, 0.62)');
+    ctx.fillStyle = loamGrad;
+    ctx.beginPath();
+    ctx.roundRect(-43, -33, 86, 66, 8);
+    ctx.fill();
+
+    // Subtle terraced golden-earth irrigation berm around fertile field
+    ctx.strokeStyle = 'rgba(182, 148, 86, 0.45)';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    // Lush parallel tilled dark-loam furrows catching sunlit top-left ridge highlights
+    for (let f = 0; f < 5; f++) {
+      const fy = -22 + f * 11;
+      // Dark furrow trough
+      ctx.strokeStyle = 'rgba(32, 19, 9, 0.62)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-36, fy + 1.5);
+      ctx.lineTo(36, fy + 1.5);
+      ctx.stroke();
+
+      // Sunlit rich soil ridge crest
+      ctx.strokeStyle = 'rgba(138, 98, 56, 0.42)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-36, fy - 0.8);
+      ctx.lineTo(36, fy - 0.8);
+      ctx.stroke();
+
+      // Faint swaying young golden-green wheat shoots sprouting along furrows
+      for (let s = 0; s < 5; s++) {
+        const sx = -29 + s * 14.5 + (f % 2) * 3.5;
+        const sway = Math.sin(time * 2.8 + seed + f * 0.9 + s * 0.7) * 1.9;
+        const sh = 5.5 + ((f + s) % 2) * 2.2;
+        ctx.strokeStyle = (f + s) % 2 === 0 ? 'rgba(142, 206, 82, 0.82)' : 'rgba(214, 198, 88, 0.84)';
+        ctx.lineWidth = 1.25;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(sx, fy);
+        ctx.quadraticCurveTo(sx + sway * 0.5, fy - sh * 0.5, sx + sway, fy - sh);
+        ctx.stroke();
+
+        // Tiny golden wheat ear glint at tip
+        ctx.fillStyle = 'rgba(255, 224, 118, 0.78)';
+        ctx.beginPath();
+        ctx.arc(sx + sway, fy - sh, 1.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Soft harvest sunlight shimmer drifting across fertile plot
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const shimmer = 0.08 + 0.05 * Math.sin(time * 3.2 + seed);
+    const hg = ctx.createRadialGradient(0, 0, 4, 0, 0, 38);
+    hg.addColorStop(0, `rgba(255, 232, 134, ${shimmer})`);
+    hg.addColorStop(1, 'rgba(200, 220, 90, 0)');
+    ctx.fillStyle = hg;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 38, 26, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Subtle compact `+30%产` fertile bonus tag tucked cleanly at bottom edge (visible even beneath buildings)
+    ctx.fillStyle = 'rgba(22, 32, 14, 0.76)';
+    ctx.beginPath();
+    ctx.roundRect(-22, 20, 44, 13, 4);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(244, 212, 102, 0.65)';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.font = 'bold 9px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffe588';
+    ctx.fillText(bonusLabel, 0, 26.8);
+    ctx.textBaseline = 'alphabetic';
+  }
+
   ctx.restore();
 }

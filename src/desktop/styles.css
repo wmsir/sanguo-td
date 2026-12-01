@@ -260,6 +260,17 @@ body {
   color: #e8ffef;
 }
 
+.btn-armory-entry {
+  background: linear-gradient(180deg, #6b3b18 0%, #3d1f0b 100%);
+  border-color: #f7b84b;
+  color: #ffeab3;
+}
+
+.btn-armory-entry:hover {
+  border-color: #ffe066;
+  filter: brightness(1.15);
+}
+
 /* ==================== PC Split RTS Workspace ==================== */
 #workspace {
   flex: 1;
@@ -828,6 +839,7 @@ body {
 .log-row.boss { border-left-color: #ff4b55; color: #ffd4d6; background: rgba(74, 18, 22, 0.45); }
 .log-row.outpost { border-left-color: #4ee09c; color: #cbffe5; }
 .log-row.pvp { border-left-color: #6bd6ff; color: #d6f5ff; }
+.log-row.dev { border-left-color: #7ef2a6; color: #d7ffe4; background: rgba(16, 48, 30, 0.42); }
 
 .log-time {
   font-family: ui-monospace, "Consolas", monospace;
@@ -1377,7 +1389,7 @@ body {
 
 .stage-toast {
   position: absolute;
-  top: 14px;
+  top: 52px;
   left: 50%;
   transform: translateX(-50%);
   background: rgba(18, 12, 8, 0.94);
@@ -2486,79 +2498,7 @@ body {
 /* ==================== Desktop Compact HUD Breakpoints (1280px & Tauri minWidth 1100px) ==================== */
 @media (max-width: 1380px) {
   #top-hud {
-    padding: 4px 8px;
-    gap: 5px;
-  }
-
-  .hud-group {
-    gap: 4px;
-  }
-
-  .res-pill {
-    padding: 2px 6px;
-    gap: 3px;
-    font-size: 12px;
-  }
-
-  .res-rate {
-    font-size: 9.5px;
-  }
-
-  .btn-tech {
-    padding: 3px 7px;
-    gap: 4px;
-    font-size: 11px;
-  }
-
-  .tech-cost {
-    font-size: 9.5px;
-  }
-
-  .campaign-pill {
-    padding: 3px 7px;
-    font-size: 11px;
-  }
-
-  #hud-campaign-name {
-    max-width: 84px;
-  }
-
-  .campaign-pill .sep {
-    margin: 0 4px;
-  }
-
-  .fortress-bars {
-    gap: 5px;
-  }
-
-  .mini-bar {
-    gap: 3px;
-    font-size: 10.5px;
-  }
-
-  .bar-track {
-    width: 44px;
-    height: 7px;
-  }
-
-  .bar-num {
-    font-size: 10.5px;
-    min-width: 24px;
-  }
-
-  .btn-hud {
-    padding: 3px 6px;
-    font-size: 11px;
-  }
-
-  .btn-zoom {
-    font-size: 10.5px;
-  }
-}
-
-@media (max-width: 1200px) {
-  #top-hud {
-    padding: 3px 6px;
+    padding: 4px 7px;
     gap: 4px;
   }
 
@@ -2568,7 +2508,8 @@ body {
 
   .res-pill {
     padding: 2px 5px;
-    font-size: 11px;
+    gap: 3px;
+    font-size: 11.5px;
   }
 
   .res-rate {
@@ -2577,7 +2518,78 @@ body {
 
   .btn-tech {
     padding: 3px 6px;
+    gap: 4px;
     font-size: 11px;
+  }
+
+  .tech-cost {
+    font-size: 9px;
+  }
+
+  .campaign-pill {
+    padding: 3px 6px;
+    font-size: 11px;
+  }
+
+  #hud-campaign-name {
+    max-width: 72px;
+  }
+
+  .campaign-pill .sep {
+    margin: 0 3px;
+  }
+
+  .fortress-bars {
+    gap: 4px;
+  }
+
+  .mini-bar {
+    gap: 3px;
+    font-size: 10px;
+  }
+
+  .bar-track {
+    width: 38px;
+    height: 7px;
+  }
+
+  .bar-num {
+    font-size: 10px;
+    min-width: 22px;
+  }
+
+  .btn-hud {
+    padding: 3px 5px;
+    font-size: 10.5px;
+  }
+
+  .btn-zoom {
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 1200px) {
+  #top-hud {
+    padding: 3px 5px;
+    gap: 3px;
+  }
+
+  .hud-group {
+    gap: 2.5px;
+  }
+
+  .res-pill {
+    padding: 2px 4px;
+    font-size: 10.5px;
+  }
+
+  .res-rate {
+    display: none;
+  }
+
+  .btn-tech {
+    padding: 3px 5px;
+    font-size: 10.5px;
   }
 
   .btn-tech .tech-cost,
@@ -2587,17 +2599,734 @@ body {
   }
 
   .campaign-pill {
-    padding: 2px 6px;
-    font-size: 10.5px;
+    padding: 2px 5px;
+    font-size: 10px;
   }
 
   .bar-track {
-    width: 34px;
+    width: 30px;
   }
 
   .btn-hud {
-    padding: 3px 5px;
-    font-size: 10.5px;
+    padding: 3px 4px;
+    font-size: 10px;
+  }
+}
+
+/* ==================== v2.1 Four-Mode Title Cards, Era Banner, Divine Armory & Auto-Loot ==================== */
+.title-modes-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.mode-card-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 10px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.12s ease, box-shadow 0.14s ease;
+  text-align: center;
+}
+
+.mode-card-btn:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.12);
+}
+
+.mc-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.mc-sub {
+  font-size: 10px;
+  opacity: 0.88;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.btn-title-dev {
+  background: linear-gradient(180deg, #1f6b47 0%, #103d27 100%);
+  border: 1.5px solid #6df29c;
+  color: #e8fff0;
+  box-shadow: 0 4px 16px rgba(48, 184, 114, 0.36);
+}
+
+.btn-title-trial {
+  background: linear-gradient(180deg, #9c3c16 0%, #5c1b0a 100%);
+  border: 1.5px solid #ff9c54;
+  color: #fff2de;
+  box-shadow: 0 4px 16px rgba(212, 92, 34, 0.42);
+}
+
+.btn-title-armory {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  background: linear-gradient(180deg, #b8781b 0%, #6e3f0c 100%);
+  border: 1.5px solid #ffe066;
+  color: #fff7dd;
+  box-shadow: 0 4px 16px rgba(235, 168, 45, 0.38);
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.btn-title-armory:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.12);
+}
+
+.btn-title-armory.btn-sm {
+  padding: 8px 14px;
+  font-size: 12.5px;
+}
+
+.armory-pill-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: rgba(16, 10, 5, 0.7);
+  border: 1px solid rgba(255, 224, 102, 0.55);
+  color: #ffe28a;
+}
+
+@media (max-width: 720px) {
+  .title-modes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Development Mode Era Milestone Banner */
+.dev-era-banner {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(20, 44, 30, 0.94) 0%, rgba(11, 24, 17, 0.96) 100%);
+  border: 1.5px solid #6df29c;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.78), 0 0 14px rgba(78, 224, 156, 0.25);
+  z-index: 17;
+  white-space: nowrap;
+}
+
+.dev-era-banner.era-3 {
+  background: linear-gradient(180deg, rgba(64, 24, 16, 0.95) 0%, rgba(30, 11, 8, 0.97) 100%);
+  border-color: #ff9c54;
+}
+
+.dev-era-badge {
+  font-size: 12px;
+  font-weight: 800;
+  color: #9effc8;
+}
+
+.dev-era-banner.era-3 .dev-era-badge {
+  color: #ffd166;
+}
+
+.dev-era-goal {
+  font-size: 11px;
+  color: #e6f5ec;
+}
+
+.dev-era-rival {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: rgba(145, 32, 32, 0.7);
+  border: 1px solid #ff8c8c;
+  color: #ffe0e0;
+}
+
+.dev-era-btn {
+  padding: 3px 10px;
+  border-radius: 12px;
+  border: 1px solid #ffe066;
+  background: linear-gradient(180deg, #d98218 0%, #8a4909 100%);
+  color: #fff8de;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  animation: pulse-gold 1.05s infinite;
+}
+
+/* Multiplayer Variant Selector */
+.mp-variant-bar {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.mp-var-btn {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1.5px solid #6b4f2b;
+  background: rgba(24, 16, 11, 0.85);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mp-var-btn.active {
+  border-color: #6df29c;
+  background: linear-gradient(180deg, #1d573a 0%, #103322 100%);
+  color: #eafff2;
+  box-shadow: 0 0 12px rgba(78, 224, 156, 0.25);
+}
+
+.mp-map-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(14, 9, 6, 0.62);
+  border: 1px solid #5e4426;
+  flex-wrap: wrap;
+}
+
+.mp-map-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gold);
+  white-space: nowrap;
+}
+
+.mp-map-selector {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.mp-map-btn {
+  padding: 5px 6px;
+  border-radius: 6px;
+  border: 1px solid #6b4e2b;
+  background: rgba(34, 23, 15, 0.88);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.mp-map-btn:hover {
+  border-color: var(--gold-dim);
+  color: var(--text-main);
+}
+
+.mp-map-btn.active {
+  border-color: var(--gold);
+  background: linear-gradient(180deg, #6e471b 0%, #3d240b 100%);
+  color: #fff5d6;
+  box-shadow: 0 0 8px rgba(247, 206, 104, 0.25);
+}
+
+/* ==================== Three Kingdoms Divine Armory Modal ==================== */
+.armory-card {
+  width: min(920px, 95vw);
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.armory-head-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.armory-treasury {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.treasury-pill {
+  font-size: 11.5px;
+  padding: 3px 9px;
+  border-radius: 14px;
+  background: rgba(12, 8, 5, 0.72);
+  border: 1px solid #78592e;
+  color: #e6d5b8;
+}
+
+.treasury-pill.coins b { color: #ffe066; }
+.treasury-pill.iron b { color: #90d5ff; }
+.treasury-pill.gear b { color: #7ef2a6; }
+
+.armory-layout {
+  display: grid;
+  grid-template-columns: 210px 1fr;
+  gap: 12px;
+  min-height: 0;
+  margin-top: 6px;
+}
+
+.armory-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.armory-col-head {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.armory-hero-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 410px;
+  overflow-y: auto;
+  padding-right: 3px;
+  scrollbar-width: thin;
+}
+
+.arm-hero-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid #5e4426;
+  background: rgba(24, 16, 11, 0.78);
+  color: var(--text-main);
+  cursor: pointer;
+  text-align: left;
+}
+
+.arm-hero-btn:hover {
+  border-color: var(--gold-dim);
+}
+
+.arm-hero-btn.active {
+  border-color: var(--gold);
+  background: linear-gradient(90deg, rgba(112, 62, 22, 0.72) 0%, rgba(42, 25, 14, 0.9) 100%);
+  box-shadow: 0 0 10px rgba(247, 206, 104, 0.22);
+}
+
+.arm-hero-ident {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.arm-hero-ident img {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: top center;
+  border: 1px solid var(--gold-dim);
+  flex-shrink: 0;
+}
+
+.arm-hero-ident span {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.arm-hero-dots {
+  display: flex;
+  gap: 3px;
+}
+
+.arm-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.arm-dot.rare { background: #5cb8ff; box-shadow: 0 0 4px #5cb8ff; }
+.arm-dot.epic { background: #c57dff; box-shadow: 0 0 5px #c57dff; }
+.arm-dot.legendary { background: #ffd166; box-shadow: 0 0 6px #ffd166; }
+
+.armory-auto-all {
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+.armory-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.armory-hero-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(14, 9, 6, 0.65);
+  border: 1px solid #6b4e2b;
+}
+
+.armory-sel-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  object-fit: cover;
+  object-position: top center;
+  border: 1.5px solid var(--gold);
+  background: #1a110b;
+}
+
+.armory-sel-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.armory-sel-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.armory-sel-title-row strong {
+  font-size: 14.5px;
+  color: var(--gold);
+}
+
+.armory-sel-bonuses {
+  font-size: 11.5px;
+  color: #9effc8;
+  line-height: 1.35;
+}
+
+.armory-slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.arm-slot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1.5px dashed #694e2c;
+  background: rgba(16, 11, 7, 0.62);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+}
+
+.arm-slot-card.filled {
+  border-style: solid;
+}
+
+.arm-slot-card.rare { border-color: #5cb8ff; background: linear-gradient(180deg, rgba(22, 46, 72, 0.65) 0%, rgba(12, 22, 36, 0.85) 100%); }
+.arm-slot-card.epic { border-color: #c57dff; background: linear-gradient(180deg, rgba(56, 26, 82, 0.65) 0%, rgba(26, 12, 38, 0.85) 100%); }
+.arm-slot-card.legendary { border-color: #ffd166; background: linear-gradient(180deg, rgba(84, 52, 16, 0.72) 0%, rgba(38, 22, 8, 0.88) 100%); box-shadow: 0 0 12px rgba(255, 209, 102, 0.25); }
+
+.arm-slot-label {
+  font-size: 10px;
+  color: var(--text-muted);
+  display: flex;
+  justify-content: space-between;
+}
+
+.arm-slot-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #fff4d6;
+}
+
+.arm-slot-desc {
+  font-size: 10px;
+  color: #d6c5ad;
+  line-height: 1.3;
+}
+
+.armory-forge-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(64, 30, 14, 0.72) 0%, rgba(32, 17, 10, 0.88) 100%);
+  border: 1px solid #a8642c;
+}
+
+.forge-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: #e6d5bc;
+}
+
+.forge-info b {
+  color: #ffd166;
+  font-size: 12.5px;
+}
+
+.forge-btn {
+  padding: 7px 13px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.armory-forge-result {
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1.5px solid #ffd166;
+  background: linear-gradient(90deg, rgba(96, 58, 16, 0.82) 0%, rgba(42, 22, 10, 0.92) 100%);
+  font-size: 12px;
+  color: #fff6dc;
+  font-weight: 700;
+}
+
+.armory-inv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.armory-filter-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.arm-flt {
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid #6b4e2b;
+  background: #23170f;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.arm-flt.active {
+  border-color: var(--gold);
+  background: #5c3a18;
+  color: #fff4d6;
+}
+
+.armory-inventory {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 7px;
+  max-height: 225px;
+  overflow-y: auto;
+  padding-right: 3px;
+  scrollbar-width: thin;
+}
+
+.arm-gear-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1.5px solid #6b4e2b;
+  background: rgba(24, 16, 11, 0.88);
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.arm-gear-card:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.1);
+}
+
+.arm-gear-card.rare { border-color: #5cb8ff; }
+.arm-gear-card.epic { border-color: #c57dff; }
+.arm-gear-card.legendary { border-color: #ffd166; box-shadow: inset 0 0 14px rgba(255, 209, 102, 0.14); }
+.arm-gear-card.equipped-here { box-shadow: 0 0 0 2px #6df29c; }
+
+.arm-gear-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.arm-rarity-tag {
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.arm-rarity-tag.rare { background: rgba(40, 110, 175, 0.55); color: #bfe4ff; }
+.arm-rarity-tag.epic { background: rgba(118, 48, 175, 0.55); color: #ecc9ff; }
+.arm-rarity-tag.legendary { background: rgba(186, 120, 18, 0.65); color: #fff0b8; }
+
+.arm-gear-desc {
+  font-size: 10.5px;
+  color: #dfd0b8;
+  line-height: 1.32;
+}
+
+.arm-gear-owner {
+  font-size: 10px;
+  color: #8affbd;
+  margin-top: 2px;
+}
+
+/* ==================== Auto-Loot Settlement Panel inside Result Modal ==================== */
+.result-loot {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(46, 30, 14, 0.9) 0%, rgba(22, 14, 8, 0.95) 100%);
+  border: 1.5px solid #e0ad42;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.loot-head {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffe066;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.loot-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: #f3e4c8;
+}
+
+.loot-chip {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid #755732;
+}
+
+.loot-chip b { color: #ffe066; }
+
+.loot-gear-drop {
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1.5px solid #ffd166;
+  background: linear-gradient(90deg, rgba(112, 68, 18, 0.72) 0%, rgba(44, 24, 10, 0.85) 100%);
+  font-size: 12px;
+  color: #fff7dc;
+}
+
+.loot-gear-drop.epic {
+  border-color: #c57dff;
+  background: linear-gradient(90deg, rgba(78, 32, 118, 0.72) 0%, rgba(30, 14, 48, 0.85) 100%);
+}
+
+.loot-gear-drop.rare {
+  border-color: #5cb8ff;
+  background: linear-gradient(90deg, rgba(24, 62, 102, 0.72) 0%, rgba(12, 28, 48, 0.85) 100%);
+}
+
+@media (max-width: 1220px) {
+  .rival-bar {
+    width: 224px;
+    padding: 4px 7px;
+  }
+
+  .dev-era-banner {
+    top: 8px;
+    left: 10px;
+    transform: none;
+    max-width: calc(100% - 252px);
+    padding: 4px 9px;
+    gap: 5px;
+    overflow: hidden;
+  }
+
+  .dev-era-badge {
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+
+  .dev-era-goal {
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dev-era-rival {
+    font-size: 9.5px;
+    padding: 1px 5px;
+    flex-shrink: 0;
+  }
+
+  .dev-era-btn {
+    padding: 2px 7px;
+    font-size: 10px;
+    flex-shrink: 0;
+  }
+
+  .stage-top-left {
+    top: 44px;
+  }
+}
+
+@media (max-width: 760px) {
+  .armory-layout {
+    grid-template-columns: 1fr;
+  }
+  .armory-hero-list {
+    flex-direction: row;
+    overflow-x: auto;
+    max-height: none;
   }
 }
 

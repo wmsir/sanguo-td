@@ -1862,20 +1862,21 @@ body {
 
 .settings-nav-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 7px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
   margin-bottom: 2px;
 }
 
 .nav-action-btn {
-  min-height: 36px;
+  min-height: 40px;
   border-radius: 8px;
   border: 1.5px solid #7d5d34;
   background: linear-gradient(180deg, #3d2a1c 0%, #23170f 100%);
   color: #f6e1b8;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .nav-action-btn:active {
@@ -2463,5 +2464,881 @@ body {
     min-height: 31px;
     min-width: 52px;
     font-size: 10.5px;
+  }
+}
+
+/* ==================== v2.1 Mobile Features: 4 Modes, 4 Maps, Dev Era HUD, Armory, Auto-Loot ==================== */
+
+/* Development Era Milestone Pill (Top-Center, clears Rival Bar & Top-Right Radar) */
+.dev-era-bar {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(310px, calc(100% - 396px));
+  min-width: 174px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: linear-gradient(180deg, rgba(24, 38, 25, 0.94) 0%, rgba(12, 22, 14, 0.96) 100%);
+  border: 1.5px solid #5ee69f;
+  border-radius: 10px;
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.78), 0 0 12px rgba(78, 224, 156, 0.25);
+  z-index: 19;
+  pointer-events: auto;
+}
+
+.dev-era-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dev-era-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dev-era-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #8affbd;
+  white-space: nowrap;
+}
+
+.dev-era-map {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(247, 206, 104, 0.16);
+  border: 1px solid rgba(247, 206, 104, 0.45);
+  color: #ffe28a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dev-era-goal {
+  font-size: 9.5px;
+  color: #e4f2e6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dev-advance-btn {
+  min-height: 40px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1.5px solid #fff08a;
+  background: linear-gradient(180deg, #df881c 0%, #993414 100%);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  animation: pulse-gold 0.95s infinite;
+}
+
+.dev-advance-btn:active {
+  transform: scale(0.94);
+}
+
+#stage-wrap.dev-active .stage-toast {
+  top: 52px;
+}
+
+/* Title Screen v2.1: 4 Primary Modes + 4-Map Selector + Armory Entry */
+.title-modes-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mode-btn {
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1.15;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.08s ease, filter 0.12s ease;
+}
+
+.mode-btn:active {
+  transform: scale(0.95);
+}
+
+.mode-btn span {
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.mode-btn small {
+  font-size: 9.5px;
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.btn-title-dev {
+  background: linear-gradient(180deg, #1f6b43 0%, #103d25 100%);
+  border: 1.5px solid #6df29c;
+  color: #eafff2;
+  box-shadow: 0 4px 14px rgba(42, 168, 102, 0.38);
+}
+
+.btn-title-trial {
+  background: linear-gradient(180deg, #a64112 0%, #632108 100%);
+  border: 1.5px solid #ffb35c;
+  color: #fff3de;
+  box-shadow: 0 4px 14px rgba(214, 96, 28, 0.42);
+}
+
+.title-map-section {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.map-theme-strip {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.map-chip {
+  min-height: 40px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1.5px solid #694e2c;
+  background: linear-gradient(180deg, rgba(42, 30, 20, 0.92) 0%, rgba(22, 15, 10, 0.96) 100%);
+  color: #e4d4b9;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: transform 0.08s ease, border-color 0.14s ease;
+}
+
+.map-chip:active {
+  transform: scale(0.95);
+}
+
+.map-chip small {
+  font-size: 9px;
+  font-weight: 600;
+  color: #bfa98b;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-chip.active {
+  border-color: #ffe066;
+  background: linear-gradient(180deg, #5e401d 0%, #311f0d 100%);
+  color: #fff5d6;
+  box-shadow: 0 0 0 1px rgba(255, 224, 102, 0.45), 0 0 12px rgba(247, 206, 104, 0.3);
+}
+
+.map-chip.active small {
+  color: #ffe28a;
+}
+
+.terrain-counter-tip {
+  font-size: 10px;
+  font-weight: 600;
+  color: #e2cfa8;
+  background: rgba(10, 7, 5, 0.56);
+  border: 1px solid #574024;
+  border-radius: 7px;
+  padding: 3px 8px;
+  text-align: center;
+  line-height: 1.3;
+}
+
+.title-sub-actions {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.title-sub-actions button {
+  min-height: 40px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+}
+
+.btn-title-armory {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 9px;
+  border: 1.5px solid #fbbf24;
+  background: linear-gradient(180deg, #6b3e14 0%, #3d1f0a 100%);
+  color: #fff4d4;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 3px 12px rgba(245, 158, 11, 0.35);
+}
+
+.btn-title-armory:active {
+  transform: scale(0.95);
+}
+
+.armory-pill-tag {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 10px;
+  background: rgba(12, 8, 5, 0.68);
+  border: 1px solid rgba(255, 214, 102, 0.55);
+  color: #ffe28a;
+}
+
+.title-bottom-meta {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+/* Multiplayer Modal Variant & Map Picker */
+.mp-variant-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 8px;
+}
+
+.mp-var-btn {
+  min-height: 44px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 1.5px solid #6b4f2b;
+  background: #231810;
+  color: #d8c6aa;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.mp-var-btn small {
+  font-size: 9.5px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.mp-var-btn.active {
+  border-color: #6df29c;
+  background: linear-gradient(180deg, #1d5d3c 0%, #103522 100%);
+  color: #ecfff4;
+  box-shadow: 0 0 12px rgba(78, 224, 156, 0.25);
+}
+
+.mp-map-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 8px;
+  padding: 7px 8px;
+  border-radius: 9px;
+  background: rgba(10, 7, 5, 0.48);
+  border: 1px solid #594127;
+}
+
+.mp-map-head {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.mp-launch-btn {
+  min-height: 42px;
+  width: 100%;
+}
+
+/* ==================== Mobile Divine Armory Modal (#modal-armory) ==================== */
+.armory-card {
+  width: min(740px, 96vw);
+  max-height: 92dvh;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.armory-head {
+  margin-bottom: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.armory-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.treasury-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.treasury-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 12px;
+  background: rgba(12, 8, 6, 0.72);
+  border: 1px solid #755732;
+  color: #f3e4c9;
+  white-space: nowrap;
+}
+
+.treasury-pill.coins b {
+  color: #ffd166;
+}
+
+.treasury-pill.iron b {
+  color: #8fd6ff;
+}
+
+.treasury-pill.count b {
+  color: #7ee3a2;
+}
+
+.armory-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.armory-top-btn {
+  min-height: 40px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+}
+
+.armory-forge-banner {
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1.5px solid #fbbf24;
+  background: linear-gradient(90deg, rgba(84, 48, 14, 0.92) 0%, rgba(42, 22, 10, 0.94) 100%);
+  color: #fff6dc;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.armory-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(144px, 31%) minmax(0, 1fr);
+  gap: 9px;
+  overflow: hidden;
+}
+
+.armory-hero-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 3px;
+}
+
+.armory-hero-item {
+  min-height: 42px;
+  padding: 4px 7px;
+  border-radius: 8px;
+  border: 1.5px solid #5e4426;
+  background: linear-gradient(180deg, #2d1f15 0%, #1a110c 100%);
+  color: var(--text-main);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  text-align: left;
+  flex-shrink: 0;
+}
+
+.armory-hero-item.active {
+  border-color: var(--gold);
+  background: linear-gradient(180deg, #4b331c 0%, #2a1b0e 100%);
+  box-shadow: 0 0 10px rgba(247, 206, 104, 0.25);
+}
+
+.armory-hero-item img {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: top center;
+  border: 1.5px solid var(--gold-dim);
+  flex-shrink: 0;
+}
+
+.ahi-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ahi-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fff3da;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ahi-dots {
+  font-size: 9.5px;
+  color: #bba98d;
+}
+
+.armory-detail {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 2px;
+}
+
+.armory-hero-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(12, 8, 6, 0.55);
+  border: 1px solid #5c4325;
+}
+
+.armory-hero-ident {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.armory-hero-img {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  object-fit: cover;
+  object-position: top center;
+  border: 1.5px solid var(--gold);
+  flex-shrink: 0;
+}
+
+.armory-hero-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--gold);
+}
+
+.armory-hero-bonus {
+  font-size: 10.5px;
+  color: #a8f5c7;
+  line-height: 1.3;
+}
+
+.armory-hero-auto {
+  min-height: 40px;
+  padding: 4px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.armory-slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.armory-slot-card {
+  min-height: 60px;
+  padding: 6px 7px;
+  border-radius: 9px;
+  border: 1.5px dashed #694e2c;
+  background: rgba(15, 10, 7, 0.65);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text-main);
+}
+
+.armory-slot-card.filled {
+  border-style: solid;
+}
+
+.armory-slot-card.rarity-rare {
+  border-color: #3b82f6;
+  background: linear-gradient(180deg, rgba(24, 46, 82, 0.85) 0%, rgba(14, 24, 42, 0.92) 100%);
+}
+
+.armory-slot-card.rarity-epic {
+  border-color: #a855f7;
+  background: linear-gradient(180deg, rgba(58, 24, 88, 0.85) 0%, rgba(28, 12, 46, 0.92) 100%);
+}
+
+.armory-slot-card.rarity-legendary {
+  border-color: #fbbf24;
+  background: linear-gradient(180deg, rgba(84, 52, 14, 0.88) 0%, rgba(40, 22, 8, 0.94) 100%);
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.25);
+}
+
+.slot-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.slot-unequip-tag {
+  color: #ffb8b8;
+  font-weight: 700;
+}
+
+.slot-gear-name {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff6df;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.slot-empty-txt {
+  font-size: 10px;
+  color: #8d7a63;
+}
+
+.armory-inv-head {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.armory-inventory {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+  gap: 6px;
+}
+
+.gear-inv-card {
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1.5px solid #63492a;
+  background: linear-gradient(180deg, #2a1d14 0%, #17100b 100%);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+}
+
+.gear-inv-card.rarity-rare {
+  border-color: #3b82f6;
+}
+
+.gear-inv-card.rarity-epic {
+  border-color: #a855f7;
+}
+
+.gear-inv-card.rarity-legendary {
+  border-color: #f59e0b;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.2);
+}
+
+.gic-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.gic-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fff4d8;
+}
+
+.gic-rarity {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.gic-stats {
+  font-size: 10px;
+  color: #cfe9d6;
+  line-height: 1.3;
+}
+
+.gic-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gic-owner {
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.gic-equip-btn {
+  min-height: 40px;
+  padding: 4px 11px;
+  border-radius: 7px;
+  border: 1px solid #8a6936;
+  background: linear-gradient(180deg, #4b3420 0%, #2a1c10 100%);
+  color: #fff2cf;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.gic-equip-btn.equipped {
+  background: linear-gradient(180deg, #1d5d3f 0%, #103824 100%);
+  border-color: #5ee69f;
+  color: #dcffec;
+}
+
+/* ==================== Auto-Loot Settlement Card inside #modal-result ==================== */
+.result-loot {
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(44, 30, 16, 0.92) 0%, rgba(22, 14, 9, 0.96) 100%);
+  border: 1.5px solid #d9a441;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.loot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--gold);
+}
+
+.loot-sweep-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: #9df5be;
+}
+
+.loot-currency-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.loot-currency-box {
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid #5d4324;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.loot-currency-box strong {
+  font-size: 13px;
+  color: #ffe066;
+}
+
+.loot-currency-box.iron strong {
+  color: #8fd6ff;
+}
+
+.loot-currency-box small {
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.loot-gear-drop {
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1.5px solid #fbbf24;
+  background: linear-gradient(90deg, rgba(78, 46, 12, 0.9) 0%, rgba(36, 20, 8, 0.94) 100%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.loot-gear-drop.rarity-rare {
+  border-color: #3b82f6;
+  background: linear-gradient(90deg, rgba(22, 48, 86, 0.9) 0%, rgba(12, 24, 46, 0.94) 100%);
+}
+
+.loot-gear-drop.rarity-epic {
+  border-color: #a855f7;
+  background: linear-gradient(90deg, rgba(58, 22, 88, 0.9) 0%, rgba(28, 12, 46, 0.94) 100%);
+}
+
+.lgd-icon {
+  font-size: 24px;
+  line-height: 1;
+}
+
+.lgd-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.lgd-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fff6dc;
+}
+
+.lgd-sub {
+  font-size: 10px;
+  color: #dfd0b4;
+}
+
+/* Campaign Card Map Badge */
+.camp-map-tag {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(247, 206, 104, 0.14);
+  border: 1px solid rgba(247, 206, 104, 0.42);
+  color: #ffe28a;
+  margin-right: 4px;
+}
+
+/* Compact 667x375 / 844x390 Landscape Adjustments for v2.1 Panels */
+@media (max-height: 440px) {
+  .title-screen {
+    align-items: flex-start;
+  }
+  .title-content {
+    padding: 7px 10px;
+    gap: 4px;
+  }
+  .title-logo {
+    font-size: 21px;
+  }
+  .mode-btn {
+    min-height: 40px;
+    padding: 4px 5px;
+  }
+  .mode-btn span {
+    font-size: 11px;
+  }
+  .mode-btn small {
+    font-size: 8.5px;
+  }
+  .map-chip {
+    min-height: 40px;
+    padding: 3px 4px;
+    font-size: 10px;
+  }
+  .terrain-counter-tip {
+    font-size: 9.5px;
+    padding: 2px 6px;
+  }
+  .title-sub-actions button {
+    min-height: 40px;
+    padding: 4px 8px;
+    font-size: 10.5px;
+  }
+  .title-heroes-strip {
+    display: none;
+  }
+  .dev-era-bar {
+    padding: 3px 6px;
+    max-width: min(260px, calc(100% - 368px));
+  }
+  .dev-era-map {
+    display: none;
+  }
+  .armory-card {
+    padding: 8px 10px;
+    gap: 5px;
+  }
+  .armory-layout {
+    grid-template-columns: minmax(130px, 28%) minmax(0, 1fr);
+    gap: 7px;
+  }
+  .settings-nav-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .title-modes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .map-theme-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dev-era-bar {
+    max-width: 220px;
+    min-width: 150px;
   }
 }

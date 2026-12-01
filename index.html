@@ -71,11 +71,14 @@
           <button id="btn-dps" class="btn-hud btn-gold-outline" title="实时名将 DPS 与元素反应战报 (快捷键 Tab)">
             📊 战报
           </button>
+          <button id="btn-armory" class="btn-hud btn-armory-entry" title="军库神兵：为名将佩戴神兵甲胄与锻造宝物">
+            ⚔ 军库
+          </button>
           <button id="btn-speed" class="btn-hud" title="切换倍速 (快捷键 F)">1x</button>
           <button id="btn-pause" class="btn-hud" title="暂停/继续 (快捷键 空格)">⏸</button>
           <button id="btn-fullscreen" class="btn-hud" title="切换全屏">⛶</button>
           <button id="btn-settings" class="btn-hud" title="音频与快捷键设置">⚙</button>
-          <button id="btn-pvp" class="btn-hud btn-pvp-entry" title="跨平台多人联机 / 1v1红警对抗">🌐 联机</button>
+          <button id="btn-pvp" class="btn-hud btn-pvp-entry" title="跨平台多人联机 / 1v1红警对抗 / 发展对抗">🌐 联机</button>
           <button id="btn-codex" class="btn-hud btn-gold-outline" title="查看武将、元素反应与组合技">图鉴</button>
           <button id="btn-campaigns" class="btn-hud" title="切换战役">战役</button>
         </div>
@@ -94,6 +97,14 @@
             </button>
             <div id="streak-badge" class="streak-badge hidden">🔥 连携 ×2</div>
             <div id="stratagem-strip" class="stratagem-strip hidden"></div>
+          </div>
+
+          <!-- Development Mode Era Milestone Banner (Top-Center of Stage) -->
+          <div id="dev-era-banner" class="dev-era-banner hidden">
+            <span id="dev-era-badge" class="dev-era-badge">🌾 发展阶段 1/3 · 拓荒开垦</span>
+            <span id="dev-era-goal" class="dev-era-goal">点击荒地开垦 (0/3) · 升至主营 T2</span>
+            <span id="dev-era-rival" class="dev-era-rival hidden">对手 E1</span>
+            <button id="btn-dev-advance" class="dev-era-btn hidden" title="达成里程碑，点击立即晋升下一发展阶段！">⬆ 晋升阶段</button>
           </div>
 
           <!-- 1-Tap Ready Hero Ultimate Skill Pills -->
@@ -287,11 +298,11 @@
       <section id="title-screen" class="title-screen">
         <div class="title-backdrop"></div>
         <div class="title-content">
-          <div class="title-edition-badge">🖥 PC 端游 · 浏览器大屏旗舰版 v2.0</div>
+          <div class="title-edition-badge">🖥 PC 端游 · 浏览器大屏旗舰版 v2.1</div>
           <div class="title-eyebrow">THREE KINGDOMS TACTICAL RTS COMMANDER</div>
           <h1 class="title-logo">烽火三国：阵防奇谋</h1>
           <p class="title-tagline">
-            红警右侧战术指挥台 · 鼠标滚轮缩放与框选编队 · 12位三国名将与8大合体技 · 跨平台 1v1 联机 / 无尽守关
+            四大玩法模式（守塔 / 从0发展 / 1v1联机 / 神兵试炼） · 12神兵军库装备 · 战利品自动结算 · 红警右侧指挥台
           </p>
 
           <div class="title-heroes-strip" id="title-heroes-strip"></div>
@@ -301,11 +312,32 @@
             <span id="title-load-txt" class="load-txt">正在加载写实战场资源...</span>
           </div>
 
+          <!-- 4 Primary Game Modes + Prominent Divine Armory -->
+          <div class="title-modes-grid">
+            <button id="btn-title-start" class="btn-title-primary mode-card-btn">
+              <span class="mc-title">🛡 守塔战役</span>
+              <span class="mc-sub">四大名战 + 奇谋连携</span>
+            </button>
+            <button id="btn-title-dev" class="btn-title-dev mode-card-btn">
+              <span class="mc-title">🌾 发展模式</span>
+              <span class="mc-sub">从0拓荒→招兵→攻城（AI/联机）</span>
+            </button>
+            <button id="btn-title-pvp" class="btn-title-pvp mode-card-btn">
+              <span class="mc-title">⚔ 1v1 联机对战</span>
+              <span class="mc-sub">红警派兵奇袭 · 跨端P2P</span>
+            </button>
+            <button id="btn-title-trial" class="btn-title-trial mode-card-btn">
+              <span class="mc-title">🔥 神兵无双试炼</span>
+              <span class="mc-sub">全12将 Boss 速通 · 掉神兵</span>
+            </button>
+          </div>
+
           <div class="title-actions">
-            <button id="btn-title-start" class="btn-title-primary">⚔ 开始征战</button>
-            <button id="btn-title-pvp" class="btn-title-pvp">🌐 多人联机 / 1v1对战</button>
+            <button id="btn-title-armory" class="btn-title-armory">
+              ⚔ 军库神兵 <span id="title-armory-badge" class="armory-pill-badge">🪙 200 · 2/12</span>
+            </button>
             <button id="btn-title-endless" class="btn-title-endless">♾ 无尽守关</button>
-            <button id="btn-title-sandbox" class="btn-title-gold">🔥 自由演武场（全12将）</button>
+            <button id="btn-title-sandbox" class="btn-title-gold">🏯 自由演武场</button>
             <button id="btn-title-campaigns" class="btn-title-sub">🗺 战役选关</button>
             <button id="btn-title-codex" class="btn-title-sub">📜 兵法图鉴</button>
           </div>
@@ -318,6 +350,71 @@
         </div>
       </section>
 
+      <!-- Three Kingdoms Divine Armory & Forge Modal -->
+      <div id="modal-armory" class="modal hidden">
+        <div class="modal-card armory-card">
+          <div class="modal-head">
+            <div class="armory-head-left">
+              <h2>⚔ 军库神兵 · 名将武装与锻造工坊</h2>
+              <div class="armory-treasury">
+                <span class="treasury-pill coins">🪙 铜钱 <b id="armory-coins">200</b></span>
+                <span class="treasury-pill iron">🪨 精铁 <b id="armory-refined">0</b></span>
+                <span class="treasury-pill gear">🏆 藏品 <b id="armory-owned-cnt">2/12</b></span>
+              </div>
+            </div>
+            <button id="close-armory" class="btn-close-modal">✕</button>
+          </div>
+
+          <div class="armory-layout">
+            <!-- Left: 12-Hero Roster -->
+            <div class="armory-left">
+              <div class="armory-col-head">选择名将（12位）</div>
+              <div id="armory-hero-list" class="armory-hero-list"></div>
+              <button id="btn-armory-auto-all" class="btn-gold armory-auto-all">✨ 全军一键配装</button>
+            </div>
+
+            <!-- Right: Selected Hero Slots + Forge + Owned Gear Inventory -->
+            <div class="armory-right">
+              <div class="armory-hero-banner">
+                <img id="armory-sel-avatar" class="armory-sel-avatar" alt="" />
+                <div class="armory-sel-meta">
+                  <div class="armory-sel-title-row">
+                    <strong id="armory-sel-name">关羽 · 武圣青龙</strong>
+                    <button id="btn-armory-auto-one" class="btn-hud btn-gold-outline">✨ 本将一键配装</button>
+                  </div>
+                  <div id="armory-sel-bonuses" class="armory-sel-bonuses">当前装备加成：暂无</div>
+                </div>
+              </div>
+
+              <!-- 3 Equipment Slots -->
+              <div id="armory-slots" class="armory-slots"></div>
+
+              <!-- Forge Bar -->
+              <div class="armory-forge-bar">
+                <div class="forge-info">
+                  <b>🔨 神兵锻造炉</b>
+                  <span>消耗 <b>180 铜钱</b> 锻造三国神兵、名铠或传世宝物（优先产出未拥有藏品！）</span>
+                </div>
+                <button id="btn-armory-forge" class="btn-title-primary forge-btn">🔨 锻造神兵 (180铜钱)</button>
+              </div>
+              <div id="armory-forge-result" class="armory-forge-result hidden"></div>
+
+              <!-- Owned Inventory Filter + Grid -->
+              <div class="armory-inv-head">
+                <span>🎒 已拥有神兵宝库（点击装备至当前名将）</span>
+                <div id="armory-filter-tabs" class="armory-filter-tabs">
+                  <button class="arm-flt active" data-flt="all">全部</button>
+                  <button class="arm-flt" data-flt="weapon">神兵</button>
+                  <button class="arm-flt" data-flt="armor">甲胄</button>
+                  <button class="arm-flt" data-flt="relic">坐骑宝物</button>
+                </div>
+              </div>
+              <div id="armory-inventory" class="armory-inventory"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Multiplayer & 1v1 PvP Lobby Modal -->
       <div id="modal-multiplayer" class="modal hidden">
         <div class="modal-card mp-card">
@@ -328,6 +425,16 @@
           <p class="modal-desc">
             15格大地图双线博弈：防守敌军的同时切换右侧指挥台<b>【⚔ 奇袭】</b>页签向对手战线投放虎豹骑、冲车与猛将，永久叠加自身粮铁经济，率先击破敌城或敌营即胜！
           </p>
+
+          <div class="mp-variant-bar">
+            <button id="mp-var-skirmish" class="mp-var-btn active">⚔ 1v1 极速对战（开局直接对推）</button>
+            <button id="mp-var-dev" class="mp-var-btn">🌾 发展模式（从0拓荒→招兵→攻城）</button>
+          </div>
+
+          <div class="mp-map-bar">
+            <span class="mp-map-label">🗺 选择河山战场：</span>
+            <div id="mp-map-selector" class="mp-map-selector"></div>
+          </div>
 
           <div class="mp-tabs">
             <button id="mp-tab-ai" class="mp-tab active">🤖 1v1 人机对决</button>
@@ -475,8 +582,10 @@
           <h2 id="result-title">大获全胜</h2>
           <p id="result-desc"></p>
           <div id="result-stats" class="result-stats"></div>
+          <div id="result-loot" class="result-loot hidden"></div>
           <div class="result-btns">
             <button id="btn-retry" class="btn-primary">再战本关</button>
+            <button id="btn-result-armory" class="btn-title-armory btn-sm">⚔ 前往军库配装</button>
             <button id="btn-next-campaign" class="btn-gold">下一战役</button>
             <button id="btn-open-campaigns" class="btn-secondary">返回选关</button>
           </div>

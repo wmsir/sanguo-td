@@ -2,9 +2,13 @@ export type ElementType = 'wind' | 'fire' | 'water' | 'lightning' | 'physical' |
 
 export type StatusEffect = 'wind' | 'fire' | 'water' | 'lightning' | 'armorBreak' | 'charm';
 
-export type TerrainType = 'plain' | 'grass_oil' | 'water' | 'highland';
+export type TerrainType = 'plain' | 'grass_oil' | 'water' | 'highland' | 'mountain';
+
+export type MapTheme = 'loess_pass' | 'mountain_valley' | 'yangtze_river' | 'frontier_bastion';
 
 export type HeroStance = 'guard' | 'assault';
+
+export type GameMode = 'defense' | 'development' | 'pvp' | 'trial';
 
 export type HeroId =
   | 'liubei'
@@ -127,6 +131,7 @@ export interface CampaignDef {
   name: string;
   subtitle: string;
   difficulty: string;
+  mapTheme: MapTheme;
   startGrain: number;
   startIron: number;
   enemyFortressHp: number;
@@ -145,6 +150,14 @@ export interface TileState {
   burnTickAccum: number;
   occupantKind: 'none' | 'building' | 'hero';
   occupantId: number | null;
+  wasteland?: boolean;
+  fertile?: boolean;
+}
+
+export interface HeroGearVisual {
+  rarity: 'rare' | 'epic' | 'legendary';
+  auraColor: string;
+  count: number;
 }
 
 export interface HeroInstance {
@@ -174,6 +187,17 @@ export interface HeroInstance {
   damageDealt: number;
   kills: number;
   deployTime: number;
+  diluUsed?: boolean;
+  gearBonusBlock?: number;
+  gearCritBonus?: number;
+  gearSpeedPct?: number;
+  gearRagePct?: number;
+  gearReactionPct?: number;
+  gearLifestealPct?: number;
+  gearComboChargePct?: number;
+  gearSpecials?: string[];
+  gearVisual?: HeroGearVisual;
+  attackAnim?: number;
 }
 
 export interface BuildingInstance {
@@ -190,6 +214,7 @@ export interface BuildingInstance {
   hitFlash: number;
   totalSpentGrain: number;
   totalSpentIron: number;
+  attackAnim?: number;
 }
 
 export interface AllyUnit {
@@ -206,6 +231,7 @@ export interface AllyUnit {
   attackInterval: number;
   hitFlash: number;
   color: string;
+  attackAnim?: number;
 }
 
 export interface EnemyInstance {
@@ -231,6 +257,7 @@ export interface EnemyInstance {
   fortressDmg: number;
   blockedByUid: number | null;
   bossSkillTimer: number;
+  attackAnim?: number;
 }
 
 export interface Projectile {
@@ -278,7 +305,7 @@ export interface BattleLogEntry {
   id: number;
   timeStr: string;
   text: string;
-  kind: 'info' | 'combat' | 'boss' | 'reaction' | 'combo' | 'outpost' | 'pvp';
+  kind: 'info' | 'combat' | 'boss' | 'reaction' | 'combo' | 'outpost' | 'pvp' | 'dev';
 }
 
 export type ReactionKind = 'wildfire' | 'electro' | 'steam' | 'vortex';

@@ -312,6 +312,8 @@ export type ClientCommand =
       type: 'ready';
       playerName?: string;
       seed?: number;
+      mapTheme?: MapTheme;
+      modeVariant?: PvpModeVariant;
       sentAt?: number;
     }
   | {
@@ -378,9 +380,18 @@ export function createCommanderStrikeCommand(
   });
 }
 
+export type PvpModeVariant = 'skirmish' | 'development';
+export type DevelopmentEra = 1 | 2 | 3;
+export type MapTheme =
+  | 'loess_pass'
+  | 'mountain_valley'
+  | 'yangtze_river'
+  | 'frontier_bastion';
+
 /**
  * Compact ~5Hz state synchronization packet so both players see real-time
  * opponent Citadel HP, Fortress HP, Wave/Score, active Heroes, Tech Tier, and Raids.
+ * Optional `modeVariant`, `developmentEra`, and `mapTheme` enable Development Mode & Map Theme P2P sync.
  */
 export interface PeerStateSync {
   citadelHp: number;
@@ -400,6 +411,12 @@ export interface PeerStateSync {
   outcome: 'playing' | 'won' | 'lost';
   elapsedSec: number;
   commanderName: string;
+  /** Optional PvP mode variant ('skirmish' | 'development') */
+  modeVariant?: PvpModeVariant;
+  /** Optional Development Era (1: 拓荒开垦, 2: 招兵买马, 3: 攻城略地) */
+  developmentEra?: DevelopmentEra;
+  /** Optional shared battlefield biome map theme */
+  mapTheme?: MapTheme;
 }
 
 export const PVP_ARENA_CONFIG = {
@@ -415,7 +432,11 @@ export const PVP_ARENA_CONFIG = {
   ambientWaveIntervalSec: 16
 } as const;
 
-export function createDefaultRivalState(commanderName = '对手统帅'): PeerStateSync {
+export function createDefaultRivalState(
+  commanderName = '对手统帅',
+  modeVariant: PvpModeVariant = 'skirmish',
+  mapTheme?: MapTheme
+): PeerStateSync {
   return {
     citadelHp: PVP_ARENA_CONFIG.citadelMaxHp,
     citadelMaxHp: PVP_ARENA_CONFIG.citadelMaxHp,
@@ -432,7 +453,10 @@ export function createDefaultRivalState(commanderName = '对手统帅'): PeerSta
     activeEnemies: 0,
     outcome: 'playing',
     elapsedSec: 0,
-    commanderName
+    commanderName,
+    modeVariant,
+    developmentEra: modeVariant === 'development' ? 1 : undefined,
+    mapTheme
   };
 }
 
@@ -512,6 +536,16 @@ const VALID_COMMANDER_STRIKE_KINDS = new Set<string>([
   'combo_jiangdong',
   'combo_generic'
 ]);
+const VALID_MAP_THEMES = new Set<string>([
+  'loess_pass',
+  'mountain_valley',
+  'yangtze_river',
+  'frontier_bastion'
+]);
+
+export function isMapTheme(val: unknown): val is MapTheme {
+  return typeof val === 'string' && VALID_MAP_THEMES.has(val);
+}
 
 export function isRaidUnitId(val: unknown): val is RaidUnitId {
   return typeof val === 'string' && VALID_RAID_IDS.has(val);
@@ -551,8 +585,14 @@ export function isClientCommand(val: unknown): val is ClientCommand {
         VALID_SHOCKWAVE_SOURCES.has(obj.source) &&
         (obj.commanderStrike === undefined || isCommanderStrikePing(obj.commanderStrike))
       );
-    case 'rematch':
     case 'ready':
+      return (
+        (obj.mapTheme === undefined || isMapTheme(obj.mapTheme)) &&
+        (obj.modeVariant === undefined ||
+          obj.modeVariant === 'skirmish' ||
+          obj.modeVariant === 'development')
+      );
+    case 'rematch':
     case 'surrender':
       return true;
     case 'heartbeat':
@@ -565,6 +605,16 @@ export function isClientCommand(val: unknown): val is ClientCommand {
 export function isPeerStateSync(val: unknown): val is PeerStateSync {
   if (!val || typeof val !== 'object') return false;
   const obj = val as Record<string, unknown>;
+  const validVariant =
+    obj.modeVariant === undefined ||
+    obj.modeVariant === 'skirmish' ||
+    obj.modeVariant === 'development';
+  const validEra =
+    obj.developmentEra === undefined ||
+    obj.developmentEra === 1 ||
+    obj.developmentEra === 2 ||
+    obj.developmentEra === 3;
+  const validMapTheme = obj.mapTheme === undefined || isMapTheme(obj.mapTheme);
   return (
     typeof obj.citadelHp === 'number' &&
     typeof obj.citadelMaxHp === 'number' &&
@@ -574,7 +624,10 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     typeof obj.score === 'number' &&
     typeof obj.heroCount === 'number' &&
     (obj.techLevel === 1 || obj.techLevel === 2 || obj.techLevel === 3) &&
-    (obj.outcome === 'playing' || obj.outcome === 'won' || obj.outcome === 'lost')
+    (obj.outcome === 'playing' || obj.outcome === 'won' || obj.outcome === 'lost') &&
+    validVariant &&
+    validEra &&
+    validMapTheme
   );
 }
 
@@ -584,6 +637,8 @@ export interface PvpAiOptions {
   rows?: number;
   citadelMaxHp?: number;
   enemyFortressMaxHp?: number;
+  modeVariant?: PvpModeVariant;
+  mapTheme?: MapTheme;
 }
 
 export interface PvpAiTickResult {
@@ -606,6 +661,8 @@ interface PendingAiRaidPressure {
 export class PvpAiCommander {
   readonly difficulty: 'normal' | 'hard';
   readonly commanderName: string;
+  readonly modeVariant: PvpModeVariant;
+  readonly mapTheme?: MapTheme;
   private readonly rows: number;
   private readonly citadelMaxHp: number;
   private readonly enemyFortressMaxHp: number;
@@ -616,6 +673,7 @@ export class PvpAiCommander {
   private raidIncomeGrain = 0;
   private raidIncomeIron = 0;
   private techLevel: 1 | 2 | 3 = 1;
+  private developmentEra: DevelopmentEra = 1;
 
   private citadelHp: number;
   private enemyFortressHp: number;
@@ -639,33 +697,56 @@ export class PvpAiCommander {
 
   constructor(options?: PvpAiOptions) {
     this.difficulty = options?.difficulty ?? 'normal';
+    this.modeVariant = options?.modeVariant ?? 'skirmish';
+    this.mapTheme = options?.mapTheme;
     this.commanderName =
       options?.commanderName ??
-      (this.difficulty === 'hard' ? '霸主曹操 · AI' : '魏武都督 · AI');
+      (this.modeVariant === 'development'
+        ? this.difficulty === 'hard'
+          ? '霸主割据 · AI'
+          : '诸侯领主 · AI'
+        : this.difficulty === 'hard'
+        ? '霸主曹操 · AI'
+        : '魏武都督 · AI');
     this.rows = Math.max(1, options?.rows ?? PVP_ARENA_CONFIG.rows);
     this.citadelMaxHp = options?.citadelMaxHp ?? PVP_ARENA_CONFIG.citadelMaxHp;
     this.enemyFortressMaxHp = options?.enemyFortressMaxHp ?? PVP_ARENA_CONFIG.enemyFortressMaxHp;
     this.citadelHp = this.citadelMaxHp;
     this.enemyFortressHp = this.enemyFortressMaxHp;
+    if (this.modeVariant === 'development') {
+      this.grain = 120;
+      this.iron = 20;
+      this.heroCount = 0;
+      this.buildingCount = 1;
+      this.raidDecisionTimer = 26;
+    }
   }
 
   reset(): void {
     this.elapsedSec = 0;
-    this.grain = PVP_ARENA_CONFIG.startGrain;
-    this.iron = PVP_ARENA_CONFIG.startIron;
+    const isDev = this.modeVariant === 'development';
+    this.grain = isDev ? 120 : PVP_ARENA_CONFIG.startGrain;
+    this.iron = isDev ? 20 : PVP_ARENA_CONFIG.startIron;
     this.raidIncomeGrain = 0;
     this.raidIncomeIron = 0;
     this.techLevel = 1;
+    this.developmentEra = 1;
     this.citadelHp = this.citadelMaxHp;
     this.enemyFortressHp = this.enemyFortressMaxHp;
-    this.heroCount = 1;
-    this.buildingCount = 2;
+    this.heroCount = isDev ? 0 : 1;
+    this.buildingCount = isDev ? 1 : 2;
     this.kills = 0;
     this.score = 0;
     this.raidsSent = 0;
     this.activeEnemies = 0;
     this.outcome = 'playing';
-    this.raidDecisionTimer = this.difficulty === 'hard' ? 7.5 : 10.0;
+    this.raidDecisionTimer = isDev
+      ? this.difficulty === 'hard'
+        ? 22
+        : 28
+      : this.difficulty === 'hard'
+      ? 7.5
+      : 10.0;
     this.emoteCooldown = 5.0;
     this.killAccum = 0;
     this.fortressPushAccum = 0;
@@ -698,7 +779,10 @@ export class PvpAiCommander {
       activeEnemies: this.activeEnemies,
       outcome: this.outcome,
       elapsedSec: Number(this.elapsedSec.toFixed(1)),
-      commanderName: this.commanderName
+      commanderName: this.commanderName,
+      modeVariant: this.modeVariant,
+      developmentEra: this.modeVariant === 'development' ? this.developmentEra : undefined,
+      mapTheme: this.mapTheme
     };
   }
 
@@ -881,11 +965,13 @@ export class PvpAiCommander {
 
     if (this.techLevel === 1 && this.elapsedSec >= 38 && this.grain >= 170 && this.iron >= 75) {
       this.techLevel = 2;
+      this.developmentEra = 2;
       this.grain -= 140;
       this.iron -= 60;
       this.score += 150;
     } else if (this.techLevel === 2 && this.elapsedSec >= 88 && this.grain >= 260 && this.iron >= 120) {
       this.techLevel = 3;
+      this.developmentEra = 3;
       this.grain -= 210;
       this.iron -= 95;
       this.score += 240;

@@ -246,13 +246,72 @@ async function makeHeroPortrait(cleanPngPath, outPath, opts = {}) {
     .toFile(outPath);
 }
 
+async function processMapPanorama(srcPath, outPath, trimLeftPct = 0, trimRightPct = 0) {
+  const meta = await sharp(srcPath).metadata();
+  const w = meta.width || 1280;
+  const h = meta.height || 720;
+  const left = Math.max(0, Math.round(w * trimLeftPct));
+  const right = Math.max(0, Math.round(w * trimRightPct));
+  const cropW = Math.max(16, w - left - right);
+
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  await sharp(srcPath)
+    .extract({ left, top: 0, width: cropW, height: h })
+    .resize(1280, 560, { fit: 'cover', position: 'center' })
+    .jpeg({ quality: 86, mozjpeg: true })
+    .toFile(outPath);
+}
+
 async function main() {
   const onlyNewHeroes = process.argv.includes('--only-new-heroes');
+  const onlyNewMaps = process.argv.includes('--only-new-maps');
   console.log(
-    onlyNewHeroes
+    onlyNewMaps
+      ? 'Processing 4 new v2.1 biome maps & mountain sprite...'
+      : onlyNewHeroes
       ? 'Processing 4 new v1.2 photorealistic heroes...'
       : 'Processing photorealistic Three Kingdoms assets...'
   );
+
+  const newMaps = [
+    {
+      out: 'map/mountain_valley.jpg',
+      src: path.join(ARTIFACT_DIR, 'map_mountain_valley_v3_1796131956701.jpg'),
+      trimLeft: 0.068,
+      trimRight: 0.062
+    },
+    {
+      out: 'map/yangtze_river.jpg',
+      src: path.join(ARTIFACT_DIR, 'map_yangtze_river_v2_1796131941649.jpg'),
+      trimLeft: 0.055,
+      trimRight: 0.055
+    },
+    {
+      out: 'map/frontier_bastion.jpg',
+      src: path.join(ARTIFACT_DIR, 'map_frontier_bastion_1796131888584.jpg'),
+      trimLeft: 0.055,
+      trimRight: 0.055
+    }
+  ];
+  const mountainSrc = path.join(ARTIFACT_DIR, 'terrain_mountain_1796131850223.jpg');
+
+  const processNewBiomeAssets = async () => {
+    for (const m of newMaps) {
+      await processMapPanorama(m.src, path.join(OUT_DIR, m.out), m.trimLeft, m.trimRight);
+      console.log(`✓ ${m.out} (1280x560)`);
+    }
+    await removeBackgroundToPng(mountainSrc, path.join(OUT_DIR, 'terrain/mountain.png'), {
+      mode: 'white',
+      maxSize: 256
+    });
+    console.log('✓ terrain/mountain.png (<=256x256)');
+  };
+
+  if (onlyNewMaps) {
+    await processNewBiomeAssets();
+    console.log('4 NEW BIOME MAP & MOUNTAIN ASSETS PROCESSED SUCCESSFULLY!');
+    return;
+  }
 
   const newHeroes = [
     {
@@ -322,6 +381,8 @@ async function main() {
     { mode: 'white', maxSize: 256 }
   );
   console.log('✓ terrain/highland.png');
+
+  await processNewBiomeAssets();
 
   // 3. 6 Buildings + thumbnails
   fs.mkdirSync(path.join(OUT_DIR, 'portraits'), { recursive: true });

@@ -1,4 +1,5 @@
 import { AssetKey, assets } from './assets';
+import { drawMountedAttackOverlay } from './animatedUnits';
 
 export type CavalryTheme = 'ally_cavalry' | 'enemy_cavalry' | 'zhaoyun_mount' | 'chitu_mount';
 
@@ -19,6 +20,8 @@ export interface CavalryRenderParams {
   attackTimer?: number;
   /** Full attack interval in seconds (used to detect fresh strike lunge) */
   attackInterval?: number;
+  /** Explicit attack animation countdown timer from GameEngine */
+  attackAnim?: number;
   /** Zhao Yun dash timer (>0 intensifies gallop + silver dragon aura) */
   dashTimer?: number;
   /** Hero skill surge timer */
@@ -1885,6 +1888,7 @@ export function drawAnimatedCavalry(
     isStunned = false,
     attackTimer,
     attackInterval,
+    attackAnim,
     dashTimer = 0,
     skillAnimTimer = 0,
     hitFlash = 0,
@@ -1911,7 +1915,12 @@ export function drawAnimatedCavalry(
 
   const cycle = track.cycle + phaseOffset;
   const amp = isStunned ? 0.06 : Math.max(0.32, track.movingBlend);
-  const thrust = isStunned ? 0 : computeStrikeImpulse(attackTimer, attackInterval);
+  const rawThrust = isStunned ? 0 : computeStrikeImpulse(attackTimer, attackInterval);
+  const animThrust =
+    !isStunned && attackAnim !== undefined && attackAnim > 0
+      ? Math.sin(Math.max(0, Math.min(1, 1 - attackAnim / 0.42)) * Math.PI)
+      : 0;
+  const thrust = Math.abs(animThrust) > Math.abs(rawThrust) ? animThrust : rawThrust;
   const skillSurge = skillAnimTimer > 0 ? Math.sin(skillAnimTimer * 18) * 3.5 : 0;
   const stunJitter = isStunned ? Math.sin(time * 36 + uid) * 1.4 : 0;
 
@@ -2012,6 +2021,22 @@ export function drawAnimatedCavalry(
 
   // Layer 8: Photorealistic composite rider + saddle bounce & lance thrust
   drawCompositeRider(ctx, theme, pal, facing, bodyBobY, bodyPitch, cycle, amp, thrust);
+
+  // Layer 8b: Horseback weapon slash / lance thrust + crescent arc overlay during attacks!
+  if (!isAfterimage && !isStunned) {
+    drawMountedAttackOverlay(
+      ctx,
+      theme,
+      uid,
+      x,
+      y,
+      time,
+      attackTimer,
+      attackInterval,
+      attackAnim,
+      bodyBobY
+    );
+  }
 
   // Layer 9: Hero mount elemental charge auras (Zhao Yun Silver-Dragon / Lu Bu Red Hare Fire)
   if (theme === 'zhaoyun_mount' && !isAfterimage) {

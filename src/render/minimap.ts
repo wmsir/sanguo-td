@@ -118,7 +118,13 @@ export class MinimapController {
         const tw = CELL_W * sx;
         const th = CELL_H * sy;
 
-        if (tile.terrain === 'water') {
+        if (tile.wasteland) {
+          ctx.fillStyle = `rgba(182, 168, 72, ${0.58 + 0.25 * Math.sin(timeSec * 6 + c)})`;
+          ctx.fillRect(tx, ty, tw - 0.4, th - 0.4);
+        } else if (tile.fertile) {
+          ctx.fillStyle = 'rgba(72, 198, 122, 0.58)';
+          ctx.fillRect(tx, ty, tw - 0.4, th - 0.4);
+        } else if (tile.terrain === 'water') {
           ctx.fillStyle = 'rgba(52, 168, 232, 0.72)';
           ctx.fillRect(tx, ty, tw - 0.4, th - 0.4);
         } else if (tile.terrain === 'grass_oil') {
@@ -127,6 +133,16 @@ export class MinimapController {
               ? `rgba(255, ${110 + Math.round(40 * Math.sin(timeSec * 14 + c))}, 28, 0.92)`
               : 'rgba(130, 146, 52, 0.62)';
           ctx.fillRect(tx, ty, tw - 0.4, th - 0.4);
+        } else if (tile.terrain === 'mountain') {
+          ctx.fillStyle = 'rgba(118, 126, 142, 0.92)';
+          ctx.fillRect(tx, ty, tw - 0.3, th - 0.3);
+          ctx.fillStyle = 'rgba(215, 224, 240, 0.72)';
+          ctx.beginPath();
+          ctx.moveTo(tx + tw / 2, ty + 1.2);
+          ctx.lineTo(tx + tw - 1.2, ty + th - 1.2);
+          ctx.lineTo(tx + 1.2, ty + th - 1.2);
+          ctx.closePath();
+          ctx.fill();
         } else if (tile.terrain === 'highland') {
           ctx.fillStyle = 'rgba(202, 164, 102, 0.65)';
           ctx.fillRect(tx, ty, tw - 0.4, th - 0.4);

@@ -1,3 +1,20 @@
+import {
+  DUPLICATE_REFUND_COINS,
+  FORGE_COST_COINS,
+  GEAR_DEFS,
+  GearDef,
+  GearSlot,
+  HeroGearBonuses,
+  STARTER_GEAR_IDS,
+  computeHeroGearBonuses,
+  getGearDef,
+  isGearId,
+  rollBattleLootGear,
+  rollForgeGear,
+  scoreGearForHero
+} from '../data/equipment';
+import type { HeroId } from '../types';
+
 export interface CampaignRecord {
   stars: 0 | 1 | 2 | 3;
   bestTimeSec: number | null;
@@ -10,6 +27,13 @@ export interface AudioSettings {
   bgmMuted: boolean;
   volume: number; // 0..1
 }
+
+export interface TreasuryData {
+  coins: number;
+  refinedIron: number;
+}
+
+export type EquippedGearMap = Partial<Record<HeroId, Partial<Record<GearSlot, string>>>>;
 
 export interface SaveData {
   version: 1;
@@ -24,9 +48,51 @@ export interface SaveData {
     combos: number;
   };
   audio: AudioSettings;
+  treasury: TreasuryData;
+  ownedGear: string[];
+  equippedGear: EquippedGearMap;
+  devWins: number;
+  trialBestScore: number;
+}
+
+export interface ForgeGearResult {
+  ok: boolean;
+  gear?: GearDef;
+  duplicate?: boolean;
+  refundCoins?: number;
+  reason?: string;
+}
+
+export interface BattleSpoilsInput {
+  won: boolean;
+  mode: string;
+  leftoverGrain: number;
+  leftoverOrbsCount: number;
+  leftoverCratesCount: number;
+  kills: number;
+  bossesKilled: number;
+  reactions: number;
+  difficultyTier: number;
+}
+
+export interface BattleLootSummary {
+  won: boolean;
+  mode: string;
+  coinsEarned: number;
+  baseCoins: number;
+  sweptBonusCoins: number;
+  duplicateBonusCoins: number;
+  refinedIronEarned: number;
+  sweptOrbs: number;
+  sweptCrates: number;
+  droppedGear: GearDef | null;
+  droppedGearDuplicate: boolean;
+  totalCoinsAfter: number;
+  totalRefinedIronAfter: number;
 }
 
 const STORAGE_KEY = 'sanguo_frontline_td_save_v1';
+const ALL_SLOTS: readonly GearSlot[] = ['weapon', 'armor', 'relic'];
 
 function createDefaultSave(): SaveData {
   return {
@@ -36,8 +102,58 @@ function createDefaultSave(): SaveData {
     bestEndlessWave: 0,
     records: {},
     totals: { wins: 0, kills: 0, reactions: 0, combos: 0 },
-    audio: { sfxMuted: false, bgmMuted: false, volume: 0.75 }
+    audio: { sfxMuted: false, bgmMuted: false, volume: 0.75 },
+    treasury: { coins: 200, refinedIron: 20 },
+    ownedGear: [...STARTER_GEAR_IDS],
+    equippedGear: {},
+    devWins: 0,
+    trialBestScore: 0
   };
+}
+
+function sanitizeOwnedGear(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [...STARTER_GEAR_IDS];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (isGearId(item) && !seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+function sanitizeEquippedGear(raw: unknown, ownedGear: string[]): EquippedGearMap {
+  if (!raw || typeof raw !== 'object') return {};
+  const ownedSet = new Set(ownedGear);
+  const usedRelics = new Set<string>();
+  const out: EquippedGearMap = {};
+
+  for (const [heroKey, slotMap] of Object.entries(raw as Record<string, unknown>)) {
+    if (!slotMap || typeof slotMap !== 'object') continue;
+    const cleanSlots: Partial<Record<GearSlot, string>> = {};
+    for (const slot of ALL_SLOTS) {
+      const gearId = (slotMap as Record<string, unknown>)[slot];
+      if (
+        typeof gearId === 'string' &&
+        ownedSet.has(gearId) &&
+        !usedRelics.has(gearId)
+      ) {
+        const def = getGearDef(gearId);
+        if (def && def.slot === slot) {
+          cleanSlots[slot] = def.id;
+          usedRelics.add(def.id);
+        }
+      }
+    }
+    if (Object.keys(cleanSlots).length > 0) {
+      out[heroKey as HeroId] = cleanSlots;
+    }
+  }
+  return out;
 }
 
 class SaveStore {
@@ -49,15 +165,25 @@ class SaveStore {
 
   private load(): SaveData {
     try {
+      if (typeof window === 'undefined' || !window.localStorage) {
+        return createDefaultSave();
+      }
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return createDefaultSave();
       const parsed = JSON.parse(raw) as Partial<SaveData>;
       if (!parsed || parsed.version !== 1) return createDefaultSave();
       const base = createDefaultSave();
+      const ownedGear = sanitizeOwnedGear(parsed.ownedGear);
+      const equippedGear = sanitizeEquippedGear(parsed.equippedGear, ownedGear);
+
+      const rawCoins = parsed.treasury?.coins;
+      const rawIron = parsed.treasury?.refinedIron;
+
       return {
         version: 1,
         tutorialDone: Boolean(parsed.tutorialDone),
-        lastCampaignId: typeof parsed.lastCampaignId === 'string' ? parsed.lastCampaignId : base.lastCampaignId,
+        lastCampaignId:
+          typeof parsed.lastCampaignId === 'string' ? parsed.lastCampaignId : base.lastCampaignId,
         bestEndlessWave: Math.max(0, Math.floor(Number(parsed.bestEndlessWave) || 0)),
         records: parsed.records && typeof parsed.records === 'object' ? parsed.records : {},
         totals: {
@@ -69,8 +195,25 @@ class SaveStore {
         audio: {
           sfxMuted: Boolean(parsed.audio?.sfxMuted),
           bgmMuted: Boolean(parsed.audio?.bgmMuted),
-          volume: typeof parsed.audio?.volume === 'number' ? Math.max(0, Math.min(1, parsed.audio.volume)) : 0.75
-        }
+          volume:
+            typeof parsed.audio?.volume === 'number'
+              ? Math.max(0, Math.min(1, parsed.audio.volume))
+              : 0.75
+        },
+        treasury: {
+          coins:
+            typeof rawCoins === 'number' && Number.isFinite(rawCoins)
+              ? Math.max(0, Math.floor(rawCoins))
+              : base.treasury.coins,
+          refinedIron:
+            typeof rawIron === 'number' && Number.isFinite(rawIron)
+              ? Math.max(0, Math.floor(rawIron))
+              : base.treasury.refinedIron
+        },
+        ownedGear,
+        equippedGear,
+        devWins: Math.max(0, Math.floor(Number(parsed.devWins) || 0)),
+        trialBestScore: Math.max(0, Math.floor(Number(parsed.trialBestScore) || 0))
       };
     } catch {
       return createDefaultSave();
@@ -79,6 +222,7 @@ class SaveStore {
 
   save(): void {
     try {
+      if (typeof window === 'undefined' || !window.localStorage) return;
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
     } catch {
       // Ignore storage quota or private browsing errors
@@ -107,7 +251,10 @@ class SaveStore {
     const prev = this.getRecord(campaignId);
     this.data.records[campaignId] = {
       stars: Math.max(prev.stars, stars) as 0 | 1 | 2 | 3,
-      bestTimeSec: prev.bestTimeSec === null ? Math.round(clearTimeSec) : Math.min(prev.bestTimeSec, Math.round(clearTimeSec)),
+      bestTimeSec:
+        prev.bestTimeSec === null
+          ? Math.round(clearTimeSec)
+          : Math.min(prev.bestTimeSec, Math.round(clearTimeSec)),
       bestReactions: Math.max(prev.bestReactions, reactions),
       clears: prev.clears + 1
     };
@@ -133,6 +280,19 @@ class SaveStore {
     }
   }
 
+  recordDevWin(): void {
+    this.data.devWins += 1;
+    this.save();
+  }
+
+  recordTrialScore(score: number): void {
+    const clean = Math.max(0, Math.floor(score));
+    if (clean > this.data.trialBestScore) {
+      this.data.trialBestScore = clean;
+      this.save();
+    }
+  }
+
   setLastCampaign(id: string): void {
     this.data.lastCampaignId = id;
     this.save();
@@ -150,6 +310,289 @@ class SaveStore {
     this.save();
   }
 
+  // === Divine Armory & Gear Management ===
+
+  getOwnedGearDefs(): GearDef[] {
+    const defs: GearDef[] = [];
+    for (const id of this.data.ownedGear) {
+      const def = getGearDef(id);
+      if (def) defs.push(def);
+    }
+    return defs;
+  }
+
+  getHeroEquipped(heroId: HeroId): Partial<Record<GearSlot, string>> {
+    return this.data.equippedGear[heroId] ?? {};
+  }
+
+  getHeroBonuses(heroId: HeroId): HeroGearBonuses {
+    return computeHeroGearBonuses(this.getHeroEquipped(heroId));
+  }
+
+  getGearOwner(gearId: string): HeroId | null {
+    for (const [heroKey, slots] of Object.entries(this.data.equippedGear)) {
+      if (!slots) continue;
+      for (const slot of ALL_SLOTS) {
+        if (slots[slot] === gearId) {
+          return heroKey as HeroId;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Equips an owned Divine Relic onto `heroId`.
+   * Automatically unequips the unique relic from any other hero currently wearing it.
+   */
+  equipGear(heroId: HeroId, gearId: string): void {
+    const def = getGearDef(gearId);
+    if (!def || !this.data.ownedGear.includes(def.id)) return;
+
+    // Auto-unequip from any other hero wearing this unique relic
+    for (const [otherKey, otherSlots] of Object.entries(this.data.equippedGear)) {
+      if (!otherSlots) continue;
+      for (const slot of ALL_SLOTS) {
+        if (otherSlots[slot] === def.id) {
+          delete otherSlots[slot];
+        }
+      }
+      if (Object.keys(otherSlots).length === 0) {
+        delete this.data.equippedGear[otherKey as HeroId];
+      }
+    }
+
+    const current = this.data.equippedGear[heroId] ?? {};
+    current[def.slot] = def.id;
+    this.data.equippedGear[heroId] = current;
+    this.save();
+  }
+
+  unequipSlot(heroId: HeroId, slot: GearSlot): void {
+    const current = this.data.equippedGear[heroId];
+    if (!current || !current[slot]) return;
+    delete current[slot];
+    if (Object.keys(current).length === 0) {
+      delete this.data.equippedGear[heroId];
+    }
+    this.save();
+  }
+
+  /**
+   * Equips the highest-affinity owned gear across all 3 slots onto `heroId`.
+   * Prefers unequipped relics first; if all owned relics in a slot are worn by others,
+   * selects the strongest fitting relic for `heroId`.
+   */
+  autoEquipHero(heroId: HeroId): void {
+    const ownedDefs = this.getOwnedGearDefs();
+    if (ownedDefs.length === 0) return;
+
+    for (const slot of ALL_SLOTS) {
+      const candidates = ownedDefs.filter((g) => g.slot === slot);
+      if (candidates.length === 0) continue;
+
+      const freeCandidates = candidates.filter((g) => {
+        const owner = this.getGearOwner(g.id);
+        return owner === null || owner === heroId;
+      });
+      const pool = freeCandidates.length > 0 ? freeCandidates : candidates;
+
+      let best = pool[0];
+      let bestScore = scoreGearForHero(best, heroId);
+      for (let i = 1; i < pool.length; i++) {
+        const sc = scoreGearForHero(pool[i], heroId);
+        if (sc > bestScore) {
+          best = pool[i];
+          bestScore = sc;
+        }
+      }
+      this.equipGear(heroId, best.id);
+    }
+  }
+
+  /**
+   * Distributes all owned unique Divine Relics across the provided `heroIds`
+   * (no relic duplicated across two heroes), maximizing rarity + hero lore affinity.
+   */
+  autoEquipAll(heroIds: HeroId[]): void {
+    const ownedDefs = this.getOwnedGearDefs();
+    if (ownedDefs.length === 0 || heroIds.length === 0) return;
+
+    // Clear slots for the target roster so we compute a globally clean assignment
+    const nextEquipped: EquippedGearMap = { ...this.data.equippedGear };
+    for (const hid of heroIds) {
+      delete nextEquipped[hid];
+    }
+
+    // Track relics still worn by heroes outside heroIds
+    const takenRelics = new Set<string>();
+    for (const slots of Object.values(nextEquipped)) {
+      if (!slots) continue;
+      for (const slot of ALL_SLOTS) {
+        const id = slots[slot];
+        if (id) takenRelics.add(id);
+      }
+    }
+
+    // Assign each slot greedily by highest (hero, relic) affinity pair
+    for (const slot of ALL_SLOTS) {
+      const availableGear = ownedDefs.filter((g) => g.slot === slot && !takenRelics.has(g.id));
+      const availableHeroes = new Set<HeroId>(heroIds);
+
+      const pairs: Array<{ heroId: HeroId; gear: GearDef; score: number }> = [];
+      for (const hid of availableHeroes) {
+        for (const gear of availableGear) {
+          pairs.push({ heroId: hid, gear, score: scoreGearForHero(gear, hid) });
+        }
+      }
+      pairs.sort((a, b) => b.score - a.score);
+
+      for (const pair of pairs) {
+        if (!availableHeroes.has(pair.heroId) || takenRelics.has(pair.gear.id)) continue;
+        const slots = nextEquipped[pair.heroId] ?? {};
+        slots[slot] = pair.gear.id;
+        nextEquipped[pair.heroId] = slots;
+        availableHeroes.delete(pair.heroId);
+        takenRelics.add(pair.gear.id);
+      }
+    }
+
+    this.data.equippedGear = nextEquipped;
+    this.save();
+  }
+
+  /**
+   * Spends `FORGE_COST_COINS` (180) to forge a Divine Relic.
+   * Duplicates refund `DUPLICATE_REFUND_COINS` (90) coins + 12 Refined Iron.
+   */
+  forgeGear(): ForgeGearResult {
+    if (this.data.treasury.coins < FORGE_COST_COINS) {
+      return {
+        ok: false,
+        reason: `铜钱不足（需要 ${FORGE_COST_COINS} 铜钱，当前 ${this.data.treasury.coins}）`
+      };
+    }
+
+    this.data.treasury.coins -= FORGE_COST_COINS;
+    const { gear, duplicate } = rollForgeGear(this.data.ownedGear);
+
+    if (!duplicate && !this.data.ownedGear.includes(gear.id)) {
+      this.data.ownedGear.push(gear.id);
+      this.save();
+      return { ok: true, gear, duplicate: false };
+    }
+
+    this.data.treasury.coins += DUPLICATE_REFUND_COINS;
+    this.data.treasury.refinedIron += 12;
+    this.save();
+    return {
+      ok: true,
+      gear,
+      duplicate: true,
+      refundCoins: DUPLICATE_REFUND_COINS
+    };
+  }
+
+  /**
+   * Post-battle auto-loot settlement: automatically sweeps leftover field orbs,
+   * supply crates, and surplus grain + converts kills/bosses/reactions into Coins,
+   * Refined Iron, and a chance to drop a Divine Relic. Persists immediately.
+   */
+  claimBattleSpoils(input: BattleSpoilsInput): BattleLootSummary {
+    const tier = Math.max(1, Math.min(4, Math.floor(input.difficultyTier || 1)));
+    const kills = Math.max(0, Math.floor(input.kills || 0));
+    const bossesKilled = Math.max(0, Math.floor(input.bossesKilled || 0));
+    const reactions = Math.max(0, Math.floor(input.reactions || 0));
+    const sweptOrbs = Math.max(0, Math.floor(input.leftoverOrbsCount || 0));
+    const sweptCrates = Math.max(0, Math.floor(input.leftoverCratesCount || 0));
+    const leftoverGrain = Math.max(0, Math.floor(input.leftoverGrain || 0));
+
+    const modeBonus =
+      input.mode === 'trial'
+        ? 55
+        : input.mode === 'development'
+        ? 45
+        : input.mode === 'pvp'
+        ? 40
+        : 0;
+
+    const baseCoins = Math.round(
+      (input.won ? 85 + tier * 35 + modeBonus : 35 + tier * 12) +
+        Math.min(180, kills * 2.2) +
+        bossesKilled * 45 +
+        Math.min(90, reactions * 4)
+    );
+
+    const sweptBonusCoins =
+      sweptOrbs * 8 + sweptCrates * 24 + Math.min(60, Math.floor(leftoverGrain / 18));
+
+    const refinedIronEarned = Math.max(
+      4,
+      Math.round(
+        (input.won ? 12 : 5) +
+          bossesKilled * 8 +
+          sweptCrates * 4 +
+          tier * 4 +
+          Math.min(25, kills * 0.25)
+      )
+    );
+
+    // Roll Divine Relic drop
+    let droppedGear: GearDef | null = null;
+    let droppedGearDuplicate = false;
+    let duplicateBonusCoins = 0;
+
+    const eligibleForDrop = input.won || kills >= 8 || bossesKilled >= 1 || sweptCrates >= 1;
+    if (eligibleForDrop) {
+      const dropTier = input.won
+        ? input.mode === 'trial'
+          ? Math.max(3, tier + 1)
+          : tier
+        : Math.max(0, tier - 1);
+      droppedGear = rollBattleLootGear(this.data.ownedGear, dropTier);
+      if (droppedGear) {
+        if (this.data.ownedGear.includes(droppedGear.id)) {
+          droppedGearDuplicate = true;
+          duplicateBonusCoins = DUPLICATE_REFUND_COINS;
+        } else {
+          this.data.ownedGear.push(droppedGear.id);
+        }
+      }
+    }
+
+    const coinsEarned = baseCoins + sweptBonusCoins + duplicateBonusCoins;
+    this.data.treasury.coins += coinsEarned;
+    this.data.treasury.refinedIron += refinedIronEarned;
+
+    if (input.won && input.mode === 'development') {
+      this.data.devWins += 1;
+    }
+    if (input.mode === 'trial') {
+      const trialScore = kills * 25 + bossesKilled * 200 + reactions * 15 + (input.won ? 500 : 0);
+      if (trialScore > this.data.trialBestScore) {
+        this.data.trialBestScore = trialScore;
+      }
+    }
+
+    this.save();
+
+    return {
+      won: input.won,
+      mode: input.mode,
+      coinsEarned,
+      baseCoins,
+      sweptBonusCoins,
+      duplicateBonusCoins,
+      refinedIronEarned,
+      sweptOrbs,
+      sweptCrates,
+      droppedGear,
+      droppedGearDuplicate,
+      totalCoinsAfter: this.data.treasury.coins,
+      totalRefinedIronAfter: this.data.treasury.refinedIron
+    };
+  }
+
   resetAll(): void {
     this.data = createDefaultSave();
     this.save();
@@ -157,3 +600,4 @@ class SaveStore {
 }
 
 export const saveStore = new SaveStore();
+export { GEAR_DEFS };

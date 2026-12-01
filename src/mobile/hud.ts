@@ -1,6 +1,16 @@
 import { BUILDING_DEFS, BUILDING_LIST } from '../data/buildings';
-import { CAMPAIGNS } from '../data/campaigns';
+import { CAMPAIGNS, MAP_THEME_DEFS, MAP_THEME_LIST, TERRAIN_META } from '../data/campaigns';
 import { COMBO_DEFS } from '../data/combos';
+import {
+  FORGE_COST_COINS,
+  GEAR_LIST,
+  GEAR_RARITY_META,
+  GEAR_SLOT_LABELS,
+  GearDef,
+  GearSlot,
+  formatGearStats,
+  getGearDef
+} from '../data/equipment';
 import { HERO_DEFS, HERO_LIST } from '../data/heroes';
 import { STRATAGEM_POOL } from '../data/stratagems';
 import { sound } from '../engine/audio';
@@ -8,15 +18,19 @@ import { GameEngine, STAGE_H, VIEW_W } from '../engine/game';
 import {
   isOnlinePvpMode,
   isPvpMode,
+  MapTheme,
   PVP_EMOTES,
+  PvpModeVariant,
   RAID_LIST
 } from '../engine/pvpProtocol';
-import { saveStore } from '../engine/storage';
+import { BattleLootSummary, saveStore } from '../engine/storage';
 import { ConnectionStatus, MultiplayerManager } from '../net/p2p';
 import { assets } from '../render/assets';
-import { BuildingId, ComboId, HeroId } from '../types';
+import { BuildingId, ComboId, HeroId, TerrainType } from '../types';
 
 const MOBILE_PREFS_KEY = 'sanguo_td_mobile_prefs_v2';
+const ALL_GEAR_SLOTS: readonly GearSlot[] = ['weapon', 'armor', 'relic'];
+const ERA_ROMAN = ['', 'Ⅰ 拓荒开垦', 'Ⅱ 招兵买马', 'Ⅲ 攻城略地'] as const;
 
 export interface MobilePrefs {
   autoFollow: boolean;
@@ -55,6 +69,10 @@ const TUTORIAL_STEPS = [
 export class MobileHudManager {
   private activeTab: 'buildings' | 'heroes' | 'raids' = 'buildings';
   private mpDifficulty: 'normal' | 'hard' = 'normal';
+  private mpVariant: PvpModeVariant = 'skirmish';
+  private selectedMapTheme: MapTheme = 'frontier_bastion';
+  private armoryHeroId: HeroId = 'guanyu';
+
   private mp = new MultiplayerManager();
   private lastDeckKey = '';
   private lastComboKey = '';
@@ -63,6 +81,7 @@ export class MobileHudManager {
   private lastQuickKey = '';
   private lastStratKey = '';
   private lastEmoteKey = '';
+  private lastDevEraKey = '';
   private lastStreakShown = 0;
   private tutorialStep = saveStore.data.tutorialDone ? 99 : 0;
   private resetConfirmArmed = false;
@@ -95,6 +114,13 @@ export class MobileHudManager {
   private elBtnAutoFollow = document.getElementById('btn-auto-follow') as HTMLButtonElement;
   private elAutoFollowLabel = document.getElementById('auto-follow-label')!;
 
+  // Development Era Milestone HUD
+  private elDevEraBar = document.getElementById('dev-era-bar')!;
+  private elDevEraBadge = document.getElementById('dev-era-badge')!;
+  private elDevEraMap = document.getElementById('dev-era-map')!;
+  private elDevEraGoal = document.getElementById('dev-era-goal')!;
+  private elBtnDevAdvance = document.getElementById('btn-dev-advance') as HTMLButtonElement;
+
   // Bottom Deck refs
   private elDockTabs = document.getElementById('dock-tabs')!;
   private elTabBuildings = document.getElementById('tab-buildings') as HTMLButtonElement;
@@ -126,8 +152,13 @@ export class MobileHudManager {
   private elRivalEmotes = document.getElementById('rival-emotes')!;
   private elEmotePopup = document.getElementById('emote-popup')!;
 
-  // Multiplayer Modal
+  // Multiplayer & Development Lobby Modal
   private elModalMp = document.getElementById('modal-multiplayer')!;
+  private elMpVarDev = document.getElementById('mp-var-dev') as HTMLButtonElement;
+  private elMpVarSkirmish = document.getElementById('mp-var-skirmish') as HTMLButtonElement;
+  private elMpMapStrip = document.getElementById('mp-map-strip')!;
+  private elMpMapTip = document.getElementById('mp-map-tip')!;
+  private elBtnStartPvpAi = document.getElementById('btn-start-pvp-ai') as HTMLButtonElement;
   private elMpTabAi = document.getElementById('mp-tab-ai') as HTMLButtonElement;
   private elMpTabOnline = document.getElementById('mp-tab-online') as HTMLButtonElement;
   private elMpPanelAi = document.getElementById('mp-panel-ai')!;
@@ -173,13 +204,30 @@ export class MobileHudManager {
 
   // Title Screen
   private elTitleScreen = document.getElementById('title-screen')!;
+  private elTitleMapStrip = document.getElementById('title-map-strip')!;
+  private elTitleTerrainTip = document.getElementById('title-terrain-tip')!;
+  private elTitleArmoryBadge = document.getElementById('title-armory-badge')!;
   private elTitleHeroes = document.getElementById('title-heroes-strip')!;
   private elTitleLoadWrap = document.getElementById('title-load-wrap')!;
   private elTitleLoadFill = document.getElementById('title-load-fill')!;
   private elTitleLoadTxt = document.getElementById('title-load-txt')!;
   private elTitleRecord = document.getElementById('title-record')!;
 
-  // Modals
+  // Armory Modal
+  private elModalArmory = document.getElementById('modal-armory')!;
+  private elArmoryCoins = document.getElementById('armory-coins')!;
+  private elArmoryIron = document.getElementById('armory-iron')!;
+  private elArmoryOwnedCount = document.getElementById('armory-owned-count')!;
+  private elBtnArmoryForge = document.getElementById('btn-armory-forge') as HTMLButtonElement;
+  private elArmoryForgeBanner = document.getElementById('armory-forge-banner')!;
+  private elArmoryHeroList = document.getElementById('armory-hero-list')!;
+  private elArmoryHeroImg = document.getElementById('armory-hero-img') as HTMLImageElement;
+  private elArmoryHeroName = document.getElementById('armory-hero-name')!;
+  private elArmoryHeroBonus = document.getElementById('armory-hero-bonus')!;
+  private elArmorySlots = document.getElementById('armory-slots')!;
+  private elArmoryInventory = document.getElementById('armory-inventory')!;
+
+  // Other Modals
   private elModalCamp = document.getElementById('modal-campaigns')!;
   private elCampList = document.getElementById('campaign-list')!;
   private elModalSettings = document.getElementById('modal-settings')!;
@@ -199,6 +247,7 @@ export class MobileHudManager {
   private elResultTitle = document.getElementById('result-title')!;
   private elResultDesc = document.getElementById('result-desc')!;
   private elResultStats = document.getElementById('result-stats')!;
+  private elResultLoot = document.getElementById('result-loot')!;
   private elBtnNextCamp = document.getElementById('btn-next-campaign') as HTMLButtonElement;
 
   onStartCardDrag?: (ev: PointerEvent, kind: 'building' | 'hero', id: BuildingId | HeroId) => void;
@@ -206,21 +255,31 @@ export class MobileHudManager {
   onPowerSaveToggle?: (enabled: boolean) => void;
 
   constructor(private game: GameEngine) {
+    this.selectedMapTheme = this.game.selectedMapTheme || 'frontier_bastion';
     this.hideDesktopSwitchInNativeShell();
     this.bindStaticControls();
     this.bindMultiplayer();
+    this.buildMapThemeStrips();
     this.buildRivalEmotes();
     this.buildTitleHeroStrip();
     this.buildCodex();
     this.buildCampaignList();
     this.syncSettingsUi();
     this.syncAutoFollowButton(0);
+    this.syncMpVariantUi();
     this.updateTitleRecord();
+    this.syncArmorySummaryBadges();
     this.syncSystemPause();
 
     this.game.onModalStateChange = () => {
+      // Guest auto-syncs map theme when Host sends ready handshake
+      if (this.game.selectedMapTheme && this.game.selectedMapTheme !== this.selectedMapTheme) {
+        this.selectedMapTheme = this.game.selectedMapTheme;
+        this.syncMapThemeSelectionUi();
+      }
       this.buildCampaignList();
       this.updateTitleRecord();
+      this.syncArmorySummaryBadges();
       this.syncPvpChrome();
       this.syncModals();
     };
@@ -280,14 +339,91 @@ export class MobileHudManager {
     );
   }
 
+  private selectMapTheme(theme: MapTheme): void {
+    this.selectedMapTheme = theme;
+    this.game.setMapTheme(theme);
+    this.syncMapThemeSelectionUi();
+  }
+
+  private buildMapThemeStrips(): void {
+    const renderInto = (container: HTMLElement) => {
+      container.innerHTML = '';
+      for (const def of MAP_THEME_LIST) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'map-chip';
+        btn.dataset.theme = def.id;
+        const shortTag =
+          def.id === 'frontier_bastion'
+            ? '山水兼备'
+            : def.id === 'loess_pass'
+            ? '平原骑兵+'
+            : def.id === 'mountain_valley'
+            ? '山峰阻道'
+            : '河道克骑';
+        btn.innerHTML = `<span>${def.icon} ${def.shortName}</span><small>${shortTag}</small>`;
+        btn.addEventListener('click', () => {
+          sound.unlock();
+          this.selectMapTheme(def.id);
+          sound.playClick();
+        });
+        container.appendChild(btn);
+      }
+    };
+    renderInto(this.elTitleMapStrip);
+    renderInto(this.elMpMapStrip);
+    this.syncMapThemeSelectionUi();
+  }
+
+  private syncMapThemeSelectionUi(): void {
+    for (const strip of [this.elTitleMapStrip, this.elMpMapStrip]) {
+      const chips = strip.querySelectorAll<HTMLButtonElement>('.map-chip');
+      chips.forEach((chip) => {
+        const active = chip.dataset.theme === this.selectedMapTheme;
+        chip.classList.toggle('active', active);
+        chip.setAttribute('aria-checked', String(active));
+      });
+    }
+    const def = MAP_THEME_DEFS[this.selectedMapTheme] ?? MAP_THEME_DEFS.frontier_bastion;
+    const tip = `${def.icon} ${def.name}：🌊 河道骑兵-65%速 · ⛰ 山峰阻敌仅远程可驻 · 🔥 油草火攻+35%`;
+    this.elTitleTerrainTip.textContent = tip;
+    this.elMpMapTip.textContent = `${def.icon} ${def.desc}（🌊河道骑兵-65% · ⛰山峰远程+2格 · 🔥油草火攻+35%）`;
+  }
+
+  private syncMpVariantUi(): void {
+    const isDev = this.mpVariant === 'development';
+    this.elMpVarDev.classList.toggle('active', isDev);
+    this.elMpVarSkirmish.classList.toggle('active', !isDev);
+    this.elBtnStartPvpAi.textContent = isDev
+      ? '🌾 立即开垦 · 发展模式 (vs AI)'
+      : '⚔ 立即开战 · 极速 1v1 (vs AI)';
+  }
+
+  private syncArmorySummaryBadges(): void {
+    const coins = saveStore.data.treasury.coins;
+    const owned = saveStore.data.ownedGear.length;
+    this.elTitleArmoryBadge.textContent = `💰${coins} · ${owned}/${GEAR_LIST.length}`;
+  }
+
   private syncSystemPause(): void {
     const anyBlockingModal =
       !this.elTitleScreen.classList.contains('hidden') ||
       !this.elModalCamp.classList.contains('hidden') ||
       !this.elModalCodex.classList.contains('hidden') ||
       !this.elModalSettings.classList.contains('hidden') ||
-      !this.elModalMp.classList.contains('hidden');
+      !this.elModalMp.classList.contains('hidden') ||
+      !this.elModalArmory.classList.contains('hidden');
     this.game.systemPaused = anyBlockingModal;
+  }
+
+  private hideAllModals(): void {
+    this.elTitleScreen.classList.add('hidden');
+    this.elModalCamp.classList.add('hidden');
+    this.elModalSettings.classList.add('hidden');
+    this.elModalCodex.classList.add('hidden');
+    this.elModalMp.classList.add('hidden');
+    this.elModalArmory.classList.add('hidden');
+    this.elModalResult.classList.add('hidden');
   }
 
   private enterBattle(campaignId?: string): void {
@@ -297,14 +433,21 @@ export class MobileHudManager {
       this.mp.disconnect(true);
       this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
     }
-    this.elTitleScreen.classList.add('hidden');
-    this.elModalCamp.classList.add('hidden');
-    this.elModalSettings.classList.add('hidden');
-    this.elModalCodex.classList.add('hidden');
-    this.elModalMp.classList.add('hidden');
+    this.hideAllModals();
     if (campaignId) {
-      const camp = CAMPAIGNS.find((c) => c.id === campaignId);
-      if (camp) this.game.startCampaign(camp, true);
+      const baseCamp = CAMPAIGNS.find((c) => c.id === campaignId);
+      if (baseCamp) {
+        if (baseCamp.isEndless || baseCamp.id === 'sandbox') {
+          const themeDef = MAP_THEME_DEFS[this.selectedMapTheme] ?? MAP_THEME_DEFS.frontier_bastion;
+          this.game.setMapTheme(this.selectedMapTheme);
+          this.game.startCampaign(
+            { ...baseCamp, mapTheme: this.selectedMapTheme, terrainPreset: themeDef.terrainPreset },
+            true
+          );
+        } else {
+          this.game.startCampaign(baseCamp, true);
+        }
+      }
     } else {
       sound.playDrum();
     }
@@ -313,19 +456,53 @@ export class MobileHudManager {
     this.syncTutorialBanner();
   }
 
-  private enterPvpBattle(
-    mode: 'pvp_ai' | 'pvp_host' | 'pvp_guest',
-    opts?: { difficulty?: 'normal' | 'hard'; rivalName?: string }
+  private enterTrialBattle(): void {
+    sound.unlock();
+    sound.startBgm();
+    if (this.mp.status !== 'idle') {
+      this.mp.disconnect(true);
+      this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
+    }
+    this.hideAllModals();
+    this.game.setMapTheme(this.selectedMapTheme);
+    this.game.startTrialMode(this.selectedMapTheme);
+    this.syncPvpChrome();
+    this.syncSystemPause();
+    this.syncTutorialBanner();
+  }
+
+  private enterDevelopmentBattle(
+    rival: 'ai' | 'p2p_host' | 'p2p_guest',
+    opts?: { difficulty?: 'normal' | 'hard'; rivalName?: string; mapTheme?: MapTheme }
   ): void {
     sound.unlock();
     sound.startBgm();
-    this.elTitleScreen.classList.add('hidden');
-    this.elModalCamp.classList.add('hidden');
-    this.elModalSettings.classList.add('hidden');
-    this.elModalCodex.classList.add('hidden');
-    this.elModalMp.classList.add('hidden');
-    this.elModalResult.classList.add('hidden');
-    this.game.startPvpMatch(mode, opts);
+    this.hideAllModals();
+    const theme = opts?.mapTheme ?? this.selectedMapTheme;
+    this.game.setMapTheme(theme);
+    this.game.startDevelopmentMode(rival, opts?.difficulty ?? 'normal', {
+      rivalName: opts?.rivalName,
+      mapTheme: theme
+    });
+    this.syncPvpChrome();
+    this.syncSystemPause();
+    this.syncTutorialBanner();
+  }
+
+  private enterPvpBattle(
+    mode: 'pvp_ai' | 'pvp_host' | 'pvp_guest',
+    opts?: { difficulty?: 'normal' | 'hard'; rivalName?: string; mapTheme?: MapTheme }
+  ): void {
+    sound.unlock();
+    sound.startBgm();
+    this.hideAllModals();
+    const theme = opts?.mapTheme ?? this.selectedMapTheme;
+    this.game.setMapTheme(theme);
+    this.game.startPvpMatch(mode, {
+      difficulty: opts?.difficulty,
+      rivalName: opts?.rivalName,
+      mapTheme: theme
+    });
     this.syncPvpChrome();
     this.syncSystemPause();
     this.syncTutorialBanner();
@@ -333,15 +510,18 @@ export class MobileHudManager {
 
   private syncPvpChrome(): void {
     const inPvp = isPvpMode(this.game.pvpMode);
+    const isDev = this.game.gameMode === 'development';
     this.elTabRaids.classList.toggle('hidden', !inPvp);
     this.elDockTabs.classList.toggle('has-raids', inPvp);
     this.elRivalBar.classList.toggle('hidden', !inPvp);
     this.stageWrap.classList.toggle('pvp-active', inPvp);
+    this.stageWrap.classList.toggle('dev-active', isDev);
     this.elBtnPvp.classList.toggle('live', inPvp);
     if (!inPvp && this.activeTab === 'raids') {
       this.switchTab('buildings');
     }
     this.lastDeckKey = '';
+    this.lastDevEraKey = '';
   }
 
   switchTab(tab: 'buildings' | 'heroes' | 'raids'): void {
@@ -378,6 +558,7 @@ export class MobileHudManager {
     const show =
       !this.isTitleVisible() &&
       this.game.campaign.id === 'hulao' &&
+      this.game.gameMode === 'defense' &&
       this.tutorialStep < TUTORIAL_STEPS.length &&
       this.game.outcome === 'playing';
     this.elTutorialBar.classList.toggle('hidden', !show);
@@ -388,16 +569,234 @@ export class MobileHudManager {
     }
   }
 
+  private openArmoryModal(): void {
+    sound.unlock();
+    this.elModalSettings.classList.add('hidden');
+    this.elModalResult.classList.add('hidden');
+    this.elArmoryForgeBanner.classList.add('hidden');
+    this.renderArmory();
+    this.elModalArmory.classList.remove('hidden');
+    this.syncSystemPause();
+    sound.playClick();
+  }
+
+  private renderArmory(): void {
+    const base = import.meta.env.BASE_URL || './';
+    const { coins, refinedIron } = saveStore.data.treasury;
+    const ownedDefs = saveStore.getOwnedGearDefs();
+
+    this.elArmoryCoins.textContent = String(coins);
+    this.elArmoryIron.textContent = String(refinedIron);
+    this.elArmoryOwnedCount.textContent = `${ownedDefs.length}/${GEAR_LIST.length}`;
+    this.elBtnArmoryForge.textContent = `🔨 锻造(${FORGE_COST_COINS}💰)`;
+    this.elBtnArmoryForge.disabled = coins < FORGE_COST_COINS;
+    this.syncArmorySummaryBadges();
+
+    // Left Pane: 12 Heroes Roster
+    this.elArmoryHeroList.innerHTML = '';
+    for (const h of HERO_LIST) {
+      const eq = saveStore.getHeroEquipped(h.id);
+      const count = ALL_GEAR_SLOTS.filter((s) => Boolean(eq[s])).length;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `armory-hero-item${h.id === this.armoryHeroId ? ' active' : ''}`;
+      btn.innerHTML = `
+        <img src="${base}assets/portraits/${h.id}.png" alt="${h.name}" />
+        <div class="ahi-meta">
+          <span class="ahi-name">${h.name}</span>
+          <span class="ahi-dots">${count > 0 ? '★'.repeat(count) + '☆'.repeat(3 - count) : '未配装'}</span>
+        </div>
+      `;
+      btn.addEventListener('click', () => {
+        this.armoryHeroId = h.id;
+        this.renderArmory();
+        sound.playClick();
+      });
+      this.elArmoryHeroList.appendChild(btn);
+    }
+
+    // Right Pane: Selected Hero Header & Bonus Summary
+    const heroDef = HERO_DEFS[this.armoryHeroId];
+    const bonuses = saveStore.getHeroBonuses(this.armoryHeroId);
+    this.elArmoryHeroImg.src = `${base}assets/portraits/${this.armoryHeroId}.png`;
+    this.elArmoryHeroName.textContent = `${heroDef.name} · ${heroDef.title}`;
+    const bonusChips: string[] = [];
+    if (bonuses.atkPct > 0) bonusChips.push(`攻+${Math.round(bonuses.atkPct * 100)}%`);
+    if (bonuses.hpFlat > 0) bonusChips.push(`血+${bonuses.hpFlat}`);
+    if (bonuses.blockBonus > 0) bonusChips.push(`阻挡+${bonuses.blockBonus}`);
+    if (bonuses.critBonus > 0) bonusChips.push(`暴击+${Math.round(bonuses.critBonus * 100)}%`);
+    if (bonuses.speedPct > 0) bonusChips.push(`攻速+${Math.round(bonuses.speedPct * 100)}%`);
+    if (bonuses.reactionPct > 0) bonusChips.push(`反应+${Math.round(bonuses.reactionPct * 100)}%`);
+    if (bonuses.lifestealPct > 0) bonusChips.push(`吸血${Math.round(bonuses.lifestealPct * 100)}%`);
+    this.elArmoryHeroBonus.textContent =
+      bonusChips.length > 0 ? bonusChips.join(' · ') : '尚未佩戴神兵（穿戴后实时刷新战场光环）';
+
+    // 3 Equipment Slots (weapon / armor / relic)
+    const equippedMap = saveStore.getHeroEquipped(this.armoryHeroId);
+    this.elArmorySlots.innerHTML = '';
+    for (const slot of ALL_GEAR_SLOTS) {
+      const gearId = equippedMap[slot];
+      const gearDef = gearId ? getGearDef(gearId) : null;
+      const slotCard = document.createElement('button');
+      slotCard.type = 'button';
+      slotCard.className = `armory-slot-card${gearDef ? ` filled rarity-${gearDef.rarity}` : ''}`;
+      if (gearDef) {
+        slotCard.innerHTML = `
+          <div class="slot-label-row">
+            <span>${GEAR_SLOT_LABELS[slot]}</span>
+            <span class="slot-unequip-tag">点此卸下</span>
+          </div>
+          <div class="slot-gear-name">${gearDef.icon} ${gearDef.name}</div>
+        `;
+        slotCard.addEventListener('click', () => {
+          saveStore.unequipSlot(this.armoryHeroId, slot);
+          this.game.refreshDeployedHeroGear();
+          this.renderArmory();
+          sound.playClick();
+        });
+      } else {
+        slotCard.innerHTML = `
+          <div class="slot-label-row"><span>${GEAR_SLOT_LABELS[slot]}</span></div>
+          <div class="slot-empty-txt">空槽 · 选下方神兵</div>
+        `;
+      }
+      this.elArmorySlots.appendChild(slotCard);
+    }
+
+    // Owned Relics Inventory Grid
+    this.elArmoryInventory.innerHTML = '';
+    const sortedOwned = [...ownedDefs].sort((a, b) => {
+      const rDiff = GEAR_RARITY_META[b.rarity].rank - GEAR_RARITY_META[a.rarity].rank;
+      if (rDiff !== 0) return rDiff;
+      return a.slot.localeCompare(b.slot);
+    });
+
+    for (const gear of sortedOwned) {
+      const owner = saveStore.getGearOwner(gear.id);
+      const isHere = owner === this.armoryHeroId;
+      const rMeta = GEAR_RARITY_META[gear.rarity];
+      const card = document.createElement('div');
+      card.className = `gear-inv-card rarity-${gear.rarity}`;
+      const statsText = formatGearStats(gear).slice(0, 4).join(' · ');
+      const ownerText = isHere
+        ? '当前已佩戴'
+        : owner
+        ? `${HERO_DEFS[owner].name} 佩戴中`
+        : `${GEAR_SLOT_LABELS[gear.slot]} · 闲置`;
+      card.innerHTML = `
+        <div class="gic-top">
+          <span class="gic-name">${gear.icon} ${gear.name}</span>
+          <span class="gic-rarity" style="color:${rMeta.color}">${rMeta.label}</span>
+        </div>
+        <div class="gic-stats">${statsText}</div>
+        <div class="gic-foot">
+          <span class="gic-owner">${ownerText}</span>
+          <button type="button" class="gic-equip-btn${isHere ? ' equipped' : ''}">
+            ${isHere ? '卸下' : owner ? '换装' : '穿戴'}
+          </button>
+        </div>
+      `;
+      const actBtn = card.querySelector<HTMLButtonElement>('.gic-equip-btn')!;
+      actBtn.addEventListener('click', () => {
+        sound.unlock();
+        if (isHere) {
+          saveStore.unequipSlot(this.armoryHeroId, gear.slot);
+        } else {
+          saveStore.equipGear(this.armoryHeroId, gear.id);
+        }
+        this.game.refreshDeployedHeroGear();
+        this.renderArmory();
+        sound.playClick();
+      });
+      this.elArmoryInventory.appendChild(card);
+    }
+  }
+
+  private renderLootSummary(loot: BattleLootSummary | null): void {
+    if (!loot) {
+      this.elResultLoot.classList.add('hidden');
+      this.elResultLoot.innerHTML = '';
+      return;
+    }
+    this.elResultLoot.classList.remove('hidden');
+
+    const sweepText =
+      loot.sweptOrbs > 0 || loot.sweptCrates > 0
+        ? `自动回收：粮包×${loot.sweptOrbs} · 军需箱×${loot.sweptCrates}`
+        : '战场战利品已自动清算入库';
+
+    const coinBreakdown: string[] = [`杀敌/战功 +${loot.baseCoins}`];
+    if (loot.sweptBonusCoins > 0) coinBreakdown.push(`扫荡 +${loot.sweptBonusCoins}`);
+    if (loot.duplicateBonusCoins > 0) coinBreakdown.push(`神兵折算 +${loot.duplicateBonusCoins}`);
+
+    let gearHtml = '';
+    if (loot.droppedGear) {
+      const g: GearDef = loot.droppedGear;
+      const rMeta = GEAR_RARITY_META[g.rarity];
+      const statsStr = formatGearStats(g).slice(0, 4).join(' · ');
+      const tagStr = loot.droppedGearDuplicate
+        ? `♻ 已拥有，自动折算 +${loot.duplicateBonusCoins} 铜钱`
+        : '✨ 新解锁三国神兵！已自动存入军库';
+      gearHtml = `
+        <div class="loot-gear-drop rarity-${g.rarity}">
+          <span class="lgd-icon">${g.icon}</span>
+          <div class="lgd-body">
+            <div class="lgd-title">[${rMeta.label}] ${g.name} · ${GEAR_SLOT_LABELS[g.slot]}</div>
+            <div class="lgd-sub">${statsStr}</div>
+            <div class="lgd-sub" style="color:${rMeta.color}">${tagStr}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    this.elResultLoot.innerHTML = `
+      <div class="loot-head">
+        <span>🏆 战利品自动结算</span>
+        <span class="loot-sweep-tag">${sweepText}</span>
+      </div>
+      <div class="loot-currency-row">
+        <div class="loot-currency-box">
+          <strong>💰 +${loot.coinsEarned} 铜钱</strong>
+          <small>${coinBreakdown.join(' · ')}（库藏 ${loot.totalCoinsAfter}）</small>
+        </div>
+        <div class="loot-currency-box iron">
+          <strong>🔩 +${loot.refinedIronEarned} 精铁</strong>
+          <small>自动入库（库藏 ${loot.totalRefinedIronAfter}）</small>
+        </div>
+      </div>
+      ${gearHtml}
+    `;
+  }
+
   private bindStaticControls(): void {
     // Prevent stage UI overlay touches from leaking into canvas pan/click
-    for (const el of [this.elInspector, document.getElementById('thumb-cluster')!, this.elRivalBar]) {
+    for (const el of [
+      this.elInspector,
+      document.getElementById('thumb-cluster')!,
+      this.elRivalBar,
+      this.elDevEraBar
+    ]) {
       el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
     }
 
-    // Title Screen buttons
+    // 4 Primary Modes on Title Screen
     document.getElementById('btn-title-start')!.addEventListener('click', () => {
       const campId = saveStore.data.lastCampaignId || 'hulao';
       this.enterBattle(campId);
+    });
+    document.getElementById('btn-title-dev')!.addEventListener('click', () => {
+      this.openMultiplayerModal({ variant: 'development', tab: 'ai' });
+    });
+    document.getElementById('btn-title-pvp')!.addEventListener('click', () => {
+      this.openMultiplayerModal({ variant: 'skirmish', tab: 'ai' });
+    });
+    document.getElementById('btn-title-trial')!.addEventListener('click', () => {
+      this.enterTrialBattle();
+    });
+
+    // Secondary Title Utility Actions
+    document.getElementById('btn-title-armory')!.addEventListener('click', () => {
+      this.openArmoryModal();
     });
     document.getElementById('btn-title-sandbox')!.addEventListener('click', () => {
       this.enterBattle('sandbox');
@@ -405,11 +804,79 @@ export class MobileHudManager {
     document.getElementById('btn-title-endless')!.addEventListener('click', () => {
       this.enterBattle('endless');
     });
-    document.getElementById('btn-title-pvp')!.addEventListener('click', () => {
-      this.openMultiplayerModal();
+    document.getElementById('btn-title-campaigns')!.addEventListener('click', () => {
+      sound.unlock();
+      this.buildCampaignList();
+      this.elModalCamp.classList.remove('hidden');
+      this.syncSystemPause();
+      sound.playClick();
     });
+    document.getElementById('btn-title-codex')!.addEventListener('click', () => {
+      sound.unlock();
+      this.elModalCodex.classList.remove('hidden');
+      this.syncSystemPause();
+      sound.playClick();
+    });
+
+    // Armory Modal Controls
+    document.getElementById('btn-armory')!.addEventListener('click', () => {
+      this.openArmoryModal();
+    });
+    document.getElementById('btn-result-armory')!.addEventListener('click', () => {
+      this.openArmoryModal();
+    });
+    document.getElementById('close-armory')!.addEventListener('click', () => {
+      this.elModalArmory.classList.add('hidden');
+      this.syncSystemPause();
+      sound.playClick();
+    });
+    document.getElementById('btn-armory-auto-all')!.addEventListener('click', () => {
+      sound.unlock();
+      saveStore.autoEquipAll(HERO_LIST.map((h) => h.id));
+      this.game.refreshDeployedHeroGear();
+      this.renderArmory();
+      this.elArmoryForgeBanner.textContent = '✨ 已按名将契合度完成全员一键配装，场上武将光环已刷新！';
+      this.elArmoryForgeBanner.classList.remove('hidden');
+      sound.playCombo();
+    });
+    document.getElementById('btn-armory-auto-hero')!.addEventListener('click', () => {
+      sound.unlock();
+      saveStore.autoEquipHero(this.armoryHeroId);
+      this.game.refreshDeployedHeroGear();
+      this.renderArmory();
+      sound.playClick();
+    });
+    this.elBtnArmoryForge.addEventListener('click', () => {
+      sound.unlock();
+      const res = saveStore.forgeGear();
+      if (!res.ok || !res.gear) {
+        this.elArmoryForgeBanner.textContent = `⚠ ${res.reason ?? '锻造失败'}`;
+        this.elArmoryForgeBanner.classList.remove('hidden');
+        sound.playClick();
+        return;
+      }
+      const rMeta = GEAR_RARITY_META[res.gear.rarity];
+      this.elArmoryForgeBanner.innerHTML = res.duplicate
+        ? `<span>🔨 锻造出重复【${rMeta.label}】${res.gear.icon}${res.gear.name}，已自动返还 +${res.refundCoins ?? 90} 铜钱与 12 精铁！</span>`
+        : `<span>🔥 锻造成功！获得全新【${rMeta.label}】${res.gear.icon} <b>${res.gear.name}</b>（${formatGearStats(res.gear).slice(0, 3).join(' · ')}）</span>`;
+      this.elArmoryForgeBanner.classList.remove('hidden');
+      this.game.refreshDeployedHeroGear();
+      this.renderArmory();
+      sound.playCombo();
+    });
+
+    // Development Era Advance Button
+    this.elBtnDevAdvance.addEventListener('click', () => {
+      sound.unlock();
+      this.game.advanceDevelopmentEra();
+      this.lastDevEraKey = '';
+    });
+
+    // Top HUD & Stage Controls
     this.elBtnPvp.addEventListener('click', () => {
-      this.openMultiplayerModal();
+      this.openMultiplayerModal({
+        variant: this.game.gameMode === 'development' ? 'development' : 'skirmish'
+      });
     });
     this.elBtnEarlyWave.addEventListener('click', () => {
       sound.unlock();
@@ -451,20 +918,6 @@ export class MobileHudManager {
       ev.stopPropagation();
       sound.unlock();
       this.toggleAutoFollow();
-      sound.playClick();
-    });
-
-    document.getElementById('btn-title-campaigns')!.addEventListener('click', () => {
-      sound.unlock();
-      this.buildCampaignList();
-      this.elModalCamp.classList.remove('hidden');
-      this.syncSystemPause();
-      sound.playClick();
-    });
-    document.getElementById('btn-title-codex')!.addEventListener('click', () => {
-      sound.unlock();
-      this.elModalCodex.classList.remove('hidden');
-      this.syncSystemPause();
       sound.playClick();
     });
 
@@ -574,6 +1027,7 @@ export class MobileHudManager {
       this.elModalSettings.classList.add('hidden');
       this.elTitleScreen.classList.remove('hidden');
       this.updateTitleRecord();
+      this.syncArmorySummaryBadges();
       this.syncSystemPause();
       sound.playClick();
     });
@@ -590,6 +1044,8 @@ export class MobileHudManager {
       this.elBtnResetSave.textContent = '已清空存档 ✓';
       this.buildCampaignList();
       this.updateTitleRecord();
+      this.syncArmorySummaryBadges();
+      this.game.refreshDeployedHeroGear();
       sound.playClick();
     });
 
@@ -651,16 +1107,43 @@ export class MobileHudManager {
       this.syncSystemPause();
     });
 
+    // Result Modal Retry (handles all 4 modes!)
     document.getElementById('btn-retry')!.addEventListener('click', () => {
-      if (this.game.pvpMode === 'pvp_ai') {
-        this.enterPvpBattle('pvp_ai', { difficulty: this.game.pvpDifficulty });
+      if (this.game.gameMode === 'trial') {
+        this.enterTrialBattle();
+      } else if (this.game.gameMode === 'development') {
+        if (this.game.pvpMode === 'pvp_ai') {
+          this.enterDevelopmentBattle('ai', {
+            difficulty: this.game.pvpDifficulty,
+            mapTheme: this.game.selectedMapTheme
+          });
+        } else if (this.game.pvpMode === 'pvp_host' || this.game.pvpMode === 'pvp_guest') {
+          if (this.mp.isConnected) {
+            this.mp.sendCommand({ type: 'rematch', sentAt: Date.now() });
+            this.enterDevelopmentBattle(this.game.pvpMode === 'pvp_host' ? 'p2p_host' : 'p2p_guest', {
+              rivalName: this.game.rivalState.commanderName,
+              mapTheme: this.game.selectedMapTheme
+            });
+          } else {
+            this.elModalResult.classList.add('hidden');
+            this.openMultiplayerModal({ variant: 'development', tab: 'online' });
+          }
+        }
+      } else if (this.game.pvpMode === 'pvp_ai') {
+        this.enterPvpBattle('pvp_ai', {
+          difficulty: this.game.pvpDifficulty,
+          mapTheme: this.game.selectedMapTheme
+        });
       } else if (this.game.pvpMode === 'pvp_host' || this.game.pvpMode === 'pvp_guest') {
         if (this.mp.isConnected) {
           this.mp.sendCommand({ type: 'rematch', sentAt: Date.now() });
-          this.enterPvpBattle(this.game.pvpMode, { rivalName: this.game.rivalState.commanderName });
+          this.enterPvpBattle(this.game.pvpMode, {
+            rivalName: this.game.rivalState.commanderName,
+            mapTheme: this.game.selectedMapTheme
+          });
         } else {
           this.elModalResult.classList.add('hidden');
-          this.openMultiplayerModal('online');
+          this.openMultiplayerModal({ variant: 'skirmish', tab: 'online' });
         }
       } else {
         this.game.startCampaign(this.game.campaign, true);
@@ -686,13 +1169,18 @@ export class MobileHudManager {
     });
   }
 
-  private openMultiplayerModal(initialTab?: 'ai' | 'online'): void {
+  private openMultiplayerModal(opts?: { variant?: PvpModeVariant; tab?: 'ai' | 'online' }): void {
     sound.unlock();
     this.elModalSettings.classList.add('hidden');
-    this.elModalMp.classList.remove('hidden');
-    if (initialTab) {
-      this.switchMpTab(initialTab);
+    if (opts?.variant) {
+      this.mpVariant = opts.variant;
+      this.syncMpVariantUi();
     }
+    if (opts?.tab) {
+      this.switchMpTab(opts.tab);
+    }
+    this.syncMapThemeSelectionUi();
+    this.elModalMp.classList.remove('hidden');
     this.syncSystemPause();
     sound.playClick();
   }
@@ -759,15 +1247,28 @@ export class MobileHudManager {
     };
 
     this.mp.onConnected = (info) => {
-      this.updateMpStatusUi('connected', `已直连房间 ${info.roomCode}，正在进入 1v1 战场！`);
-      const mode = info.role === 'host' ? 'pvp_host' : 'pvp_guest';
-      const rivalName = info.role === 'host' ? '好友统帅 (客)' : '房主统帅 (主)';
+      this.updateMpStatusUi('connected', `已直连房间 ${info.roomCode}，正在同步河山战场！`);
+      const isHost = info.role === 'host';
+      const rivalName = isHost ? '好友统帅 (客)' : '房主统帅 (主)';
       this.mp.sendCommand({
         type: 'ready',
-        playerName: info.role === 'host' ? '手游房主' : '手游挑战者',
+        playerName: isHost ? '手游房主' : '手游挑战者',
+        mapTheme: isHost ? this.selectedMapTheme : undefined,
+        modeVariant: isHost ? this.mpVariant : undefined,
         sentAt: Date.now()
       });
-      this.enterPvpBattle(mode, { rivalName });
+
+      if (this.mpVariant === 'development') {
+        this.enterDevelopmentBattle(isHost ? 'p2p_host' : 'p2p_guest', {
+          rivalName,
+          mapTheme: this.selectedMapTheme
+        });
+      } else {
+        this.enterPvpBattle(isHost ? 'pvp_host' : 'pvp_guest', {
+          rivalName,
+          mapTheme: this.selectedMapTheme
+        });
+      }
     };
 
     this.mp.onCommand = (cmd) => {
@@ -796,6 +1297,18 @@ export class MobileHudManager {
       sound.playClick();
     });
 
+    this.elMpVarDev.addEventListener('click', () => {
+      this.mpVariant = 'development';
+      this.syncMpVariantUi();
+      sound.playClick();
+    });
+
+    this.elMpVarSkirmish.addEventListener('click', () => {
+      this.mpVariant = 'skirmish';
+      this.syncMpVariantUi();
+      sound.playClick();
+    });
+
     this.elMpTabAi.addEventListener('click', () => {
       this.switchMpTab('ai');
       sound.playClick();
@@ -820,12 +1333,22 @@ export class MobileHudManager {
       sound.playClick();
     });
 
-    document.getElementById('btn-start-pvp-ai')!.addEventListener('click', () => {
+    this.elBtnStartPvpAi.addEventListener('click', () => {
       if (this.mp.status !== 'idle') {
         this.mp.disconnect(true);
         this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
       }
-      this.enterPvpBattle('pvp_ai', { difficulty: this.mpDifficulty });
+      if (this.mpVariant === 'development') {
+        this.enterDevelopmentBattle('ai', {
+          difficulty: this.mpDifficulty,
+          mapTheme: this.selectedMapTheme
+        });
+      } else {
+        this.enterPvpBattle('pvp_ai', {
+          difficulty: this.mpDifficulty,
+          mapTheme: this.selectedMapTheme
+        });
+      }
     });
 
     this.elBtnMpCreate.addEventListener('click', async () => {
@@ -931,12 +1454,14 @@ export class MobileHudManager {
     const totalStars = starCampaigns.reduce((acc, c) => acc + saveStore.getRecord(c.id).stars, 0);
     const maxStars = starCampaigns.length * 3;
     const bestEndless = saveStore.data.bestEndlessWave;
-    if (t.wins === 0 && t.kills === 0 && bestEndless === 0) {
+    const devWins = saveStore.data.devWins;
+    if (t.wins === 0 && t.kills === 0 && bestEndless === 0 && devWins === 0) {
       this.elTitleRecord.textContent =
-        '首次出征 · 推荐【虎牢关前哨】，或体验【跨端 1v1 联机】与【无尽守关】！';
+        '首次出征 · 推荐【守塔战役】或【发展模式】，国库已赠 200 铜钱与 2 件精良神兵！';
     } else {
+      const devTag = devWins > 0 ? ` · <span>发展胜 ${devWins}</span>` : '';
       const endlessTag = bestEndless > 0 ? ` · <span>无尽 第${bestEndless}波</span>` : '';
-      this.elTitleRecord.innerHTML = `战绩：<span>⭐ ${totalStars}/${maxStars}</span>${endlessTag} · <span>胜 ${t.wins}</span> · <span>歼敌 ${t.kills}</span> · <span>反应 ${t.reactions}</span>`;
+      this.elTitleRecord.innerHTML = `战绩：<span>⭐ ${totalStars}/${maxStars}</span>${devTag}${endlessTag} · <span>胜 ${t.wins}</span> · <span>歼敌 ${t.kills}</span>`;
     }
   }
 
@@ -944,6 +1469,7 @@ export class MobileHudManager {
     this.elCampList.innerHTML = '';
     for (const c of CAMPAIGNS) {
       const rec = saveStore.getRecord(c.id);
+      const mapDef = MAP_THEME_DEFS[c.mapTheme ?? 'loess_pass'] ?? MAP_THEME_DEFS.loess_pass;
       const starStr = c.isEndless
         ? `🏆 第${saveStore.data.bestEndlessWave}波`
         : '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars);
@@ -959,7 +1485,7 @@ export class MobileHudManager {
           <div class="camp-title">${c.name}</div>
           <span class="camp-stars">${starStr}</span>
         </div>
-        <span class="camp-badge">${badgeText}</span>
+        <span class="camp-badge"><span class="camp-map-tag">${mapDef.icon} ${mapDef.shortName}</span>${badgeText}</span>
         <div class="camp-sub">${c.subtitle}</div>
       `;
       btn.addEventListener('click', () => {
@@ -971,7 +1497,19 @@ export class MobileHudManager {
 
   private buildCodex(): void {
     const base = import.meta.env.BASE_URL || './';
+    const terrains: TerrainType[] = ['plain', 'mountain', 'water', 'grass_oil', 'highland'];
     this.elCodexBody.innerHTML = `
+      <div class="codex-sec">
+        <h3>四大河山地形 × 兵种克制规则</h3>
+        <ul>
+          ${terrains
+            .map((t) => {
+              const m = TERRAIN_META[t];
+              return `<li><b>${m.icon} ${m.name}（${m.badge}）</b>：${m.rules.join('；')}</li>`;
+            })
+            .join('')}
+        </ul>
+      </div>
       <div class="codex-sec">
         <h3>元素反应链与【魅惑】控制</h3>
         <ul>
@@ -997,15 +1535,6 @@ export class MobileHudManager {
               <div class="codex-combo-desc">${c.ultDesc}</div>
             </li>`
           ).join('')}
-        </ul>
-      </div>
-      <div class="codex-sec">
-        <h3>手游触控实战秘籍</h3>
-        <ul>
-          <li><b>上浮拖拽布阵</b>：按住底部卡牌向上拖动，目标落点自动位于手指上方，视野零遮挡。</li>
-          <li><b>划屏扫荡资源</b>：手指滑过战场即可沿途自动收取粮草与中线军需宝箱（额外 +20% 粮草）。</li>
-          <li><b>就近快捷操作环</b>：轻点场上名将或建筑，直接在身旁弹出【攻守/大招/换位/升级/修理】大按钮。</li>
-          <li><b>智能前线跟焦</b>：右上雷达自带【🎥 跟焦】，手划看图后暂停 5 秒再平滑恢复追踪战线。</li>
         </ul>
       </div>
     `;
@@ -1037,11 +1566,23 @@ export class MobileHudManager {
     if (this.game.outcome !== 'playing') {
       const won = this.game.outcome === 'won';
       const inPvp = isPvpMode(this.game.pvpMode);
+      const isDev = this.game.gameMode === 'development';
+      const isTrial = this.game.gameMode === 'trial';
       const isEndless = Boolean(this.game.campaign.isEndless);
       this.elResultStars.textContent =
-        won && !inPvp && !isEndless ? '★'.repeat(this.game.lastStars) + '☆'.repeat(3 - this.game.lastStars) : '';
-      this.elResultStars.classList.toggle('hidden', !won || inPvp || isEndless);
-      this.elResultTitle.textContent = inPvp
+        won && !inPvp && !isEndless && !isTrial
+          ? '★'.repeat(this.game.lastStars) + '☆'.repeat(3 - this.game.lastStars)
+          : '';
+      this.elResultStars.classList.toggle('hidden', !won || inPvp || isEndless || isTrial);
+      this.elResultTitle.textContent = isDev
+        ? won
+          ? '🌾 发展拓荒 · 攻城大捷！'
+          : '🌾 发展战局惜败'
+        : isTrial
+        ? won
+          ? '🔥 无双试炼 · 斩将通关！'
+          : '🔥 试炼止步'
+        : inPvp
         ? won
           ? '1v1 对决大获全胜！'
           : '1v1 对决惜败'
@@ -1054,13 +1595,25 @@ export class MobileHudManager {
         ? this.game.pvpOutcomeReason ||
           (won
             ? `历时 ${Math.round(this.game.getElapsedSec())} 秒压制对手，累计奇袭 ${this.game.raidsSent} 次！`
-            : `历时 ${Math.round(this.game.getElapsedSec())} 秒防线被破，调整奇袭与固守节奏再战！`)
+            : `历时 ${Math.round(this.game.getElapsedSec())} 秒防线被破，调整发育与奇袭节奏再战！`)
+        : isTrial
+        ? won
+          ? `历时 ${Math.round(this.game.getElapsedSec())} 秒横扫四大 Boss，双倍神兵宝藏已入库！`
+          : 'Boss 攻势凶猛，前往【军库】强化名将神兵再战试炼！'
         : isEndless
-        ? `成功坚守至第 ${this.game.endlessWaveNum} 波（最高纪录：第 ${saveStore.data.bestEndlessWave} 波），历时 ${Math.round(this.game.getElapsedSec())} 秒！`
+        ? `成功坚守至第 ${this.game.endlessWaveNum} 波（最高纪录：第 ${saveStore.data.bestEndlessWave} 波）！`
         : won
         ? `平定【${this.game.campaign.name}】，耗时 ${Math.round(this.game.getElapsedSec())} 秒，获得 ${this.game.lastStars} 星！`
-        : '防线失守，前置拒马与张飞挡骑兵、善用就近操作环切换攻守！';
-      this.elResultStats.innerHTML = inPvp
+        : '防线失守，前置拒马与张飞挡骑兵、前往军库佩戴神兵再战！';
+
+      this.elResultStats.innerHTML = isDev
+        ? `
+        <span>发展阶段：<b>阶段 ${this.game.developmentEra}/3</b></span>
+        <span>开垦沃土：<b>${this.game.reclaimedCount}</b></span>
+        <span>奇袭：<b>${this.game.raidsSent}</b></span>
+        <span>歼敌：<b>${this.game.totalKills}</b></span>
+      `
+        : inPvp
         ? `
         <span>奇袭：<b>${this.game.raidsSent}</b></span>
         <span>产粮：<b>+${this.game.raidIncomeGrain.toFixed(1)}/s</b></span>
@@ -1079,8 +1632,16 @@ export class MobileHudManager {
         <span>元素反应：<b>${this.game.totalReactions}</b></span>
         <span>合体技：<b>${this.game.totalCombosUsed}</b></span>
       `;
+
+      // Render itemized Auto-Loot Settlement (coins, refined iron, swept crates/orbs, dropped Divine Relic)
+      this.renderLootSummary(this.game.lastBattleLoot);
+
       const hasNext =
-        !inPvp && !isEndless && won && CAMPAIGNS.some((c) => c.index === this.game.campaign.index + 1);
+        !inPvp &&
+        !isEndless &&
+        !isTrial &&
+        won &&
+        CAMPAIGNS.some((c) => c.index === this.game.campaign.index + 1);
       this.elBtnNextCamp.classList.toggle('hidden', !hasNext);
       this.elModalResult.classList.remove('hidden');
       this.syncTutorialBanner();
@@ -1094,7 +1655,7 @@ export class MobileHudManager {
       const prog = Math.round(assets.getProgress() * 100);
       this.elTitleLoadFill.style.width = `${prog}%`;
       if (prog >= 100) {
-        this.elTitleLoadTxt.textContent = '写实 2.5D 战场材质与 12 名将已就绪 ✓';
+        this.elTitleLoadTxt.textContent = '写实 2.5D 四大河山战场与 12 名将已就绪 ✓';
         this.elTitleLoadWrap.classList.add('done');
       } else {
         this.elTitleLoadTxt.textContent = `正在加载写实战场资源... ${prog}%`;
@@ -1137,8 +1698,12 @@ export class MobileHudManager {
 
     this.elCampName.textContent = this.game.campaign.name.slice(0, 4);
     const remEnemies = this.game.getRemainingWaveEnemies();
-    if (isPvpMode(this.game.pvpMode)) {
+    if (this.game.gameMode === 'development') {
+      this.elWave.textContent = `阶段${this.game.developmentEra}/3`;
+    } else if (isPvpMode(this.game.pvpMode)) {
       this.elWave.textContent = `对决W${this.game.pvpWaveNumber}`;
+    } else if (this.game.gameMode === 'trial') {
+      this.elWave.textContent = `试炼${this.game.currentWaveIdx + 1}/3·${remEnemies}`;
     } else if (this.game.campaign.isEndless) {
       this.elWave.textContent = `无尽${this.game.endlessWaveNum}波·${remEnemies}`;
     } else {
@@ -1149,6 +1714,9 @@ export class MobileHudManager {
     this.elOwnTxt.textContent = String(Math.round(this.game.ownHp));
     this.elEnemyBar.style.width = `${Math.max(0, (this.game.enemyFortressHp / this.game.enemyFortressMaxHp) * 100)}%`;
     this.elEnemyTxt.textContent = String(Math.round(this.game.enemyFortressHp));
+
+    // Development Mode Era Milestone HUD
+    this.updateDevelopmentEraHud();
 
     // Early wave & streak
     const showEarly = !this.isTitleVisible() && this.game.canCallWaveEarly();
@@ -1188,11 +1756,15 @@ export class MobileHudManager {
     this.elBtnReinforce.classList.toggle('cooling', reinCd > 0.05);
     this.elBtnReinforce.classList.toggle('armed', this.game.activeCommanderSkill === 'reinforce');
 
-    // PvP Rival Bar & Emote Popup
+    // PvP / Development Rival Bar & Emote Popup
     if (isPvpMode(this.game.pvpMode)) {
       const r = this.game.rivalState;
+      const mapDef = MAP_THEME_DEFS[this.game.selectedMapTheme] ?? MAP_THEME_DEFS.frontier_bastion;
       this.elRivalName.textContent = r.commanderName;
-      this.elRivalMeta.textContent = `T${r.techLevel}·奇袭${r.raidsSent}`;
+      this.elRivalMeta.textContent =
+        this.game.gameMode === 'development'
+          ? `${mapDef.icon} 阶段${r.developmentEra ?? 1}·T${r.techLevel}`
+          : `${mapDef.icon} T${r.techLevel}·奇袭${r.raidsSent}`;
       this.elRivalPing.textContent = isOnlinePvpMode(this.game.pvpMode)
         ? this.game.pvpPingMs > 0
           ? `${this.game.pvpPingMs}ms`
@@ -1232,6 +1804,29 @@ export class MobileHudManager {
     this.updateDeck();
     this.updateComboCluster(pct);
     this.updateContextualPill();
+  }
+
+  private updateDevelopmentEraHud(): void {
+    const show = !this.isTitleVisible() && this.game.gameMode === 'development';
+    if (!show) {
+      if (!this.elDevEraBar.classList.contains('hidden')) {
+        this.elDevEraBar.classList.add('hidden');
+        this.lastDevEraKey = '';
+      }
+      return;
+    }
+
+    const info = this.game.getDevelopmentEraInfo();
+    const mapDef = MAP_THEME_DEFS[this.game.selectedMapTheme] ?? MAP_THEME_DEFS.frontier_bastion;
+    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${mapDef.id}`;
+    if (key === this.lastDevEraKey) return;
+    this.lastDevEraKey = key;
+
+    this.elDevEraBar.classList.remove('hidden');
+    this.elDevEraBadge.textContent = ERA_ROMAN[info.era] ?? info.title;
+    this.elDevEraMap.textContent = `${mapDef.icon} ${mapDef.shortName}`;
+    this.elDevEraGoal.textContent = info.goalText;
+    this.elBtnDevAdvance.classList.toggle('hidden', !info.canAdvance);
   }
 
   private updateQuickSkills(): void {
@@ -1478,7 +2073,6 @@ export class MobileHudManager {
       this.elComboTxt.textContent = `${pct}%`;
     }
 
-    // Pop out secondary chips only when 2+ combos are simultaneously ready
     if (readyCombos.length > 1) {
       this.elComboSlots.classList.remove('hidden');
       this.elComboSlots.innerHTML = '';
@@ -1570,7 +2164,6 @@ export class MobileHudManager {
         this.lastInspKey = key;
         this.elInspActions.innerHTML = '';
 
-        // [⬆升级]
         const upBtn = document.createElement('button');
         upBtn.type = 'button';
         upBtn.className = 'ctx-btn gold';
@@ -1585,7 +2178,6 @@ export class MobileHudManager {
         });
         this.elInspActions.appendChild(upBtn);
 
-        // [🔧修]
         const repBtn = document.createElement('button');
         repBtn.type = 'button';
         repBtn.className = 'ctx-btn repair';
@@ -1600,7 +2192,6 @@ export class MobileHudManager {
         });
         this.elInspActions.appendChild(repBtn);
 
-        // [💰卖]
         const sellBtn = document.createElement('button');
         sellBtn.type = 'button';
         sellBtn.className = 'ctx-btn danger';
@@ -1615,7 +2206,6 @@ export class MobileHudManager {
       return;
     }
 
-    // Hero contextual pill
     const h = this.game.heroes.find((x) => x.uid === this.game.inspect!.uid);
     if (!h) {
       this.game.inspect = null;
@@ -1646,7 +2236,6 @@ export class MobileHudManager {
       this.lastInspKey = key;
       this.elInspActions.innerHTML = '';
 
-      // [🛡守 / ⚔攻]
       const stanceBtn = document.createElement('button');
       stanceBtn.type = 'button';
       stanceBtn.className = `ctx-btn ${h.stance === 'guard' ? 'assault' : 'guard'}`;
@@ -1660,7 +2249,6 @@ export class MobileHudManager {
       });
       this.elInspActions.appendChild(stanceBtn);
 
-      // [🔥大招]
       const skillBtn = document.createElement('button');
       skillBtn.type = 'button';
       skillBtn.className = `ctx-btn primary${ready ? ' ready' : ''}`;
@@ -1674,7 +2262,6 @@ export class MobileHudManager {
       });
       this.elInspActions.appendChild(skillBtn);
 
-      // [📍换位]
       const moveBtn = document.createElement('button');
       moveBtn.type = 'button';
       moveBtn.className = `ctx-btn cyan${isMoving ? ' active' : ''}`;
@@ -1690,7 +2277,6 @@ export class MobileHudManager {
       });
       this.elInspActions.appendChild(moveBtn);
 
-      // [撤退]
       const retBtn = document.createElement('button');
       retBtn.type = 'button';
       retBtn.className = 'ctx-btn danger';

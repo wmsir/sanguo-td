@@ -486,7 +486,13 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 // Commercial PC RTS Keyboard Shortcuts
 window.addEventListener('keydown', (ev) => {
-  if (hud.isTitleVisible() || isTypingTarget(ev.target)) return;
+  if (isTypingTarget(ev.target)) return;
+
+  if (ev.key === 'Escape' && hud.closeTopModal()) {
+    return;
+  }
+
+  if (hud.isTitleVisible()) return;
 
   // Squad Control Groups: F1 / F2 / F3 (Recall) & Shift+F1..F3 (Assign)
   if (ev.code === 'F1' || ev.code === 'F2' || ev.code === 'F3') {

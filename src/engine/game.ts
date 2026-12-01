@@ -1,5 +1,10 @@
 import { BUILDING_DEFS } from '../data/buildings';
-import { CAMPAIGNS } from '../data/campaigns';
+import {
+  ALL_HERO_IDS,
+  CAMPAIGNS,
+  MAP_THEME_DEFS,
+  TRIAL_CAMPAIGN
+} from '../data/campaigns';
 import { COMBO_DEFS } from '../data/combos';
 import { HERO_DEFS } from '../data/heroes';
 import { STRATAGEM_POOL } from '../data/stratagems';
@@ -14,10 +19,12 @@ import {
   CommanderSkillId,
   EnemyInstance,
   EnemyKind,
+  GameMode,
   GrainOrb,
   HeroId,
   HeroInstance,
   InspectSelection,
+  MapTheme,
   PlacementSelection,
   Projectile,
   ReactionKind,
@@ -40,8 +47,10 @@ import {
   createEmoteCommand,
   createSendRaidCommand,
   createSiegeShockwaveCommand,
+  DevelopmentEra,
   EmoteId,
   getPvpAmbientWave,
+  isMapTheme,
   isOnlinePvpMode,
   isPvpMode,
   PeerStateSync,
@@ -52,22 +61,33 @@ import {
   RAID_DEFS,
   RaidUnitId
 } from './pvpProtocol';
-import { saveStore } from './storage';
+import { BattleLootSummary, saveStore } from './storage';
+
+const RANGED_HERO_IDS = new Set<HeroId>([
+  'zhugeliang',
+  'zhouyu',
+  'guojia',
+  'diaochan',
+  'huangzhong',
+  'sunshangxiang'
+]);
+const CAVALRY_HERO_IDS = new Set<HeroId>(['zhaoyun', 'lubu']);
+const RANGED_BUILDING_IDS = new Set<BuildingId>(['arrow_tower', 'trebuchet']);
 
 export const VIEW_W = 1280;
 export const VIEW_H = 560;
-export const WORLD_W = 1920;
+export const WORLD_W = 2080;
 export const STAGE_W = VIEW_W;
 export const STAGE_H = VIEW_H;
 export const ROWS = 5;
 export const COLS = 15;
-export const GRID_X = 156;
+export const GRID_X = 228;
 export const GRID_Y = 30;
 export const CELL_W = 104;
 export const CELL_H = 100;
-export const ENEMY_FORTRESS_X = GRID_X + COLS * CELL_W + 6; // 1722
-export const ENEMY_SPAWN_X = GRID_X + COLS * CELL_W + 26; // 1742
-export const PLAYER_CITADEL_X = 138;
+export const ENEMY_FORTRESS_X = GRID_X + COLS * CELL_W + 26; // 1814
+export const ENEMY_SPAWN_X = GRID_X + COLS * CELL_W + 48; // 1836
+export const PLAYER_CITADEL_X = 208;
 
 interface PendingSpawn {
   triggerTime: number;
@@ -162,6 +182,17 @@ export class GameEngine {
   private nextLogId = 1;
   private lastReactionLogSec = -10;
   private activeHeroSourceUid: number | undefined = undefined;
+
+  // v2.1 Four-Mode System, Distinct River/Mountain Maps, Development Mode & Auto-Loot
+  gameMode: GameMode = 'defense';
+  selectedMapTheme: MapTheme = 'loess_pass';
+  developmentEra: DevelopmentEra = 1;
+  reclaimedCount = 0;
+  readonly reclaimTarget = 3;
+  bossesKilled = 0;
+  lastBattleLoot: BattleLootSummary | null = null;
+  private chituTrampleTimers = new Map<number, number>();
+  private waterBogTextTimers = new Map<number, number>();
 
   // 1v1 PvP & Online Multiplayer state
   pvpMode: PvpMode = 'campaign';
@@ -611,7 +642,191 @@ export class GameEngine {
     return false;
   }
 
+  setMapTheme(theme: MapTheme): void {
+    this.selectedMapTheme = theme;
+  }
+
+  isEnemyFortressShielded(): boolean {
+    return this.gameMode === 'development' && this.developmentEra < 3;
+  }
+
+  getDevelopmentEraInfo(): {
+    era: DevelopmentEra;
+    title: string;
+    goalText: string;
+    canAdvance: boolean;
+  } {
+    if (this.developmentEra === 1) {
+      const canAdv = this.reclaimedCount >= this.reclaimTarget && this.techLevel >= 2;
+      return {
+        era: 1,
+        title: '发展阶段 1/3 · 拓荒开垦',
+        goalText: `已开垦荒地 ${this.reclaimedCount}/${this.reclaimTarget} · 主营 T${this.techLevel}/T2`,
+        canAdvance: canAdv
+      };
+    }
+    if (this.developmentEra === 2) {
+      const readyForce = this.heroes.length >= 2 || this.buildings.length >= 5;
+      const canAdv = this.techLevel >= 3 && readyForce;
+      return {
+        era: 2,
+        title: '发展阶段 2/3 · 招兵买马',
+        goalText: `主营 T${this.techLevel}/T3 · 名将 ${this.heroes.length}/2 或建筑 ${this.buildings.length}/5`,
+        canAdvance: canAdv
+      };
+    }
+    return {
+      era: 3,
+      title: '发展阶段 3/3 · 攻城略地',
+      goalText: '敌营铁盾已解除！全线总攻 + 派兵奇袭摧毁敌营！',
+      canAdvance: false
+    };
+  }
+
+  canAdvanceDevelopmentEra(): boolean {
+    if (this.gameMode !== 'development' || this.outcome !== 'playing') return false;
+    return this.getDevelopmentEraInfo().canAdvance;
+  }
+
+  advanceDevelopmentEra(): boolean {
+    if (!this.canAdvanceDevelopmentEra()) return false;
+    if (this.developmentEra === 1) {
+      this.developmentEra = 2;
+      this.grain += 95;
+      this.iron += 45;
+      this.vfx.triggerFlash('#6df29c', 0.25);
+      this.vfx.showBanner(
+        '🌾 晋升阶段 2 · 招兵买马！',
+        '解锁中线烽火据点与奇袭对抗，赏赐军资 +95粮/+45铁！',
+        '#6df29c',
+        2.5
+      );
+      this.showToast('🌾 晋升【阶段 2：招兵买马】！可派兵奇袭并争夺中线据点！', 3.0);
+      this.logEvent('dev', '🌾 达成拓荒里程碑！晋升【阶段2 · 招兵买马】(+95粮/+45铁)！');
+      sound.playCombo();
+      this.onModalStateChange?.();
+      return true;
+    }
+    if (this.developmentEra === 2) {
+      this.developmentEra = 3;
+      this.grain += 140;
+      this.iron += 65;
+      this.gainComboEnergy(35);
+      this.vfx.triggerFlash('#ffd166', 0.32);
+      this.vfx.showBanner(
+        '⚔ 晋升阶段 3 · 攻城略地！',
+        '敌营铁盾解除！全线总攻 + 奇袭决战，赏赐 +140粮/+65铁！',
+        '#ffd166',
+        2.8
+      );
+      this.showToast('⚔ 晋升【阶段 3：攻城略地】！敌营护盾已破，吹响总攻号角！', 3.2);
+      this.logEvent('dev', '⚔ 晋升【阶段3 · 攻城略地】！敌营护盾已破，全线总攻开启！');
+      sound.playCombo();
+      sound.playDrum();
+      this.onModalStateChange?.();
+      return true;
+    }
+    return false;
+  }
+
+  private checkDevelopmentEraAutoAdvance(): void {
+    if (this.gameMode === 'development' && this.canAdvanceDevelopmentEra()) {
+      this.advanceDevelopmentEra();
+    }
+  }
+
+  reclaimWasteland(row: number, col: number): boolean {
+    const tile = this.tiles[row]?.[col];
+    if (!tile || !tile.wasteland) return false;
+    tile.wasteland = false;
+    tile.fertile = true;
+    this.reclaimedCount++;
+    this.grain += 45;
+    this.iron += 15;
+    const pos = this.cellCenter(row, col);
+    this.vfx.addWave(pos.x, pos.y, 70, '#7ef2a6', 0.35);
+    this.vfx.burst(pos.x, pos.y, '#ffe066', 14, 105, 3.8);
+    this.vfx.addText(pos.x, pos.y - 24, '🌱 开垦沃土 +45粮/+15铁 (+35%产)', '#9effc8', 14);
+    this.showToast(`🌱 成功开垦沃土良田（${this.reclaimedCount}/${this.reclaimTarget}）！粮仓/工坊建于此处产速 +35%！`, 2.5);
+    this.logEvent('dev', `🌱 开垦第 ${row + 1} 路沃土良田 (+45粮/+15铁)！`);
+    sound.playGrain();
+    sound.playBuild();
+    this.checkDevelopmentEraAutoAdvance();
+    return true;
+  }
+
+  private seedDevelopmentWastelands(): void {
+    const preferred: Array<[number, number]> = [
+      [1, 0],
+      [3, 0],
+      [0, 1],
+      [2, 1],
+      [4, 1],
+      [1, 2],
+      [3, 2],
+      [2, 4],
+      [1, 5],
+      [3, 5]
+    ];
+    let placed = 0;
+    for (const [r, c] of preferred) {
+      if (placed >= 8) break;
+      const t = this.tiles[r]?.[c];
+      if (t && t.terrain === 'plain' && t.occupantKind === 'none') {
+        t.wasteland = true;
+        placed++;
+      }
+    }
+  }
+
+  refreshDeployedHeroGear(): void {
+    for (const h of this.heroes) {
+      this.applyGearStatsToHero(h, false);
+    }
+    this.recheckHeroMaxHpBonuses();
+  }
+
+  private applyGearStatsToHero(h: HeroInstance, healToNewMax: boolean): void {
+    const gear = saveStore.getHeroBonuses(h.defId);
+    h.gearBonusBlock = gear.blockBonus;
+    h.gearCritBonus = gear.critBonus;
+    h.gearSpeedPct = gear.speedPct;
+    h.gearRagePct = gear.ragePct;
+    h.gearReactionPct = gear.reactionPct;
+    h.gearLifestealPct = gear.lifestealPct;
+    h.gearComboChargePct = gear.comboChargePct;
+    h.gearSpecials = Array.from(gear.specials);
+    h.gearVisual = gear.visual;
+    this.recalcHeroTileAtk(h);
+    const baseMax = HERO_DEFS[h.defId].maxHp + gear.hpFlat;
+    const tyFull = this.isComboFullActive('taoyuan');
+    const tyMinor = this.isComboPassiveActive('taoyuan');
+    let mult = 1;
+    if ((h.defId === 'liubei' || h.defId === 'guanyu' || h.defId === 'zhangfei') && tyMinor) {
+      mult = tyFull ? 1.25 : 1.15;
+    }
+    const targetMax = Math.round(baseMax * mult);
+    const diff = targetMax - h.maxHp;
+    h.maxHp = targetMax;
+    if (healToNewMax) {
+      h.hp = targetMax;
+    } else if (diff > 0) {
+      h.hp = Math.min(h.maxHp, h.hp + diff);
+    } else {
+      h.hp = Math.min(h.maxHp, h.hp);
+    }
+  }
+
   startCampaign(camp: CampaignDef, playIntroSound = true): void {
+    this.gameMode = 'defense';
+    this.selectedMapTheme = camp.mapTheme;
+    this.developmentEra = 1;
+    this.reclaimedCount = 0;
+    this.bossesKilled = 0;
+    this.lastBattleLoot = null;
+    this.chituTrampleTimers.clear();
+    this.waterBogTextTimers.clear();
+
     this.pvpMode = 'campaign';
     this.pvpAi = null;
     this.raidCooldowns = {};
@@ -710,16 +925,136 @@ export class GameEngine {
     this.onModalStateChange?.();
   }
 
+  startTrialMode(mapTheme?: MapTheme): void {
+    const theme = mapTheme ?? this.selectedMapTheme ?? 'frontier_bastion';
+    const themeDef = MAP_THEME_DEFS[theme] ?? MAP_THEME_DEFS.frontier_bastion;
+    const trialCamp: CampaignDef = {
+      ...TRIAL_CAMPAIGN,
+      mapTheme: theme,
+      terrainPreset: themeDef.terrainPreset
+    };
+    this.startCampaign(trialCamp, true);
+    this.gameMode = 'trial';
+    this.selectedMapTheme = theme;
+    this.vfx.showBanner(
+      '🔥 神兵无双试炼开启！',
+      `${themeDef.name} · 连续斩杀四大 Boss，赢取双倍神兵掉率与丰厚铜钱！`,
+      '#ff9c54',
+      2.6
+    );
+    this.logEvent('boss', `🔥 进入【神兵无双试炼 · ${themeDef.shortName}】，四大名将 Boss 即将连番压境！`);
+    this.onModalStateChange?.();
+  }
+
+  startDevelopmentMode(
+    rival: 'ai' | 'p2p_host' | 'p2p_guest',
+    aiDifficulty: 'normal' | 'hard' = 'normal',
+    opts?: { rivalName?: string; mapTheme?: MapTheme }
+  ): void {
+    const mode: 'pvp_ai' | 'pvp_host' | 'pvp_guest' =
+      rival === 'ai' ? 'pvp_ai' : rival === 'p2p_host' ? 'pvp_host' : 'pvp_guest';
+    const theme = opts?.mapTheme ?? this.selectedMapTheme ?? 'frontier_bastion';
+    this.selectedMapTheme = theme;
+    const themeDef = MAP_THEME_DEFS[theme] ?? MAP_THEME_DEFS.frontier_bastion;
+
+    this.startPvpMatch(mode, {
+      difficulty: aiDifficulty,
+      rivalName: opts?.rivalName,
+      mapTheme: theme,
+      isDevelopment: true
+    });
+
+    this.gameMode = 'development';
+    this.developmentEra = 1;
+    this.reclaimedCount = 0;
+    this.grain = 120;
+    this.iron = 20;
+    this.techLevel = 1;
+    this.comboEnergy = 10;
+    this.campaign = {
+      ...this.campaign,
+      id: `dev_${mode}`,
+      name:
+        mode === 'pvp_ai'
+          ? `发展模式 · ${themeDef.shortName}`
+          : `联机发展 · ${themeDef.shortName}`,
+      subtitle: '从0拓荒开垦沃土 → 招兵买马升科技 → 阶段3破盾攻城决胜！',
+      mapTheme: theme,
+      availableHeroes: ALL_HERO_IDS
+    };
+
+    // Seed 8 reclaimable wasteland plots on cols 0..6 and keep opening Era 1 light (scouts only!)
+    this.seedDevelopmentWastelands();
+    this.pendingSpawns = [
+      { triggerTime: 10, row: 2, kind: 'infantry' },
+      { triggerTime: 13.5, row: 1, kind: 'infantry' }
+    ];
+    this.pvpAmbientTimer = 18.0;
+
+    if (mode === 'pvp_ai') {
+      this.pvpAi = new PvpAiCommander({
+        difficulty: aiDifficulty,
+        commanderName: opts?.rivalName ?? (aiDifficulty === 'hard' ? '霸主曹操 · 发展AI' : '魏武都督 · 发展AI'),
+        rows: ROWS,
+        citadelMaxHp: PVP_ARENA_CONFIG.citadelMaxHp,
+        enemyFortressMaxHp: PVP_ARENA_CONFIG.enemyFortressMaxHp,
+        modeVariant: 'development',
+        mapTheme: theme
+      });
+      this.rivalState = this.pvpAi.getState();
+    } else {
+      this.rivalState = createDefaultRivalState(
+        opts?.rivalName ?? (mode === 'pvp_host' ? '在线领主 (客)' : '房主领主 (主)'),
+        'development',
+        theme
+      );
+    }
+
+    this.vfx.showBanner(
+      '🌾 发展模式 · 阶段 1 拓荒开垦',
+      `点击场上【🌱 开垦】荒地获得粮铁并化为+35%沃土，升级主营开启招兵与总攻！`,
+      '#6df29c',
+      3.0
+    );
+    this.showToast('🌾 发展模式开局！先点击开垦 3 块荒地（免费+45粮/+15铁）再建粮仓！', 3.4);
+    this.logEvent('dev', `🌾 发展模式（${themeDef.shortName}）开局！从 0 拓荒建设沃土良田！`);
+    this.onModalStateChange?.();
+    if (isOnlinePvpMode(mode)) {
+      this.onSyncPvpState?.(this.getLocalPeerState());
+    }
+  }
+
   startPvpMatch(
     mode: 'pvp_ai' | 'pvp_host' | 'pvp_guest',
-    opts?: { difficulty?: 'normal' | 'hard'; rivalName?: string }
+    opts?: {
+      difficulty?: 'normal' | 'hard';
+      rivalName?: string;
+      mapTheme?: MapTheme;
+      isDevelopment?: boolean;
+    }
   ): void {
+    const theme = opts?.mapTheme ?? this.selectedMapTheme ?? 'frontier_bastion';
+    this.selectedMapTheme = theme;
+    const themeDef = MAP_THEME_DEFS[theme] ?? MAP_THEME_DEFS.frontier_bastion;
     const arenaBase = CAMPAIGNS.find((c) => c.id === 'sandbox') ?? CAMPAIGNS[CAMPAIGNS.length - 1];
+    this.gameMode = opts?.isDevelopment ? 'development' : 'pvp';
+    this.developmentEra = 1;
+    this.reclaimedCount = 0;
+    this.bossesKilled = 0;
+    this.lastBattleLoot = null;
+    this.chituTrampleTimers.clear();
+    this.waterBogTextTimers.clear();
+
     this.campaign = {
       ...arenaBase,
       id: mode,
-      name: mode === 'pvp_ai' ? '1v1 人机对决 · 群雄争霸' : '1v1 在线联机 · 烽火对决',
+      name:
+        mode === 'pvp_ai'
+          ? `1v1 对决 · ${themeDef.shortName}`
+          : `1v1 联机 · ${themeDef.shortName}`,
       subtitle: '派兵奇袭压制对手并叠加经济，摧毁敌营或击溃对手主城即胜！',
+      mapTheme: theme,
+      terrainPreset: themeDef.terrainPreset,
       unlockAllTech: false,
       startGrain: PVP_ARENA_CONFIG.startGrain,
       startIron: PVP_ARENA_CONFIG.startIron,
@@ -823,27 +1158,35 @@ export class GameEngine {
         commanderName: opts?.rivalName,
         rows: ROWS,
         citadelMaxHp: PVP_ARENA_CONFIG.citadelMaxHp,
-        enemyFortressMaxHp: PVP_ARENA_CONFIG.enemyFortressMaxHp
+        enemyFortressMaxHp: PVP_ARENA_CONFIG.enemyFortressMaxHp,
+        modeVariant: opts?.isDevelopment ? 'development' : 'skirmish',
+        mapTheme: theme
       });
       this.rivalState = this.pvpAi.getState();
     } else {
       this.pvpAi = null;
       this.rivalState = createDefaultRivalState(
-        opts?.rivalName ?? (mode === 'pvp_host' ? '在线对手 (客)' : '在线对手 (主)')
+        opts?.rivalName ?? (mode === 'pvp_host' ? '在线对手 (客)' : '在线对手 (主)'),
+        opts?.isDevelopment ? 'development' : 'skirmish',
+        theme
       );
     }
 
     // Queue opening ambient wave skirmish so battle starts lively
-    this.queuePvpAmbientWave(1, 3.0);
+    if (!opts?.isDevelopment) {
+      this.queuePvpAmbientWave(1, 3.0);
 
-    const title = mode === 'pvp_ai' ? '1v1 人机对决开始' : '1v1 在线对战开始';
-    const sub = '切换【⚔ 派兵奇袭】突袭对手并叠加经济，率先破城即胜！';
-    this.vfx.showBanner(title, sub, '#ffd166', 2.4);
-    this.showToast(`${title} — 准备布阵与派兵奇袭！`, 2.8);
-    sound.playDrum();
-    this.onModalStateChange?.();
-    if (isOnlinePvpMode(mode)) {
-      this.onSyncPvpState?.(this.getLocalPeerState());
+      const title = mode === 'pvp_ai' ? '1v1 人机对决开始' : '1v1 在线对战开始';
+      const sub = '切换【⚔ 派兵奇袭】突袭对手并叠加经济，率先破城即胜！';
+      this.vfx.showBanner(title, sub, '#ffd166', 2.4);
+      this.showToast(`${title} — 准备布阵与派兵奇袭！`, 2.8);
+      sound.playDrum();
+      this.onModalStateChange?.();
+      if (isOnlinePvpMode(mode)) {
+        this.onSyncPvpState?.(this.getLocalPeerState());
+      }
+    } else {
+      sound.playDrum();
     }
   }
 
@@ -884,12 +1227,18 @@ export class GameEngine {
       activeEnemies: this.enemies.length,
       outcome: this.outcome,
       elapsedSec: Number(this.elapsedTotal.toFixed(1)),
-      commanderName: this.pvpMode === 'pvp_host' ? '房主统帅' : this.pvpMode === 'pvp_guest' ? '挑战统帅' : '汉军统帅'
+      commanderName: this.pvpMode === 'pvp_host' ? '房主统帅' : this.pvpMode === 'pvp_guest' ? '挑战统帅' : '汉军统帅',
+      modeVariant: this.gameMode === 'development' ? 'development' : 'skirmish',
+      developmentEra: this.developmentEra,
+      mapTheme: this.selectedMapTheme
     };
   }
 
   canSendRaid(raidId: RaidUnitId): { ok: boolean; reason?: string } {
     if (!isPvpMode(this.pvpMode)) return { ok: false, reason: '仅限对战模式' };
+    if (this.gameMode === 'development' && this.developmentEra < 2) {
+      return { ok: false, reason: '需发展至阶段2' };
+    }
     return canAffordRaid(raidId, this.grain, this.iron, this.techLevel, this.raidCooldowns[raidId] ?? 0);
   }
 
@@ -1040,13 +1389,44 @@ export class GameEngine {
       }
       case 'rematch': {
         if (this.pvpMode === 'pvp_host' || this.pvpMode === 'pvp_guest') {
-          this.startPvpMatch(this.pvpMode, { rivalName: this.rivalState.commanderName });
+          if (this.gameMode === 'development') {
+            this.startDevelopmentMode(this.pvpMode === 'pvp_host' ? 'p2p_host' : 'p2p_guest', 'normal', {
+              rivalName: this.rivalState.commanderName,
+              mapTheme: this.selectedMapTheme
+            });
+          } else {
+            this.startPvpMatch(this.pvpMode, {
+              rivalName: this.rivalState.commanderName,
+              mapTheme: this.selectedMapTheme
+            });
+          }
         }
         break;
       }
       case 'ready': {
         if (cmd.playerName) {
           this.rivalState = { ...this.rivalState, commanderName: cmd.playerName };
+        }
+        // Guest adopts Host's selected mapTheme and modeVariant seamlessly on handshake!
+        if (this.pvpMode === 'pvp_guest') {
+          const hostTheme = isMapTheme(cmd.mapTheme) ? cmd.mapTheme : undefined;
+          const wantDev = cmd.modeVariant === 'development';
+          const needsReload =
+            (hostTheme && hostTheme !== this.selectedMapTheme) ||
+            (wantDev && this.gameMode !== 'development');
+          if (needsReload) {
+            if (wantDev) {
+              this.startDevelopmentMode('p2p_guest', 'normal', {
+                rivalName: cmd.playerName ?? this.rivalState.commanderName,
+                mapTheme: hostTheme ?? this.selectedMapTheme
+              });
+            } else {
+              this.startPvpMatch('pvp_guest', {
+                rivalName: cmd.playerName ?? this.rivalState.commanderName,
+                mapTheme: hostTheme ?? this.selectedMapTheme
+              });
+            }
+          }
         }
         break;
       }
@@ -1280,6 +1660,7 @@ export class GameEngine {
     sound.playCombo();
     this.vfx.showBanner(`主营升至 T${this.techLevel}`, '解锁高阶建筑与名将，主城耐久+300！', '#ffd166', 1.8);
     this.onActionEvent?.('tech');
+    this.checkDevelopmentEraAutoAdvance();
     return true;
   }
 
@@ -1315,12 +1696,56 @@ export class GameEngine {
     return { ok: true };
   }
 
+  canPlaceSelectionOnTile(row: number, col: number): boolean {
+    const tile = this.tiles[row]?.[col];
+    if (!tile || !this.selection) return false;
+    if (tile.occupantKind !== 'none') return false;
+    if (tile.terrain === 'mountain') {
+      return (
+        (this.selection.kind === 'building' && RANGED_BUILDING_IDS.has(this.selection.id)) ||
+        (this.selection.kind === 'hero' && RANGED_HERO_IDS.has(this.selection.id))
+      );
+    }
+    if (
+      tile.terrain === 'water' &&
+      this.selection.kind === 'hero' &&
+      CAVALRY_HERO_IDS.has(this.selection.id)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
   placeOnTile(row: number, col: number): boolean {
     const tile = this.tiles[row]?.[col];
     if (!tile || !this.selection) return false;
     if (tile.occupantKind !== 'none') {
       this.showToast('该格子已有单位或建筑！');
       return false;
+    }
+
+    // Terrain deployment restrictions (Mountain cliff ledges & Water vs Cavalry Heroes)
+    if (tile.terrain === 'mountain') {
+      const allowed =
+        (this.selection.kind === 'building' && RANGED_BUILDING_IDS.has(this.selection.id)) ||
+        (this.selection.kind === 'hero' && RANGED_HERO_IDS.has(this.selection.id));
+      if (!allowed) {
+        this.showToast('⛰ 险峰山地仅限远程名将/箭塔/抛石车驻守！', 2.4);
+        return false;
+      }
+    }
+    if (
+      tile.terrain === 'water' &&
+      this.selection.kind === 'hero' &&
+      CAVALRY_HERO_IDS.has(this.selection.id)
+    ) {
+      this.showToast('🌊 骑将无法直接部署在河流中，请在岸边布阵！', 2.4);
+      return false;
+    }
+
+    // Auto-reclaim wasteland plot seamlessly if building/deploying directly onto it
+    if (tile.wasteland) {
+      this.reclaimWasteland(row, col);
     }
 
     const pos = this.cellCenter(row, col);
@@ -1349,7 +1774,8 @@ export class GameEngine {
         actionTimer: def.id === 'granary' ? 4.5 : def.id === 'foundry' ? 5.0 : def.id === 'barracks' ? 2.5 : 0.4,
         hitFlash: 0,
         totalSpentGrain: def.grainCost,
-        totalSpentIron: def.ironCost
+        totalSpentIron: def.ironCost,
+        attackAnim: 0
       };
       this.buildings.push(b);
       tile.occupantKind = 'building';
@@ -1359,6 +1785,7 @@ export class GameEngine {
       sound.playBuild();
       this.selection = null;
       this.onActionEvent?.('build');
+      this.checkDevelopmentEraAutoAdvance();
       return true;
     } else {
       const def = HERO_DEFS[this.selection.id];
@@ -1369,8 +1796,6 @@ export class GameEngine {
       }
       this.grain -= def.grainCost;
       this.iron -= def.ironCost;
-      const highlandBonus = tile.terrain === 'highland' ? 1.15 : 1;
-      const maxHp = Math.round(def.maxHp * (this.isTaoyuanHpBuff(def.id) ? 1.25 : 1));
       const h: HeroInstance = {
         uid: this.nextUid++,
         defId: def.id,
@@ -1380,9 +1805,9 @@ export class GameEngine {
         homeCol: col,
         x: pos.x,
         y: pos.y,
-        hp: maxHp,
-        maxHp,
-        atk: Math.round(def.atk * highlandBonus),
+        hp: def.maxHp,
+        maxHp: def.maxHp,
+        atk: def.atk,
         rage: 35,
         stance: 'guard',
         autoSkill: false,
@@ -1397,8 +1822,10 @@ export class GameEngine {
         facing: 1,
         damageDealt: 0,
         kills: 0,
-        deployTime: this.elapsedTotal
+        deployTime: this.elapsedTotal,
+        attackAnim: 0
       };
+      this.applyGearStatsToHero(h, true);
       this.heroes.push(h);
       tile.occupantKind = 'hero';
       tile.occupantId = h.uid;
@@ -1411,20 +1838,17 @@ export class GameEngine {
       this.selection = null;
       this.recheckHeroMaxHpBonuses();
       this.onActionEvent?.('hero');
+      this.checkDevelopmentEraAutoAdvance();
       return true;
     }
-  }
-
-  private isTaoyuanHpBuff(id: HeroId): boolean {
-    if (id !== 'liubei' && id !== 'guanyu' && id !== 'zhangfei') return false;
-    return this.isComboPassiveActive('taoyuan');
   }
 
   private recheckHeroMaxHpBonuses(): void {
     const tyFull = this.isComboFullActive('taoyuan');
     const tyMinor = this.isComboPassiveActive('taoyuan');
     for (const h of this.heroes) {
-      const base = HERO_DEFS[h.defId].maxHp;
+      const gear = saveStore.getHeroBonuses(h.defId);
+      const base = HERO_DEFS[h.defId].maxHp + gear.hpFlat;
       let mult = 1;
       if ((h.defId === 'liubei' || h.defId === 'guanyu' || h.defId === 'zhangfei') && tyMinor) {
         mult = tyFull ? 1.25 : 1.15;
@@ -1441,9 +1865,15 @@ export class GameEngine {
 
   private recalcHeroTileAtk(h: HeroInstance): void {
     const def = HERO_DEFS[h.defId];
+    const gear = saveStore.getHeroBonuses(h.defId);
     const tile = this.tiles[h.homeRow]?.[h.homeCol];
-    const highlandBonus = tile?.terrain === 'highland' ? 1.15 : 1;
-    h.atk = Math.round(def.atk * highlandBonus);
+    const elevatedBonus =
+      (tile?.terrain === 'highland' || tile?.terrain === 'mountain') && RANGED_HERO_IDS.has(h.defId)
+        ? 1.2
+        : tile?.terrain === 'highland'
+        ? 1.15
+        : 1;
+    h.atk = Math.round(def.atk * (1 + gear.atkPct) * elevatedBonus);
   }
 
   startRepositionHero(uid: number): boolean {
@@ -1480,6 +1910,14 @@ export class GameEngine {
     }
     if (targetTile.occupantKind === 'building') {
       this.showToast('目标格位有城防建筑，请选择空地或友方名将！');
+      return false;
+    }
+    if (targetTile.terrain === 'mountain' && !RANGED_HERO_IDS.has(h.defId)) {
+      this.showToast('⛰ 险峰山地仅限远程名将驻守！', 2.2);
+      return false;
+    }
+    if (targetTile.terrain === 'water' && CAVALRY_HERO_IDS.has(h.defId)) {
+      this.showToast('🌊 骑将无法移驻河流中！', 2.2);
       return false;
     }
 
@@ -1770,6 +2208,12 @@ export class GameEngine {
       if (tile.occupantKind === 'none') {
         return this.placeOnTile(cell.row, cell.col);
       }
+    }
+
+    // 2b. Click on an unreclaimed Development Mode wasteland plot -> Reclaim immediately!
+    const clickedTile = this.tiles[cell.row]?.[cell.col];
+    if (clickedTile?.wasteland && clickedTile.occupantKind === 'none') {
+      return this.reclaimWasteland(cell.row, cell.col);
     }
 
     // 3. Otherwise inspect existing hero/building (either on tile or near moving hero)
@@ -2415,7 +2859,11 @@ export class GameEngine {
   }
 
   private gainComboEnergy(amount: number): void {
-    const mult = this.hasStratagem('combo_charge') ? 1.4 : 1;
+    let gearMult = 1;
+    for (const h of this.heroes) {
+      if (h.gearComboChargePct) gearMult = Math.max(gearMult, 1 + h.gearComboChargePct);
+    }
+    const mult = (this.hasStratagem('combo_charge') ? 1.4 : 1) * gearMult;
     this.comboEnergy = Math.min(100, this.comboEnergy + amount * mult);
   }
 
@@ -2440,11 +2888,17 @@ export class GameEngine {
 
   private createReactionContext(): ReactionContext {
     const guojiaOnField = this.heroes.some((h) => h.defId === 'guojia');
+    let gearReactPct = 0;
+    for (const h of this.heroes) {
+      if (h.gearReactionPct && h.gearReactionPct > gearReactPct) {
+        gearReactPct = h.gearReactionPct;
+      }
+    }
     return {
       enemies: this.enemies,
       tiles: this.tiles,
       vfx: this.vfx,
-      reactionDamageMult: guojiaOnField ? 1.35 : 1,
+      reactionDamageMult: (guojiaOnField ? 1.35 : 1) * (1 + gearReactPct),
       wildfireBonusMult:
         (this.isComboPassiveActive('chibi') ? 1.5 : 1) * (this.hasStratagem('wildfire_amp') ? 1.4 : 1),
       electroExtraBounces: this.hasStratagem('electro_bounce') ? 2 : 0,
@@ -2493,10 +2947,29 @@ export class GameEngine {
     ignoreArmor = false,
     label?: string,
     color = '#fff',
-    sourceHeroUid?: number
+    sourceHeroUid?: number,
+    elementTag?: 'fire' | 'fireboat' | 'water' | 'lightning' | 'wind' | 'physical'
   ): void {
     if (enemy.hp <= 0) return;
     let dmg = rawDmg;
+
+    // Terrain x Weapon elemental combat modifiers
+    const eCell = this.worldToCell(enemy.x, enemy.y);
+    const eTerrain = eCell ? this.tiles[eCell.row]?.[eCell.col]?.terrain : 'plain';
+    if (elementTag) {
+      if (eTerrain === 'water') {
+        if (elementTag === 'water' || elementTag === 'lightning') {
+          dmg *= 1.3;
+        } else if (elementTag === 'fireboat') {
+          dmg *= 1.25;
+        } else if (elementTag === 'fire') {
+          dmg *= 0.75;
+        }
+      } else if (eTerrain === 'grass_oil' && (elementTag === 'fire' || elementTag === 'fireboat')) {
+        dmg *= 1.35;
+      }
+    }
+
     if (enemy.statuses.armorBreak > 0 && !ignoreArmor) {
       const breakMult = this.hasStratagem('steam_pierce') ? 1.5 : 1.35;
       dmg *= breakMult;
@@ -2511,7 +2984,34 @@ export class GameEngine {
     const effectiveHeroUid = sourceHeroUid ?? this.activeHeroSourceUid;
     if (effectiveHeroUid !== undefined) {
       const srcHero = this.heroes.find((x) => x.uid === effectiveHeroUid);
-      if (srcHero) srcHero.damageDealt += applied;
+      if (srcHero) {
+        srcHero.damageDealt += applied;
+        if (srcHero.gearLifestealPct && srcHero.gearLifestealPct > 0 && srcHero.hp > 0) {
+          const heal = Math.max(1, Math.round(applied * srcHero.gearLifestealPct));
+          srcHero.hp = Math.min(srcHero.maxHp, srcHero.hp + heal);
+        }
+        // Seven-Star Blade special: hitting armorBreak enemy chains lightning!
+        if (
+          enemy.statuses.armorBreak > 0 &&
+          !ignoreArmor &&
+          srcHero.gearSpecials?.includes('qixing_chain') &&
+          Math.random() < 0.35
+        ) {
+          let jumped = 0;
+          for (const other of this.enemies) {
+            if (other.uid !== enemy.uid && other.hp > 0 && Math.hypot(other.x - enemy.x, other.y - enemy.y) <= 170) {
+              this.vfx.addLightning(enemy.x, enemy.y - 10, other.x, other.y - 10, '#78e8ff');
+              other.hp -= 52;
+              other.hitFlash = 0.12;
+              srcHero.damageDealt += 52;
+              this.vfx.addText(other.x, other.y - 24, '七星雷链 -52', '#78e8ff', 12);
+              if (other.hp <= 0) this.onEnemyKilled(other, srcHero.uid);
+              jumped++;
+              if (jumped >= 2) break;
+            }
+          }
+        }
+      }
     }
     this.vfx.addText(enemy.x, enemy.y - 20, label ?? `-${finalDmg}`, color, label ? 14 : 12);
 
@@ -2522,6 +3022,9 @@ export class GameEngine {
 
   private onEnemyKilled(enemy: EnemyInstance, sourceHeroUid?: number): void {
     this.totalKills++;
+    if (enemy.isBoss) {
+      this.bossesKilled++;
+    }
     if (sourceHeroUid !== undefined) {
       const srcHero = this.heroes.find((x) => x.uid === sourceHeroUid);
       if (srcHero) srcHero.kills++;
@@ -2546,16 +3049,30 @@ export class GameEngine {
 
   private damageEnemyFortress(rawDmg: number, sourceHeroUid?: number): void {
     if (this.outcome !== 'playing') return;
-    const dmg = Math.max(1, Math.round(rawDmg));
+    const shielded = this.isEnemyFortressShielded();
+    const dmg = Math.max(1, Math.round(rawDmg * (shielded ? 0.2 : 1)));
     const effectiveHeroUid = sourceHeroUid ?? this.activeHeroSourceUid;
     if (effectiveHeroUid !== undefined) {
       const srcHero = this.heroes.find((x) => x.uid === effectiveHeroUid);
       if (srcHero) srcHero.damageDealt += dmg;
     }
     this.enemyFortressHp = Math.max(0, this.enemyFortressHp - dmg);
-    this.vfx.addText(ENEMY_FORTRESS_X + 34, STAGE_H / 2 - 40 + (Math.random() - 0.5) * 80, `-${dmg}`, '#ff944d', 14);
-    this.vfx.burst(ENEMY_FORTRESS_X + 18, STAGE_H / 2 + (Math.random() - 0.5) * 140, '#ff8833', 6, 80, 3.5);
-    if (isPvpMode(this.pvpMode)) {
+    this.vfx.addText(
+      ENEMY_FORTRESS_X + 34,
+      STAGE_H / 2 - 40 + (Math.random() - 0.5) * 80,
+      shielded ? `🛡 护盾 -${dmg}` : `-${dmg}`,
+      shielded ? '#90d5ff' : '#ff944d',
+      14
+    );
+    this.vfx.burst(
+      ENEMY_FORTRESS_X + 18,
+      STAGE_H / 2 + (Math.random() - 0.5) * 140,
+      shielded ? '#6bd6ff' : '#ff8833',
+      6,
+      80,
+      3.5
+    );
+    if (isPvpMode(this.pvpMode) && !shielded) {
       this.pvpFortressShockAccum += dmg * PVP_ARENA_CONFIG.fortressHitShockwaveRatio;
       if (this.pvpFortressShockAccum >= 22) {
         const shock = Math.floor(this.pvpFortressShockAccum);
@@ -2580,6 +3097,67 @@ export class GameEngine {
     }
   }
 
+  private settleBattleLoot(won: boolean): void {
+    // Auto-sweep all uncollected battlefield orbs & supply crates into settlement bonus!
+    let sweptOrbs = 0;
+    for (const orb of this.orbs) {
+      if (!orb.collected) {
+        orb.collected = true;
+        this.grain += Math.round(orb.amount * 1.2);
+        sweptOrbs++;
+      }
+    }
+    let sweptCrates = 0;
+    for (const crate of this.crates) {
+      if (!crate.collected) {
+        crate.collected = true;
+        sweptCrates++;
+        if (crate.kind === 'resources') {
+          this.grain += 65;
+          this.iron += 25;
+        }
+      }
+    }
+    this.orbs = [];
+    this.crates = [];
+
+    const difficultyTier =
+      this.gameMode === 'trial'
+        ? 4
+        : this.campaign.isEndless
+        ? Math.min(4, 1 + Math.floor(this.endlessWaveNum / 2))
+        : this.gameMode === 'development'
+        ? Math.min(4, this.developmentEra + (won ? 1 : 0))
+        : this.gameMode === 'pvp'
+        ? this.pvpDifficulty === 'hard'
+          ? 3
+          : 2
+        : Math.max(1, Math.min(4, this.campaign.index));
+
+    this.lastBattleLoot = saveStore.claimBattleSpoils({
+      won,
+      mode: this.gameMode,
+      leftoverGrain: Math.floor(this.grain),
+      leftoverOrbsCount: sweptOrbs,
+      leftoverCratesCount: sweptCrates,
+      kills: this.totalKills,
+      bossesKilled: this.bossesKilled,
+      reactions: this.totalReactions,
+      difficultyTier
+    });
+
+    if (this.gameMode === 'development' && won) {
+      saveStore.recordDevWin();
+    } else if (this.gameMode === 'trial') {
+      const trialScore =
+        this.totalKills * 25 +
+        this.bossesKilled * 400 +
+        this.totalReactions * 35 +
+        (won ? Math.max(200, Math.round(1200 - this.elapsedTotal * 3)) : 0);
+      saveStore.recordTrialScore(trialScore);
+    }
+  }
+
   private winGame(reason: string): void {
     if (this.outcome !== 'playing') return;
     this.outcome = 'won';
@@ -2587,7 +3165,8 @@ export class GameEngine {
     const hpRatio = this.ownHp / Math.max(1, this.ownMaxHp);
     const stars: 1 | 2 | 3 = hpRatio >= 0.8 ? 3 : hpRatio >= 0.45 ? 2 : 1;
     this.lastStars = stars;
-    if (!isPvpMode(this.pvpMode)) {
+    this.settleBattleLoot(true);
+    if (!isPvpMode(this.pvpMode) && this.gameMode === 'defense') {
       saveStore.recordVictory(
         this.campaign.id,
         stars,
@@ -2611,6 +3190,7 @@ export class GameEngine {
     this.outcome = 'lost';
     this.pvpOutcomeReason = reason;
     this.lastStars = 0;
+    this.settleBattleLoot(false);
     if (this.campaign.isEndless) {
       saveStore.recordEndlessWave(this.endlessWaveNum);
     }
@@ -2805,8 +3385,21 @@ export class GameEngine {
       this.pvpAmbientTimer -= dt;
       if (this.pvpAmbientTimer <= 0) {
         this.pvpWaveNumber++;
-        this.pvpAmbientTimer = PVP_ARENA_CONFIG.ambientWaveIntervalSec;
-        this.queuePvpAmbientWave(this.pvpWaveNumber, 0.6);
+        if (this.gameMode === 'development' && this.developmentEra === 1) {
+          // Era 1 keeps pressure light (scout bandits only!) so players can reclaim & develop cleanly
+          this.pvpAmbientTimer = 18.0;
+          const r1 = Math.floor(Math.random() * ROWS);
+          const r2 = (r1 + 2) % ROWS;
+          this.pendingSpawns.push(
+            { triggerTime: this.waveElapsed + 0.6, row: r1, kind: 'infantry' },
+            { triggerTime: this.waveElapsed + 2.4, row: r1, kind: 'infantry' },
+            { triggerTime: this.waveElapsed + 4.0, row: r2, kind: 'archer' }
+          );
+          this.pendingSpawns.sort((a, b) => a.triggerTime - b.triggerTime);
+        } else {
+          this.pvpAmbientTimer = PVP_ARENA_CONFIG.ambientWaveIntervalSec;
+          this.queuePvpAmbientWave(this.pvpWaveNumber, 0.6);
+        }
       }
 
       if (this.pvpMode === 'pvp_ai' && this.pvpAi) {
@@ -3026,6 +3619,11 @@ export class GameEngine {
     let mult = 1;
     if (this.isComboPassiveActive('weiwu')) mult *= 1.25;
     if (this.frenzyTimer > 0) mult *= 1.35;
+    // Development Mode Fertile Farmland (+35% production for Granary & Foundry!)
+    const bTile = this.tiles[b.row]?.[b.col];
+    if (bTile?.fertile && (b.defId === 'granary' || b.defId === 'foundry')) {
+      mult *= 1.35;
+    }
     // Cao Cao Guard aura: adjacent economy/barracks +45% speed
     for (const h of this.heroes) {
       if (h.defId === 'caocao' && h.stance === 'guard') {
@@ -3081,10 +3679,13 @@ export class GameEngine {
       }
 
       if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt);
+      if (b.attackAnim && b.attackAnim > 0) b.attackAnim = Math.max(0, b.attackAnim - dt);
 
       const tile = this.tiles[b.row]?.[b.col];
-      const highlandRange = tile?.terrain === 'highland' ? 1.5 * CELL_W : 0;
-      const highlandDmg = tile?.terrain === 'highland' ? 1.15 : 1;
+      const isMountain = tile?.terrain === 'mountain';
+      const isHighland = tile?.terrain === 'highland';
+      const highlandRange = isMountain ? 2.0 * CELL_W : isHighland ? 1.8 * CELL_W : 0;
+      const highlandDmg = isMountain || isHighland ? 1.2 : 1;
       const foundryAtk = this.getAdjacentFoundryAtkMult(b.row, b.col);
       const speedMult = this.getBuildingSpeedMult(b);
 
@@ -3159,6 +3760,7 @@ export class GameEngine {
               color: isFire ? '#ff7034' : '#f2d388'
             });
           }
+          b.attackAnim = 0.35;
           sound.playArrow();
           break;
         }
@@ -3172,6 +3774,7 @@ export class GameEngine {
           }
           const liubeiSpd = this.getLiubeiSpeedMult(b.x, b.y);
           b.actionTimer = 2.6 / (towerStratSpd * liubeiSpd);
+          b.attackAnim = 0.55;
           const tx = target ? target.x : ENEMY_FORTRESS_X + 20;
           const ty = target ? target.y : b.y;
           const baseDmg = [68, 96, 130][b.level - 1];
@@ -3238,8 +3841,9 @@ export class GameEngine {
       if (h.invulnTimer > 0) h.invulnTimer = Math.max(0, h.invulnTimer - dt);
       if (h.skillAnimTimer > 0) h.skillAnimTimer = Math.max(0, h.skillAnimTimer - dt);
       if (h.dashTimer > 0) h.dashTimer = Math.max(0, h.dashTimer - dt);
+      if (h.attackAnim && h.attackAnim > 0) h.attackAnim = Math.max(0, h.attackAnim - dt);
 
-      let rageMult = h.defId === 'zhugeliang' && this.isComboPassiveActive('longdan') ? 1.25 : 1;
+      let rageMult = (h.defId === 'zhugeliang' && this.isComboPassiveActive('longdan') ? 1.25 : 1) * (1 + (h.gearRagePct ?? 0));
       // Diao Chan Assault rage aura: +35% rage regen to nearby heroes!
       for (const dc of this.heroes) {
         if (dc.defId === 'diaochan' && dc.stance === 'assault' && Math.hypot(dc.x - h.x, dc.y - h.y) <= 170) {
@@ -3250,6 +3854,52 @@ export class GameEngine {
       h.rage = Math.min(100, h.rage + rageRegenBase * rageMult * dt);
       if (h.autoSkill && h.rage >= 100) {
         this.triggerHeroSkill(h.uid);
+      }
+
+      // Current terrain under moving hero (drives Cavalry Plain/Water/OilGrass modifiers!)
+      const hCellNow = this.worldToCell(h.x, h.y);
+      const hTerrainNow = hCellNow ? this.tiles[hCellNow.row]?.[hCellNow.col]?.terrain ?? 'plain' : 'plain';
+      const isCavHero = CAVALRY_HERO_IDS.has(h.defId) && h.stance === 'assault';
+      let cavMoveMult = 1;
+      let cavAtkSpdMult = 1;
+      let cavDmgMult = 1;
+      if (isCavHero) {
+        if (hTerrainNow === 'water') {
+          cavMoveMult = 0.35;
+          cavAtkSpdMult = 0.55;
+          cavDmgMult = 0.6;
+          const lastBog = this.waterBogTextTimers.get(h.uid) ?? -10;
+          if (this.elapsedTotal - lastBog >= 3.2) {
+            this.waterBogTextTimers.set(h.uid, this.elapsedTotal);
+            this.vfx.addText(h.x, h.y - 38, '🐎 涉水受阻!', '#7ad8ff', 12);
+          }
+        } else if (hTerrainNow === 'plain') {
+          cavMoveMult = 1.25;
+          cavDmgMult = 1.2;
+        } else if (hTerrainNow === 'grass_oil') {
+          cavMoveMult = 0.8;
+        }
+      }
+
+      // Red Hare Trample relic special: fiery hooves scorch nearby enemies in Assault stance
+      if (h.stance === 'assault' && h.gearSpecials?.includes('chitu_trample')) {
+        const nextTrample = (this.chituTrampleTimers.get(h.uid) ?? 0) - dt;
+        if (nextTrample <= 0) {
+          this.chituTrampleTimers.set(h.uid, 1.15);
+          let scorched = false;
+          for (const e of this.enemies) {
+            if (e.hp > 0 && Math.hypot(e.x - h.x, e.y - h.y) <= 82) {
+              this.damageEnemy(e, 32, false, '赤兔踏焰', '#ff7b29', h.uid, 'fire');
+              this.applyStatus(e, 'fire', 4.0);
+              scorched = true;
+            }
+          }
+          if (scorched) {
+            this.vfx.burst(h.x, h.y + 10, '#ff6d2e', 8, 85, 3);
+          }
+        } else {
+          this.chituTrampleTimers.set(h.uid, nextTrample);
+        }
       }
 
       // Movement logic for melee advancing heroes in assault stance vs returning in guard stance
@@ -3280,7 +3930,7 @@ export class GameEngine {
         const targetX = laneEnemy ? Math.max(homePos.x, laneEnemy.x - 42) : ENEMY_FORTRESS_X - 24;
         const dx = targetX - h.x;
         if (Math.abs(dx) > 6) {
-          let moveSpd = h.defId === 'zhaoyun' ? 115 : h.defId === 'lubu' ? 110 : 68;
+          let moveSpd = (h.defId === 'zhaoyun' ? 115 : h.defId === 'lubu' ? 110 : 68) * cavMoveMult;
           if (h.defId === 'zhaoyun' && this.isComboPassiveActive('longdan')) moveSpd *= 1.3;
           if (this.frenzyTimer > 0) moveSpd *= 1.3;
           h.x += Math.sign(dx) * Math.min(Math.abs(dx), moveSpd * dt);
@@ -3294,21 +3944,35 @@ export class GameEngine {
         h.col = curCell.col;
       }
 
-      // Liu Bei Guard healing aura
-      if (h.defId === 'liubei' && h.stance === 'guard') {
+      // Liu Bei Guard healing aura (plus Rende Robe relic extra heal pulse for any wearer!)
+      if ((h.defId === 'liubei' && h.stance === 'guard') || h.gearSpecials?.includes('rende_heal')) {
         h.healTimer -= dt;
         if (h.healTimer <= 0) {
-          h.healTimer = 1.5;
-          this.healArea(h.x, h.y, 150, 38);
+          h.healTimer = h.defId === 'liubei' && h.stance === 'guard' ? 1.5 : 2.6;
+          const amt =
+            (h.defId === 'liubei' && h.stance === 'guard' ? 38 : 0) +
+            (h.gearSpecials?.includes('rende_heal') ? 32 : 0);
+          if (amt > 0) this.healArea(h.x, h.y, 155, amt);
         }
       }
 
       // Combat attacks
       const homeTile = this.tiles[h.homeRow]?.[h.homeCol];
-      const highlandRange = homeTile?.terrain === 'highland' ? 1.5 * CELL_W : 0;
+      const highlandRange =
+        homeTile?.terrain === 'mountain' && RANGED_HERO_IDS.has(h.defId)
+          ? 2.0 * CELL_W
+          : homeTile?.terrain === 'highland' && RANGED_HERO_IDS.has(h.defId)
+          ? 1.8 * CELL_W
+          : homeTile?.terrain === 'highland'
+          ? 1.2 * CELL_W
+          : 0;
       const foundryAtk = this.getAdjacentFoundryAtkMult(h.homeRow, h.homeCol);
       const liubeiSpd = this.getLiubeiSpeedMult(h.x, h.y);
-      let atkSpeedMult = liubeiSpd * (this.frenzyTimer > 0 ? 1.4 : 1);
+      let atkSpeedMult =
+        liubeiSpd *
+        (this.frenzyTimer > 0 ? 1.4 : 1) *
+        (1 + (h.gearSpeedPct ?? 0)) *
+        cavAtkSpdMult;
       if (h.defId === 'zhouyu' && h.stance === 'assault') atkSpeedMult *= 1.35;
       if (h.defId === 'sunshangxiang' && h.stance === 'assault') atkSpeedMult *= 1.35;
       if (
@@ -3336,7 +4000,8 @@ export class GameEngine {
       }
 
       h.attackTimer = def.attackInterval;
-      h.rage = Math.min(100, h.rage + 12);
+      h.attackAnim = 0.38;
+      h.rage = Math.min(100, h.rage + 12 * (1 + (h.gearRagePct ?? 0)));
       let comboAtkMult = 1;
       if (h.defId === 'lubu' && this.isComboPassiveActive('yingxiong')) {
         comboAtkMult *= 1.3;
@@ -3352,6 +4017,7 @@ export class GameEngine {
         foundryAtk *
         techAtkMult *
         comboAtkMult *
+        cavDmgMult *
         (h.stance === 'assault' ? assaultStratDmg : 1);
 
       this.executeHeroAttack(h, target, baseDmg, canHitFort);
@@ -3408,9 +4074,24 @@ export class GameEngine {
         mult *= 1.5;
         critLabel = '五虎暴击!';
       }
+      if (h.gearCritBonus && h.gearCritBonus > 0 && Math.random() < h.gearCritBonus) {
+        mult *= 1.5;
+        critLabel = critLabel ?? '神兵暴击!';
+      }
+      const elemTag =
+        status === 'fire' || status === 'water' || status === 'lightning' || status === 'wind'
+          ? status
+          : 'physical';
       const finalAmt = dmg * mult;
-      this.damageEnemy(enemy, finalAmt, false, critLabel, critLabel ? '#ff595e' : '#fff', h.uid);
+      this.damageEnemy(enemy, finalAmt, false, critLabel, critLabel ? '#ff595e' : '#fff', h.uid, elemTag);
       if (status) this.applyStatus(enemy, status, 5.5);
+      // Taiping Scroll special: 24% bonus wind/lightning strike!
+      if (h.gearSpecials?.includes('taiping_proc') && enemy.hp > 0 && Math.random() < 0.24) {
+        const procElem: 'wind' | 'lightning' = Math.random() < 0.5 ? 'lightning' : 'wind';
+        this.vfx.addLightning(enemy.x, enemy.y - 95, enemy.x, enemy.y, procElem === 'lightning' ? '#9e8cff' : '#88f0ff');
+        this.damageEnemy(enemy, 45, false, '太平风雷!', '#a8e4ff', h.uid, procElem);
+        this.applyStatus(enemy, procElem, 5.0);
+      }
       return finalAmt;
     };
 
@@ -3424,11 +4105,14 @@ export class GameEngine {
       }
       case 'guanyu': {
         sound.playSlash();
-        this.vfx.addSlash(h.x + 28, h.y - 6, 54, -0.1, '#58dbff', 0.24);
-        this.vfx.addWave(h.x + 28, h.y, 68, '#3ec9ff', 0.22);
-        const hits = this.enemies.filter((e) => Math.abs(e.row - h.row) <= 1 && Math.abs(e.x - h.x) <= 130);
+        const wide = h.gearSpecials?.includes('qinglong_wide');
+        this.vfx.addSlash(h.x + 28, h.y - 6, wide ? 68 : 54, -0.1, '#58dbff', 0.24);
+        this.vfx.addWave(h.x + 28, h.y, wide ? 88 : 68, '#3ec9ff', 0.22);
+        const hits = this.enemies.filter(
+          (e) => Math.abs(e.row - h.row) <= 1 && Math.abs(e.x - h.x) <= (wide ? 185 : 130)
+        );
         if (hits.length > 0) {
-          for (const e of hits.slice(0, 3)) {
+          for (const e of hits.slice(0, wide ? 5 : 3)) {
             dealMelee(e, baseDmg, 'water');
           }
         } else if (canHitFort) {
@@ -3752,23 +4436,45 @@ export class GameEngine {
   private updateAllies(dt: number): void {
     for (const a of this.allies) {
       if (a.hitFlash > 0) a.hitFlash = Math.max(0, a.hitFlash - dt);
-      a.attackTimer -= dt * (this.frenzyTimer > 0 ? 1.35 : 1);
+      if (a.attackAnim && a.attackAnim > 0) a.attackAnim = Math.max(0, a.attackAnim - dt);
+
+      const aCell = this.worldToCell(a.x, a.y);
+      const aTerrain = aCell ? this.tiles[aCell.row]?.[aCell.col]?.terrain ?? 'plain' : 'plain';
+      let cavSpdMult = 1;
+      let cavAtkSpdMult = 1;
+      let cavDmgMult = 1;
+      if (a.kind === 'cavalry') {
+        if (aTerrain === 'water') {
+          cavSpdMult = 0.35;
+          cavAtkSpdMult = 0.55;
+          cavDmgMult = 0.6;
+        } else if (aTerrain === 'plain') {
+          cavSpdMult = 1.25;
+          cavDmgMult = 1.2;
+        } else if (aTerrain === 'grass_oil') {
+          cavSpdMult = 0.8;
+        }
+      }
+
+      a.attackTimer -= dt * (this.frenzyTimer > 0 ? 1.35 : 1) * cavAtkSpdMult;
 
       const target = this.enemies.find((e) => e.hp > 0 && e.row === a.row && Math.abs(e.x - a.x) <= 38);
       if (target) {
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
-          this.damageEnemy(target, a.atk, false);
+          a.attackAnim = 0.36;
+          this.damageEnemy(target, Math.round(a.atk * cavDmgMult), false);
           this.vfx.burst(target.x - 10, target.y, '#eee', 3, 45, 2.5);
         }
       } else if (a.x >= ENEMY_FORTRESS_X - 20) {
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
+          a.attackAnim = 0.36;
           const fortDmg = a.kind === 'cavalry' ? a.atk * 1.8 : a.atk * 1.15;
           this.damageEnemyFortress(fortDmg);
         }
       } else {
-        const spd = a.speed * (this.frenzyTimer > 0 ? 1.3 : 1);
+        const spd = a.speed * (this.frenzyTimer > 0 ? 1.3 : 1) * cavSpdMult;
         a.x += spd * dt;
       }
     }
@@ -3782,6 +4488,7 @@ export class GameEngine {
       if (e.hp <= 0) continue;
       if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
       if (e.stunTimer > 0) e.stunTimer = Math.max(0, e.stunTimer - dt);
+      if (e.attackAnim && e.attackAnim > 0) e.attackAnim = Math.max(0, e.attackAnim - dt);
 
       // Status decay & fire DoT
       for (const key of Object.keys(e.statuses) as Array<keyof typeof e.statuses>) {
@@ -3823,12 +4530,15 @@ export class GameEngine {
       if (e.stunTimer > 0) continue;
 
       // Find blocker / target within rangePx on same row respecting blockCount for melee enemies
+      const eTerrain = cell ? this.tiles[cell.row]?.[cell.col]?.terrain ?? 'plain' : 'plain';
       const target = this.findEnemyTarget(e, blockLoad);
       if (target) {
         e.blockedByUid = target.unit.uid;
-        e.attackTimer -= dt;
+        const cavWaterAtkSpd = e.kind === 'cavalry' && eTerrain === 'water' ? 0.55 : 1;
+        e.attackTimer -= dt * cavWaterAtkSpd;
         if (e.attackTimer <= 0) {
           e.attackTimer = e.attackInterval;
+          e.attackAnim = 0.4;
           if (e.kind === 'archer' || e.kind === 'boss_caocao_ship') {
             const charmAtkMult = e.statuses.charm > 0 ? 0.4 : 1;
             this.projectiles.push({
@@ -3849,18 +4559,64 @@ export class GameEngine {
               color: '#ff7070'
             });
           } else {
-            this.applyEnemyMeleeHit(e, target);
+            this.applyEnemyMeleeHit(e, target, eTerrain);
           }
         }
       } else {
         e.blockedByUid = null;
-        // March left
+        // March left with real Terrain x Unit speed modifiers
         let speedMult = 1;
         if (e.statuses.water > 0) speedMult *= shuiyanActive ? 0.55 : 0.72;
         if (e.statuses.wind > 0) speedMult *= 0.85;
         if (e.statuses.charm > 0) speedMult *= 0.25;
-        if (inWater) speedMult *= 0.85;
-        e.x -= e.speed * speedMult * dt;
+        if (e.kind === 'cavalry') {
+          if (eTerrain === 'water') {
+            speedMult *= 0.35;
+            const lastBog = this.waterBogTextTimers.get(e.uid) ?? -10;
+            if (this.elapsedTotal - lastBog >= 3.5) {
+              this.waterBogTextTimers.set(e.uid, this.elapsedTotal);
+              this.vfx.addText(e.x, e.y - 30, '🐎 涉水受阻!', '#7ad8ff', 11);
+            }
+          } else if (eTerrain === 'plain') {
+            speedMult *= 1.25;
+          } else if (eTerrain === 'grass_oil') {
+            speedMult *= 0.8;
+          }
+        } else if (e.kind === 'ram' && eTerrain === 'water') {
+          speedMult *= 0.55;
+        } else if (inWater) {
+          speedMult *= 0.85;
+        }
+
+        const stepPx = e.speed * speedMult * dt;
+        // Mountain Chokepoint Steering: enemies smoothly divert around impassable mountain crags!
+        const aheadCell = this.worldToCell(e.x - 62, e.y);
+        if (aheadCell && this.tiles[aheadCell.row]?.[aheadCell.col]?.terrain === 'mountain') {
+          let bestRow = e.row;
+          let bestDist = Infinity;
+          for (let r = 0; r < ROWS; r++) {
+            if (this.tiles[r]?.[aheadCell.col]?.terrain !== 'mountain') {
+              const d = Math.abs(r - e.row);
+              if (d < bestDist) {
+                bestDist = d;
+                bestRow = r;
+              }
+            }
+          }
+          const targetY = GRID_Y + bestRow * CELL_H + CELL_H / 2;
+          const dy = targetY - e.y;
+          if (Math.abs(dy) > 4) {
+            e.y += Math.sign(dy) * Math.min(Math.abs(dy), Math.max(55, stepPx * 1.45));
+          }
+          e.row = Math.max(0, Math.min(ROWS - 1, Math.floor((e.y - GRID_Y) / CELL_H)));
+          // Still nudge slightly left only if clear of the rock face
+          const immediateCell = this.worldToCell(e.x - 24, e.y);
+          if (!immediateCell || this.tiles[immediateCell.row]?.[immediateCell.col]?.terrain !== 'mountain') {
+            e.x -= stepPx * 0.45;
+          }
+        } else {
+          e.x -= stepPx;
+        }
 
         // Reached Player Citadel
         if (e.x <= PLAYER_CITADEL_X) {
@@ -3880,7 +4636,7 @@ export class GameEngine {
   private getUnitBlockCap(kind: 'hero' | 'building' | 'ally', unit: HeroInstance | BuildingInstance | AllyUnit): number {
     if (kind === 'hero') {
       const h = unit as HeroInstance;
-      const base = HERO_DEFS[h.defId].blockCount;
+      const base = HERO_DEFS[h.defId].blockCount + (h.gearBonusBlock ?? 0);
       return h.stance === 'guard' && base >= 2 ? base + 1 : base;
     }
     if (kind === 'building') {
@@ -3910,6 +4666,8 @@ export class GameEngine {
     let bestHeroDist = e.rangePx;
     for (const h of this.heroes) {
       if (h.row !== e.row || !hasSlot('hero', h)) continue;
+      // Units perched on mountain cliff ledges are immune to melee enemies!
+      if (!isRangedEnemy && this.tiles[h.homeRow]?.[h.homeCol]?.terrain === 'mountain') continue;
       const dist = e.x - h.x;
       if (dist >= -24 && dist <= bestHeroDist) {
         bestHeroDist = dist;
@@ -3932,6 +4690,7 @@ export class GameEngine {
     let bestBldDist = e.rangePx;
     for (const b of this.buildings) {
       if (b.row !== e.row || !hasSlot('building', b)) continue;
+      if (!isRangedEnemy && this.tiles[b.row]?.[b.col]?.terrain === 'mountain') continue;
       const dist = e.x - b.x;
       if (dist >= -24 && dist <= bestBldDist) {
         bestBldDist = dist;
@@ -3953,13 +4712,22 @@ export class GameEngine {
 
   private applyEnemyMeleeHit(
     e: EnemyInstance,
-    target: { kind: 'hero'; unit: HeroInstance } | { kind: 'building'; unit: BuildingInstance } | { kind: 'ally'; unit: AllyUnit }
+    target: { kind: 'hero'; unit: HeroInstance } | { kind: 'building'; unit: BuildingInstance } | { kind: 'ally'; unit: AllyUnit },
+    eTerrain: string = 'plain'
   ): void {
     const charmMult = e.statuses.charm > 0 ? 0.4 : 1;
-    const raw = e.kind === 'ram' && target.kind === 'building' ? e.atk * 1.65 : e.atk;
+    const cavTerrainMult =
+      e.kind === 'cavalry'
+        ? eTerrain === 'water'
+          ? 0.6
+          : eTerrain === 'plain'
+          ? 1.2
+          : 1
+        : 1;
+    const raw = (e.kind === 'ram' && target.kind === 'building' ? e.atk * 1.65 : e.atk) * cavTerrainMult;
     const dmg = Math.max(1, Math.round(raw * charmMult));
     if (target.kind === 'hero') {
-      this.damageHero(target.unit, dmg);
+      this.damageHero(target.unit, dmg, e);
     } else if (target.kind === 'ally') {
       target.unit.hp -= dmg;
       target.unit.hitFlash = 0.14;
@@ -3973,13 +4741,24 @@ export class GameEngine {
     }
   }
 
-  private damageHero(h: HeroInstance, rawDmg: number): void {
+  private damageHero(h: HeroInstance, rawDmg: number, attacker?: EnemyInstance): void {
     if (h.invulnTimer > 0 || this.taoyuanInvulnTimer > 0) return;
     let dmg = rawDmg;
     if (h.stance === 'guard') {
       if (h.defId === 'zhangfei') dmg *= 0.55;
       else if (h.defId === 'liubei') dmg *= 0.6;
       else dmg *= 0.8;
+    }
+    // Highland melee defender damage reduction (-15%)
+    const homeTile = this.tiles[h.homeRow]?.[h.homeCol];
+    if (homeTile?.terrain === 'highland' && !RANGED_HERO_IDS.has(h.defId)) {
+      dmg *= 0.85;
+    }
+    // Phoenix Armor relic special: reflect 35% fire damage + fire status!
+    if (attacker && attacker.hp > 0 && h.gearSpecials?.includes('phoenix_reflect')) {
+      const refl = Math.max(8, Math.round(rawDmg * 0.35));
+      this.damageEnemy(attacker, refl, true, `凤铠反焰 -${refl}`, '#ff8a3b', h.uid, 'fire');
+      this.applyStatus(attacker, 'fire', 4.0);
     }
     // Taoyuan damage share
     if (
@@ -3999,17 +4778,39 @@ export class GameEngine {
       }
     }
 
-    h.hp -= Math.round(dmg);
+    const appliedDmg = Math.round(dmg);
+    // Dilu Steed relic special: once per deployment fatal-blow save!
+    if (h.hp - appliedDmg <= 0 && !h.diluUsed && h.gearSpecials?.includes('dilu_shield')) {
+      h.diluUsed = true;
+      h.hp = Math.max(1, Math.round(h.maxHp * 0.32));
+      h.invulnTimer = 2.4;
+      h.hitFlash = 0.15;
+      this.vfx.addWave(h.x, h.y, 92, '#ffd166', 0.45);
+      this.vfx.burst(h.x, h.y, '#ffe899', 16, 120, 4);
+      this.vfx.addText(h.x, h.y - 36, '🐎 的卢护主 · 无敌 2.4s!', '#ffe066', 15);
+      sound.playCombo();
+      return;
+    }
+
+    h.hp -= appliedDmg;
     h.hitFlash = 0.15;
-    h.rage = Math.min(100, h.rage + 8);
+    h.rage = Math.min(100, h.rage + 8 * (1 + (h.gearRagePct ?? 0)));
   }
 
   private updateProjectiles(dt: number): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      // Zhou Yu's fireboats surge +25% faster across water tiles!
+      let boatBoost = 1;
+      if (p.kind === 'fireboat') {
+        const fc = this.worldToCell(p.x, p.y);
+        if (fc && this.tiles[fc.row]?.[fc.col]?.terrain === 'water') {
+          boatBoost = 1.25;
+        }
+      }
+      p.x += p.vx * boatBoost * dt;
+      p.y += p.vy * boatBoost * dt;
 
       if (p.life <= 0 || p.x < 0 || p.x > WORLD_W + 60) {
         this.projectiles.splice(i, 1);
@@ -4099,6 +4900,18 @@ export class GameEngine {
           p.hitIds.add(e.uid);
           const ignoreArmor = p.kind === 'meteor_arrow';
           const hitLabel = p.kind === 'meteor_arrow' ? '定军斩将!' : undefined;
+          const projElem: 'fire' | 'fireboat' | 'water' | 'lightning' | 'wind' | 'physical' =
+            p.kind === 'fireboat'
+              ? 'fireboat'
+              : p.kind === 'fire_arrow' || p.applyStatus === 'fire'
+              ? 'fire'
+              : p.kind === 'water_wave' || p.kind === 'frost_bolt' || p.applyStatus === 'water'
+              ? 'water'
+              : p.kind === 'lightning_orb' || p.kind === 'chakram' || p.applyStatus === 'lightning'
+              ? 'lightning'
+              : p.kind === 'wind_blade' || p.applyStatus === 'wind'
+              ? 'wind'
+              : 'physical';
           if (p.splashRadius > 0 && p.kind !== 'fireboat' && p.kind !== 'water_wave') {
             this.vfx.addWave(p.x, p.y, p.splashRadius, p.color, 0.28);
             if (p.kind === 'meteor_arrow') {
@@ -4113,14 +4926,23 @@ export class GameEngine {
                   ignoreArmor,
                   sub.uid === e.uid ? hitLabel : undefined,
                   p.color,
-                  p.sourceHeroUid
+                  p.sourceHeroUid,
+                  projElem
                 );
                 if (p.applyStatus) this.applyStatus(sub, p.applyStatus, p.applyStatus === 'charm' ? 2.6 : 5.5);
                 if (p.extraStatus) this.applyStatus(sub, p.extraStatus, p.extraStatus === 'charm' ? 1.8 : 5.5);
               }
             }
           } else {
-            this.damageEnemy(e, p.dmg, ignoreArmor, hitLabel, hitLabel ? p.color : '#fff', p.sourceHeroUid);
+            this.damageEnemy(
+              e,
+              p.dmg,
+              ignoreArmor,
+              hitLabel,
+              hitLabel ? p.color : '#fff',
+              p.sourceHeroUid,
+              projElem
+            );
             if (p.applyStatus) this.applyStatus(e, p.applyStatus, p.applyStatus === 'charm' ? 2.6 : 5.5);
             if (p.extraStatus) this.applyStatus(e, p.extraStatus, p.extraStatus === 'charm' ? 1.8 : 5.5);
           }

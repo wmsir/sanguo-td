@@ -1,8 +1,12 @@
 export type AssetKey =
   | 'map_base'
+  | 'map_mountain_valley'
+  | 'map_yangtze_river'
+  | 'map_frontier_bastion'
   | 'terrain_water'
   | 'terrain_oilgrass'
   | 'terrain_highland'
+  | 'terrain_mountain'
   | 'bld_granary'
   | 'bld_foundry'
   | 'bld_barricade'
@@ -47,9 +51,13 @@ export type AssetKey =
 
 const ASSET_PATHS: Record<AssetKey, string> = {
   map_base: 'assets/map/battlefield_base.jpg',
+  map_mountain_valley: 'assets/map/mountain_valley.jpg',
+  map_yangtze_river: 'assets/map/yangtze_river.jpg',
+  map_frontier_bastion: 'assets/map/frontier_bastion.jpg',
   terrain_water: 'assets/terrain/water.webp',
   terrain_oilgrass: 'assets/terrain/oilgrass.webp',
   terrain_highland: 'assets/terrain/highland.png',
+  terrain_mountain: 'assets/terrain/mountain.png',
   bld_granary: 'assets/buildings/granary.png',
   bld_foundry: 'assets/buildings/foundry.png',
   bld_barricade: 'assets/buildings/barricade.png',

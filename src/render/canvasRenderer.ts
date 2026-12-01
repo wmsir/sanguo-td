@@ -22,7 +22,8 @@ import {
   drawGrainOrb,
   drawHeroSprite,
   drawStrategicOutpost,
-  drawSupplyCrate
+  drawSupplyCrate,
+  drawWastelandPlot
 } from './sprites';
 
 // Pre-seeded ambient dust & drifting battle embers across wide world
@@ -35,14 +36,15 @@ const AMBIENT_MOTES = Array.from({ length: 42 }, (_, i) => ({
   isEmber: i % 3 === 0
 }));
 
-// Cached seamless 1920x560 stitched panorama (Left Han Citadel + 3-segment mirrored Loess Plains + Right Enemy Fortress)
-let cachedPanorama: HTMLCanvasElement | null = null;
-let cachedPanoramaSrc = '';
+// Cached seamless 2080x560 stitched panoramas keyed per mapTheme+src:
+// Left Han Citadel strictly inside [0..212], Open Loess/Valley/River Battlefield across [212..1806] (ZERO wall overlap under col 0..14!),
+// Right Enemy Palisade strictly inside [1806..2080].
+const cachedPanoramas = new Map<string, HTMLCanvasElement>();
 
-function getStitchedPanorama(mapImg: HTMLImageElement): HTMLCanvasElement {
-  if (cachedPanorama && cachedPanoramaSrc === mapImg.src) {
-    return cachedPanorama;
-  }
+function getStitchedPanorama(mapImg: HTMLImageElement, cacheKey: string): HTMLCanvasElement {
+  const fullKey = `${cacheKey}|${mapImg.src}`;
+  const hit = cachedPanoramas.get(fullKey);
+  if (hit) return hit;
 
   const off = document.createElement('canvas');
   off.width = WORLD_W;
@@ -52,48 +54,62 @@ function getStitchedPanorama(mapImg: HTMLImageElement): HTMLCanvasElement {
   const iw = mapImg.naturalWidth;
   const ih = mapImg.naturalHeight;
 
-  // Source fractions preserving 1:1 natural scale (no stretching!):
-  // Left Han Wall + Mid 1 (normal): [0.00..0.61] -> [0..781]
-  // Mid 2 (horizontally mirrored): [0.61..0.36] -> [781..1101] (exact mirror match at 0.61 & 0.36)
-  // Mid 3 + Right Enemy Palisade (normal): [0.36..1.00] -> [1101..1920]
-  const sx36 = Math.round(iw * 0.36);
-  const sx61 = Math.round(iw * 0.61);
+  // 1. Draw Seamless Open Battlefield Band wider [160 .. 1860] underneath first!
+  // Alternating mirrored segments of the pure mid-field band [0.22..0.76] guarantee zero internal seams!
+  const srcMidX = Math.round(iw * 0.22);
+  const srcMidW = Math.round(iw * 0.54);
+  const fieldStart = 160;
+  const fieldEnd = 1860;
+  const segW = 425;
+  let segIdx = 0;
+  for (let dx = fieldStart; dx < fieldEnd; dx += segW) {
+    const drawW = Math.min(segW + 2, fieldEnd - dx);
+    if (segIdx % 2 === 0) {
+      octx.drawImage(mapImg, srcMidX, 0, srcMidW, ih, dx, 0, drawW, STAGE_H);
+    } else {
+      octx.save();
+      octx.translate(dx + drawW, 0);
+      octx.scale(-1, 1);
+      octx.drawImage(mapImg, srcMidX, 0, srcMidW, ih, 0, 0, drawW, STAGE_H);
+      octx.restore();
+    }
+    segIdx++;
+  }
 
-  const dstMid1End = 781;
-  const dstMid2End = 1101;
+  // 2. Alpha-Feathered Left Han Citadel Wall [0 .. 228] (solid wall 0..178, smooth 50px alpha feather 178..228 -> ZERO cut seam!)
+  const leftDstW = 228;
+  const srcLeftW = Math.round(iw * 0.19);
+  const leftTmp = document.createElement('canvas');
+  leftTmp.width = leftDstW;
+  leftTmp.height = STAGE_H;
+  const lctx = leftTmp.getContext('2d')!;
+  lctx.drawImage(mapImg, 0, 0, srcLeftW, ih, 0, 0, leftDstW, STAGE_H);
+  lctx.globalCompositeOperation = 'destination-in';
+  const leftFade = lctx.createLinearGradient(0, 0, leftDstW, 0);
+  leftFade.addColorStop(0, 'rgba(0, 0, 0, 1)');
+  leftFade.addColorStop(178 / leftDstW, 'rgba(0, 0, 0, 1)');
+  leftFade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  lctx.fillStyle = leftFade;
+  lctx.fillRect(0, 0, leftDstW, STAGE_H);
+  octx.drawImage(leftTmp, 0, 0);
 
-  // 1. Left Han Citadel + Mid 1 as one continuous draw [0..0.61] -> [0..781] (zero seam at 256!)
-  octx.drawImage(mapImg, 0, 0, sx61, ih, 0, 0, dstMid1End + 1, STAGE_H);
-
-  // 2. Mid 2 horizontally mirrored [0.61..0.36] -> [781..1101]
-  octx.save();
-  octx.translate(dstMid2End + 1, 0);
-  octx.scale(-1, 1);
-  octx.drawImage(
-    mapImg,
-    sx36,
-    0,
-    sx61 - sx36,
-    ih,
-    0,
-    0,
-    dstMid2End - dstMid1End + 2,
-    STAGE_H
-  );
-  octx.restore();
-
-  // 3. Mid 3 + Right Enemy Fortress as one continuous draw [0.36..1.00] -> [1101..1920] (zero seam at 1638!)
-  octx.drawImage(
-    mapImg,
-    sx36,
-    0,
-    iw - sx36,
-    ih,
-    dstMid2End,
-    0,
-    WORLD_W - dstMid2End,
-    STAGE_H
-  );
+  // 3. Alpha-Feathered Right Enemy Palisade [1784 .. 2080] (smooth 52px alpha feather 1784..1836, solid palisade 1836..2080 -> ZERO cut seam!)
+  const rightDstX = 1784;
+  const rightDstW = WORLD_W - rightDstX; // 296px
+  const srcRightX = Math.round(iw * 0.785);
+  const rightTmp = document.createElement('canvas');
+  rightTmp.width = rightDstW;
+  rightTmp.height = STAGE_H;
+  const rctx = rightTmp.getContext('2d')!;
+  rctx.drawImage(mapImg, srcRightX, 0, iw - srcRightX, ih, 0, 0, rightDstW, STAGE_H);
+  rctx.globalCompositeOperation = 'destination-in';
+  const rightFade = rctx.createLinearGradient(0, 0, rightDstW, 0);
+  rightFade.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  rightFade.addColorStop(52 / rightDstW, 'rgba(0, 0, 0, 1)');
+  rightFade.addColorStop(1, 'rgba(0, 0, 0, 1)');
+  rctx.fillStyle = rightFade;
+  rctx.fillRect(0, 0, rightDstW, STAGE_H);
+  octx.drawImage(rightTmp, rightDstX, 0);
 
   // Subtle warm tactical darkening wash baked once for crisp unit contrast
   const contrastWash = octx.createLinearGradient(0, 0, 0, STAGE_H);
@@ -117,8 +133,7 @@ function getStitchedPanorama(mapImg: HTMLImageElement): HTMLCanvasElement {
   }
   octx.restore();
 
-  cachedPanorama = off;
-  cachedPanoramaSrc = mapImg.src;
+  cachedPanoramas.set(fullKey, off);
   return off;
 }
 
@@ -150,10 +165,14 @@ export function renderGame(
   ctx.scale(game.cameraZoom, game.cameraZoom);
   ctx.translate(-game.cameraX, -game.cameraY);
 
-  // 1. Photorealistic 2.5D Wide Panorama Base (1920x560 seamless Han Citadel -> 15-col Battlefield -> Enemy Fortress)
-  const mapImg = assets.get('map_base');
+  // 1. Photorealistic 2.5D Wide Biome Panorama Base (2080x560 seamless Han Citadel -> 15-col Battlefield -> Enemy Fortress)
+  const themeKey =
+    game.selectedMapTheme === 'loess_pass'
+      ? 'map_base'
+      : (`map_${game.selectedMapTheme}` as AssetKey);
+  const mapImg = assets.get(themeKey) ?? assets.get('map_base');
   if (mapImg) {
-    const pano = getStitchedPanorama(mapImg);
+    const pano = getStitchedPanorama(mapImg, game.selectedMapTheme);
     const visX = Math.max(0, Math.min(WORLD_W, Math.floor(game.cameraX) - 2));
     const visW = Math.min(WORLD_W - visX, Math.ceil(game.getVisibleWorldW()) + 6);
     ctx.drawImage(pano, visX, 0, visW, STAGE_H, visX, 0, visW, STAGE_H);
@@ -222,7 +241,7 @@ export function renderGame(
     const terrain = game.tiles[h.row]?.[h.col]?.terrain ?? 'plain';
     items.push({
       y: h.y + 1,
-      fn: () => drawHeroSprite(ctx, h, timeSec, isSel, terrain)
+      fn: () => drawHeroSprite(ctx, h, timeSec, isSel, terrain, h.gearVisual)
     });
   }
   for (const a of game.allies) {
@@ -331,6 +350,7 @@ function drawGridAndTerrain(ctx: CanvasRenderingContext2D, game: GameEngine, tim
   const waterImg = assets.get('terrain_water');
   const oilImg = assets.get('terrain_oilgrass');
   const highlandImg = assets.get('terrain_highland');
+  const mountainImg = assets.get('terrain_mountain' as AssetKey);
   const placingMode = game.selection !== null;
 
   for (let r = 0; r < ROWS; r++) {
@@ -441,6 +461,51 @@ function drawGridAndTerrain(ctx: CanvasRenderingContext2D, game: GameEngine, tim
         if (tile.occupantKind === 'none') {
           drawTerrainTag(ctx, x + 9, y + 17, '▲高台+射程', '#ffe094');
         }
+      } else if (tile.terrain === 'mountain') {
+        // 2.5D Mountain Crag Peak (impassable to enemy march, ranged cliff perch!)
+        ctx.fillStyle = 'rgba(8, 7, 6, 0.52)';
+        ctx.beginPath();
+        ctx.ellipse(x + CELL_W / 2 + 4, y + CELL_H - 12, CELL_W * 0.44, 16, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (mountainImg) {
+          ctx.drawImage(mountainImg, x - 4, y - 14, CELL_W + 8, CELL_H + 14);
+        } else {
+          // Procedural sculpted cliff fallback
+          const mg = ctx.createLinearGradient(x, y, x + CELL_W, y + CELL_H);
+          mg.addColorStop(0, '#7c7872');
+          mg.addColorStop(0.5, '#544e48');
+          mg.addColorStop(1, '#2b2520');
+          ctx.fillStyle = mg;
+          ctx.beginPath();
+          ctx.moveTo(x + 8, y + CELL_H - 12);
+          ctx.lineTo(x + CELL_W * 0.34, y + 16);
+          ctx.lineTo(x + CELL_W * 0.55, y + 6);
+          ctx.lineTo(x + CELL_W * 0.82, y + 28);
+          ctx.lineTo(x + CELL_W - 8, y + CELL_H - 12);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(230, 214, 184, 0.35)';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
+        if (tile.occupantKind === 'none') {
+          drawTerrainTag(ctx, x + 6, y + 16, '⛰险峰·远程+2格', '#d8e8ff');
+        }
+      }
+
+      // Development Mode Wasteland / Reclaimed Fertile Farmland Plots
+      if (tile.wasteland || tile.fertile) {
+        drawWastelandPlot(
+          ctx,
+          x + CELL_W / 2,
+          y + CELL_H / 2,
+          c,
+          r,
+          Boolean(tile.fertile),
+          time,
+          '+35%产'
+        );
       }
 
       // Ultra-subtle tactical survey corners (never obscures photographic earth; brightens while placing)
@@ -486,8 +551,8 @@ function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, t
   const flicker = 0.28 + 0.1 * Math.sin(time * 13);
 
   const braziers = [
-    { x: 112, y: 120, color: `rgba(255, 160, 50, ${flicker})` },
-    { x: 112, y: 440, color: `rgba(255, 160, 50, ${flicker})` },
+    { x: 158, y: 120, color: `rgba(255, 160, 50, ${flicker})` },
+    { x: 158, y: 440, color: `rgba(255, 160, 50, ${flicker})` },
     { x: ENEMY_FORTRESS_X + 62, y: 205, color: `rgba(255, 95, 35, ${flicker * 1.25})` },
     { x: ENEMY_FORTRESS_X + 62, y: 345, color: `rgba(255, 95, 35, ${flicker * 1.25})` }
   ];
@@ -559,6 +624,44 @@ function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, t
   ctx.font = 'bold 11px sans-serif';
   ctx.fillText(`${Math.round(game.enemyFortressHp)} / ${game.enemyFortressMaxHp}`, rpX + rpW / 2, rpY + 49);
 
+  // Development Mode Era 1-2 Enemy Fortress Iron Shield Visual
+  if (game.isEnemyFortressShielded()) {
+    ctx.save();
+    const shieldPulse = 0.35 + 0.15 * Math.sin(time * 4.5);
+    const sg = ctx.createLinearGradient(ENEMY_FORTRESS_X - 18, 0, ENEMY_FORTRESS_X + 26, 0);
+    sg.addColorStop(0, 'rgba(90, 210, 255, 0)');
+    sg.addColorStop(0.5, `rgba(110, 224, 255, ${shieldPulse})`);
+    sg.addColorStop(1, 'rgba(90, 210, 255, 0.08)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(ENEMY_FORTRESS_X - 18, GRID_Y, 44, ROWS * CELL_H);
+
+    ctx.strokeStyle = `rgba(140, 236, 255, ${shieldPulse + 0.3})`;
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([10, 6]);
+    ctx.lineDashOffset = -time * 24;
+    ctx.beginPath();
+    ctx.moveTo(ENEMY_FORTRESS_X - 4, GRID_Y + 6);
+    ctx.lineTo(ENEMY_FORTRESS_X - 4, GRID_Y + ROWS * CELL_H - 6);
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(12, 34, 48, 0.9)';
+    ctx.strokeStyle = '#74dcff';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(ENEMY_FORTRESS_X + 12, 64, WORLD_W - ENEMY_FORTRESS_X - 24, 42, 7);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#a8ecff';
+    ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
+    ctx.fillText('🛡 发育期铁盾 (-80%伤)', ENEMY_FORTRESS_X + (WORLD_W - ENEMY_FORTRESS_X) / 2, 82);
+    ctx.fillStyle = '#ffe08a';
+    ctx.font = '10.5px "Microsoft YaHei", sans-serif';
+    ctx.fillText('晋升阶段 3 解除护盾', ENEMY_FORTRESS_X + (WORLD_W - ENEMY_FORTRESS_X) / 2, 99);
+    ctx.restore();
+  }
+
   // Battle damage smoke on Enemy Fortress when damaged
   if (game.enemyFortressHp < game.enemyFortressMaxHp * 0.7) {
     for (let s = 0; s < 3; s++) {
@@ -614,7 +717,9 @@ function drawSelectedRangeOverlay(ctx: CanvasRenderingContext2D, game: GameEngin
     if (h) {
       const def = HERO_DEFS[h.defId];
       const homeTile = game.tiles[h.homeRow]?.[h.homeCol];
-      const rangePx = (def.rangeTiles + (homeTile?.terrain === 'highland' ? 1.5 : 0)) * CELL_W;
+      const elevBonus =
+        homeTile?.terrain === 'mountain' ? 2.0 : homeTile?.terrain === 'highland' ? 1.8 : 0;
+      const rangePx = (def.rangeTiles + elevBonus) * CELL_W;
       ctx.beginPath();
       ctx.arc(h.x, h.y, rangePx, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255, 214, 102, 0.05)';
@@ -646,7 +751,12 @@ function drawSelectedRangeOverlay(ctx: CanvasRenderingContext2D, game: GameEngin
     const b = game.buildings.find((x) => x.uid === game.inspect!.uid);
     if (b) {
       const tile = game.tiles[b.row]?.[b.col];
-      const highBonus = tile?.terrain === 'highland' ? 1.5 * CELL_W : 0;
+      const highBonus =
+        tile?.terrain === 'mountain'
+          ? 2.0 * CELL_W
+          : tile?.terrain === 'highland'
+          ? 1.8 * CELL_W
+          : 0;
       let rangePx = 0;
       let color = 'rgba(255, 214, 102, 0.45)';
       if (b.defId === 'arrow_tower') rangePx = 4.2 * CELL_W + highBonus;
@@ -678,7 +788,7 @@ function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine): 
 
   const x = GRID_X + col * CELL_W;
   const y = GRID_Y + row * CELL_H;
-  const canPlace = tile.occupantKind === 'none';
+  const canPlace = game.canPlaceSelectionOnTile(row, col);
 
   ctx.save();
   ctx.fillStyle = canPlace ? 'rgba(92, 232, 136, 0.22)' : 'rgba(255, 76, 76, 0.28)';
@@ -706,7 +816,8 @@ function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine): 
   if (canPlace && game.selection.kind === 'hero') {
     const def = HERO_DEFS[game.selection.id];
     const center = game.cellCenter(row, col);
-    const rangePx = (def.rangeTiles + (tile.terrain === 'highland' ? 1.5 : 0)) * CELL_W;
+    const elevBonus = tile.terrain === 'mountain' ? 2.0 : tile.terrain === 'highland' ? 1.8 : 0;
+    const rangePx = (def.rangeTiles + elevBonus) * CELL_W;
     ctx.beginPath();
     ctx.arc(center.x, center.y, rangePx, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(255, 214, 102, 0.52)';

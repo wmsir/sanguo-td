@@ -1,0 +1,1645 @@
+import { AssetKey, assets } from './assets';
+
+// ---------------------------------------------------------------------------
+// Per-UID Attack Swing & Distance-Coupled Stride State Tracker
+// ---------------------------------------------------------------------------
+
+interface UnitAnimState {
+  lastX: number;
+  lastY: number;
+  lastTime: number;
+  smoothSpeed: number;
+  stridePhase: number;
+  moveAmp: number;
+  lastTimer: number;
+  swingStartTime: number;
+  swingDuration: number;
+}
+
+const unitStateMap = new Map<number, UnitAnimState>();
+let lastUnitPruneTime = 0;
+
+export function clearAnimatedUnitCache(): void {
+  unitStateMap.clear();
+}
+
+export interface UnitSampledMotion {
+  stridePhase: number;
+  moveAmp: number;
+  smoothSpeed: number;
+  /** 0..1 progress through active 3-stage attack animation, or -1 if not attacking */
+  swingProgress: number;
+  /** Distance-coupled wheel rotation angle (radians): moving left rolls counter-clockwise */
+  wheelAngle: number;
+}
+
+/**
+ * Samples walking gait, wheel roll angle, and 3-stage attack swing progress (`0..1` or `-1`).
+ * Automatically supports BOTH explicit `attackAnim > 0` from GameEngine AND automatic
+ * upward-reset edge-detection on `attackTimer` / `actionTimer` so attacks animate reliably
+ * even if a unit relies solely on its attack cooldown timer.
+ */
+export function sampleUnitMotion(
+  uid: number,
+  x: number,
+  y: number,
+  time: number,
+  timer: number,
+  attackAnim: number | undefined,
+  explicitMoving: boolean | undefined,
+  isStunned: boolean,
+  strideScale = 0.24,
+  swingDuration = 0.42,
+  wheelRadius = 11
+): UnitSampledMotion {
+  let st = unitStateMap.get(uid);
+  if (!st) {
+    st = {
+      lastX: x,
+      lastY: y,
+      lastTime: time,
+      smoothSpeed: explicitMoving === false ? 0 : 40,
+      stridePhase: (uid * 1.91) % (Math.PI * 2),
+      moveAmp: explicitMoving === false ? 0 : 1,
+      lastTimer: timer,
+      swingStartTime: -999,
+      swingDuration
+    };
+    unitStateMap.set(uid, st);
+  } else {
+    const rawDt = time - st.lastTime;
+    if (rawDt > 0.0001) {
+      if (rawDt > 0.35) {
+        // Resumed from pause / tab switch
+        st.lastX = x;
+        st.lastY = y;
+        st.lastTime = time;
+        st.lastTimer = timer;
+      } else {
+        const dt = Math.min(0.06, rawDt);
+        const dx = x - st.lastX;
+        const dy = y - st.lastY;
+        const dist = Math.hypot(dx, dy);
+        const instSpeed = dist / dt;
+        st.smoothSpeed += (instSpeed - st.smoothSpeed) * Math.min(1, dt * 12);
+
+        const moving =
+          !isStunned &&
+          (explicitMoving !== undefined ? explicitMoving : st.smoothSpeed > 5.5 || dist > 0.25);
+        const targetAmp = moving ? 1 : 0;
+        st.moveAmp += (targetAmp - st.moveAmp) * Math.min(1, dt * 11);
+
+        if (moving) {
+          // Couple stride phase to actual travel distance + baseline rhythmic cadence
+          st.stridePhase += dist * strideScale + dt * 3.8;
+        }
+
+        // Detect fresh attack trigger whenever cooldown timer jumps upward (e.g. <=0 -> attackInterval)
+        if (!isStunned && timer > st.lastTimer + 0.14) {
+          st.swingStartTime = time;
+          st.swingDuration = swingDuration;
+        }
+
+        st.lastX = x;
+        st.lastY = y;
+        st.lastTime = time;
+        st.lastTimer = timer;
+      }
+    }
+
+    if (unitStateMap.size > 320 && time - lastUnitPruneTime > 5) {
+      lastUnitPruneTime = time;
+      for (const [k, v] of unitStateMap) {
+        if (time - v.lastTime > 8) unitStateMap.delete(k);
+      }
+    }
+  }
+
+  let swingProgress = -1;
+  if (!isStunned) {
+    if (attackAnim !== undefined && attackAnim > 0) {
+      swingProgress = Math.max(0, Math.min(1, 1 - attackAnim / swingDuration));
+    } else {
+      const elapsed = time - st.swingStartTime;
+      if (elapsed >= 0 && elapsed <= st.swingDuration) {
+        swingProgress = elapsed / st.swingDuration;
+      }
+    }
+  }
+
+  // True rolling physics: moving right (+x) rotates clockwise (+angle); moving left (-x) counter-clockwise (-angle)
+  const wheelAngle = x / Math.max(4, wheelRadius);
+
+  return {
+    stridePhase: st.stridePhase,
+    moveAmp: st.moveAmp,
+    smoothSpeed: st.smoothSpeed,
+    swingProgress,
+    wheelAngle
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Offscreen Torso & Chassis Cutout Cache (SINGLE gradient + SINGLE fillRect!)
+// ---------------------------------------------------------------------------
+
+const cutoutCache = new WeakMap<HTMLImageElement, Map<string, HTMLCanvasElement>>();
+
+/**
+ * Masks off the static lower legs of a humanoid sprite with a single full-height
+ * `destination-in` gradient (zero double-fillRect erasure bugs!).
+ */
+function getTorsoCutout(
+  img: HTMLImageElement,
+  fadeStart: number,
+  fadeEnd: number
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  if (w <= 0 || h <= 0) return null;
+
+  let map = cutoutCache.get(img);
+  if (!map) {
+    map = new Map();
+    cutoutCache.set(img, map);
+  }
+  const key = `${fadeStart.toFixed(3)}_${fadeEnd.toFixed(3)}`;
+  const hit = map.get(key);
+  if (hit) return hit;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const cctx = canvas.getContext('2d');
+  if (!cctx) return null;
+
+  cctx.drawImage(img, 0, 0, w, h);
+  cctx.globalCompositeOperation = 'destination-in';
+
+  const s0 = Math.max(0, Math.min(0.98, fadeStart));
+  const s1 = Math.max(s0 + 0.005, Math.min(1, fadeEnd));
+  const mid = s0 + (s1 - s0) * 0.55;
+
+  const grad = cctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(s0, 'rgba(255,255,255,1)');
+  grad.addColorStop(mid, 'rgba(255,255,255,0.68)');
+  grad.addColorStop(s1, 'rgba(255,255,255,0)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+
+  cctx.fillStyle = grad;
+  cctx.fillRect(0, 0, w, h);
+
+  map.set(key, canvas);
+  return canvas;
+}
+
+/**
+ * Masks out static wheel circles on `enemy_ram.png` so our live rotating 2.5D spoked
+ * siege wheels spin cleanly without static wheel spokes bleeding through behind them.
+ */
+function getRamChassisCutout(img: HTMLImageElement): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  if (w <= 0 || h <= 0) return null;
+
+  let map = cutoutCache.get(img);
+  if (!map) {
+    map = new Map();
+    cutoutCache.set(img, map);
+  }
+  const hit = map.get('ram_chassis');
+  if (hit) return hit;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const cctx = canvas.getContext('2d');
+  if (!cctx) return null;
+
+  cctx.drawImage(img, 0, 0, w, h);
+
+  // Softly punch out the 3 visible static wheel disks + protruding ram head so live animated parts shine cleanly
+  cctx.save();
+  cctx.globalCompositeOperation = 'destination-out';
+  const staticWheels = [
+    { ux: 0.22, uy: 0.785, rx: 0.115, ry: 0.135 },
+    { ux: 0.655, uy: 0.825, rx: 0.12, ry: 0.165 },
+    { ux: 0.915, uy: 0.745, rx: 0.105, ry: 0.155 }
+  ];
+  for (const wh of staticWheels) {
+    cctx.beginPath();
+    cctx.ellipse(wh.ux * w, wh.uy * h, wh.rx * w, wh.ry * h, 0, 0, Math.PI * 2);
+    cctx.fill();
+  }
+  // Punch out protruding static dragon ram head on far left so animated ramming beam has zero double-head ghosting
+  cctx.beginPath();
+  cctx.roundRect(0, h * 0.50, w * 0.235, h * 0.27, 8);
+  cctx.fill();
+  cctx.restore();
+
+  map.set('ram_chassis', canvas);
+  return canvas;
+}
+
+// ---------------------------------------------------------------------------
+// Shaded Anatomical Leg & Armored Boot Primitives (NO cartoon outlines)
+// ---------------------------------------------------------------------------
+
+export interface LegArmorPalette {
+  thighLit: string;
+  thighMid: string;
+  thighDark: string;
+  greaveLit: string;
+  greaveMid: string;
+  greaveDark: string;
+  kneeAccent: string;
+  bootLit: string;
+  bootDark: string;
+}
+
+function drawTaperedSegment(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  r0: number,
+  r1: number,
+  lit: string,
+  mid: string,
+  dark: string
+): void {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.05) return;
+  const nx = dy / len;
+  const ny = -dx / len;
+  const mx = (x0 + x1) * 0.5;
+  const my = (y0 + y1) * 0.5;
+  const rm = (r0 + r1) * 0.5;
+
+  const grad = ctx.createLinearGradient(mx + nx * rm, my + ny * rm, mx - nx * rm, my - ny * rm);
+  grad.addColorStop(0, lit);
+  grad.addColorStop(0.5, mid);
+  grad.addColorStop(1, dark);
+
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(x0 + nx * r0, y0 + ny * r0);
+  ctx.lineTo(x1 + nx * r1, y1 + ny * r1);
+  ctx.quadraticCurveTo(x1 + (dx / len) * r1 * 0.75, y1 + (dy / len) * r1 * 0.75, x1 - nx * r1, y1 - ny * r1);
+  ctx.lineTo(x0 - nx * r0, y0 - ny * r0);
+  ctx.quadraticCurveTo(x0 - (dx / len) * r0 * 0.75, y0 - (dy / len) * r0 * 0.75, x0 + nx * r0, y0 + ny * r0);
+  ctx.closePath();
+  ctx.fill();
+}
+
+/**
+ * Draws one articulated armored humanoid leg (thigh + knee poleyn + armored greave + war boot)
+ * in unit-local space where `+x` is forward and `y = 0` is ground level.
+ */
+function drawArmoredLeg(
+  ctx: CanvasRenderingContext2D,
+  hipX: number,
+  hipY: number,
+  legLen: number,
+  phase: number,
+  moveAmp: number,
+  combatLunge: number,
+  pal: LegArmorPalette,
+  isFar: boolean,
+  thickness = 1.0
+): { footX: number; footY: number } {
+  const L1 = legLen * 0.52;
+  const L2 = legLen * 0.48;
+
+  // When marching: natural counter-phase high-knee walk stride; when fighting: planted wide combat lunge
+  const sinP = Math.sin(phase);
+  const lift = Math.max(0, Math.cos(phase - 0.15));
+
+  const idleSpread = isFar ? -0.24 : 0.22;
+  const lungeShift = isFar ? -combatLunge * 0.28 : combatLunge * 0.34;
+  const marchHip = sinP * 0.58 * moveAmp;
+  const hipAngle = idleSpread * (1 - moveAmp * 0.85) + marchHip + lungeShift;
+
+  // Knee only bends BACKWARD (negative relative to thigh in +x forward space)
+  const marchKnee = (0.12 + 0.78 * Math.pow(lift, 1.15)) * moveAmp;
+  const idleKnee = isFar ? 0.18 : 0.12;
+  const shinAngle = hipAngle - (idleKnee * (1 - moveAmp) + marchKnee);
+
+  const kneeX = hipX + Math.sin(hipAngle) * L1;
+  const kneeY = hipY + Math.cos(hipAngle) * L1;
+  const ankleX = kneeX + Math.sin(shinAngle) * L2;
+  const ankleY = Math.min(-1.6, kneeY + Math.cos(shinAngle) * L2);
+
+  ctx.save();
+
+  // 1. Armored thigh (far leg uses darkened palette directly for fast, portable 2.5D depth)
+  drawTaperedSegment(
+    ctx,
+    hipX,
+    hipY,
+    kneeX,
+    kneeY,
+    3.9 * thickness,
+    2.9 * thickness,
+    isFar ? pal.thighMid : pal.thighLit,
+    isFar ? pal.thighDark : pal.thighMid,
+    pal.thighDark
+  );
+
+  // 2. Armored shin greave
+  drawTaperedSegment(
+    ctx,
+    kneeX,
+    kneeY,
+    ankleX,
+    ankleY,
+    2.9 * thickness,
+    2.1 * thickness,
+    isFar ? pal.greaveMid : pal.greaveLit,
+    isFar ? pal.greaveDark : pal.greaveMid,
+    pal.greaveDark
+  );
+
+  // 3. Sculpted knee guard roundel (poleyn)
+  ctx.fillStyle = isFar ? pal.greaveDark : pal.kneeAccent;
+  ctx.beginPath();
+  ctx.arc(kneeX + 0.6 * thickness, kneeY, 2.55 * thickness, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 4. Sculpted leather/iron war boot planted or angled on toe-off
+  const bootTilt = Math.max(-0.28, Math.min(0.32, shinAngle * 0.42));
+  ctx.save();
+  ctx.translate(ankleX, ankleY + 0.8);
+  ctx.rotate(bootTilt);
+  const bg = ctx.createLinearGradient(-3 * thickness, -2 * thickness, 5 * thickness, 2.5 * thickness);
+  bg.addColorStop(0, isFar ? pal.bootDark : pal.bootLit);
+  bg.addColorStop(1, pal.bootDark);
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(-2.6 * thickness, -1.6 * thickness);
+  ctx.lineTo(2.4 * thickness, -1.3 * thickness);
+  ctx.quadraticCurveTo(5.6 * thickness, -0.4 * thickness, 5.4 * thickness, 1.8 * thickness);
+  ctx.lineTo(-2.8 * thickness, 1.8 * thickness);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+
+  return { footX: ankleX, footY: ankleY + 2 };
+}
+
+// ---------------------------------------------------------------------------
+// 3-Stage Weapon Slash / Spear Thrust / Bow Draw Overlays
+// ---------------------------------------------------------------------------
+
+export type UnitWeaponKind =
+  | 'spear'
+  | 'saber'
+  | 'axe_glaive'
+  | 'halberd'
+  | 'crossbow'
+  | 'longbow'
+  | 'twin_swords'
+  | 'chakram'
+  | 'fan_wind'
+  | 'fan_fire'
+  | 'ribbon_charm'
+  | 'arcane_frost';
+
+/**
+ * Evaluates 3-stage melee choreography curve (`0..1`):
+ * - Stage 1 (0.00–0.28): High overhead wind-up / pull-back (`armAngle` back, `lunge` < 0)
+ * - Stage 2 (0.28–0.64): Explosive 135° slash or forward spear thrust (`slashAlpha` peaks!)
+ * - Stage 3 (0.64–1.00): Inertial follow-through easing smoothly back to ready guard
+ */
+function evalThreeStageMelee(p: number): {
+  bodyLunge: number;
+  bodyTilt: number;
+  armAngle: number; // radians relative to horizontal forward (negative = raised up/back, positive = swung down/forward)
+  thrustDist: number;
+  slashAlpha: number;
+  slashSweep: number; // 0..1 progress along crescent arc
+  sparkAlpha: number;
+} {
+  if (p < 0) {
+    return { bodyLunge: 0, bodyTilt: 0, armAngle: -0.35, thrustDist: 0, slashAlpha: 0, slashSweep: 0, sparkAlpha: 0 };
+  }
+
+  if (p < 0.28) {
+    // Stage 1: Coiled wind-up raising weapon overhead
+    const u = p / 0.28;
+    const ease = u * (2 - u);
+    return {
+      bodyLunge: -3.2 * ease,
+      bodyTilt: -0.14 * ease,
+      armAngle: -0.35 - 1.55 * ease, // raises sharply up & back to ~ -109 deg
+      thrustDist: -5.5 * ease,
+      slashAlpha: 0,
+      slashSweep: 0,
+      sparkAlpha: 0
+    };
+  }
+
+  if (p < 0.64) {
+    // Stage 2: Explosive 135° downward slash / forward thrust
+    const u = (p - 0.28) / 0.36;
+    const snap = Math.pow(u, 0.58);
+    return {
+      bodyLunge: -3.2 + 13.5 * snap,
+      bodyTilt: -0.14 + 0.31 * snap,
+      armAngle: -1.9 + 2.45 * snap, // sweeps ~140° through to +31 deg down-forward
+      thrustDist: -5.5 + 23.5 * snap,
+      slashAlpha: Math.sin(u * Math.PI),
+      slashSweep: snap,
+      sparkAlpha: u > 0.32 && u < 0.88 ? Math.sin(((u - 0.32) / 0.56) * Math.PI) : 0
+    };
+  }
+
+  // Stage 3: Follow-through rebound returning smoothly to guard
+  const u = (p - 0.64) / 0.36;
+  const ease = 1 - Math.pow(1 - u, 2);
+  return {
+    bodyLunge: 10.3 * (1 - ease),
+    bodyTilt: 0.17 * (1 - ease),
+    armAngle: 0.55 - 0.9 * ease,
+    thrustDist: 18 * (1 - ease),
+    slashAlpha: Math.max(0, (1 - u * 1.8) * 0.45),
+    slashSweep: 1,
+    sparkAlpha: 0
+  };
+}
+
+/**
+ * Draws an articulated swinging weapon (saber, spear, heavy glaive, halberd) + gleaming
+ * crescent slash arc (月牙刀光斩击拖尾) + hit impact sparks in unit-local (+x forward) space.
+ */
+function drawWeaponSwingOverlay(
+  ctx: CanvasRenderingContext2D,
+  kind: UnitWeaponKind,
+  shoulderX: number,
+  shoulderY: number,
+  swingProgress: number,
+  stridePhase: number,
+  moveAmp: number,
+  scale: number,
+  accentColor: string
+): void {
+  const isAttacking = swingProgress >= 0;
+  const stage = evalThreeStageMelee(swingProgress);
+
+  // Subtle ambient arm sway while marching so carried weapon feels alive
+  const marchSway = isAttacking ? 0 : Math.sin(stridePhase) * 0.12 * moveAmp;
+
+  ctx.save();
+
+  if (kind === 'spear') {
+    // Thrusting steel spear (Ally Footman, Zhang Fei, Zhao Yun)
+    const thrust = isAttacking ? stage.thrustDist * scale : Math.sin(stridePhase) * 2.5 * moveAmp;
+    const pitch = isAttacking ? (swingProgress < 0.28 ? -0.14 : 0.04) : -0.12 + marchSway * 0.4;
+
+    if (isAttacking) {
+      ctx.save();
+      ctx.translate(shoulderX + thrust, shoulderY);
+      ctx.rotate(pitch);
+
+      // Hardwood shaft + steel leaf spearhead
+      const shaftGrad = ctx.createLinearGradient(-16 * scale, 0, 26 * scale, 0);
+      shaftGrad.addColorStop(0, '#3e2716');
+      shaftGrad.addColorStop(0.6, '#6e4728');
+      shaftGrad.addColorStop(1, '#3b2414');
+      ctx.fillStyle = shaftGrad;
+      ctx.fillRect(-16 * scale, -1.3 * scale, 40 * scale, 2.6 * scale);
+
+      // Gleaming steel spearhead
+      const bladeGrad = ctx.createLinearGradient(22 * scale, -3 * scale, 36 * scale, 3 * scale);
+      bladeGrad.addColorStop(0, '#788494');
+      bladeGrad.addColorStop(0.5, '#f2f7ff');
+      bladeGrad.addColorStop(1, '#586270');
+      ctx.fillStyle = bladeGrad;
+      ctx.beginPath();
+      ctx.moveTo(22 * scale, -1.6 * scale);
+      ctx.lineTo(27 * scale, -3.4 * scale);
+      ctx.lineTo(37 * scale, 0);
+      ctx.lineTo(27 * scale, 3.4 * scale);
+      ctx.lineTo(22 * scale, 1.6 * scale);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Piercing spear-lance air-burst & gleaming thrust streak on Stage 2
+    if (stage.slashAlpha > 0.06) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const tipX = shoulderX + (26 + stage.thrustDist * 1.15) * scale;
+      const tipY = shoulderY - 1 * scale;
+      const g = ctx.createLinearGradient(tipX - 36 * scale, tipY, tipX + 10 * scale, tipY);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.65, accentColor);
+      g.addColorStop(1, 'rgba(255,255,255,0.95)');
+      ctx.globalAlpha = stage.slashAlpha * 0.88;
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(tipX - 34 * scale, tipY - 1.2 * scale);
+      ctx.lineTo(tipX + 12 * scale, tipY);
+      ctx.lineTo(tipX - 34 * scale, tipY + 1.2 * scale);
+      ctx.closePath();
+      ctx.fill();
+
+      // Speed shock cone rings
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 1.6 * scale;
+      ctx.globalAlpha = stage.slashAlpha * 0.65;
+      ctx.beginPath();
+      ctx.arc(tipX - 6 * scale, tipY, 8 * scale, -0.7, 0.7);
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else if (kind === 'saber' || kind === 'axe_glaive' || kind === 'halberd' || kind === 'twin_swords') {
+    // 3-Stage Overhead Slash (Saber / Guandao / Heavy Glaive / Sky Piercer Halberd / Twin Swords)
+    const bladeLen =
+      kind === 'halberd' || kind === 'axe_glaive' ? 36 * scale : kind === 'twin_swords' ? 25 * scale : 27 * scale;
+
+    if (isAttacking) {
+      ctx.save();
+      ctx.translate(shoulderX + stage.bodyLunge * 0.45 * scale, shoulderY);
+      ctx.rotate(stage.armAngle);
+
+      // Armored forearm swinging the weapon
+      drawTaperedSegment(ctx, 0, 0, 10 * scale, 0, 2.7 * scale, 2.1 * scale, '#8f7d65', '#4b3f33', '#231c17');
+
+      if (kind === 'saber' || kind === 'twin_swords') {
+        // Curved Han ring-pommel saber (环首刀 / 宝剑)
+        ctx.fillStyle = '#c49b4e';
+        ctx.fillRect(8.5 * scale, -2.6 * scale, 2.2 * scale, 5.2 * scale);
+
+        const bGrad = ctx.createLinearGradient(10 * scale, -2.5 * scale, (10 + bladeLen) * scale, 2 * scale);
+        bGrad.addColorStop(0, '#8d96a3');
+        bGrad.addColorStop(0.5, '#f4f8ff');
+        bGrad.addColorStop(1, '#cdd6e3');
+        ctx.fillStyle = bGrad;
+        ctx.beginPath();
+        ctx.moveTo(10.5 * scale, -1.6 * scale);
+        ctx.quadraticCurveTo((10 + bladeLen * 0.65) * scale, -3.4 * scale, (10 + bladeLen) * scale, -0.4 * scale);
+        ctx.lineTo((10 + bladeLen * 0.88) * scale, 2.0 * scale);
+        ctx.quadraticCurveTo((10 + bladeLen * 0.45) * scale, 1.4 * scale, 10.5 * scale, 1.4 * scale);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        // Polearm shaft + curved heavy warlord crescent blade (大刀 / 偃月刀 / 方天画戟)
+        ctx.fillStyle = '#4a2e1a';
+        ctx.fillRect(-6 * scale, -1.3 * scale, (bladeLen + 4) * scale, 2.6 * scale);
+
+        const headX = (bladeLen - 6) * scale;
+        const bGrad = ctx.createLinearGradient(headX, -6 * scale, headX + 16 * scale, 5 * scale);
+        bGrad.addColorStop(0, '#727a88');
+        bGrad.addColorStop(0.5, '#f2f6ff');
+        bGrad.addColorStop(1, '#585f6b');
+        ctx.fillStyle = bGrad;
+        ctx.beginPath();
+        ctx.moveTo(headX, -1.6 * scale);
+        ctx.quadraticCurveTo(headX + 8 * scale, -7.8 * scale, headX + 17 * scale, -1.2 * scale);
+        ctx.quadraticCurveTo(headX + 10 * scale, 3.6 * scale, headX, 2.2 * scale);
+        ctx.closePath();
+        ctx.fill();
+
+        if (kind === 'halberd') {
+          // Twin crimson-gold crescent ears of Sky Piercer Halberd
+          ctx.fillStyle = '#e8c468';
+          ctx.beginPath();
+          ctx.arc(headX + 3 * scale, 0, 2.4 * scale, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#dde6f2';
+          ctx.beginPath();
+          ctx.moveTo(headX + 2 * scale, 2 * scale);
+          ctx.quadraticCurveTo(headX + 7 * scale, 7.5 * scale, headX + 12 * scale, 3.5 * scale);
+          ctx.quadraticCurveTo(headX + 7 * scale, 4.2 * scale, headX + 2 * scale, 2 * scale);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Gleaming 135° Crescent Slash Trail (月牙刀光斩击拖尾) + Impact Sparks
+    if (stage.slashAlpha > 0.04) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(shoulderX + 8 * scale, shoulderY + 2 * scale);
+
+      const arcR = (kind === 'halberd' || kind === 'axe_glaive' ? 38 : 29) * scale;
+      const startAng = -1.78;
+      const endAng = startAng + 2.38 * stage.slashSweep;
+
+      // Outer luminous colored crescent blade swath
+      ctx.globalAlpha = stage.slashAlpha * 0.72;
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = (kind === 'halberd' || kind === 'axe_glaive' ? 9.5 : 7.0) * scale;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, arcR, startAng, endAng);
+      ctx.stroke();
+
+      // Inner razor-white metallic core glint
+      ctx.globalAlpha = stage.slashAlpha * 0.92;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6 * scale;
+      ctx.beginPath();
+      ctx.arc(0, 0, arcR + 1.5 * scale, Math.max(startAng, endAng - 1.35), endAng);
+      ctx.stroke();
+
+      // Second crossed slash arc for Twin Swords (Liu Bei)
+      if (kind === 'twin_swords') {
+        ctx.globalAlpha = stage.slashAlpha * 0.65;
+        ctx.strokeStyle = '#ffe588';
+        ctx.lineWidth = 4.2 * scale;
+        ctx.beginPath();
+        ctx.arc(-4 * scale, 4 * scale, arcR * 0.82, -0.7, -0.7 + 1.8 * stage.slashSweep);
+        ctx.stroke();
+      }
+
+      // Hit impact star flash + flying steel sparks at front strike apex
+      if (stage.sparkAlpha > 0.05) {
+        const ix = Math.cos(endAng - 0.15) * arcR;
+        const iy = Math.sin(endAng - 0.15) * arcR;
+        ctx.globalAlpha = stage.sparkAlpha * 0.95;
+        const sg = ctx.createRadialGradient(ix, iy, 1, ix, iy, 12 * scale);
+        sg.addColorStop(0, '#ffffff');
+        sg.addColorStop(0.45, accentColor);
+        sg.addColorStop(1, 'rgba(255, 220, 120, 0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(ix, iy, 12 * scale, 0, Math.PI * 2);
+        ctx.fill();
+
+        for (let k = 0; k < 4; k++) {
+          const sa = -0.9 + k * 0.6;
+          const dist = (6 + k * 3.5) * scale * (1.2 - stage.sparkAlpha * 0.4);
+          ctx.fillStyle = '#fff5c8';
+          ctx.beginPath();
+          ctx.arc(ix + Math.cos(sa) * dist, iy + Math.sin(sa) * dist, 1.5 * scale, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+  } else if (kind === 'crossbow' || kind === 'longbow') {
+    // Bow / Crossbow draw tension + arrow nock + vibrating bowstring snap on release!
+    const bx = shoulderX + 15 * scale;
+    const by = shoulderY - 2 * scale;
+    const bowH = (kind === 'longbow' ? 21 : 12) * scale;
+    const pull = isAttacking
+      ? swingProgress < 0.25
+        ? (swingProgress / 0.25) * 8 * scale // peak pull just before snap
+        : Math.sin((swingProgress - 0.25) * 38) * (1 - swingProgress) * 4.5 * scale // damped string twang!
+      : 3.5 * scale;
+
+    ctx.save();
+    // Curved bow limb overlay (prominent during attack draw/release)
+    if (isAttacking) {
+      ctx.strokeStyle = kind === 'longbow' ? '#d9ad52' : '#8a5d32';
+      ctx.lineWidth = 2.2 * scale;
+      ctx.beginPath();
+      ctx.moveTo(bx - 3 * scale, by - bowH);
+      ctx.quadraticCurveTo(bx + 7 * scale, by, bx - 3 * scale, by + bowH);
+      ctx.stroke();
+
+      // Taut / vibrating bowstring
+      ctx.strokeStyle = 'rgba(255, 244, 210, 0.9)';
+      ctx.lineWidth = 1.15 * scale;
+      ctx.beginPath();
+      ctx.moveTo(bx - 3 * scale, by - bowH);
+      ctx.lineTo(bx - 3 * scale - pull, by);
+      ctx.lineTo(bx - 3 * scale, by + bowH);
+      ctx.stroke();
+
+      // Nocked glowing arrow shaft during draw phase
+      if (swingProgress < 0.34) {
+        ctx.strokeStyle = '#ffd166';
+        ctx.lineWidth = 1.6 * scale;
+        ctx.beginPath();
+        ctx.moveTo(bx - 3 * scale - pull, by);
+        ctx.lineTo(bx + 13 * scale, by);
+        ctx.stroke();
+      } else if (swingProgress < 0.65) {
+        // Release spark burst right as arrow leaves bow!
+        const flash = 1 - (swingProgress - 0.34) / 0.31;
+        ctx.globalCompositeOperation = 'lighter';
+        const fg = ctx.createRadialGradient(bx + 7 * scale, by, 1, bx + 7 * scale, by, 13 * scale);
+        fg.addColorStop(0, `rgba(255, 248, 198, ${flash * 0.92})`);
+        fg.addColorStop(0.55, accentColor);
+        fg.addColorStop(1, 'rgba(255, 160, 40, 0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(bx + 7 * scale, by, 13 * scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  } else if (isAttacking) {
+    // Strategist / Dancer / Chakram flourish (Zhuge Liang, Zhou Yu, Diao Chan, Guo Jia, Sun Shangxiang)
+    const p = swingProgress;
+    const waveAlpha = Math.sin(p * Math.PI);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.translate(shoulderX + 12 * scale, shoulderY - 2 * scale);
+
+    if (kind === 'chakram') {
+      // Whirling golden-electric crescent chakram launch arc
+      const rx = p * 24 * scale;
+      const spin = p * Math.PI * 3.5;
+      ctx.save();
+      ctx.translate(rx, -4 * scale);
+      ctx.rotate(spin);
+      ctx.globalAlpha = waveAlpha * 0.92;
+      ctx.strokeStyle = '#ffe588';
+      ctx.lineWidth = 3.0 * scale;
+      ctx.beginPath();
+      ctx.arc(0, 0, 10 * scale, 0.3, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.strokeStyle = '#8ce4ff';
+      ctx.lineWidth = 1.4 * scale;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12.5 * scale, 0.8, Math.PI * 1.65);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      // Sweeping fan / silk ribbon / arcane spellcasting crescent rune wave
+      const r = (18 + p * 18) * scale;
+      ctx.globalAlpha = waveAlpha * 0.82;
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 4.6 * scale;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, -1.1 + p * 0.35, 0.95 + p * 0.35);
+      ctx.stroke();
+
+      ctx.globalAlpha = waveAlpha * 0.55;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.8 * scale;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.78, -0.85 + p * 0.45, 0.7 + p * 0.45);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// 1. Public Articulated Humanoid Unit Renderer (All Infantry / Archers / Bosses)
+// ---------------------------------------------------------------------------
+
+export interface ArticulatedUnitParams {
+  x: number;
+  y: number;
+  footY: number;
+  uid: number;
+  time: number;
+  assetKey: AssetKey;
+  facing: 1 | -1;
+  spriteH: number;
+  maxW: number;
+  attackTimer: number;
+  attackInterval: number;
+  attackAnim?: number;
+  isMoving?: boolean;
+  isStunned?: boolean;
+  hitFlash?: number;
+  weaponKind: UnitWeaponKind;
+  accentColor: string;
+  legPalette: LegArmorPalette;
+  /** Normalized height where static torso starts fading to legs (default 0.67) */
+  torsoFadeStart?: number;
+  /** Normalized height where static legs finish fading out (default 0.75) */
+  torsoFadeEnd?: number;
+  /** Normalized horizontal hip center inside the PNG (default 0.50) */
+  hipNormX?: number;
+  /** Leg thickness multiplier (e.g. 1.35 for heavy Boss warlords) */
+  legThickness?: number;
+}
+
+/**
+ * Renders any non-cavalry humanoid soldier or Boss with:
+ * 1. Two volumetric armored skeletal legs (far darkened + near sunlit) striding in true counter-phase
+ * 2. Seamless single-gradient offscreen torso cutout bobbing naturally with stride
+ * 3. Complete 3-stage melee weapon slash / thrust or bow draw-and-twang attack choreography
+ */
+export function drawArticulatedHumanoid(
+  ctx: CanvasRenderingContext2D,
+  params: ArticulatedUnitParams
+): { drawW: number; drawH: number; stridePhase: number; moveAmp: number } {
+  const {
+    x,
+    y,
+    footY,
+    uid,
+    time,
+    assetKey,
+    facing,
+    spriteH,
+    maxW,
+    attackTimer,
+    attackInterval,
+    attackAnim,
+    isMoving,
+    isStunned = false,
+    hitFlash = 0,
+    weaponKind,
+    accentColor,
+    legPalette,
+    torsoFadeStart = 0.67,
+    torsoFadeEnd = 0.75,
+    hipNormX = 0.5,
+    legThickness = 1.0
+  } = params;
+
+  const motion = sampleUnitMotion(
+    uid,
+    x,
+    y,
+    time,
+    attackTimer,
+    attackAnim,
+    isMoving,
+    isStunned,
+    0.26,
+    Math.min(0.46, Math.max(0.34, attackInterval * 0.45))
+  );
+
+  const stage =
+    weaponKind === 'crossbow' || weaponKind === 'longbow'
+      ? {
+          bodyLunge: motion.swingProgress >= 0 ? -Math.sin(motion.swingProgress * Math.PI) * 3.0 : 0,
+          bodyTilt: motion.swingProgress >= 0 ? -Math.sin(motion.swingProgress * Math.PI) * 0.06 : 0,
+          armAngle: 0,
+          thrustDist: 0,
+          slashAlpha: 0,
+          slashSweep: 0,
+          sparkAlpha: 0
+        }
+      : evalThreeStageMelee(motion.swingProgress);
+
+  const img = assets.get(assetKey);
+  const scale = spriteH / 60;
+  const legLen = spriteH * 0.30;
+  const hipY = -legLen * 0.96;
+
+  // Natural gait torso vertical bounce (peaks at mid-stance twice per full 2π stride cycle)
+  const strideBounce = Math.abs(Math.sin(motion.stridePhase)) * 2.4 * motion.moveAmp * scale;
+  const idleBreath = isStunned ? 0 : Math.sin(time * 3.8 + uid) * (1 - motion.moveAmp) * 0.016;
+  const stunJitter = isStunned ? Math.sin(time * 34 + uid) * 1.4 : 0;
+
+  let drawW = maxW * 0.72;
+  let drawH = spriteH;
+  if (img) {
+    const aspect = img.naturalWidth / img.naturalHeight;
+    drawH = spriteH;
+    drawW = drawH * aspect;
+    if (drawW > maxW) {
+      drawW = maxW;
+      drawH = drawW / aspect;
+    }
+  }
+
+  const combatLunge = motion.swingProgress >= 0 ? Math.max(0, stage.bodyLunge / 10) : 0;
+
+  ctx.save();
+  // Translate to ground foot center; mirror by `facing` so `+x` is ALWAYS forward!
+  ctx.translate(x + stunJitter + facing * stage.bodyLunge * 0.55 * scale, footY);
+  ctx.scale(facing, 1);
+
+  // 1. Far armored leg (behind torso, depth-darkened)
+  drawArmoredLeg(
+    ctx,
+    -1.6 * scale,
+    hipY - strideBounce * 0.5,
+    legLen,
+    motion.stridePhase + Math.PI,
+    motion.moveAmp,
+    combatLunge,
+    legPalette,
+    true,
+    legThickness * Math.max(0.85, scale * 0.85)
+  );
+
+  // 2. Near armored leg (in front of far leg, tucked cleanly under feathered armored tasset skirt)
+  drawArmoredLeg(
+    ctx,
+    1.8 * scale,
+    hipY - strideBounce * 0.5,
+    legLen,
+    motion.stridePhase,
+    motion.moveAmp,
+    combatLunge,
+    legPalette,
+    false,
+    legThickness * Math.max(0.85, scale * 0.85)
+  );
+
+  // 3. Feathered photorealistic upper torso cutout (single full-height gradient -> ZERO clipping bugs!)
+  if (img) {
+    const cutout = getTorsoCutout(img, torsoFadeStart, torsoFadeEnd) ?? img;
+    const marchTilt = Math.cos(motion.stridePhase) * 0.042 * motion.moveAmp;
+    const totalTilt = marchTilt + stage.bodyTilt;
+
+    ctx.save();
+    ctx.translate(0, -strideBounce);
+    ctx.rotate(totalTilt);
+    ctx.scale(1 - idleBreath * 0.5, 1 + idleBreath);
+
+    // Note: enemy sprites natively face LEFT (-1), ally sprites natively face RIGHT (+1).
+    // Since we already applied `ctx.scale(facing, 1)`, restore native orientation for left-facing PNGs!
+    if (facing === -1) {
+      ctx.scale(-1, 1);
+      const offsetX = (0.5 - hipNormX) * drawW;
+      ctx.drawImage(cutout, -drawW / 2 + offsetX, -drawH, drawW, drawH);
+    } else {
+      const offsetX = (0.5 - hipNormX) * drawW;
+      ctx.drawImage(cutout, -drawW / 2 + offsetX, -drawH, drawW, drawH);
+    }
+    ctx.restore();
+  }
+
+  // 4. Foreground 3-stage weapon slash / spear thrust / bow draw-and-twang overlay!
+  drawWeaponSwingOverlay(
+    ctx,
+    weaponKind,
+    5.5 * scale,
+    -spriteH * 0.56 - strideBounce,
+    motion.swingProgress,
+    motion.stridePhase,
+    motion.moveAmp,
+    scale,
+    accentColor
+  );
+
+  // 5. Warm hit-flash rim glow
+  if (hitFlash > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const r = spriteH * 0.45;
+    const fg = ctx.createRadialGradient(0, -spriteH * 0.52, 2, 0, -spriteH * 0.52, r);
+    fg.addColorStop(0, 'rgba(255, 220, 180, 0.58)');
+    fg.addColorStop(1, 'rgba(255, 90, 60, 0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.arc(0, -spriteH * 0.52, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+
+  return {
+    drawW,
+    drawH,
+    stridePhase: motion.stridePhase,
+    moveAmp: motion.moveAmp
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Hero Attack Weapon Swing & Crescent Slash Overlay (All 12 Heroes)
+// ---------------------------------------------------------------------------
+
+const HERO_WEAPON_MAP: Record<string, { kind: UnitWeaponKind; color: string }> = {
+  liubei: { kind: 'twin_swords', color: '#9cf5c4' },
+  guanyu: { kind: 'axe_glaive', color: '#58e2ff' },
+  zhangfei: { kind: 'spear', color: '#a6e4ff' },
+  zhaoyun: { kind: 'spear', color: '#d0f2ff' },
+  lubu: { kind: 'halberd', color: '#ff7043' },
+  caocao: { kind: 'saber', color: '#ffd452' },
+  huangzhong: { kind: 'longbow', color: '#ffd866' },
+  sunshangxiang: { kind: 'chakram', color: '#8ee8ff' },
+  zhugeliang: { kind: 'fan_wind', color: '#84e8ff' },
+  zhouyu: { kind: 'fan_fire', color: '#ff7b38' },
+  diaochan: { kind: 'ribbon_charm', color: '#ff85ba' },
+  guojia: { kind: 'arcane_frost', color: '#7cf5e6' }
+};
+
+/**
+ * Computes hero 3-stage attack motion and renders bold weapon swing + elemental crescent arc
+ * for all 12 heroes (melee warlords, snipers, and strategists).
+ */
+export function drawHeroAttackWeaponOverlay(
+  ctx: CanvasRenderingContext2D,
+  heroId: string,
+  uid: number,
+  x: number,
+  y: number,
+  footY: number,
+  facing: 1 | -1,
+  time: number,
+  attackTimer: number,
+  attackInterval: number,
+  attackAnim: number | undefined,
+  fallbackAccent: string
+): void {
+  const motion = sampleUnitMotion(
+    uid + 900000, // distinct slot so hero foot tracker & weapon overlay stay decoupled cleanly
+    x,
+    y,
+    time,
+    attackTimer,
+    attackAnim,
+    false,
+    false,
+    0.2,
+    Math.min(0.46, Math.max(0.32, attackInterval * 0.48))
+  );
+
+  if (motion.swingProgress < 0) return;
+
+  const spec = HERO_WEAPON_MAP[heroId] ?? { kind: 'saber' as UnitWeaponKind, color: fallbackAccent };
+  ctx.save();
+  ctx.translate(x, footY);
+  ctx.scale(facing, 1);
+  drawWeaponSwingOverlay(
+    ctx,
+    spec.kind,
+    10,
+    -50,
+    motion.swingProgress,
+    0,
+    0,
+    1.18,
+    spec.color
+  );
+  ctx.restore();
+}
+
+/**
+ * Renders mounted cavalry rider weapon slash / couched lance thrust + crescent arc on horseback!
+ */
+export function drawMountedAttackOverlay(
+  ctx: CanvasRenderingContext2D,
+  theme: 'ally_cavalry' | 'enemy_cavalry' | 'zhaoyun_mount' | 'chitu_mount',
+  uid: number,
+  x: number,
+  y: number,
+  time: number,
+  attackTimer: number | undefined,
+  attackInterval: number | undefined,
+  attackAnim: number | undefined,
+  bodyBobY: number
+): void {
+  if (attackTimer === undefined || !attackInterval) return;
+
+  const motion = sampleUnitMotion(
+    uid + 800000,
+    x,
+    y,
+    time,
+    attackTimer,
+    attackAnim,
+    false,
+    false,
+    0.1,
+    Math.min(0.44, Math.max(0.3, attackInterval * 0.45))
+  );
+
+  if (motion.swingProgress < 0) return;
+
+  const spec: Record<typeof theme, { kind: UnitWeaponKind; color: string; scale: number }> = {
+    ally_cavalry: { kind: 'spear', color: '#ffe08a', scale: 0.96 },
+    enemy_cavalry: { kind: 'saber', color: '#e082a8', scale: 0.96 },
+    zhaoyun_mount: { kind: 'spear', color: '#b8f0ff', scale: 1.15 },
+    chitu_mount: { kind: 'halberd', color: '#ff7838', scale: 1.2 }
+  };
+  const cfg = spec[theme];
+
+  drawWeaponSwingOverlay(
+    ctx,
+    cfg.kind,
+    10,
+    -52 + bodyBobY * 0.72,
+    motion.swingProgress,
+    0,
+    0,
+    cfg.scale,
+    cfg.color
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 3. 2.5D Rotating Spoked Wooden War-Chariot Wheel (`车轱辘转`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Renders a photorealistic 2.5D shaded wooden iron-rimmed spoked siege wheel with 8 spokes,
+ * forged iron tire + brass rivets, central iron hub, and true distance-coupled rotation!
+ */
+export function drawRotatingSpokedWheel(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  rotAngle: number,
+  isFar: boolean,
+  aspectX = 0.84
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  // Subtle isometric foreshortening so wheel sits authentically in 2.5D perspective
+  ctx.scale(aspectX, 1);
+
+  // Soft inner shadow backing behind spokes (no ctx.filter for full 60fps cross-platform speed)
+  ctx.fillStyle = isFar ? 'rgba(12, 8, 5, 0.52)' : 'rgba(18, 12, 7, 0.34)';
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.92, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 8 clearly visible rotating oak spokes
+  ctx.save();
+  ctx.rotate(rotAngle);
+  const spokeCount = 8;
+  for (let i = 0; i < spokeCount; i++) {
+    const a = (i * Math.PI * 2) / spokeCount;
+    const x1 = Math.cos(a) * radius * 0.84;
+    const y1 = Math.sin(a) * radius * 0.84;
+
+    // Shaded timber spoke (lit side + shadow side)
+    ctx.strokeStyle = isFar
+      ? i % 2 === 0
+        ? '#593b20'
+        : '#422b16'
+      : i % 2 === 0
+      ? '#94663b'
+      : '#734d2a';
+    ctx.lineWidth = Math.max(1.6, radius * 0.16);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+
+    // Sunlit wood highlight strip along spoke
+    if (!isFar) {
+      ctx.strokeStyle = 'rgba(222, 182, 126, 0.58)';
+      ctx.lineWidth = Math.max(0.7, radius * 0.055);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(x1 * 0.94, y1 * 0.94);
+      ctx.stroke();
+    }
+  }
+
+  // Rotating iron rim rivets (makes wheel rotation unmistakably crisp at a glance!)
+  ctx.fillStyle = isFar ? '#7d838e' : '#d2d9e3';
+  for (let i = 0; i < spokeCount; i++) {
+    const a = (i * Math.PI * 2) / spokeCount;
+    const rx = Math.cos(a) * radius * 0.92;
+    const ry = Math.sin(a) * radius * 0.92;
+    ctx.beginPath();
+    ctx.arc(rx, ry, Math.max(0.85, radius * 0.075), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Thick weathered oak felloe wooden rim
+  const woodRim = ctx.createLinearGradient(-radius, -radius, radius, radius);
+  woodRim.addColorStop(0, isFar ? '#6e4c2c' : '#ae7d4c');
+  woodRim.addColorStop(0.5, isFar ? '#422b16' : '#6c4726');
+  woodRim.addColorStop(1, '#24160a');
+  ctx.strokeStyle = woodRim;
+  ctx.lineWidth = Math.max(2.3, radius * 0.24);
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.82, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Outer dark forged-iron tire band catching top-left specular gleam
+  const ironTire = ctx.createLinearGradient(-radius, -radius, radius, radius);
+  ironTire.addColorStop(0, isFar ? '#5c626e' : '#9aa3b2');
+  ironTire.addColorStop(0.45, isFar ? '#262930' : '#3d414b');
+  ironTire.addColorStop(1, '#14161a');
+  ctx.strokeStyle = ironTire;
+  ctx.lineWidth = Math.max(1.5, radius * 0.14);
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.95, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Heavy iron-bound wheel axle hub + axle pin
+  const hubGrad = ctx.createRadialGradient(-radius * 0.08, -radius * 0.08, 0.5, 0, 0, radius * 0.28);
+  hubGrad.addColorStop(0, isFar ? '#7d7870' : '#c2bcb2');
+  hubGrad.addColorStop(0.55, isFar ? '#36322d' : '#4e4842');
+  hubGrad.addColorStop(1, '#181513');
+  ctx.fillStyle = hubGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 0.27, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// 4. Articulated Enemy Siege Ram (`enemy_ram`: Rolling Wheels + Ramming Beam)
+// ---------------------------------------------------------------------------
+
+export interface SiegeRamRenderParams {
+  x: number;
+  y: number;
+  footY: number;
+  uid: number;
+  time: number;
+  attackTimer: number;
+  attackInterval: number;
+  attackAnim?: number;
+  isMoving: boolean;
+  isStunned: boolean;
+  hitFlash: number;
+}
+
+/**
+ * Renders the Enemy Heavy Siege Ram with:
+ * - 4 rotating 2.5D wooden iron-rimmed spoked wheels strictly bound to horizontal travel `x`
+ * - Rolling wheel dust puffs beneath the moving rims
+ * - Animated iron-headed battering ram log pulling back & violently slamming forward on attack!
+ */
+export function drawAnimatedSiegeRam(
+  ctx: CanvasRenderingContext2D,
+  params: SiegeRamRenderParams
+): { drawW: number; drawH: number } {
+  const { x, y, footY, uid, time, attackTimer, attackInterval, attackAnim, isMoving, isStunned, hitFlash } =
+    params;
+
+  const wheelRadius = 11.5;
+  const motion = sampleUnitMotion(
+    uid,
+    x,
+    y,
+    time,
+    attackTimer,
+    attackAnim,
+    isMoving,
+    isStunned,
+    0.18,
+    Math.min(0.62, Math.max(0.44, attackInterval * 0.38)),
+    wheelRadius
+  );
+
+  // Moving left -> counter-clockwise rotation (wheelAngle = x / r decreases as x decreases!)
+  const rotAngle = motion.wheelAngle;
+  const p = motion.swingProgress;
+
+  // Battering log pullback & smash offset (ram faces LEFT = -x)
+  let ramShiftX = 0;
+  let chassisRecoilX = 0;
+  let impactFlash = 0;
+  if (p >= 0) {
+    if (p < 0.38) {
+      // Pull heavy log backward (+x right) building kinetic energy
+      const u = p / 0.38;
+      ramShiftX = 9.5 * u * (2 - u);
+      chassisRecoilX = 1.6 * u;
+    } else if (p < 0.62) {
+      // SLAM violently forward (-x left)!
+      const u = (p - 0.38) / 0.24;
+      const snap = Math.pow(u, 0.5);
+      ramShiftX = 9.5 - 23.5 * snap; // thrusts -14px forward!
+      chassisRecoilX = 1.6 - 4.8 * snap;
+      if (u > 0.55) impactFlash = Math.sin(((u - 0.55) / 0.45) * Math.PI);
+    } else {
+      // Damped return to neutral hang
+      const u = (p - 0.62) / 0.38;
+      const ease = 1 - Math.pow(1 - u, 2);
+      ramShiftX = -14.0 * (1 - ease);
+      chassisRecoilX = -3.2 * (1 - ease);
+    }
+  }
+
+  const img = assets.get('enemy_ram');
+  const spriteH = 74;
+  const maxW = 98;
+  let drawW = 84;
+  let drawH = 74;
+  if (img) {
+    const aspect = img.naturalWidth / img.naturalHeight;
+    drawH = spriteH;
+    drawW = drawH * aspect;
+    if (drawW > maxW) {
+      drawW = maxW;
+      drawH = drawW / aspect;
+    }
+  }
+
+  const rumbleY = motion.moveAmp * Math.abs(Math.sin(rotAngle * 2)) * 1.1;
+  const stunJitter = isStunned ? Math.sin(time * 34 + uid) * 1.4 : 0;
+  const cx = x + chassisRecoilX + stunJitter;
+  const leftX = cx - drawW / 2;
+  const topY = footY - drawH - rumbleY;
+
+  // Exact wheel centers matching enemy_ram.png chassis axles
+  const farFront = { x: leftX + drawW * 0.215, y: topY + drawH * 0.79, r: drawH * 0.13 };
+  const farRear = { x: leftX + drawW * 0.49, y: topY + drawH * 0.72, r: drawH * 0.12 };
+  const nearFront = { x: leftX + drawW * 0.655, y: topY + drawH * 0.835, r: drawH * 0.155 };
+  const nearRear = { x: leftX + drawW * 0.91, y: topY + drawH * 0.755, r: drawH * 0.145 };
+
+  // 1. Rolling loess wheel dust puffs trailing behind moving rims
+  if (motion.moveAmp > 0.15) {
+    ctx.save();
+    for (const wh of [farFront, nearFront, nearRear]) {
+      for (let d = 0; d < 2; d++) {
+        const dp = (time * 1.9 + d * 0.5 + wh.x * 0.02 + uid * 0.17) % 1;
+        const dx = wh.x + 4 + dp * 18;
+        const dy = wh.y + wh.r * 0.75 - dp * 7;
+        const dr = 3 + dp * 6.5;
+        const a = Math.pow(1 - dp, 1.5) * 0.42 * motion.moveAmp;
+        const dg = ctx.createRadialGradient(dx, dy, 1, dx, dy, dr);
+        dg.addColorStop(0, `rgba(205, 178, 138, ${a})`);
+        dg.addColorStop(1, 'rgba(135, 110, 78, 0)');
+        ctx.fillStyle = dg;
+        ctx.beginPath();
+        ctx.ellipse(dx, dy, dr * 1.25, dr * 0.75, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  // 2. Far-side darkened spoked wheels (BEHIND chassis)
+  drawRotatingSpokedWheel(ctx, farRear.x, farRear.y, farRear.r, rotAngle, true, 0.82);
+  drawRotatingSpokedWheel(ctx, farFront.x, farFront.y, farFront.r, rotAngle, true, 0.84);
+
+  // 3. Photorealistic Ram Roof & Chassis (with static wheel disks cleanly punched out)
+  if (img) {
+    const chassis = getRamChassisCutout(img) ?? img;
+    ctx.drawImage(chassis, leftX, topY, drawW, drawH);
+  }
+
+  // 4. Live Suspended Iron-Bound Battering Ram Beam & Bronze Dragon Head (sways gently while rolling, slams on attack!)
+  {
+    const idleSway = p < 0 ? Math.sin(rotAngle * 1.4) * 1.6 * motion.moveAmp : 0;
+    const beamY = topY + drawH * 0.63;
+    const beamLeft = leftX + drawW * 0.025 + ramShiftX + idleSway;
+    const beamW = drawW * 0.44;
+
+    ctx.save();
+    // Dark iron-banded oak battering log
+    const logGrad = ctx.createLinearGradient(beamLeft, beamY - 6, beamLeft, beamY + 6);
+    logGrad.addColorStop(0, '#7c5838');
+    logGrad.addColorStop(0.5, '#49321f');
+    logGrad.addColorStop(1, '#24170d');
+    ctx.fillStyle = logGrad;
+    ctx.beginPath();
+    ctx.roundRect(beamLeft + 9, beamY - 5.2, beamW - 9, 10.4, 2);
+    ctx.fill();
+
+    // Forged iron binding straps
+    ctx.fillStyle = '#25272e';
+    ctx.fillRect(beamLeft + 18, beamY - 5.5, 3.2, 11);
+    ctx.fillRect(beamLeft + 30, beamY - 5.5, 3.2, 11);
+
+    // Sculpted bronze dragon battering head slamming forward!
+    const headGrad = ctx.createLinearGradient(beamLeft - 5, beamY - 7, beamLeft + 14, beamY + 7);
+    headGrad.addColorStop(0, '#d2af68');
+    headGrad.addColorStop(0.5, '#806636');
+    headGrad.addColorStop(1, '#382a16');
+    ctx.fillStyle = headGrad;
+    ctx.beginPath();
+    ctx.moveTo(beamLeft + 13, beamY - 6.6);
+    ctx.lineTo(beamLeft - 1, beamY - 5.2);
+    ctx.lineTo(beamLeft - 6.5, beamY - 0.5);
+    ctx.lineTo(beamLeft - 2.5, beamY + 2.2);
+    ctx.lineTo(beamLeft - 5.2, beamY + 4.8);
+    ctx.lineTo(beamLeft + 1, beamY + 6.4);
+    ctx.lineTo(beamLeft + 13, beamY + 6.4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bronze dragon eye & brow glint
+    ctx.fillStyle = '#ffe599';
+    ctx.beginPath();
+    ctx.arc(beamLeft + 2.5, beamY - 2.2, 1.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Explosive ram impact shockwave & sparks on slam!
+    if (impactFlash > 0.05) {
+      ctx.globalCompositeOperation = 'lighter';
+      const ig = ctx.createRadialGradient(beamLeft - 6, beamY, 1, beamLeft - 6, beamY, 22);
+      ig.addColorStop(0, `rgba(255, 240, 180, ${impactFlash * 0.92})`);
+      ig.addColorStop(0.5, `rgba(255, 138, 52, ${impactFlash * 0.58})`);
+      ig.addColorStop(1, 'rgba(255, 80, 20, 0)');
+      ctx.fillStyle = ig;
+      ctx.beginPath();
+      ctx.arc(beamLeft - 6, beamY, 22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 5. Near-side sunlit spoked wheels (IN FRONT of chassis axle!)
+  drawRotatingSpokedWheel(ctx, nearRear.x, nearRear.y, nearRear.r, rotAngle, false, 0.84);
+  drawRotatingSpokedWheel(ctx, nearFront.x, nearFront.y, nearFront.r, rotAngle, false, 0.84);
+
+  // 6. Hit flash rim glow
+  if (hitFlash > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const fg = ctx.createRadialGradient(cx, y - 8, 2, cx, y - 8, 34);
+    fg.addColorStop(0, 'rgba(255, 220, 180, 0.58)');
+    fg.addColorStop(1, 'rgba(255, 90, 60, 0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.arc(cx, y - 8, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  return { drawW, drawH };
+}
+
+// ---------------------------------------------------------------------------
+// 5. Friendly Trebuchet Mechanical Overlay (Recoil Wheels + Whipping Lever Arm)
+// ---------------------------------------------------------------------------
+
+export interface TrebuchetMotionState {
+  recoilOffsetX: number;
+  tilt: number;
+  scaleX: number;
+  scaleY: number;
+  wheelAngle: number;
+  armLaunchProgress: number; // 0..1 during boulder launch whip, -1 when resting/winding
+  tension: number; // 0..1 winch wind-up right before launch
+}
+
+/**
+ * Computes Trebuchet launch recoil wheel-roll + mechanical arm whip progress from `actionTimer` / `attackAnim`.
+ */
+export function computeTrebuchetMotion(
+  uid: number,
+  x: number,
+  y: number,
+  time: number,
+  actionTimer: number,
+  attackAnim: number | undefined
+): TrebuchetMotionState {
+  const motion = sampleUnitMotion(uid + 700000, x, y, time, actionTimer, attackAnim, false, false, 0, 0.62, 9);
+  const p = motion.swingProgress;
+  const idleRock = Math.sin(time * 2.3 + uid) * 0.013;
+
+  if (p >= 0) {
+    // Launch recoil cycle: chassis kicks backward (-x left), wheels roll backward, then smoothly roll forward back!
+    const recoilCurve =
+      p < 0.35
+        ? Math.sin((p / 0.35) * (Math.PI / 2)) // sharp kick back
+        : Math.cos(((p - 0.35) / 0.65) * (Math.PI / 2)); // smooth roll forward back to rest
+    const recoilOffsetX = -5.5 * recoilCurve;
+    const wheelAngle = recoilOffsetX / 8.5; // true physical wheel roll matching recoil!
+    const tilt = 0.052 * Math.sin(p * Math.PI) + idleRock;
+
+    return {
+      recoilOffsetX,
+      tilt,
+      scaleX: 1 - recoilCurve * 0.02,
+      scaleY: 1 + recoilCurve * 0.028,
+      wheelAngle,
+      armLaunchProgress: p,
+      tension: 0
+    };
+  }
+
+  // Winch wind-up tension right before launch (`actionTimer` dropping from 1.15 -> 0)
+  const tension = actionTimer > 0.04 && actionTimer < 1.15 ? 1 - actionTimer / 1.15 : 0;
+  const winchTremor = tension > 0.35 ? Math.sin(time * 32 + uid) * 0.45 * tension : 0;
+  return {
+    recoilOffsetX: winchTremor,
+    tilt: -0.028 * tension + idleRock,
+    scaleX: 1 + tension * 0.015,
+    scaleY: 1 - tension * 0.018,
+    wheelAngle: -0.14 * tension + Math.sin(time * 2.3 + uid) * 0.04,
+    armLaunchProgress: -1,
+    tension
+  };
+}
+
+/**
+ * Draws the Trebuchet's 3 visible rotating wooden iron-rimmed spoked wheels + dynamic
+ * high-whipping throwing lever arm during boulder release!
+ */
+export function drawTrebuchetMechanicalOverlay(
+  ctx: CanvasRenderingContext2D,
+  leftX: number,
+  topY: number,
+  drawW: number,
+  drawH: number,
+  state: TrebuchetMotionState,
+  time: number,
+  uid: number
+): void {
+  // 1. Live wooden iron-rimmed spoked base wheels rolling backward on launch recoil & rolling back forward!
+  const wheelBackLeft = { x: leftX + drawW * 0.195, y: topY + drawH * 0.645, r: drawW * 0.088 };
+  const wheelNear = { x: leftX + drawW * 0.65, y: topY + drawH * 0.885, r: drawW * 0.095 };
+  const wheelFarRight = { x: leftX + drawW * 0.93, y: topY + drawH * 0.725, r: drawW * 0.082 };
+
+  drawRotatingSpokedWheel(ctx, wheelFarRight.x, wheelFarRight.y, wheelFarRight.r, state.wheelAngle, true, 0.82);
+  drawRotatingSpokedWheel(ctx, wheelBackLeft.x, wheelBackLeft.y, wheelBackLeft.r, state.wheelAngle, false, 0.84);
+  drawRotatingSpokedWheel(ctx, wheelNear.x, wheelNear.y, wheelNear.r, state.wheelAngle, false, 0.86);
+
+  // Recoil wheel dust puff when firing!
+  if (state.armLaunchProgress >= 0 && state.armLaunchProgress < 0.55) {
+    const u = state.armLaunchProgress / 0.55;
+    const a = Math.pow(1 - u, 1.4) * 0.48;
+    ctx.save();
+    for (const wh of [wheelBackLeft, wheelNear]) {
+      const dx = wh.x + u * 10;
+      const dy = wh.y + wh.r * 0.7 - u * 5;
+      const dr = 3 + u * 6;
+      const g = ctx.createRadialGradient(dx, dy, 1, dx, dy, dr);
+      g.addColorStop(0, `rgba(210, 184, 144, ${a})`);
+      g.addColorStop(1, 'rgba(150, 120, 82, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 2. High-whipping overhead throwing lever arm + glowing launch arc on boulder firing!
+  if (state.armLaunchProgress >= 0) {
+    const p = state.armLaunchProgress;
+    const pivotX = leftX + drawW * 0.555;
+    const pivotY = topY + drawH * 0.165;
+
+    // Lever arm whips rapidly from cocked left-down (-2.85 rad) UP & OVER toward right (+0.35 rad) then rebounds!
+    let armAng: number;
+    if (p < 0.36) {
+      const u = Math.pow(p / 0.36, 0.58);
+      armAng = -2.92 + 2.35 * u; // whips high overhead to ~ -33 deg!
+    } else {
+      const u = (p - 0.36) / 0.64;
+      const ease = 1 - Math.pow(1 - u, 2.2);
+      armAng = -0.57 - 2.35 * ease; // rebounds smoothly back down to horizontal
+    }
+
+    const longArm = drawW * 0.48;
+    const shortArm = drawW * 0.22;
+
+    ctx.save();
+    ctx.translate(pivotX, pivotY);
+    ctx.rotate(armAng);
+
+    // Shaded iron-banded oak throwing lever beam
+    const beamGrad = ctx.createLinearGradient(0, -3.5, 0, 3.5);
+    beamGrad.addColorStop(0, '#9c7344');
+    beamGrad.addColorStop(0.55, '#593d20');
+    beamGrad.addColorStop(1, '#2b1b0d');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.roundRect(-shortArm, -3.2, longArm + shortArm, 6.4, 2);
+    ctx.fill();
+
+    // Forged iron bands on lever beam
+    ctx.fillStyle = '#24262c';
+    ctx.fillRect(-4, -3.5, 8, 7);
+    ctx.fillRect(longArm * 0.52, -3.3, 3.2, 6.6);
+    ctx.fillRect(longArm * 0.88, -3.3, 3.2, 6.6);
+
+    // Trailing sling leather rope + fiery boulder release flash at tip
+    const tipX = longArm;
+    ctx.strokeStyle = '#9e7c4c';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(tipX, 0);
+    ctx.quadraticCurveTo(tipX + 6, 8, tipX + 2, 14);
+    ctx.stroke();
+    ctx.restore();
+
+    // Additive whipping release wind-arc & blazing embers at launch apex!
+    if (p > 0.12 && p < 0.62) {
+      const flash = Math.sin(((p - 0.12) / 0.5) * Math.PI);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(255, 206, 108, ${flash * 0.72})`;
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(pivotX, pivotY, longArm * 0.96, -2.5, Math.min(-0.4, armAng + 0.15));
+      ctx.stroke();
+
+      // Blazing spark shower at apex release
+      const relX = pivotX + Math.cos(armAng) * longArm;
+      const relY = pivotY + Math.sin(armAng) * longArm;
+      const rg = ctx.createRadialGradient(relX, relY, 1, relX, relY, 15);
+      rg.addColorStop(0, `rgba(255, 245, 192, ${flash * 0.88})`);
+      rg.addColorStop(0.5, `rgba(255, 134, 34, ${flash * 0.55})`);
+      rg.addColorStop(1, 'rgba(255, 60, 10, 0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(relX, relY, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  } else {
+    void time;
+    void uid;
+  }
+}

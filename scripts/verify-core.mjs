@@ -19,7 +19,18 @@ execSync('npm run build', { stdio: 'inherit', cwd: ROOT });
 execSync('node scripts/build-target.mjs desktop', { stdio: 'inherit', cwd: ROOT });
 execSync('node scripts/build-target.mjs mobile', { stdio: 'inherit', cwd: ROOT });
 
-console.log('2/5 Checking required production assets & PWA files in unified dist/...');
+console.log('2/5 Checking required production assets (incl. v2.1 biome maps & terrain) in unified dist/...');
+const requiredBiomeAndTerrainAssets = [
+  'assets/map/battlefield_base.jpg',
+  'assets/map/mountain_valley.jpg',
+  'assets/map/yangtze_river.jpg',
+  'assets/map/frontier_bastion.jpg',
+  'assets/terrain/water.webp',
+  'assets/terrain/oilgrass.webp',
+  'assets/terrain/highland.png',
+  'assets/terrain/mountain.png'
+];
+
 const requiredSharedAssets = [
   'manifest.json',
   'sw.js',
@@ -27,10 +38,7 @@ const requiredSharedAssets = [
   'icons/icon-512.png',
   'icons/icon-1024.png',
   'icons/icon.ico',
-  'assets/map/battlefield_base.jpg',
-  'assets/terrain/water.webp',
-  'assets/terrain/oilgrass.webp',
-  'assets/terrain/highland.png',
+  ...requiredBiomeAndTerrainAssets,
   ...['granary', 'foundry', 'barricade', 'arrow_tower', 'barracks', 'trebuchet'].flatMap((id) => [
     `assets/buildings/${id}.png`,
     `assets/portraits/bld_${id}.png`
@@ -63,9 +71,20 @@ for (const rel of requiredWebFiles) {
   assert(stat.size > 100, `dist/ file unexpectedly tiny/empty: ${rel} (${stat.size} bytes)`);
 }
 
-console.log('3/5 Checking dist/index.html (Desktop) & dist/mobile.html (Mobile) hooks & relative paths...');
+console.log('3/5 Checking dist/index.html (Desktop) & dist/mobile.html (Mobile) v2.1 hooks & relative paths...');
 const webDesktopHtml = fs.readFileSync(path.join(DIST_WEB, 'index.html'), 'utf8');
 const webMobileHtml = fs.readFileSync(path.join(DIST_WEB, 'mobile.html'), 'utf8');
+
+const sharedV21Hooks = [
+  'game-canvas',
+  'modal-multiplayer',
+  'modal-armory',
+  'btn-armory-forge',
+  'btn-title-dev',
+  'btn-title-trial',
+  'dev-era-badge',
+  'result-loot'
+];
 
 for (const [label, html] of [
   ['dist/index.html', webDesktopHtml],
@@ -74,58 +93,76 @@ for (const [label, html] of [
   assert(html.includes('./manifest.json'), `${label} missing relative ./manifest.json`);
   assert(!html.includes('href="/assets/'), `${label} contains non-relative /assets/ CSS link`);
   assert(!html.includes('src="/assets/'), `${label} contains non-relative /assets/ JS link`);
-  assert(html.includes('game-canvas'), `${label} missing game-canvas`);
-  assert(html.includes('modal-multiplayer'), `${label} missing multiplayer lobby modal`);
+  for (const hook of sharedV21Hooks) {
+    assert(html.includes(hook), `${label} missing required hook: ${hook}`);
+  }
 }
 
-assert(webDesktopHtml.includes('pc-sidebar'), 'dist/index.html missing PC Red-Alert #pc-sidebar');
-assert(webDesktopHtml.includes('dps-overlay'), 'dist/index.html missing PC #dps-overlay');
-assert(webDesktopHtml.includes('squad-bar'), 'dist/index.html missing PC #squad-bar');
-assert(webDesktopHtml.includes('pc-tooltip'), 'dist/index.html missing PC #pc-tooltip');
-assert(webDesktopHtml.includes('battle-log'), 'dist/index.html missing PC #battle-log');
-assert(webDesktopHtml.includes('minimap-canvas'), 'dist/index.html missing radar minimap-canvas');
-assert(webDesktopHtml.includes('tab-raids'), 'dist/index.html missing PvP send-raid dock tab');
-assert(webDesktopHtml.includes('rival-bar'), 'dist/index.html missing PvP rival status bar');
-assert(webDesktopHtml.includes('btn-cmd-artillery'), 'dist/index.html missing Commander Artillery skill button');
-assert(webDesktopHtml.includes('btn-cmd-reinforce'), 'dist/index.html missing Commander Reinforce skill button');
-assert(webDesktopHtml.includes('btn-early-wave'), 'dist/index.html missing Early Wave Call button');
-assert(webDesktopHtml.includes('btn-title-endless'), 'dist/index.html missing Endless Survival entry button');
-assert(webDesktopHtml.includes('mobile.html'), 'dist/index.html missing edition switch link to mobile.html');
+const desktopOnlyHooks = [
+  'pc-sidebar',
+  'dps-overlay',
+  'squad-bar',
+  'pc-tooltip',
+  'battle-log',
+  'minimap-canvas',
+  'tab-raids',
+  'rival-bar',
+  'btn-cmd-artillery',
+  'btn-cmd-reinforce',
+  'btn-early-wave',
+  'btn-title-endless',
+  'dev-era-banner',
+  'mp-map-selector',
+  'mobile.html'
+];
+for (const hook of desktopOnlyHooks) {
+  assert(webDesktopHtml.includes(hook), `dist/index.html missing Desktop hook: ${hook}`);
+}
 
-assert(webMobileHtml.includes('mobile-app'), 'dist/mobile.html missing .mobile-app shell');
-assert(webMobileHtml.includes('btn-auto-follow'), 'dist/mobile.html missing Mobile #btn-auto-follow toggle');
-assert(webMobileHtml.includes('thumb-cluster'), 'dist/mobile.html missing Mobile #thumb-cluster');
-assert(webMobileHtml.includes('minimap-canvas'), 'dist/mobile.html missing Mobile mini-radar canvas');
-assert(webMobileHtml.includes('index.html'), 'dist/mobile.html missing edition switch link to index.html');
+const mobileOnlyHooks = [
+  'mobile-app',
+  'btn-auto-follow',
+  'thumb-cluster',
+  'minimap-canvas',
+  'dev-era-bar',
+  'title-map-strip',
+  'mp-map-strip',
+  'index.html'
+];
+for (const hook of mobileOnlyHooks) {
+  assert(webMobileHtml.includes(hook), `dist/mobile.html missing Mobile hook: ${hook}`);
+}
 assert(webDesktopHtml !== webMobileHtml, 'dist/index.html and dist/mobile.html must be distinct editions');
 
-console.log('4/5 Verifying isolated dist-desktop/ (Tauri) & dist-mobile/ (Capacitor) outputs...');
+console.log('4/5 Verifying isolated dist-desktop/ (Tauri) & dist-mobile/ (Capacitor) outputs & v2.1 assets...');
 const desktopIndex = path.join(DIST_DESKTOP, 'index.html');
 assert(fs.existsSync(desktopIndex), 'Missing dist-desktop/index.html');
 assert(!fs.existsSync(path.join(DIST_DESKTOP, 'mobile.html')), 'dist-desktop/ should not contain mobile.html');
 const desktopHtml = fs.readFileSync(desktopIndex, 'utf8');
-assert(desktopHtml.includes('game-canvas'), 'dist-desktop/index.html missing game-canvas');
-assert(desktopHtml.includes('pc-sidebar'), 'dist-desktop/index.html missing PC #pc-sidebar');
 assert(!desktopHtml.includes('src="/assets/'), 'dist-desktop/index.html contains non-relative /assets/ JS link');
 assert(!desktopHtml.includes('href="/assets/'), 'dist-desktop/index.html contains non-relative /assets/ CSS link');
-assert(
-  fs.existsSync(path.join(DIST_DESKTOP, 'assets/map/battlefield_base.jpg')),
-  'dist-desktop/ missing battlefield_base.jpg'
-);
+for (const hook of [...sharedV21Hooks, 'pc-sidebar', 'dev-era-banner', 'mp-map-selector']) {
+  assert(desktopHtml.includes(hook), `dist-desktop/index.html missing hook: ${hook}`);
+}
+for (const rel of requiredBiomeAndTerrainAssets) {
+  const full = path.join(DIST_DESKTOP, rel);
+  assert(fs.existsSync(full) && fs.statSync(full).size > 100, `dist-desktop/ missing or tiny asset: ${rel}`);
+}
 
 const mobileIndex = path.join(DIST_MOBILE, 'index.html');
 assert(fs.existsSync(mobileIndex), 'Missing promoted dist-mobile/index.html');
 assert(!fs.existsSync(path.join(DIST_MOBILE, 'mobile.html')), 'dist-mobile/mobile.html should be promoted to index.html');
 const mobileHtml = fs.readFileSync(mobileIndex, 'utf8');
-assert(mobileHtml.includes('game-canvas'), 'dist-mobile/index.html missing game-canvas');
-assert(mobileHtml.includes('btn-auto-follow'), 'dist-mobile/index.html missing Mobile #btn-auto-follow');
 assert(!mobileHtml.includes('src="/assets/'), 'dist-mobile/index.html contains non-relative /assets/ JS link');
 assert(!mobileHtml.includes('href="/assets/'), 'dist-mobile/index.html contains non-relative /assets/ CSS link');
 assert(mobileHtml !== desktopHtml, 'dist-mobile/index.html must differ from dist-desktop/index.html');
-assert(
-  fs.existsSync(path.join(DIST_MOBILE, 'assets/map/battlefield_base.jpg')),
-  'dist-mobile/ missing battlefield_base.jpg'
-);
+for (const hook of [...sharedV21Hooks, 'btn-auto-follow', 'dev-era-bar', 'title-map-strip', 'mp-map-strip']) {
+  assert(mobileHtml.includes(hook), `dist-mobile/index.html missing hook: ${hook}`);
+}
+for (const rel of requiredBiomeAndTerrainAssets) {
+  const full = path.join(DIST_MOBILE, rel);
+  assert(fs.existsSync(full) && fs.statSync(full).size > 100, `dist-mobile/ missing or tiny asset: ${rel}`);
+}
 assert(fs.existsSync(path.join(DIST_MOBILE, 'manifest.json')), 'dist-mobile/ missing manifest.json');
 
 console.log('5/5 Validating PWA manifest, Capacitor config, and Tauri v2 desktop config & icons...');
@@ -160,5 +197,5 @@ for (const relIcon of tauriConf.bundle.icon) {
 }
 
 console.log(
-  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files + dist-desktop/ + dist-mobile/ + Tauri v2 & Capacitor configs verified)!`
+  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files + dist-desktop/ + dist-mobile/ + v2.1 biome/armory/dev hooks + Tauri v2 & Capacitor configs verified)!`
 );

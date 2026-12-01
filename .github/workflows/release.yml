@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.0.0)'
+        description: 'Release tag (e.g. v2.1.0)'
         required: false
-        default: 'v2.0.0'
+        default: 'v2.1.0'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.1.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.1.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.1.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -205,7 +205,7 @@ jobs:
           ./gradlew assembleRelease --no-daemon
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.1.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -263,7 +263,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.1.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -314,7 +314,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.1.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -341,11 +341,23 @@ jobs:
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
 
+          ### 🔥 v2.1.0 全新重磅升级
+
+          - **城墙间距与地面底座优化**：逻辑战场扩展至 **2080×560**，左右城墙彻底独立于 5×15 建造网格外侧并无缝羽化融合，彻底消除建筑贴墙重叠；全部城防建筑配备 2.5D 夯土底座与柔和椭圆选中光环。
+          - **四大玩法模式（守塔 / 0 起步发展开荒攻城 / 极速 1v1 / 无双试炼）**：
+            - 新增 **🌾 发展模式**（支持 AI 对决与 WebRTC P2P 跨端联机）：`120粮/20铁` 从零开荒，历经 **Ⅰ 拓荒开垦（开垦荒地变沃土+35%产出）→ Ⅱ 招兵买马 → Ⅲ 攻城略地（破除敌营80%护盾全面总攻）**！
+            - 新增 **🔥 神兵无双试炼**（全 12 名将 3 波高爆率 Boss Rush）。
+          - **四大河山全景地图 × 兵种 × 武器 × 地形真实克制**：
+            - 全新上线 **中原关隘**、**博望险谷（山）**、**赤壁江河（水）**、**河山拓荒（山水）** 4 套独立河山全景图与山峰地形，联机房主所选地图与模式自动同步房客！
+            - **真实地形克制**：骑兵涉水受阻（`-65%` 移速 / `-45%` 攻速 / 不可直部署赵云吕布）、山峰阻敌绕道且仅远程驻防（`+2` 射程 / `+20%` 伤）、干燥油草火攻 `+35%`、周瑜火船顺水提速增伤 `+25%`。
+          - **全单位拟真动作与攻城车轱辘转动**：步兵/弓手/Boss 新增双腿交替行军摆腿、三段式持械劈砍/刺击/拉弓与月牙刀光，敌军攻城冲车与我方霹雳抛石车搭载 8 辐条木质车轱辘随行进与发射真实转动！
+          - **12 件三国神兵军库 × 战利品自动结算入库**：开放武器/甲胄/坐骑秘宝 3 栏位、7 大专属神兵特技、穿戴战场光环、全军一键配装与 180 铜钱锻造；战后自动清扫场上残留粮包/物资箱与杀敌赏金结算入库并掉落神兵！
+
           ### ✨ 全端架构核心特性
 
-          - **PC 端游专属体验**：经典红警右侧战术指挥栏（高精度大尺寸战术雷达 + 双列建造/名将/奇袭生产面板 + 实时战报日志）、鼠标滚轮无级缩放（`0.82x–1.25x`）、左键拉框多选名将与编队控制、右键/中键拖屏、全单位悬停属性卡片与 `Tab` 实时名将 DPS 统计面板！
+          - **PC 端游专属体验**：经典红警右侧战术指挥栏（高精度大尺寸战术雷达 + 双列建造/名将/奇袭生产面板 + 实时战报日志）、鼠标滚轮无级缩放（`0.82x–1.25x`）、左键拉框多选名将与编队控制、右键/中键拖屏、全单位/地形悬停属性卡片与 `Tab` 实时名将 DPS 统计面板！
           - **手机端触控专属体验**：精简高对比度顶部信息栏、右上角紧凑迷你雷达 + `🎥 自动跟焦` 智能前线追踪、拖拽卡牌上移 `54px` 拇指防遮挡预览、滑屏一键收粮/开宝箱、点击单位就近弹出上下文快捷按钮，以及省电降帧模式！
-          - **全端跨平台 WebRTC P2P 联机**：Windows / macOS / 浏览器 / Android / iOS 全部共用同一 `SG-XXXX` 房间协议，电脑与手机随时跨端 1v1 好友直连！
+          - **全端跨平台 WebRTC P2P 联机**：Windows / macOS / 浏览器 / Android / iOS 全部共用同一 `SG-XXXX` 房间协议，电脑与手机随时跨端 1v1 / 发展模式实时直连！
           EOF
           sed -i "s/__TAG__/${TAG}/g" release-notes.md
 
