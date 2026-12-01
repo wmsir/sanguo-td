@@ -1,0 +1,117 @@
+export type AssetKey =
+  | 'map_base'
+  | 'terrain_water'
+  | 'terrain_oilgrass'
+  | 'terrain_highland'
+  | 'bld_granary'
+  | 'bld_foundry'
+  | 'bld_barricade'
+  | 'bld_arrow_tower'
+  | 'bld_barracks'
+  | 'bld_trebuchet'
+  | 'hero_liubei'
+  | 'hero_guanyu'
+  | 'hero_zhangfei'
+  | 'hero_zhugeliang'
+  | 'hero_zhouyu'
+  | 'hero_zhaoyun'
+  | 'hero_caocao'
+  | 'hero_guojia'
+  | 'portrait_liubei'
+  | 'portrait_guanyu'
+  | 'portrait_zhangfei'
+  | 'portrait_zhugeliang'
+  | 'portrait_zhouyu'
+  | 'portrait_zhaoyun'
+  | 'portrait_caocao'
+  | 'portrait_guojia'
+  | 'ally_footman'
+  | 'ally_elite'
+  | 'ally_cavalry'
+  | 'enemy_infantry'
+  | 'enemy_archer'
+  | 'enemy_cavalry'
+  | 'enemy_ram'
+  | 'boss_huaxiong'
+  | 'boss_xiahoudun'
+  | 'boss_caoren'
+  | 'boss_caocao_ship';
+
+const ASSET_PATHS: Record<AssetKey, string> = {
+  map_base: 'assets/map/battlefield_base.jpg',
+  terrain_water: 'assets/terrain/water.webp',
+  terrain_oilgrass: 'assets/terrain/oilgrass.webp',
+  terrain_highland: 'assets/terrain/highland.png',
+  bld_granary: 'assets/buildings/granary.png',
+  bld_foundry: 'assets/buildings/foundry.png',
+  bld_barricade: 'assets/buildings/barricade.png',
+  bld_arrow_tower: 'assets/buildings/arrow_tower.png',
+  bld_barracks: 'assets/buildings/barracks.png',
+  bld_trebuchet: 'assets/buildings/trebuchet.png',
+  hero_liubei: 'assets/heroes/liubei.png',
+  hero_guanyu: 'assets/heroes/guanyu.png',
+  hero_zhangfei: 'assets/heroes/zhangfei.png',
+  hero_zhugeliang: 'assets/heroes/zhugeliang.png',
+  hero_zhouyu: 'assets/heroes/zhouyu.png',
+  hero_zhaoyun: 'assets/heroes/zhaoyun.png',
+  hero_caocao: 'assets/heroes/caocao.png',
+  hero_guojia: 'assets/heroes/guojia.png',
+  portrait_liubei: 'assets/portraits/liubei.png',
+  portrait_guanyu: 'assets/portraits/guanyu.png',
+  portrait_zhangfei: 'assets/portraits/zhangfei.png',
+  portrait_zhugeliang: 'assets/portraits/zhugeliang.png',
+  portrait_zhouyu: 'assets/portraits/zhouyu.png',
+  portrait_zhaoyun: 'assets/portraits/zhaoyun.png',
+  portrait_caocao: 'assets/portraits/caocao.png',
+  portrait_guojia: 'assets/portraits/guojia.png',
+  ally_footman: 'assets/units/ally_footman.png',
+  ally_elite: 'assets/units/ally_elite.png',
+  ally_cavalry: 'assets/units/ally_cavalry.png',
+  enemy_infantry: 'assets/units/enemy_infantry.png',
+  enemy_archer: 'assets/units/enemy_archer.png',
+  enemy_cavalry: 'assets/units/enemy_cavalry.png',
+  enemy_ram: 'assets/units/enemy_ram.png',
+  boss_huaxiong: 'assets/bosses/boss_huaxiong.png',
+  boss_xiahoudun: 'assets/bosses/boss_xiahoudun.png',
+  boss_caoren: 'assets/bosses/boss_caoren.png',
+  boss_caocao_ship: 'assets/bosses/boss_caocao_ship.png'
+};
+
+class AssetRegistry {
+  private images = new Map<AssetKey, HTMLImageElement>();
+  private loadedCount = 0;
+  private totalCount = 0;
+
+  preloadAll(): void {
+    const base = import.meta.env.BASE_URL || './';
+    const entries = Object.entries(ASSET_PATHS) as Array<[AssetKey, string]>;
+    this.totalCount = entries.length;
+
+    for (const [key, relPath] of entries) {
+      if (this.images.has(key)) continue;
+      const img = new Image();
+      img.decoding = 'async';
+      const done = () => {
+        this.loadedCount++;
+      };
+      img.onload = done;
+      img.onerror = done;
+      img.src = `${base}${relPath}`;
+      this.images.set(key, img);
+    }
+  }
+
+  get(key: AssetKey): HTMLImageElement | null {
+    const img = this.images.get(key);
+    if (img && img.complete && img.naturalWidth > 0) {
+      return img;
+    }
+    return null;
+  }
+
+  getProgress(): number {
+    return this.totalCount === 0 ? 1 : this.loadedCount / this.totalCount;
+  }
+}
+
+export const assets = new AssetRegistry();

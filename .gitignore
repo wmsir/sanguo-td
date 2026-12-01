@@ -1,0 +1,12 @@
+node_modules/
+dist/
+android/
+ios/
+release-artifacts/
+raw-assets/
+*.keystore
+*.jks
+*.apk
+*.ipa
+.DS_Store
+Thumbs.db

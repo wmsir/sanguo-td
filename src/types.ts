@@ -1,0 +1,317 @@
+export type ElementType = 'wind' | 'fire' | 'water' | 'lightning' | 'physical' | 'support';
+
+export type StatusEffect = 'wind' | 'fire' | 'water' | 'lightning' | 'armorBreak';
+
+export type TerrainType = 'plain' | 'grass_oil' | 'water' | 'highland';
+
+export type HeroStance = 'guard' | 'assault';
+
+export type HeroId =
+  | 'liubei'
+  | 'guanyu'
+  | 'zhangfei'
+  | 'zhugeliang'
+  | 'zhouyu'
+  | 'zhaoyun'
+  | 'caocao'
+  | 'guojia';
+
+export type BuildingId =
+  | 'granary'
+  | 'foundry'
+  | 'barricade'
+  | 'arrow_tower'
+  | 'barracks'
+  | 'trebuchet';
+
+export type EnemyKind =
+  | 'infantry'
+  | 'archer'
+  | 'cavalry'
+  | 'ram'
+  | 'boss_huaxiong'
+  | 'boss_xiahoudun'
+  | 'boss_caoren'
+  | 'boss_caocao_ship';
+
+export type ComboId =
+  | 'taoyuan'
+  | 'chibi'
+  | 'shuiyan'
+  | 'longdan'
+  | 'weiwu';
+
+export interface HeroDef {
+  id: HeroId;
+  name: string;
+  title: string;
+  faction: 'shu' | 'wu' | 'wei';
+  tier: 1 | 2 | 3;
+  grainCost: number;
+  ironCost: number;
+  element: ElementType;
+  maxHp: number;
+  atk: number;
+  attackInterval: number;
+  rangeTiles: number;
+  blockCount: number;
+  color: string;
+  accentColor: string;
+  guardDesc: string;
+  assaultDesc: string;
+  skillName: string;
+  skillDesc: string;
+}
+
+export interface BuildingDef {
+  id: BuildingId;
+  name: string;
+  tier: 1 | 2 | 3;
+  grainCost: number;
+  ironCost: number;
+  maxHp: [number, number, number];
+  upgradeGrain: [number, number];
+  upgradeIron: [number, number];
+  roleTag: string;
+  desc: string;
+  color: string;
+}
+
+export interface ComboDef {
+  id: ComboId;
+  name: string;
+  ultName: string;
+  heroes: HeroId[];
+  minCountForMinor: number;
+  minorDesc: string;
+  passiveDesc: string;
+  ultDesc: string;
+  color: string;
+}
+
+export interface StratagemDef {
+  id: string;
+  name: string;
+  tag: string;
+  desc: string;
+  color: string;
+}
+
+export interface WaveSpawnEntry {
+  delay: number;
+  row: number; // -1 means random row
+  kind: EnemyKind;
+  count: number;
+  spacing: number;
+}
+
+export interface WaveDef {
+  name: string;
+  spawns: WaveSpawnEntry[];
+  bossAnnouncement?: string;
+}
+
+export interface CampaignDef {
+  id: string;
+  index: number;
+  name: string;
+  subtitle: string;
+  difficulty: string;
+  startGrain: number;
+  startIron: number;
+  enemyFortressHp: number;
+  availableHeroes: HeroId[];
+  unlockAllTech?: boolean;
+  terrainPreset: TerrainType[][];
+  waves: WaveDef[];
+}
+
+export interface TileState {
+  row: number;
+  col: number;
+  terrain: TerrainType;
+  burningTimer: number;
+  burnTickAccum: number;
+  occupantKind: 'none' | 'building' | 'hero';
+  occupantId: number | null;
+}
+
+export interface HeroInstance {
+  uid: number;
+  defId: HeroId;
+  row: number;
+  col: number;
+  homeRow: number;
+  homeCol: number;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  rage: number; // 0..100
+  stance: HeroStance;
+  autoSkill: boolean;
+  attackTimer: number;
+  healTimer: number;
+  skillAnimTimer: number;
+  invulnTimer: number;
+  dashTimer: number;
+  hitFlash: number;
+  totalSpentGrain: number;
+  totalSpentIron: number;
+  facing: 1 | -1;
+}
+
+export interface BuildingInstance {
+  uid: number;
+  defId: BuildingId;
+  row: number;
+  col: number;
+  x: number;
+  y: number;
+  level: 1 | 2 | 3;
+  hp: number;
+  maxHp: number;
+  actionTimer: number;
+  hitFlash: number;
+  totalSpentGrain: number;
+  totalSpentIron: number;
+}
+
+export interface AllyUnit {
+  uid: number;
+  kind: 'footman' | 'elite' | 'cavalry';
+  row: number;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  speed: number;
+  attackTimer: number;
+  attackInterval: number;
+  hitFlash: number;
+  color: string;
+}
+
+export interface EnemyInstance {
+  uid: number;
+  kind: EnemyKind;
+  name: string;
+  isBoss: boolean;
+  row: number;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  speed: number;
+  rangePx: number;
+  attackTimer: number;
+  attackInterval: number;
+  statuses: Record<StatusEffect, number>;
+  stunTimer: number;
+  hitFlash: number;
+  grainReward: number;
+  ironReward: number;
+  fortressDmg: number;
+  blockedByUid: number | null;
+  bossSkillTimer: number;
+}
+
+export interface Projectile {
+  uid: number;
+  fromEnemy: boolean;
+  kind: 'arrow' | 'fire_arrow' | 'boulder' | 'wind_blade' | 'lightning_orb' | 'water_wave' | 'fireboat' | 'sword_beam' | 'frost_bolt';
+  row: number;
+  x: number;
+  y: number;
+  startX?: number;
+  startY?: number;
+  vx: number;
+  vy: number;
+  targetX?: number;
+  targetY?: number;
+  arcHeight?: number;
+  dmg: number;
+  splashRadius: number;
+  pierce: number;
+  hitIds: Set<number>;
+  applyStatus?: StatusEffect;
+  siegeMult: number;
+  isAssaultCrit?: boolean;
+  life: number;
+  color: string;
+}
+
+export interface SlashEffect {
+  x: number;
+  y: number;
+  radius: number;
+  angle: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface GrainOrb {
+  uid: number;
+  x: number;
+  y: number;
+  targetY: number;
+  amount: number;
+  age: number;
+  collected: boolean;
+  flying?: boolean;
+}
+
+export interface FloatingText {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  size: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  gravity?: number;
+}
+
+export interface LightningArc {
+  points: Array<{ x: number; y: number }>;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface Shockwave {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export type PlacementSelection =
+  | { kind: 'building'; id: BuildingId }
+  | { kind: 'hero'; id: HeroId }
+  | null;
+
+export type InspectSelection =
+  | { kind: 'building'; uid: number }
+  | { kind: 'hero'; uid: number }
+  | null;

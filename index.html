@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#1a110b" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta
+      name="description"
+      content="烽火三国：阵防奇谋 — 写实2.5D三国塔防与红警基地建造手游，含八大名将攻防切换、元素反应链与五大合体技。"
+    />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <title>烽火三国：阵防奇谋</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- Top HUD Bar -->
+      <header id="top-hud">
+        <div class="hud-group hud-left">
+          <div class="res-pill res-grain" title="粮草：建造与征召基础资源">
+            <span class="res-icon">🌾</span>
+            <span id="hud-grain" class="res-val">240</span>
+            <span id="hud-grain-rate" class="res-rate">+7/s</span>
+          </div>
+          <div class="res-pill res-iron" title="铁矿：高阶建筑、名将与科技资源">
+            <span class="res-icon">⚒</span>
+            <span id="hud-iron" class="res-val">100</span>
+            <span id="hud-iron-rate" class="res-rate">+2.2/s</span>
+          </div>
+          <button id="btn-tech" class="btn-tech" title="升级主营科技解锁高阶建筑与名将">
+            <span id="tech-label">主营 T1</span>
+            <span id="tech-cost" class="tech-cost">升T2 120粮/60铁</span>
+          </button>
+        </div>
+
+        <div class="hud-group hud-center">
+          <div class="campaign-pill">
+            <span id="hud-campaign-name">虎牢关前哨</span>
+            <span class="sep">|</span>
+            <span id="hud-wave">第 1/3 波</span>
+          </div>
+          <div class="fortress-bars">
+            <div class="mini-bar own-bar" title="我方主城耐久">
+              <span class="bar-tag">我城</span>
+              <div class="bar-track"><div id="bar-own-hp" class="bar-fill own-fill"></div></div>
+              <span id="txt-own-hp" class="bar-num">1000</span>
+            </div>
+            <div class="mini-bar enemy-bar" title="敌方大营耐久（摧毁或击退全部波次即胜）">
+              <span class="bar-tag">敌营</span>
+              <div class="bar-track"><div id="bar-enemy-hp" class="bar-fill enemy-fill"></div></div>
+              <span id="txt-enemy-hp" class="bar-num">1400</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-group hud-right">
+          <button id="btn-speed" class="btn-hud" title="切换倍速 (快捷键 F)">1x</button>
+          <button id="btn-pause" class="btn-hud" title="暂停/继续 (快捷键 空格)">⏸</button>
+          <button id="btn-fullscreen" class="btn-hud" title="切换全屏">⛶</button>
+          <button id="btn-settings" class="btn-hud" title="音频与系统设置">⚙</button>
+          <button id="btn-codex" class="btn-hud btn-gold-outline" title="查看武将、元素反应与组合技">图鉴</button>
+          <button id="btn-campaigns" class="btn-hud" title="切换战役">战役</button>
+        </div>
+      </header>
+
+      <!-- Middle Stage -->
+      <main id="stage-wrap">
+        <canvas id="game-canvas"></canvas>
+
+        <!-- Active Roguelike Stratagems Chips -->
+        <div id="stratagem-strip" class="stratagem-strip hidden"></div>
+
+        <!-- 1-Tap Ready Hero Ultimate Skill Pills -->
+        <div id="quick-skills" class="quick-skills"></div>
+
+        <!-- Non-intrusive Guided Onboarding Bar (Stage 1 First Run) -->
+        <div id="tutorial-bar" class="tutorial-bar hidden">
+          <span id="tut-step-badge" class="tut-badge">军师指引 1/4</span>
+          <span id="tut-text" class="tut-text">点击下方【屯田粮仓】，再点战场空地建立粮草经济</span>
+          <button id="tut-skip" class="tut-skip">跳过</button>
+        </div>
+
+        <!-- Floating Unit/Building Inspector -->
+        <aside id="inspector" class="inspector hidden">
+          <div class="insp-head">
+            <div class="insp-identity">
+              <img id="insp-avatar" class="insp-avatar" alt="" />
+              <div>
+                <span id="insp-title" class="insp-title">单位</span>
+                <span id="insp-badge" class="insp-badge">T1</span>
+              </div>
+            </div>
+            <button id="insp-close" class="insp-close" aria-label="关闭">✕</button>
+          </div>
+          <div id="insp-sub" class="insp-sub">状态</div>
+          <div class="insp-hp-row">
+            <span>耐久</span>
+            <div class="insp-track"><div id="insp-hp-fill" class="insp-fill hp"></div></div>
+            <span id="insp-hp-txt">100/100</span>
+          </div>
+          <div id="insp-rage-row" class="insp-hp-row hidden">
+            <span>怒气</span>
+            <div class="insp-track"><div id="insp-rage-fill" class="insp-fill rage"></div></div>
+            <span id="insp-rage-txt">0/100</span>
+          </div>
+          <div id="insp-actions" class="insp-actions"></div>
+        </aside>
+
+        <!-- Toast / Banner -->
+        <div id="stage-toast" class="stage-toast hidden"></div>
+      </main>
+
+      <!-- Bottom Red-Alert Command Dock -->
+      <footer id="command-dock">
+        <div class="dock-tabs">
+          <button id="tab-buildings" class="dock-tab active">城防建筑</button>
+          <button id="tab-heroes" class="dock-tab">三国名将</button>
+        </div>
+
+        <div class="dock-orders" title="一键统帅全军姿态 (快捷键 G/A)">
+          <button id="btn-all-guard" class="order-btn guard" title="全军固守抗线回血 (G)">🛡全守</button>
+          <button id="btn-all-assault" class="order-btn assault" title="全军突击强攻敌营 (A)">⚔全突</button>
+        </div>
+
+        <div id="card-deck" class="card-deck"></div>
+
+        <div class="combo-dock">
+          <div class="combo-meter-head">
+            <span>合体战意</span>
+            <span id="combo-energy-txt">0%</span>
+          </div>
+          <div class="combo-track"><div id="combo-energy-fill" class="combo-fill"></div></div>
+          <div id="combo-slots" class="combo-slots"></div>
+        </div>
+      </footer>
+
+      <!-- Floating Drag Ghost for Touch/Mouse Drag-to-Place -->
+      <div id="drag-ghost" class="drag-ghost hidden">
+        <img id="drag-ghost-img" alt="" />
+        <span id="drag-ghost-label"></span>
+      </div>
+
+      <!-- Portrait Orientation Gentle Hint -->
+      <div id="rotate-hint" class="rotate-hint">
+        <span>📱 建议横屏游玩，获得最佳布阵视野（可继续操作）</span>
+      </div>
+
+      <!-- Commercial Cinematic Title / Landing Screen -->
+      <section id="title-screen" class="title-screen">
+        <div class="title-backdrop"></div>
+        <div class="title-content">
+          <div class="title-eyebrow">THREE KINGDOMS TACTICAL FRONTLINE</div>
+          <h1 class="title-logo">烽火三国：阵防奇谋</h1>
+          <p class="title-tagline">
+            写实 2.5D 三国战争沙盘 · 红警双资源城防反推 · 八大名将攻防切换 · 五大元素反应与合体技
+          </p>
+
+          <div class="title-heroes-strip" id="title-heroes-strip"></div>
+
+          <div id="title-load-wrap" class="title-load-wrap">
+            <div class="load-track"><div id="title-load-fill" class="load-fill"></div></div>
+            <span id="title-load-txt" class="load-txt">正在加载写实战场资源...</span>
+          </div>
+
+          <div class="title-actions">
+            <button id="btn-title-start" class="btn-title-primary">⚔ 开始征战</button>
+            <button id="btn-title-sandbox" class="btn-title-gold">🔥 自由演武场（全名将）</button>
+            <button id="btn-title-campaigns" class="btn-title-sub">🗺 战役选关</button>
+            <button id="btn-title-codex" class="btn-title-sub">📜 兵法图鉴</button>
+          </div>
+
+          <div id="title-record" class="title-record"></div>
+        </div>
+      </section>
+
+      <!-- Campaign Select Modal -->
+      <div id="modal-campaigns" class="modal hidden">
+        <div class="modal-card modal-wide">
+          <div class="modal-head">
+            <h2>烽火三国 · 战役出征</h2>
+            <button id="close-campaigns" class="btn-close-modal">✕</button>
+          </div>
+          <p class="modal-desc">
+            选择战役出征（通关星级与最佳战绩自动存档）：建粮仓工坊、造兵营反推、切换武将【固守/突击】引爆风火水雷连携！
+          </p>
+          <div id="campaign-list" class="campaign-grid"></div>
+        </div>
+      </div>
+
+      <!-- Settings Modal -->
+      <div id="modal-settings" class="modal hidden">
+        <div class="modal-card settings-card">
+          <div class="modal-head">
+            <h2>军机处 · 系统与音频设置</h2>
+            <button id="close-settings" class="btn-close-modal">✕</button>
+          </div>
+          <div class="settings-body">
+            <div class="setting-row">
+              <span>主音量</span>
+              <input id="opt-volume" type="range" min="0" max="100" value="75" />
+              <span id="opt-volume-txt">75%</span>
+            </div>
+            <div class="setting-row">
+              <span>古风战鼓背景乐 (BGM)</span>
+              <button id="opt-bgm" class="btn-hud active">开启</button>
+            </div>
+            <div class="setting-row">
+              <span>战场兵器与技能音效 (SFX)</span>
+              <button id="opt-sfx" class="btn-hud active">开启</button>
+            </div>
+            <div class="setting-shortcuts">
+              <b>桌面快捷键：</b> <code>1-6</code> 选卡 · <code>Q</code> 切建筑/名将 · <code>F</code> 倍速 · <code>空格</code> 暂停 · <code>Esc</code> 取消选中（支持点选或拖拽部署）
+            </div>
+            <div class="setting-footer">
+              <button id="btn-back-title" class="btn-secondary">返回主标题页</button>
+              <button id="btn-reset-save" class="btn-danger-outline">重置全部战绩存档</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Stratagem 3-Choose-1 Modal -->
+      <div id="modal-stratagem" class="modal hidden">
+        <div class="modal-card modal-wide">
+          <div class="modal-head">
+            <h2>军师献策 · 战法三选一</h2>
+          </div>
+          <p class="modal-desc">击退本波敌军！择一奇谋强化本局阵线与组合技：</p>
+          <div id="stratagem-choices" class="stratagem-grid"></div>
+        </div>
+      </div>
+
+      <!-- Codex Modal -->
+      <div id="modal-codex" class="modal hidden">
+        <div class="modal-card modal-wide">
+          <div class="modal-head">
+            <h2>兵法图鉴 · 元素反应与名将羁绊</h2>
+            <button id="close-codex" class="btn-close-modal">✕</button>
+          </div>
+          <div id="codex-body" class="codex-body"></div>
+        </div>
+      </div>
+
+      <!-- End Result Modal -->
+      <div id="modal-result" class="modal hidden">
+        <div class="modal-card result-card">
+          <div id="result-stars" class="result-stars"></div>
+          <h2 id="result-title">大获全胜</h2>
+          <p id="result-desc"></p>
+          <div id="result-stats" class="result-stats"></div>
+          <div class="result-btns">
+            <button id="btn-retry" class="btn-primary">再战本关</button>
+            <button id="btn-next-campaign" class="btn-gold">下一战役</button>
+            <button id="btn-open-campaigns" class="btn-secondary">返回选关</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

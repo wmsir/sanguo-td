@@ -1,0 +1,246 @@
+name: Build & Release Sanguo TD (Android APK + iOS IPA + Web PWA)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Typecheck, Build & Asset Integrity Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Install & Verify
+        run: |
+          npm ci --no-audit --no-fund
+          npm run verify
+
+  build-web:
+    name: Package Web / PWA Offline ZIP
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Build & Zip Web PWA
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          mkdir -p release-artifacts
+          cd dist
+          zip -qry "../release-artifacts/SanguoTD-Web-PWA-${TAG}.zip" .
+          ls -lh "../release-artifacts/SanguoTD-Web-PWA-${TAG}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-pwa-zip
+          path: release-artifacts/*.zip
+
+  build-android:
+    name: Build Signed Android APK (Landscape)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build web dist & scaffold Capacitor Android
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npm install --no-save --no-audit --no-fund @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/android@^6.2.0
+          npx cap add android
+          npx cap sync android
+      - name: Apply custom launcher icons & landscape lock
+        run: |
+          for dir in android/app/src/main/res/mipmap-*; do
+            if [ -d "$dir" ] && [[ "$dir" != *"anydpi"* ]]; then
+              cp public/icons/icon-192.png "$dir/ic_launcher.png"
+              cp public/icons/icon-192.png "$dir/ic_launcher_round.png"
+              cp public/icons/icon-512.png "$dir/ic_launcher_foreground.png"
+            fi
+          done
+          node -e '
+            const fs = require("fs");
+            const bgPath = "android/app/src/main/res/values/ic_launcher_background.xml";
+            if (fs.existsSync(bgPath)) {
+              fs.writeFileSync(bgPath, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n  <color name=\"ic_launcher_background\">#100c09</color>\n</resources>\n");
+            }
+            const p = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(p, "utf8");
+            if (!xml.includes("screenOrientation")) {
+              xml = xml.replace("<activity", "<activity android:screenOrientation=\"sensorLandscape\"");
+              fs.writeFileSync(p, xml);
+            }
+          '
+      - name: Build Android Release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+      - name: Align & Sign Installable Release APK
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
+          echo "Using build-tools: $BUILD_TOOLS"
+          keytool -genkeypair -v \
+            -keystore sanguotd-release.keystore \
+            -alias sanguotd \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass sanguotd123 -keypass sanguotd123 \
+            -dname "CN=SanguoTD, OU=Mobile, O=SanguoTD, L=Shanghai, S=Shanghai, C=CN"
+          UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          mkdir -p release-artifacts
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" "release-artifacts/aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks sanguotd-release.keystore \
+            --ks-key-alias sanguotd \
+            --ks-pass pass:sanguotd123 \
+            --key-pass pass:sanguotd123 \
+            --out "release-artifacts/SanguoTD-Android-${TAG}.apk" \
+            "release-artifacts/aligned.apk"
+          "$BUILD_TOOLS/apksigner" verify --verbose "release-artifacts/SanguoTD-Android-${TAG}.apk"
+          rm -f release-artifacts/aligned.apk
+          ls -lh "release-artifacts/SanguoTD-Android-${TAG}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: release-artifacts/*.apk
+
+  build-ios:
+    name: Build iOS IPA (arm64 Landscape)
+    needs: verify
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Build web dist & scaffold Capacitor iOS
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npm install --no-save --no-audit --no-fund @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/ios@^6.2.0
+          npx cap add ios
+          npx cap sync ios
+      - name: Apply AppIcon 1024x1024 & Landscape Info.plist
+        run: |
+          ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          cp public/icons/icon-1024.png "$ICON_DIR/AppIcon-512@2x.png"
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 烽火三国" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 烽火三国" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UISupportedInterfaceOrientations" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationLandscapeLeft" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
+      - name: Build unsigned arm64 iOS Release .app & package .ipa
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+        run: |
+          cd ios/App
+          if [ -d "App.xcworkspace" ]; then
+            xcodebuild -workspace App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -arch arm64 \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              build
+          else
+            xcodebuild -project App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -arch arm64 \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              build
+          fi
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/App.app
+          mkdir -p ../../release-artifacts
+          zip -qry "../../release-artifacts/SanguoTD-iOS-${TAG}.ipa" Payload
+          ls -lh "../../release-artifacts/SanguoTD-iOS-${TAG}.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: release-artifacts/*.ipa
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-web, build-android, build-ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+          merge-multiple: true
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+        run: |
+          ls -lh all-artifacts/
+          cat << 'EOF' > release-notes.md
+          ## ⚔️ 烽火三国：阵防奇谋 (Sanguo Frontline TD) 正式发布
+
+          融合 **植物大战僵尸分路防线 × 红色警戒双资源城防反推 × 写实 2.5D 三国名将与元素合体技** 的横屏策略塔防手游！
+
+          ### 📲 下载与畅玩方式
+
+          - **🌐 在线即玩（手机/电脑浏览器免安装）**：打开 [https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)，手机 Safari / Chrome 点击「添加到主屏幕」即享离线全屏横屏 App 体验。
+          - **🤖 安卓手机（直接安装）**：下载附件中的 **`SanguoTD-Android-*.apk`**（已签名 Release 横屏安装包），安装即可离线畅玩。
+          - **🍎 iPhone / iPad**：下载 **`SanguoTD-iOS-*.ipa`**（arm64 Release 包），可通过 AltStore / Sideloadly / TrollStore 或个人证书签名安装，或直接用 Safari 添加上方在线 PWA 到主屏幕。
+          - **📦 独立离线网页包**：下载 **`SanguoTD-Web-PWA-*.zip`** 解压部署到任意静态服务器即可运行。
+
+          ### ✨ 核心特色
+          - **写实 2.5D 战争沙盘**：29 项写实 2.5D 美术资产（全景城关古道、江水浅滩、荒草火油地、高台、6 类城防建筑、8 位三国名将、敌我兵种与 4 位 Boss），配实时方向光投影、波光、火焰烟雾与刀光特效。
+          - **红警双资源城防反推**：粮草 + 铁矿双资源循环、粮包手点扫荡收集（+20% 奖励）、建筑 1~3 级升级/修理/变卖、主营 T1→T3 科技升阶、兵营自动训练步兵/精锐/重骑向右反推敌营。
+          - **名将攻防切换与一键统帅**：8 位唯一名将支持随时切换【固守】与【突击】（双击/右键名将秒切，或点击底部「🛡全守 / ⚔全突」统帅全军），怒气满后左侧亮起一键大招入口。
+          - **五大元素反应 × 五大羁绊合体技**：风火【烈焰燎原】、水雷【感电连锁】、水火【滚烫蒸汽·破甲】、风雷【雷暴聚怪】、破甲突击【斩将破阵】，以及「桃园破千军」「东风焚赤壁」「水淹七军」「锦囊七进出」「虎豹奔雷」全屏合体技。
+          - **完整商业体验**：影院级标题页、4 步新手引导、古风五声音阶程序化 BGM + 战鼓音效、三星关卡评价与本地持久存档。
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" all-artifacts/* --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" all-artifacts/* \
+              --title "烽火三国：阵防奇谋 $TAG" \
+              --notes-file release-notes.md
+          fi

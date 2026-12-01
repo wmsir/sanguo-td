@@ -1,0 +1,74 @@
+import { StratagemDef } from '../types';
+
+export const STRATAGEM_POOL: StratagemDef[] = [
+  {
+    id: 'wildfire_amp',
+    name: '连环火攻',
+    tag: '元素强化',
+    desc: '风+火【烈焰燎原】爆炸伤害与波及范围 +40%。',
+    color: '#ff6d3b'
+  },
+  {
+    id: 'electro_bounce',
+    name: '九霄引雷',
+    tag: '元素强化',
+    desc: '水+雷【感电连锁】弹跳次数 +2，且眩晕时间延长 0.5 秒。',
+    color: '#4dd4ff'
+  },
+  {
+    id: 'steam_pierce',
+    name: '沸浪破甲',
+    tag: '元素强化',
+    desc: '水+火【滚烫蒸汽】伤害 +45%，【破甲】使敌军额外受 +15% 伤害。',
+    color: '#ffaa5e'
+  },
+  {
+    id: 'double_barracks',
+    name: '兵贵神速',
+    tag: '红警爆兵',
+    desc: '所有行军兵营产兵周期缩短 30%，士卒攻防 +20%。',
+    color: '#52c47a'
+  },
+  {
+    id: 'grain_harvest',
+    name: '屯田丰收',
+    tag: '经济爆发',
+    desc: '立即获得 110 粮草 + 45 铁矿，且粮仓与工坊产出 +35%。',
+    color: '#f2c14e'
+  },
+  {
+    id: 'combo_charge',
+    name: '同仇敌忾',
+    tag: '合体加速',
+    desc: '合体战意充能速度 +40%，所有合体大招伤害 +25%。',
+    color: '#ffd166'
+  },
+  {
+    id: 'assault_execute',
+    name: '破阵斩将',
+    tag: '突击强化',
+    desc: '【突击】姿态武将攻击力 +25%，斩将破阵暴击伤害再 +30%。',
+    color: '#ff5268'
+  },
+  {
+    id: 'fortress_repair',
+    name: '坚壁清野',
+    tag: '城防续航',
+    desc: '立刻修复我方主城 350 耐久与全场建筑 50% 耐久，所有建筑上限 +20%。',
+    color: '#73b3ff'
+  },
+  {
+    id: 'tower_rapid',
+    name: '神机连发',
+    tag: '塔防强化',
+    desc: '连弩箭塔与霹雳抛石车攻击速度 +25%，伤害 +15%。',
+    color: '#e08d4f'
+  },
+  {
+    id: 'hero_rage',
+    name: '斗志昂扬',
+    tag: '武将大招',
+    desc: '全场武将每秒额外恢复 +4 怒气，个人大招伤害/治疗效果 +25%。',
+    color: '#c77dff'
+  }
+];

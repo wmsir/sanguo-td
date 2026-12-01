@@ -1,0 +1,22 @@
+{
+  "name": "烽火三国：阵防奇谋",
+  "short_name": "烽火三国TD",
+  "description": "三国写实2.5D塔防与红警基地经济融合手游：八大名将攻防切换、五大元素反应链与羁绊合体技。",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#100c09",
+  "theme_color": "#1a110b",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
