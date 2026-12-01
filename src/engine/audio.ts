@@ -538,6 +538,25 @@ class SoundEngine {
     this.tone(620, 840, 0.048, 'sine', 0.06);
   }
 
+  playHorn(): void {
+    this.tone(196.0, 293.66, 0.24, 'sawtooth', 0.07, 0);
+    this.tone(293.66, 392.0, 0.34, 'triangle', 0.11, 0.14);
+    this.tone(130.81, 65.4, 0.28, 'sine', 0.16, 0.04);
+  }
+
+  sfxHorn(): void {
+    this.playHorn();
+  }
+
+  playFocusLock(): void {
+    this.tone(880, 1318.5, 0.08, 'triangle', 0.075, 0);
+    this.tone(1318.5, 1760, 0.09, 'sine', 0.06, 0.045);
+  }
+
+  sfxFocusLock(): void {
+    this.playFocusLock();
+  }
+
   getSpeakingHeroId(): HeroId | null {
     return this.speakingHeroId;
   }

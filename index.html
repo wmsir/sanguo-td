@@ -113,11 +113,18 @@
         <main id="stage-wrap">
           <canvas id="game-canvas"></canvas>
 
-          <!-- Stage Top-Left Stack: Early Wave Call, Reaction Streak & Active Stratagems -->
+          <!-- Stage Top-Left Stack: Trial Timer, Early Wave Call + Preview, Reaction Streak & Active Stratagems -->
           <div id="stage-top-left" class="stage-top-left">
-            <button id="btn-early-wave" class="early-wave-btn hidden" title="提前召唤下一波，立即获得 +45粮 / +15铁 奖励！">
-              ⚡ 提前召波 +45粮
+            <div id="trial-timer-pill" class="trial-timer-pill hidden" title="神兵无双试炼实时速通计时与斩将进度">
+              ⏱ 00:00 · Boss 0/4
+            </div>
+            <button id="btn-early-wave" class="early-wave-btn hidden" title="提前召唤下一波敌军，立即获得粮草与钱财赏赐 (快捷键 N)">
+              ⚡ 提前迎战 (+30粮/+15钱) [N]
             </button>
+            <div id="wave-preview-pill" class="wave-preview-pill hidden">
+              <div id="wave-preview-head" class="wp-head">🔭 下波敌情</div>
+              <div id="wave-preview-tip" class="wp-tip"></div>
+            </div>
             <div id="streak-badge" class="streak-badge hidden">🔥 连携 ×2</div>
             <div id="stratagem-strip" class="stratagem-strip hidden"></div>
           </div>
@@ -127,6 +134,7 @@
             <span id="dev-era-badge" class="dev-era-badge">🌾 发展阶段 1/3 · 拓荒开垦</span>
             <span id="dev-era-goal" class="dev-era-goal">点击荒地开垦 (0/3) · 升至主营 T2</span>
             <span id="dev-era-rival" class="dev-era-rival hidden">对手 E1</span>
+            <button id="btn-dev-reclaim" class="dev-reclaim-btn hidden" title="一键开垦最近一块荒地，转化为高产沃土良田">🌱 一键开荒</button>
             <button id="btn-dev-advance" class="dev-era-btn hidden" title="达成里程碑，点击立即晋升下一发展阶段！">⬆ 晋升阶段</button>
           </div>
 
@@ -302,14 +310,36 @@
                 <span id="cd-reinforce" class="pwr-cd">就绪</span>
               </button>
             </div>
+            <button
+              id="btn-auto-upgrade"
+              class="btn-auto-upgrade"
+              disabled
+              title="智能挑选当前资源与空闲工匠就绪、性价比最高的建筑一键升阶 (快捷键 U)"
+            >
+              ⬆ 快捷升阶 [U]
+            </button>
           </section>
 
-          <!-- 3. Red-Alert Production Tabs + 2-Column Card Grid -->
+          <!-- 3. Red-Alert Production Tabs + PvP Raid Lane/Emote Bar + 2-Column Card Grid -->
           <section class="sidebar-section sidebar-production">
             <div id="dock-tabs" class="dock-tabs">
               <button id="tab-buildings" class="dock-tab active" title="城防与经济建筑 (按 Q 循环切页)">城防建筑</button>
               <button id="tab-heroes" class="dock-tab" title="三国名将 (按 Q 循环切页)">三国名将</button>
               <button id="tab-raids" class="dock-tab raid-tab hidden" title="1v1 对战派兵奇袭对手">⚔ 奇袭</button>
+            </div>
+            <div id="pvp-raid-bar" class="pvp-raid-bar hidden">
+              <div class="raid-lane-row">
+                <span class="raid-bar-lbl">进攻路线</span>
+                <div id="raid-lane-btns" class="raid-lane-btns">
+                  <button class="raid-lane-btn active" data-lane="-1" title="随机路线派出奇袭">🎲随机</button>
+                  <button class="raid-lane-btn" data-lane="0" title="指定第 1 路奇袭">1</button>
+                  <button class="raid-lane-btn" data-lane="1" title="指定第 2 路奇袭">2</button>
+                  <button class="raid-lane-btn" data-lane="2" title="指定第 3 路奇袭">3</button>
+                  <button class="raid-lane-btn" data-lane="3" title="指定第 4 路奇袭">4</button>
+                  <button class="raid-lane-btn" data-lane="4" title="指定第 5 路奇袭">5</button>
+                </div>
+              </div>
+              <div id="raid-emote-btns" class="raid-emote-btns"></div>
             </div>
             <div id="card-deck" class="card-deck"></div>
           </section>
@@ -356,7 +386,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Armory, Codex & Music Toggle -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v2.2</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v2.3</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill active" data-diff="easy">🌿 简单上手 <small>推荐</small></button>
                 <button class="diff-pill" data-diff="normal">⚔ 标准征战</button>
@@ -644,9 +674,9 @@
             </div>
             <div class="setting-shortcuts">
               <div><b>PC RTS 键鼠操作：</b></div>
-              <div>· <code>左键拖拽</code> 框选多名武将 · <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 滚屏 · <code>右键点击</code> 取消建造或秒切名将姿态</div>
+              <div>· <code>左键点敌军</code> 切换🎯全军集火 · <code>左键拖拽</code> 框选多名武将 · <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 滚屏 · <code>右键空地</code> 取消建造/选中</div>
               <div>· <code>鼠标滚轮</code> 视野缩放 (0.82x~1.25x) · <code>0</code> 重置缩放 · <code>Shift+滚轮</code> 横向滚屏</div>
-              <div>· <code>F1 / F2 / F3</code> 召唤编队 · <code>Shift+F1~F3</code> 或 <code>Ctrl+1~3</code> 编入编队 · <code>Tab</code> 实时DPS战报</div>
+              <div>· <code>N</code> 提前迎战领赏 · <code>U</code> 智能快捷升阶 · <code>F1~F3</code> 召唤编队 · <code>Shift+F1~F3</code> 或 <code>Ctrl+1~3</code> 存编队 · <code>Tab</code> 实时DPS战报</div>
               <div>· <code>H / J / K</code> 跳主城 / 智能前线 / 敌营 · <code>G / X</code> 固守 / 突击 · <code>E / R</code> 炮火 / 急援 · <code>M</code> 移位 · <code>Q</code> 切页 · <code>1-9</code> 选卡 · <code>F</code> 倍速 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
             </div>
             <div class="setting-footer">
@@ -708,9 +738,11 @@
       <div id="modal-result" class="modal hidden">
         <div class="modal-card result-card">
           <div id="result-stars" class="result-stars"></div>
+          <div id="result-record-badge" class="result-record-badge hidden">🏆 打破历史纪录！</div>
           <h2 id="result-title">大获全胜</h2>
           <p id="result-desc"></p>
           <div id="result-stats" class="result-stats"></div>
+          <div id="result-mvp" class="result-mvp hidden"></div>
           <div id="result-loot" class="result-loot hidden"></div>
           <div class="result-btns">
             <button id="btn-next-campaign" class="btn-gold">➡ 下一战役</button>

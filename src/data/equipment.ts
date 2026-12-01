@@ -170,7 +170,7 @@ export const GEAR_DEFS: Record<GearId, GearDef> = {
     name: '羽扇·八阵天机',
     slot: 'weapon',
     rarity: 'epic',
-    icon: '🪶',
+    icon: '✨',
     auraColor: '#60a5fa',
     desc: '攻击+18%、元素反应+28%、怒气+22%、合体充能+18%。奇谋军师核心法器！',
     lore: '白羽摇动风云变，石阵八门藏天机，谈笑间强虏灰飞烟灭。',

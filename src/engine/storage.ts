@@ -43,6 +43,7 @@ export interface SaveData {
   autoCollect: boolean;
   lastCampaignId: string;
   bestEndlessWave: number;
+  bestTrialTimeSec: number | null;
   records: Record<string, CampaignRecord>;
   totals: {
     wins: number;
@@ -111,6 +112,7 @@ function createDefaultSave(): SaveData {
     autoCollect: true,
     lastCampaignId: 'hulao',
     bestEndlessWave: 0,
+    bestTrialTimeSec: null,
     records: {},
     totals: { wins: 0, kills: 0, reactions: 0, combos: 0 },
     audio: { sfxMuted: false, bgmMuted: false, volume: 0.75 },
@@ -199,6 +201,12 @@ class SaveStore {
         lastCampaignId:
           typeof parsed.lastCampaignId === 'string' ? parsed.lastCampaignId : base.lastCampaignId,
         bestEndlessWave: Math.max(0, Math.floor(Number(parsed.bestEndlessWave) || 0)),
+        bestTrialTimeSec:
+          typeof parsed.bestTrialTimeSec === 'number' &&
+          Number.isFinite(parsed.bestTrialTimeSec) &&
+          parsed.bestTrialTimeSec > 0
+            ? Math.round(parsed.bestTrialTimeSec)
+            : null,
         records: parsed.records && typeof parsed.records === 'object' ? parsed.records : {},
         totals: {
           wins: Number(parsed.totals?.wins) || 0,
@@ -286,12 +294,33 @@ class SaveStore {
     this.save();
   }
 
-  recordEndlessWave(wave: number): void {
+  getBestEndlessWave(): number {
+    return this.data.bestEndlessWave;
+  }
+
+  recordEndlessWave(wave: number): boolean {
     const clean = Math.max(0, Math.floor(wave));
     if (clean > this.data.bestEndlessWave) {
       this.data.bestEndlessWave = clean;
       this.save();
+      return true;
     }
+    return false;
+  }
+
+  getBestTrialTimeSec(): number | null {
+    return this.data.bestTrialTimeSec;
+  }
+
+  recordTrialClear(sec: number): boolean {
+    if (!Number.isFinite(sec) || sec <= 0) return false;
+    const clean = Math.max(1, Math.round(sec));
+    if (this.data.bestTrialTimeSec === null || clean < this.data.bestTrialTimeSec) {
+      this.data.bestTrialTimeSec = clean;
+      this.save();
+      return true;
+    }
+    return false;
   }
 
   recordDevWin(): void {

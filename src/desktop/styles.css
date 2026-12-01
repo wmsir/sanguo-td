@@ -1994,7 +1994,9 @@ body {
 }
 
 .result-card {
-  width: min(460px, 90vw);
+  width: min(490px, 92vw);
+  max-height: 90dvh;
+  overflow-y: auto;
   text-align: center;
 }
 
@@ -4001,6 +4003,280 @@ body {
   }
 }
 
+/* ==================== v2.3.0 Tactical UX Upgrades (Early Wave, Auto-Upgrade, Reclaim, PvP Raid Bar, MVP & Trial Timer) ==================== */
+.trial-timer-pill {
+  padding: 4px 11px;
+  border-radius: 14px;
+  border: 1.5px solid #ff9c54;
+  background: linear-gradient(90deg, rgba(84, 24, 14, 0.94) 0%, rgba(42, 16, 10, 0.92) 100%);
+  color: #ffe7b8;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.65);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.wave-preview-pill {
+  max-width: 300px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(247, 206, 104, 0.58);
+  background: linear-gradient(180deg, rgba(28, 19, 12, 0.92) 0%, rgba(16, 11, 8, 0.9) 100%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.68);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wave-preview-pill.has-boss {
+  border-color: #ff6b6b;
+  background: linear-gradient(180deg, rgba(58, 16, 18, 0.94) 0%, rgba(28, 10, 12, 0.92) 100%);
+}
+
+.wp-head {
+  font-size: 11px;
+  font-weight: 800;
+  color: #ffe49e;
+  line-height: 1.25;
+}
+
+.wave-preview-pill.has-boss .wp-head {
+  color: #ffb8b8;
+}
+
+.wp-tip {
+  font-size: 10px;
+  color: #d7c5aa;
+  line-height: 1.28;
+}
+
+.dev-reclaim-btn {
+  padding: 3px 9px;
+  border-radius: 12px;
+  border: 1px solid #6df29c;
+  background: linear-gradient(180deg, #1f6b43 0%, #114027 100%);
+  color: #ebfff3;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 0 10px rgba(109, 242, 156, 0.28);
+}
+
+.dev-reclaim-btn:hover {
+  filter: brightness(1.16);
+}
+
+.btn-auto-upgrade {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid #594429;
+  background: rgba(24, 17, 12, 0.78);
+  color: #8f7e69;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: not-allowed;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: filter 0.14s, border-color 0.14s, box-shadow 0.14s;
+}
+
+.btn-auto-upgrade.ready {
+  cursor: pointer;
+  border-color: #6df29c;
+  background: linear-gradient(180deg, #216e44 0%, #114228 100%);
+  color: #f0fff5;
+  box-shadow: 0 0 12px rgba(109, 242, 156, 0.34);
+  animation: auto-up-glow 1.35s ease-in-out infinite;
+}
+
+.btn-auto-upgrade.ready:hover {
+  filter: brightness(1.14);
+}
+
+@keyframes auto-up-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 8px rgba(109, 242, 156, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 15px rgba(255, 224, 102, 0.52);
+  }
+}
+
+/* PvP Raid Lane Selector & 4 Military Emotes inside Right Sidebar Production */
+.pvp-raid-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px 6px;
+  margin-bottom: 5px;
+  border-radius: 7px;
+  border: 1px solid #7d4a26;
+  background: linear-gradient(180deg, rgba(42, 22, 14, 0.92) 0%, rgba(22, 13, 9, 0.92) 100%);
+  flex-shrink: 0;
+}
+
+.raid-lane-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.raid-bar-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  color: #f7ce68;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.raid-lane-btns {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.7fr repeat(5, 1fr);
+  gap: 3px;
+}
+
+.raid-lane-btn {
+  padding: 2px 3px;
+  border-radius: 4px;
+  border: 1px solid #6b4e2b;
+  background: rgba(20, 14, 9, 0.85);
+  color: #c8b69b;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.raid-lane-btn:hover {
+  border-color: #f7ce68;
+  color: #fff3d2;
+}
+
+.raid-lane-btn.active {
+  border-color: #ff9c54;
+  background: linear-gradient(180deg, #b8531a 0%, #6e2b09 100%);
+  color: #fff7e0;
+  box-shadow: 0 0 6px rgba(255, 156, 84, 0.35);
+}
+
+.raid-emote-btns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.raid-emote-btn {
+  padding: 3px 2px;
+  border-radius: 5px;
+  border: 1px solid #6a4c28;
+  background: rgba(28, 19, 13, 0.88);
+  color: #f2dfc0;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.raid-emote-btn:hover {
+  border-color: #f7ce68;
+  background: rgba(92, 54, 22, 0.85);
+  color: #fff6db;
+}
+
+/* Result Modal: New Record Badge & Post-Battle MVP Hero Card */
+.result-record-badge {
+  display: inline-block;
+  margin: 2px auto 6px;
+  padding: 4px 14px;
+  border-radius: 16px;
+  border: 1.5px solid #ffe066;
+  background: linear-gradient(90deg, rgba(168, 92, 12, 0.92) 0%, rgba(196, 58, 22, 0.92) 100%);
+  color: #fff8dc;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  box-shadow: 0 0 14px rgba(255, 209, 102, 0.42);
+}
+
+.result-mvp {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1.5px solid #e6b44c;
+  background: linear-gradient(90deg, rgba(72, 42, 14, 0.78) 0%, rgba(28, 18, 11, 0.92) 100%);
+  box-shadow: 0 0 14px rgba(247, 206, 104, 0.18);
+  text-align: left;
+}
+
+.result-mvp-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: top center;
+  border: 2px solid #ffd166;
+  background: #1a110b;
+  flex-shrink: 0;
+}
+
+.result-mvp-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.result-mvp-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.result-mvp-tag {
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #d9941a 0%, #8c5508 100%);
+  color: #fff8de;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.result-mvp-name {
+  font-size: 13.5px;
+  color: #ffe7a3;
+}
+
+.result-mvp-metrics {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 11.5px;
+  color: #d9c9b0;
+}
+
+.result-mvp-metrics b {
+  color: #7ef2a6;
+}
+
 /* ==================== Responsive Desktop Top HUD & Stage Breakpoints (MUST stay at bottom!) ==================== */
 @media (max-width: 1580px) {
   #top-hud {
@@ -4190,10 +4466,16 @@ body {
     flex-shrink: 0;
   }
 
-  .dev-era-btn {
+  .dev-era-btn,
+  .dev-reclaim-btn {
     padding: 2px 7px;
     font-size: 10px;
     flex-shrink: 0;
+  }
+
+  .wave-preview-pill {
+    max-width: 245px;
+    padding: 4px 8px;
   }
 
   .stage-top-left {

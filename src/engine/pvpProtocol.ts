@@ -212,9 +212,11 @@ export function canAffordRaid(
 }
 
 /**
- * 6 quick battle ping emotes shared across online P2P and AI PvP.
+ * v2.3 Three Kingdoms Military-Order PvP Emotes + backward-compatible legacy emotes.
  */
-export type EmoteId =
+export type PvpEmoteId = 'challenge' | 'raid' | 'respect' | 'defend';
+
+export type LegacyEmoteId =
   | 'attack_mid'
   | 'hold_line'
   | 'combo_taunt'
@@ -222,29 +224,61 @@ export type EmoteId =
   | 'lubu_charge'
   | 'snipe_warn';
 
-export interface EmoteDef {
-  id: EmoteId;
+export type EmoteId = PvpEmoteId | LegacyEmoteId;
+
+export interface PvpEmoteDef {
+  id: PvpEmoteId;
+  icon: string;
   text: string;
   shortLabel: string;
   color: string;
 }
 
-export const PVP_EMOTES: EmoteDef[] = [
-  { id: 'attack_mid', text: '⚔ 强攻中路!', shortLabel: '⚔ 强攻', color: '#ff6b6b' },
-  { id: 'hold_line', text: '🛡 稳守防线!', shortLabel: '🛡 稳守', color: '#4cc9f0' },
-  { id: 'combo_taunt', text: '🔥 尝尝合体技!', shortLabel: '🔥 合体技', color: '#ff9f1c' },
-  { id: 'gg', text: '🤝 承让了!', shortLabel: '🤝 承让', color: '#ffd166' },
-  { id: 'lubu_charge', text: '🐎 吕布赤兔破阵!', shortLabel: '🐎 吕布', color: '#ff3b5c' },
-  { id: 'snipe_warn', text: '🎯 百步穿杨狙杀!', shortLabel: '🎯 狙杀', color: '#f9c74f' }
+export interface EmoteDef {
+  id: EmoteId;
+  icon: string;
+  text: string;
+  shortLabel: string;
+  color: string;
+}
+
+export const PVP_EMOTE_LIST: PvpEmoteDef[] = [
+  { id: 'challenge', icon: '⚔', text: '⚔ 放马过来！', shortLabel: '⚔ 放马过来', color: '#ff6b6b' },
+  { id: 'raid', icon: '🔥', text: '🔥 吃我奇袭！', shortLabel: '🔥 吃我奇袭', color: '#ff9f1c' },
+  { id: 'respect', icon: '👏', text: '👏 妙计佩服！', shortLabel: '👏 妙计佩服', color: '#ffd166' },
+  { id: 'defend', icon: '🛡', text: '🛡 休想破城！', shortLabel: '🛡 休想破城', color: '#4cc9f0' }
 ];
 
+const PVP_EMOTES_RECORD: Record<PvpEmoteId, PvpEmoteDef> = {
+  challenge: PVP_EMOTE_LIST[0],
+  raid: PVP_EMOTE_LIST[1],
+  respect: PVP_EMOTE_LIST[2],
+  defend: PVP_EMOTE_LIST[3]
+};
+
+/**
+ * Supports BOTH keyed lookup (`PVP_EMOTES[id]`) and iteration (`for (const em of PVP_EMOTES)`)
+ * for 100% backward compatibility with existing HUD loops.
+ */
+export const PVP_EMOTES: Record<PvpEmoteId, PvpEmoteDef> & Iterable<PvpEmoteDef> = {
+  ...PVP_EMOTES_RECORD,
+  [Symbol.iterator](): Iterator<PvpEmoteDef> {
+    return PVP_EMOTE_LIST[Symbol.iterator]();
+  }
+};
+
+const LEGACY_EMOTE_MAP: Record<LegacyEmoteId, EmoteDef> = {
+  attack_mid: { id: 'attack_mid', icon: '⚔', text: '⚔ 强攻中路!', shortLabel: '⚔ 强攻', color: '#ff6b6b' },
+  hold_line: { id: 'hold_line', icon: '🛡', text: '🛡 稳守防线!', shortLabel: '🛡 稳守', color: '#4cc9f0' },
+  combo_taunt: { id: 'combo_taunt', icon: '🔥', text: '🔥 尝尝合体技!', shortLabel: '🔥 合体技', color: '#ff9f1c' },
+  gg: { id: 'gg', icon: '🤝', text: '🤝 承让了!', shortLabel: '🤝 承让', color: '#ffd166' },
+  lubu_charge: { id: 'lubu_charge', icon: '🐎', text: '🐎 吕布赤兔破阵!', shortLabel: '🐎 吕布', color: '#ff3b5c' },
+  snipe_warn: { id: 'snipe_warn', icon: '🎯', text: '🎯 百步穿杨狙杀!', shortLabel: '🎯 狙杀', color: '#f9c74f' }
+};
+
 export const PVP_EMOTE_MAP: Record<EmoteId, EmoteDef> = {
-  attack_mid: PVP_EMOTES[0],
-  hold_line: PVP_EMOTES[1],
-  combo_taunt: PVP_EMOTES[2],
-  gg: PVP_EMOTES[3],
-  lubu_charge: PVP_EMOTES[4],
-  snipe_warn: PVP_EMOTES[5]
+  ...LEGACY_EMOTE_MAP,
+  ...PVP_EMOTES_RECORD
 };
 
 export type SiegeShockwaveSource =
@@ -291,7 +325,8 @@ export type ClientCommand =
   | {
       type: 'emote';
       emoteId: EmoteId;
-      text: string;
+      text?: string;
+      seq?: number;
       sentAt?: number;
     }
   | {
@@ -336,12 +371,15 @@ export function createSendRaidCommand(raidId: RaidUnitId, row: number, seq?: num
   };
 }
 
-export function createEmoteCommand(emoteId: EmoteId): ClientCommand {
+let nextEmoteSeq = 1;
+
+export function createEmoteCommand(emoteId: EmoteId, seq?: number): ClientCommand {
   const def = PVP_EMOTE_MAP[emoteId];
   return {
     type: 'emote',
     emoteId,
     text: def.text,
+    seq: seq ?? nextEmoteSeq++,
     sentAt: Date.now()
   };
 }
@@ -524,6 +562,7 @@ export function getPvpAmbientWave(waveNumber: number, rows = PVP_ARENA_CONFIG.ro
  * Runtime type guards for untrusted WebRTC payloads.
  */
 const VALID_RAID_IDS = new Set<string>(Object.keys(RAID_DEFS));
+const VALID_PVP_EMOTE_IDS = new Set<string>(Object.keys(PVP_EMOTES_RECORD));
 const VALID_EMOTE_IDS = new Set<string>(Object.keys(PVP_EMOTE_MAP));
 const VALID_SHOCKWAVE_SOURCES = new Set<string>([
   'fortress_hit',
@@ -554,6 +593,10 @@ export function isRaidUnitId(val: unknown): val is RaidUnitId {
   return typeof val === 'string' && VALID_RAID_IDS.has(val);
 }
 
+export function isPvpEmoteId(val: unknown): val is PvpEmoteId {
+  return typeof val === 'string' && VALID_PVP_EMOTE_IDS.has(val);
+}
+
 export function isEmoteId(val: unknown): val is EmoteId {
   return typeof val === 'string' && VALID_EMOTE_IDS.has(val);
 }
@@ -579,7 +622,11 @@ export function isClientCommand(val: unknown): val is ClientCommand {
         Number.isFinite(obj.row)
       );
     case 'emote':
-      return isEmoteId(obj.emoteId) && typeof obj.text === 'string';
+      return (
+        isEmoteId(obj.emoteId) &&
+        (obj.text === undefined || typeof obj.text === 'string') &&
+        (obj.seq === undefined || (typeof obj.seq === 'number' && Number.isFinite(obj.seq)))
+      );
     case 'siege_shockwave':
       return (
         typeof obj.damage === 'number' &&
@@ -697,6 +744,8 @@ export class PvpAiCommander {
 
   private raidDecisionTimer = 9.5;
   private emoteCooldown = 6.0;
+  private lastReactAtMs = 0;
+  private reactCycle = 0;
   private killAccum = 0;
   private fortressPushAccum = 0;
   private raidSeq = 1;
@@ -758,6 +807,8 @@ export class PvpAiCommander {
       ? 7.5
       : 10.0;
     this.emoteCooldown = 5.0;
+    this.lastReactAtMs = 0;
+    this.reactCycle = 0;
     this.killAccum = 0;
     this.fortressPushAccum = 0;
     this.raidSeq = 1;
@@ -769,6 +820,30 @@ export class PvpAiCommander {
 
   isDefeated(): boolean {
     return this.citadelHp <= 0 || this.outcome === 'lost';
+  }
+
+  /**
+   * Cooldown-gated quick military-order emote reply so AI opponents react naturally
+   * to player raids, emotes, and Development Era breakthroughs without spamming.
+   */
+  reactToPlayerAction(kind: 'raid_received' | 'emote' | 'era_up'): PvpEmoteId | null {
+    if (this.outcome !== 'playing') return null;
+    const now = Date.now();
+    if (now - this.lastReactAtMs < 5500) return null;
+    this.lastReactAtMs = now;
+    this.emoteCooldown = Math.max(this.emoteCooldown, 6.0);
+    const step = this.reactCycle++;
+
+    switch (kind) {
+      case 'raid_received':
+        return step % 2 === 0 ? 'defend' : 'challenge';
+      case 'era_up':
+        return step % 2 === 0 ? 'respect' : 'raid';
+      case 'emote': {
+        const pool: PvpEmoteId[] = ['respect', 'challenge', 'raid', 'defend'];
+        return pool[step % pool.length];
+      }
+    }
   }
 
   getState(): PeerStateSync {

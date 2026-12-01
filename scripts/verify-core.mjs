@@ -106,6 +106,11 @@ const sharedV21Hooks = [
   'btn-title-trial',
   'dev-era-badge',
   'result-loot',
+  'result-mvp',
+  'result-record-badge',
+  'btn-early-wave',
+  'btn-dev-reclaim',
+  'pvp-raid-bar',
   'hud-coins',
   'hud-artisans',
   'tutorial-bar',
@@ -136,7 +141,6 @@ const desktopOnlyHooks = [
   'rival-bar',
   'btn-cmd-artillery',
   'btn-cmd-reinforce',
-  'btn-early-wave',
   'btn-title-endless',
   'dev-era-banner',
   'mp-map-selector',
@@ -145,6 +149,9 @@ const desktopOnlyHooks = [
   'insp-tier-compare',
   'title-difficulty-bar',
   'mp-difficulty-bar',
+  'trial-timer-pill',
+  'raid-lane-btns',
+  'raid-emote-btns',
   'mobile.html'
 ];
 for (const hook of desktopOnlyHooks) {
@@ -164,6 +171,9 @@ const mobileOnlyHooks = [
   'insp-tier-box',
   'title-diff-strip',
   'mp-diff-strip',
+  'next-wave-brief',
+  'btn-quick-upgrade',
+  'raid-emote-strip',
   'index.html'
 ];
 for (const hook of mobileOnlyHooks) {
@@ -186,7 +196,10 @@ for (const hook of [
   'hud-artisan-hire',
   'btn-autocollect',
   'insp-tier-compare',
-  'title-difficulty-bar'
+  'title-difficulty-bar',
+  'trial-timer-pill',
+  'raid-lane-btns',
+  'raid-emote-btns'
 ]) {
   assert(desktopHtml.includes(hook), `dist-desktop/index.html missing hook: ${hook}`);
 }
@@ -214,7 +227,10 @@ for (const hook of [
   'btn-hire-artisan',
   'btn-auto-collect',
   'insp-tier-box',
-  'title-diff-strip'
+  'title-diff-strip',
+  'next-wave-brief',
+  'btn-quick-upgrade',
+  'raid-emote-strip'
 ]) {
   assert(mobileHtml.includes(hook), `dist-mobile/index.html missing hook: ${hook}`);
 }
@@ -269,5 +285,5 @@ assert(
 );
 
 console.log(
-  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files incl. 12 hero voices + dist-desktop/ + dist-mobile/ + v2.2 hooks + Tauri v2 & Capacitor configs verified)!`
+  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files incl. 12 hero voices + dist-desktop/ + dist-mobile/ + v2.3 hooks + Tauri v2 & Capacitor configs verified)!`
 );

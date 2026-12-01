@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.2.0)'
+        description: 'Release tag (e.g. v2.3.0)'
         required: false
-        default: 'v2.2.0'
+        default: 'v2.3.0'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.3.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.3.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.3.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -205,7 +205,7 @@ jobs:
           ./gradlew assembleRelease --no-daemon
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.3.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -263,7 +263,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.3.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -314,7 +314,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.3.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -341,7 +341,15 @@ jobs:
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
 
-          ### 🏆 v2.2.0 商业旗舰版重磅更新
+          ### 👑 v2.3.0 全模式十项体验与战术升级
+
+          - **⚡ 提前迎战赏金 × 下波敌情预告**：波次备战期浮现一键「⚡ 提前迎战」（PC 绑定 `N` 键），按剩余秒数即时发放 `+15~45 粮草` & `+10~25 钱财` 并吹响号角，同时预告下波主力兵种与 Boss 警报！
+          - **🎯 全军集火标靶 × 👑 史诗顶置 Boss 战旗血条**：点选场上任意敌军/Boss 立即挂载赤金四象限「🎯 全军集火」准星，引导全部名将/箭塔/抛石车 10 秒优先集火；Boss 登场顶部呈现 10 段鎏金血条、白金延迟扣血残影、低血狂暴脉冲与元素异常药丸！
+          - **🌱 一键开荒 × ⬆ 智能快捷升阶 × 🛡全守/⚔全攻**：发展模式支持一键开垦最近荒地并自动聚焦镜头；双端提供高性价比设施快捷一键升阶（PC 绑定 `U` 键，自动派遣空闲工匠）与全军姿态一键瞬切（PC `G`/`X` 键）！
+          - **⚔ 1v1 精准选路奇袭（随机 / 1–5 路）× 四大三国军令表情**：PC ↔ 手机跨端联机与人机对抗支持指定精确奇袭路号，内置「⚔放马过来 / 🔥吃我奇袭 / 👏妙计佩服 / 🛡休想破城」画布军令战旗播报与 AI 灵动回敬！
+          - **🏆 结算 MVP 名将勋章 × 庆胜语音 × 无尽/试炼最佳纪录**：每局结算颁发最高输出 MVP 名将勋章并自动播放其专属庆胜语音，永久记录无尽最高波次（每 3 波 Boss 补给狂欢）与无双试炼最快通关计时（破纪录触发新纪录徽章）！
+
+          ### 🏆 v2.2.0 商业旗舰版特性
 
           - **🎙 12 位三国名将典故中文配音 × BGM 自动闪避 × 古卷名言字幕**：刘备、关羽、张飞、诸葛亮、周瑜、赵云、曹操、郭嘉、吕布、貂蝉、黄忠、孙尚香全部实装独立人设音色国风语音！点选卡槽、选中名将、登场或军库切换自动发声（防叠音 + BGM 柔降至 52%），同步浮现古卷名言字幕与脚下金色声波涟漪 `🔊`！
           - **🔨 6 大设施 Lv.1 → Lv.4 进阶 × 实体工匠派遣施工 × 钱财经济**：

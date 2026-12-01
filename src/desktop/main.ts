@@ -359,7 +359,7 @@ canvas.addEventListener('pointerup', (ev) => {
       // Ignore
     }
     if (!wasMoved && btn === 2) {
-      // Classic RTS Right-Click: cancel targeting OR instant-toggle hero stance under cursor!
+      // Classic RTS Right-Click: cancel targeting, toggle hero stance, or clear selection on empty ground!
       if (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null) {
         game.cancelTargeting();
         sound.playClick();
@@ -367,7 +367,13 @@ canvas.addEventListener('pointerup', (ev) => {
         const pos = clientToStage(ev.clientX, ev.clientY);
         if (pos) {
           const world = stageToWorld(pos);
-          game.toggleHeroStanceAtPoint(world.x, world.y);
+          const toggled = game.toggleHeroStanceAtPoint(world.x, world.y);
+          if (!toggled && (game.inspect || game.selectedHeroUids.size > 0 || game.focusEnemyUid !== null)) {
+            game.inspect = null;
+            game.clearSquadSelection();
+            game.setFocusEnemy(null);
+            sound.playClick();
+          }
         }
       }
     }
@@ -570,9 +576,13 @@ window.addEventListener('keydown', (ev) => {
     if (game.inspect?.kind === 'hero') {
       game.startRepositionHero(game.inspect.uid);
     }
+  } else if (ev.key === 'n' || ev.key === 'N') {
+    game.callNextWaveEarly();
   } else if (ev.key === 'u' || ev.key === 'U') {
     if (game.inspect?.kind === 'building') {
       game.upgradeBuilding(game.inspect.uid);
+    } else {
+      game.autoUpgradeBestBuilding();
     }
   } else if (ev.key === 'q' || ev.key === 'Q') {
     hud.cycleDockTab();

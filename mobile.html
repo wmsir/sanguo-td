@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v2.2 — 四大模式大厅、12位名将中文配音、6套国风配乐、名将军医医治、四阶设施进阶与跨平台联机。"
+      content="烽火三国：阵防奇谋 手游触控版 v2.3 — 提前迎战赏金、快捷升阶、一键开荒、1v1奇袭精准选路与军令表情、全军集火与战后MVP结算。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -106,16 +106,20 @@
             </div>
             <span id="dev-era-goal" class="dev-era-goal">已开垦 0/3 · 主营 T1/T2</span>
           </div>
+          <button id="btn-dev-reclaim" class="dev-reclaim-btn hidden" type="button">
+            🌱 开荒
+          </button>
           <button id="btn-dev-advance" class="dev-advance-btn hidden" type="button">
-            ⬆ 晋升下一阶段
+            ⬆ 晋升
           </button>
         </div>
 
-        <!-- Stage Top-Left Stack: Early Wave Call, Reaction Streak & Active Stratagems -->
+        <!-- Stage Top-Left Stack: Early Wave Call + Next Wave Brief, Reaction Streak & Active Stratagems -->
         <div id="stage-top-left" class="stage-top-left">
           <button id="btn-early-wave" class="early-wave-btn hidden" type="button">
-            ⚡ 提前召波 +45粮
+            ⚡ 提前迎战 +45粮/+15钱
           </button>
+          <div id="next-wave-brief" class="next-wave-brief hidden" role="status"></div>
           <div id="streak-badge" class="streak-badge hidden">🔥 连携 ×2</div>
           <div id="stratagem-strip" class="stratagem-strip hidden"></div>
         </div>
@@ -187,11 +191,30 @@
           <div id="insp-arrow" class="ctx-arrow"></div>
         </aside>
 
+        <!-- Floating PvP Raid Lane Picker + Military Order Emotes Strip (visible on ⚔奇袭 tab) -->
+        <div id="pvp-raid-bar" class="pvp-raid-bar hidden" role="group" aria-label="奇袭选路与军令表情">
+          <div class="raid-lane-group" role="radiogroup" aria-label="奇袭路线">
+            <span class="rl-label">奇袭路线</span>
+            <button class="lane-btn active" type="button" data-lane="-1">🎲随机</button>
+            <button class="lane-btn" type="button" data-lane="0">1</button>
+            <button class="lane-btn" type="button" data-lane="1">2</button>
+            <button class="lane-btn" type="button" data-lane="2">3</button>
+            <button class="lane-btn" type="button" data-lane="3">4</button>
+            <button class="lane-btn" type="button" data-lane="4">5</button>
+          </div>
+          <div id="raid-emote-strip" class="raid-emote-strip"></div>
+        </div>
+
         <!-- Floating Right-Thumb Tactical Action Cluster (Two-Thumb Ergonomic Arc) -->
         <section id="thumb-cluster" class="thumb-cluster" aria-label="右手战术操作区">
-          <div class="stance-pill" role="group" aria-label="全军攻守姿态">
-            <button id="btn-all-guard" class="stance-seg guard active" type="button">🛡全守</button>
-            <button id="btn-all-assault" class="stance-seg assault" type="button">⚔全突</button>
+          <div class="thumb-top-pills">
+            <button id="btn-quick-upgrade" class="quick-upgrade-btn hidden" type="button">
+              ⬆ 快捷升阶
+            </button>
+            <div class="stance-pill" role="group" aria-label="全军攻守姿态">
+              <button id="btn-all-guard" class="stance-seg guard active" type="button">🛡全守</button>
+              <button id="btn-all-assault" class="stance-seg assault" type="button">⚔全突</button>
+            </div>
           </div>
 
           <div id="combo-slots" class="thumb-combo-slots hidden"></div>
@@ -263,7 +286,7 @@
           <!-- Top Utility Bar: Badge + Logo + Armory + Codex + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v2.2</span>
+              <span class="mobile-badge">📱 手游 v2.3</span>
               <h1 class="title-logo">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -601,9 +624,11 @@
       <!-- End Result & Auto-Loot Settlement Modal -->
       <div id="modal-result" class="modal hidden">
         <div class="modal-card result-card">
+          <div id="result-record-badge" class="result-record-badge hidden">🏆 刷新历史新纪录！</div>
           <div id="result-stars" class="result-stars"></div>
           <h2 id="result-title">大获全胜</h2>
           <p id="result-desc"></p>
+          <div id="result-mvp" class="result-mvp hidden"></div>
           <div id="result-stats" class="result-stats"></div>
           <div id="result-loot" class="result-loot hidden"></div>
           <div class="result-btns">

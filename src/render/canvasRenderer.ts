@@ -20,8 +20,10 @@ import { AssetKey, assets } from './assets';
 import {
   drawAllySprite,
   drawArtisanSprite,
+  drawBossHudBar,
   drawBuildingSprite,
   drawEnemySprite,
+  drawFocusTargetMarker,
   drawHeroSprite,
   drawResourceOrb,
   drawStrategicOutpost,
@@ -283,6 +285,14 @@ export function renderGame(
     item.fn();
   }
 
+  // 6b. Tactical Full-Army Focus Target Reticle (🎯 全军集火)
+  if (game.focusEnemyUid !== null) {
+    const focused = game.enemies.find((e) => e.uid === game.focusEnemyUid && e.hp > 0);
+    if (focused) {
+      drawFocusTargetMarker(ctx, focused.x, focused.y, focused.isBoss, timeSec);
+    }
+  }
+
   // 7. Realistic Projectiles with Motion Trails & Glow
   drawProjectiles(ctx, game, timeSec);
 
@@ -343,6 +353,36 @@ export function renderGame(
     ctx.fillStyle = '#ffe599';
     ctx.fillText(label, VIEW_W / 2, py + 17);
     ctx.restore();
+  }
+
+  // 10d. Epic Top-Center Boss War-Banner HUD Bar (👑)
+  const activeBoss = game.outcome === 'playing' ? game.getActiveBoss() : null;
+  if (activeBoss) {
+    const bossTopY = game.gameMode === 'development' ? 58 : 46;
+    const bossSubtitle = game.campaign.isEndless
+      ? `无尽第${game.endlessWaveNum}波`
+      : game.gameMode === 'trial'
+      ? `试炼 ${Math.min(game.trialBossesTotal, game.bossesKilled + 1)}/${game.trialBossesTotal}`
+      : undefined;
+    drawBossHudBar(
+      ctx,
+      VIEW_W,
+      {
+        uid: activeBoss.uid,
+        name: activeBoss.name,
+        hp: activeBoss.hp,
+        maxHp: activeBoss.maxHp,
+        statuses: activeBoss.statuses,
+        subtitle: bossSubtitle
+      },
+      timeSec,
+      bossTopY
+    );
+  }
+
+  // 10e. Three Kingdoms PvP Military Order Emote Banner (军令令旗弹幕)
+  if (game.activeEmoteBanner && game.activeEmoteBanner.timer > 0) {
+    drawEmoteBanner(ctx, game);
   }
 
   // 11. Hero / Combo Cut-In Banner
@@ -1665,5 +1705,84 @@ function drawBanner(ctx: CanvasRenderingContext2D, game: GameEngine): void {
   ctx.fillStyle = '#f8ecd4';
   ctx.font = '13.5px "Microsoft YaHei", sans-serif';
   ctx.fillText(game.vfx.bannerSub, VIEW_W / 2, by + 68);
+  ctx.restore();
+}
+
+function drawEmoteBanner(ctx: CanvasRenderingContext2D, game: GameEngine): void {
+  const b = game.activeEmoteBanner;
+  if (!b || b.timer <= 0) return;
+  const elapsed = Math.max(0, b.maxTimer - b.timer);
+  const enterT = Math.min(1, elapsed / 0.24);
+  const easeOut = 1 - Math.pow(1 - enterT, 3);
+  const fadeOut = Math.min(1, b.timer / 0.45);
+  const alpha = Math.min(enterT * 1.4, fadeOut);
+
+  const isSelf = b.from === 'self';
+  const bw = 274;
+  const bh = 54;
+  const slideOffset = (1 - easeOut) * (isSelf ? -90 : 90);
+  const bx = isSelf ? 24 + slideOffset : VIEW_W - bw - 24 + slideOffset;
+  const by = 184;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+
+  // Carved Three Kingdoms war-pennant backdrop
+  const bgGrad = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+  if (isSelf) {
+    bgGrad.addColorStop(0, 'rgba(16, 44, 34, 0.94)');
+    bgGrad.addColorStop(1, 'rgba(20, 26, 18, 0.92)');
+  } else {
+    bgGrad.addColorStop(0, 'rgba(44, 16, 18, 0.94)');
+    bgGrad.addColorStop(1, 'rgba(24, 14, 14, 0.92)');
+  }
+  ctx.fillStyle = bgGrad;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, bw, bh, 10);
+  ctx.fill();
+
+  // Outer gilded border & inner accent line
+  ctx.strokeStyle = b.color || (isSelf ? '#6df29c' : '#ff6b6b');
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Accent pennant strip on leading edge
+  ctx.fillStyle = isSelf ? '#4ce396' : '#ff595e';
+  ctx.beginPath();
+  ctx.roundRect(isSelf ? bx + 2 : bx + bw - 8, by + 6, 6, bh - 12, 3);
+  ctx.fill();
+
+  // Left crest circle with emote icon
+  const iconCx = isSelf ? bx + 34 : bx + 30;
+  const iconCy = by + bh / 2;
+  ctx.fillStyle = isSelf ? 'rgba(76, 227, 150, 0.18)' : 'rgba(255, 92, 96, 0.2)';
+  ctx.beginPath();
+  ctx.arc(iconCx, iconCy, 17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(247, 206, 104, 0.65)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.font = '18px "Segoe UI Emoji", "Apple Color Emoji", "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  ctx.fillText(b.icon, iconCx, iconCy + 1);
+
+  // Sender tag + military command speech
+  const textX = iconCx + 26;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
+  ctx.fillStyle = isSelf ? '#93f7c2' : '#ffabab';
+  ctx.fillText(isSelf ? `【${b.senderName}】军令` : `【${b.senderName}】传令`, textX, by + 19);
+
+  ctx.font = 'bold 16px "KaiTi", "STKaiti", "Microsoft YaHei", serif';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+  ctx.lineWidth = 3;
+  ctx.strokeText(b.text, textX, by + 42);
+  ctx.fillStyle = '#fff5d6';
+  ctx.fillText(b.text, textX, by + 42);
+
   ctx.restore();
 }

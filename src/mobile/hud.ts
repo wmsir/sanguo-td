@@ -27,7 +27,7 @@ import {
   isOnlinePvpMode,
   isPvpMode,
   MapTheme,
-  PVP_EMOTES,
+  PVP_EMOTE_LIST,
   PvpModeVariant,
   RAID_LIST
 } from '../engine/pvpProtocol';
@@ -48,6 +48,13 @@ const MAP_THUMB_FILES: Record<MapTheme, string> = {
 };
 
 type LobbyModeTab = 'defense' | 'development' | 'pvp' | 'trial';
+
+function formatClock(totalSec: number): string {
+  const s = Math.max(0, Math.floor(totalSec));
+  const mm = Math.floor(s / 60);
+  const ss = s % 60;
+  return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+}
 
 export interface MobilePrefs {
   autoFollow: boolean;
@@ -94,6 +101,9 @@ export class MobileHudManager {
   private lastEmoteKey = '';
   private lastDevEraKey = '';
   private lastTutorialKey = '';
+  private lastEarlyKey = '';
+  private lastQuickUpgradeKey = '';
+  private lastRaidLane = -99;
   private lastStreakShown = 0;
   private resetConfirmArmed = false;
   private voiceSubtitleTimer: number | null = null;
@@ -136,6 +146,7 @@ export class MobileHudManager {
   private elDevEraBadge = document.getElementById('dev-era-badge')!;
   private elDevEraMap = document.getElementById('dev-era-map')!;
   private elDevEraGoal = document.getElementById('dev-era-goal')!;
+  private elBtnDevReclaim = document.getElementById('btn-dev-reclaim') as HTMLButtonElement;
   private elBtnDevAdvance = document.getElementById('btn-dev-advance') as HTMLButtonElement;
 
   // Bottom Deck refs
@@ -146,6 +157,7 @@ export class MobileHudManager {
   private elCardDeck = document.getElementById('card-deck')!;
 
   // Floating Right-Thumb Cluster refs
+  private elBtnQuickUpgrade = document.getElementById('btn-quick-upgrade') as HTMLButtonElement;
   private elBtnAllGuard = document.getElementById('btn-all-guard') as HTMLButtonElement;
   private elBtnAllAssault = document.getElementById('btn-all-assault') as HTMLButtonElement;
   private elBtnArtillery = document.getElementById('btn-cmd-artillery') as HTMLButtonElement;
@@ -158,7 +170,7 @@ export class MobileHudManager {
   private elComboFill = document.getElementById('combo-energy-fill')!;
   private elComboSlots = document.getElementById('combo-slots')!;
 
-  // PvP Rival Bar & Emote Popup
+  // PvP Rival Bar, Raid Lane Picker & Emote Popup
   private elBtnPvp = document.getElementById('btn-pvp') as HTMLButtonElement;
   private elRivalBar = document.getElementById('rival-bar')!;
   private elRivalName = document.getElementById('rival-name')!;
@@ -167,6 +179,11 @@ export class MobileHudManager {
   private elRivalHpFill = document.getElementById('rival-hp-fill')!;
   private elRivalHpTxt = document.getElementById('rival-hp-txt')!;
   private elRivalEmotes = document.getElementById('rival-emotes')!;
+  private elPvpRaidBar = document.getElementById('pvp-raid-bar')!;
+  private elRaidEmoteStrip = document.getElementById('raid-emote-strip')!;
+  private elRaidLaneBtns = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('#pvp-raid-bar .lane-btn')
+  );
   private elEmotePopup = document.getElementById('emote-popup')!;
 
   // Multiplayer & Development Lobby Modal
@@ -203,6 +220,7 @@ export class MobileHudManager {
   private elTutText = document.getElementById('tut-text')!;
   private elStratStrip = document.getElementById('stratagem-strip')!;
   private elBtnEarlyWave = document.getElementById('btn-early-wave') as HTMLButtonElement;
+  private elNextWaveBrief = document.getElementById('next-wave-brief')!;
   private elStreakBadge = document.getElementById('streak-badge')!;
   private elBtnQuickHeal = document.getElementById('btn-quick-heal') as HTMLButtonElement;
   private elQuickHealText = document.getElementById('quick-heal-text')!;
@@ -246,6 +264,7 @@ export class MobileHudManager {
   private elBtnTitleDev = document.getElementById('btn-title-dev') as HTMLButtonElement;
   private elBtnTitlePvp = document.getElementById('btn-title-pvp') as HTMLButtonElement;
   private elBtnTitleTrial = document.getElementById('btn-title-trial') as HTMLButtonElement;
+  private elBtnTitleEndless = document.getElementById('btn-title-endless') as HTMLButtonElement;
   private elTitleArmoryBadge = document.getElementById('title-armory-badge')!;
   private elTitleLoadWrap = document.getElementById('title-load-wrap')!;
   private elTitleLoadFill = document.getElementById('title-load-fill')!;
@@ -284,9 +303,11 @@ export class MobileHudManager {
   private elModalCodex = document.getElementById('modal-codex')!;
   private elCodexBody = document.getElementById('codex-body')!;
   private elModalResult = document.getElementById('modal-result')!;
+  private elResultRecordBadge = document.getElementById('result-record-badge')!;
   private elResultStars = document.getElementById('result-stars')!;
   private elResultTitle = document.getElementById('result-title')!;
   private elResultDesc = document.getElementById('result-desc')!;
+  private elResultMvp = document.getElementById('result-mvp')!;
   private elResultStats = document.getElementById('result-stats')!;
   private elResultLoot = document.getElementById('result-loot')!;
   private elBtnNextCamp = document.getElementById('btn-next-campaign') as HTMLButtonElement;
@@ -328,6 +349,7 @@ export class MobileHudManager {
     };
     this.game.onExitToTitle = () => {
       this.hideAllModals();
+      this.switchTab('buildings');
       this.elTitleScreen.classList.remove('hidden');
       this.buildTitleCampaignCards();
       this.updateTitleRecord();
@@ -638,7 +660,7 @@ export class MobileHudManager {
     } else {
       sound.playDrum();
     }
-    this.syncPvpChrome();
+    this.syncPvpChrome(true);
     this.syncSystemPause();
     this.lastTutorialKey = '';
   }
@@ -653,7 +675,7 @@ export class MobileHudManager {
     this.hideAllModals();
     this.game.setMapTheme(this.selectedMapTheme);
     this.game.startTrialMode(this.selectedMapTheme);
-    this.syncPvpChrome();
+    this.syncPvpChrome(true);
     this.syncSystemPause();
     this.lastTutorialKey = '';
   }
@@ -671,7 +693,7 @@ export class MobileHudManager {
       rivalName: opts?.rivalName,
       mapTheme: theme
     });
-    this.syncPvpChrome();
+    this.syncPvpChrome(true);
     this.syncSystemPause();
     this.lastTutorialKey = '';
   }
@@ -690,12 +712,24 @@ export class MobileHudManager {
       rivalName: opts?.rivalName,
       mapTheme: theme
     });
-    this.syncPvpChrome();
+    this.syncPvpChrome(true);
     this.syncSystemPause();
     this.lastTutorialKey = '';
   }
 
-  private syncPvpChrome(): void {
+  private syncRaidLaneUi(): void {
+    const lane = this.game.pvpRaidLane;
+    if (lane === this.lastRaidLane) return;
+    this.lastRaidLane = lane;
+    for (const btn of this.elRaidLaneBtns) {
+      const btnLane = Number(btn.dataset.lane);
+      const active = btnLane === lane;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', String(active));
+    }
+  }
+
+  private syncPvpChrome(resetTab = false): void {
     const inPvp = isPvpMode(this.game.pvpMode);
     const isDev = this.game.gameMode === 'development';
     this.elTabRaids.classList.toggle('hidden', !inPvp);
@@ -704,11 +738,19 @@ export class MobileHudManager {
     this.stageWrap.classList.toggle('pvp-active', inPvp);
     this.stageWrap.classList.toggle('dev-active', isDev);
     this.elBtnPvp.classList.toggle('live', inPvp);
-    if (!inPvp && this.activeTab === 'raids') {
+    if (resetTab || (!inPvp && this.activeTab === 'raids')) {
       this.switchTab('buildings');
     }
+    this.elPvpRaidBar.classList.toggle(
+      'hidden',
+      this.isTitleVisible() || !inPvp || this.activeTab !== 'raids'
+    );
+    this.lastRaidLane = -99;
+    this.syncRaidLaneUi();
     this.lastDeckKey = '';
     this.lastDevEraKey = '';
+    this.lastEarlyKey = '';
+    this.lastQuickUpgradeKey = '';
   }
 
   switchTab(tab: 'buildings' | 'heroes' | 'raids'): void {
@@ -717,8 +759,13 @@ export class MobileHudManager {
     this.elTabBuildings.classList.toggle('active', tab === 'buildings');
     this.elTabHeroes.classList.toggle('active', tab === 'heroes');
     this.elTabRaids.classList.toggle('active', tab === 'raids');
+    this.elPvpRaidBar.classList.toggle(
+      'hidden',
+      this.isTitleVisible() || !isPvpMode(this.game.pvpMode) || tab !== 'raids'
+    );
     if (tab === 'raids') {
       this.game.selection = null;
+      this.syncRaidLaneUi();
     }
     this.lastDeckKey = '';
   }
@@ -931,7 +978,9 @@ export class MobileHudManager {
       this.elRivalBar,
       this.elDevEraBar,
       this.elTutorialBar,
-      this.elBtnQuickHeal
+      this.elBtnQuickHeal,
+      this.elPvpRaidBar,
+      this.elBtnEarlyWave
     ]) {
       el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
     }
@@ -1107,7 +1156,14 @@ export class MobileHudManager {
       sound.sfxUiClick();
     });
 
-    // Development Era Advance Button
+    // Development Mode One-Tap Reclaim & Era Advance Buttons
+    this.elBtnDevReclaim.addEventListener('click', () => {
+      sound.unlock();
+      if (this.game.reclaimNextWasteland()) {
+        this.lastDevEraKey = '';
+        this.lastInspKey = '';
+      }
+    });
     this.elBtnDevAdvance.addEventListener('click', () => {
       sound.unlock();
       this.game.advanceDevelopmentEra();
@@ -1122,8 +1178,26 @@ export class MobileHudManager {
     });
     this.elBtnEarlyWave.addEventListener('click', () => {
       sound.unlock();
-      this.game.callWaveEarly();
+      this.game.callNextWaveEarly();
+      this.lastEarlyKey = '';
     });
+    this.elBtnQuickUpgrade.addEventListener('click', () => {
+      sound.unlock();
+      if (this.game.autoUpgradeBestBuilding()) {
+        this.lastQuickUpgradeKey = '';
+        this.lastInspKey = '';
+      }
+    });
+    for (const laneBtn of this.elRaidLaneBtns) {
+      laneBtn.addEventListener('click', () => {
+        sound.unlock();
+        const lane = Number(laneBtn.dataset.lane);
+        this.game.setPvpRaidLane(Number.isFinite(lane) ? lane : -1);
+        this.lastRaidLane = -99;
+        this.syncRaidLaneUi();
+        sound.sfxUiClick();
+      });
+    }
     this.elBtnArtillery.addEventListener('click', () => {
       sound.unlock();
       this.game.armCommanderSkill('artillery');
@@ -1240,7 +1314,7 @@ export class MobileHudManager {
         this.mp.sendCommand({ type: 'rematch', sentAt: Date.now() });
       }
       this.game.restartCurrentMatch();
-      this.syncPvpChrome();
+      this.syncPvpChrome(true);
       this.syncSystemPause();
       this.lastTutorialKey = '';
       sound.sfxUiClick();
@@ -1376,6 +1450,7 @@ export class MobileHudManager {
           this.mp.sendCommand({ type: 'rematch', sentAt: Date.now() });
           this.game.restartCurrentMatch();
           this.elModalResult.classList.add('hidden');
+          this.syncPvpChrome(true);
           this.syncSystemPause();
         } else {
           this.elModalResult.classList.add('hidden');
@@ -1388,7 +1463,7 @@ export class MobileHudManager {
       }
       this.game.restartCurrentMatch();
       this.elModalResult.classList.add('hidden');
-      this.syncPvpChrome();
+      this.syncPvpChrome(true);
       this.syncSystemPause();
       this.lastTutorialKey = '';
     });
@@ -1399,6 +1474,7 @@ export class MobileHudManager {
         this.game.startCampaign(next, true);
       }
       this.elModalResult.classList.add('hidden');
+      this.syncPvpChrome(true);
       this.syncSystemPause();
       this.lastTutorialKey = '';
     });
@@ -1430,16 +1506,33 @@ export class MobileHudManager {
 
   private buildRivalEmotes(): void {
     this.elRivalEmotes.innerHTML = '';
-    for (const em of PVP_EMOTES) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'emote-btn';
-      btn.textContent = em.shortLabel;
-      btn.addEventListener('click', () => {
+    this.elRaidEmoteStrip.innerHTML = '';
+    for (const em of PVP_EMOTE_LIST) {
+      const compactWord = em.shortLabel.replace(/^[^\u4e00-\u9fa5]+/, '').slice(0, 2);
+
+      const rivalBtn = document.createElement('button');
+      rivalBtn.type = 'button';
+      rivalBtn.className = 'emote-btn';
+      rivalBtn.title = em.text;
+      rivalBtn.setAttribute('aria-label', em.text);
+      rivalBtn.textContent = `${em.icon}${compactWord}`;
+      rivalBtn.addEventListener('click', () => {
         sound.unlock();
-        this.game.sendEmote(em.id);
+        this.game.sendPvpEmote(em.id);
       });
-      this.elRivalEmotes.appendChild(btn);
+      this.elRivalEmotes.appendChild(rivalBtn);
+
+      const raidBtn = document.createElement('button');
+      raidBtn.type = 'button';
+      raidBtn.className = 'raid-emote-btn';
+      raidBtn.title = em.text;
+      raidBtn.setAttribute('aria-label', em.text);
+      raidBtn.innerHTML = `<span>${em.icon}</span><span class="re-txt">${compactWord}</span>`;
+      raidBtn.addEventListener('click', () => {
+        sound.unlock();
+        this.game.sendPvpEmote(em.id);
+      });
+      this.elRaidEmoteStrip.appendChild(raidBtn);
     }
   }
 
@@ -1676,15 +1769,26 @@ export class MobileHudManager {
     const starCampaigns = CAMPAIGNS.filter((c) => !c.isEndless);
     const totalStars = starCampaigns.reduce((acc, c) => acc + saveStore.getRecord(c.id).stars, 0);
     const maxStars = starCampaigns.length * 3;
-    const bestEndless = saveStore.data.bestEndlessWave;
+    const bestEndless = saveStore.getBestEndlessWave();
+    const bestTrial = saveStore.getBestTrialTimeSec();
     const devWins = saveStore.data.devWins;
-    if (t.wins === 0 && t.kills === 0 && bestEndless === 0 && devWins === 0) {
+
+    this.elBtnTitleEndless.textContent =
+      bestEndless > 0 ? `♾ 无尽(第${bestEndless}波)` : '♾ 无尽守关';
+    const trialSmall = this.elLobbyModeTrial.querySelector('small');
+    if (trialSmall) {
+      trialSmall.textContent =
+        bestTrial !== null ? `🏆 最快 ${formatClock(bestTrial)} · 爆神兵` : '全12将连斩Boss爆神兵';
+    }
+
+    if (t.wins === 0 && t.kills === 0 && bestEndless === 0 && devWins === 0 && bestTrial === null) {
       this.elTitleRecord.textContent =
         '首次出征 · 默认【🌿简单上手】3工匠+自动拾取 · 12位名将中文配音 · 国库赠200铜钱！';
     } else {
       const devTag = devWins > 0 ? ` · <span>发展胜 ${devWins}</span>` : '';
       const endlessTag = bestEndless > 0 ? ` · <span>无尽 第${bestEndless}波</span>` : '';
-      this.elTitleRecord.innerHTML = `战绩：<span>⭐ ${totalStars}/${maxStars}</span>${devTag}${endlessTag} · <span>胜 ${t.wins}</span> · <span>歼敌 ${t.kills}</span>`;
+      const trialTag = bestTrial !== null ? ` · <span>试炼 ${formatClock(bestTrial)}</span>` : '';
+      this.elTitleRecord.innerHTML = `战绩：<span>⭐ ${totalStars}/${maxStars}</span>${devTag}${endlessTag}${trialTag} · <span>胜 ${t.wins}</span> · <span>歼敌 ${t.kills}</span>`;
     }
   }
 
@@ -1730,6 +1834,7 @@ export class MobileHudManager {
           <li><b>💊 军医急救</b>：点击负伤名将或左侧【💊急治】按钮，耗少许粮钱在 2.6s 内回复 <b>55% 最大生命</b>并驱散灼烧/破甲！</li>
           <li><b>🏥 第0列城防医馆</b>：将残血名将【📍换位】至最左侧第0列，<b>0费用持续回复 +8% HP/秒</b>；阵亡后休养 16 秒即可重返战阵。</li>
           <li><b>⚔ 多将合力集火</b>：多名将射程重叠锁定同一敌军时自动跨路协战并触发 <b>×1.15 / ×1.25 合力增伤</b>！</li>
+          <li><b>🎯 全军集火与提前迎战</b>：点击任意存活敌军可标记 <b>10秒全军集火目标</b>；备战期点【⚡提前迎战】立即出波并赢取额外粮钱赏金！</li>
         </ul>
       </div>
       <div class="codex-sec">
@@ -1803,6 +1908,11 @@ export class MobileHudManager {
       const isDev = this.game.gameMode === 'development';
       const isTrial = this.game.gameMode === 'trial';
       const isEndless = Boolean(this.game.campaign.isEndless);
+      const bestTrial = saveStore.getBestTrialTimeSec();
+      const bestEndless = saveStore.getBestEndlessWave();
+
+      this.elResultRecordBadge.classList.toggle('hidden', !this.game.isNewRecord);
+
       this.elResultStars.textContent =
         won && !inPvp && !isEndless && !isTrial
           ? '★'.repeat(this.game.lastStars) + '☆'.repeat(3 - this.game.lastStars)
@@ -1832,19 +1942,49 @@ export class MobileHudManager {
             : `历时 ${Math.round(this.game.getElapsedSec())} 秒防线被破，调整发育与奇袭节奏再战！`)
         : isTrial
         ? won
-          ? `历时 ${Math.round(this.game.getElapsedSec())} 秒横扫四大 Boss，双倍神兵宝藏已入库！`
+          ? `速通耗时 ${formatClock(this.game.trialElapsedSec)} 横扫四大 Boss，双倍神兵宝藏已入库！`
           : 'Boss 攻势凶猛，前往【军库】强化名将神兵再战试炼！'
         : isEndless
-        ? `成功坚守至第 ${this.game.endlessWaveNum} 波（最高纪录：第 ${saveStore.data.bestEndlessWave} 波）！`
+        ? `成功坚守至第 ${this.game.endlessWaveNum} 波（最高纪录：第 ${bestEndless} 波）！`
         : won
         ? `平定【${this.game.campaign.name}】，耗时 ${Math.round(this.game.getElapsedSec())} 秒，获得 ${this.game.lastStars} 星！`
         : '防线失守，善用军医医治与工匠进阶高阶设施再战！';
+
+      // v2.3 Post-Battle MVP Hero Spotlight Card
+      const mvp = this.game.getMvpHero();
+      if (mvp) {
+        const base = import.meta.env.BASE_URL || './';
+        this.elResultMvp.classList.remove('hidden');
+        this.elResultMvp.innerHTML = `
+          <img class="mvp-avatar" src="${base}assets/portraits/${mvp.defId}.png" alt="${mvp.name}" />
+          <div class="mvp-body">
+            <div class="mvp-head">
+              <span class="mvp-crown">👑 本场 MVP</span>
+              <span class="mvp-name">${mvp.name} · ${mvp.title}</span>
+            </div>
+            <div class="mvp-stats">
+              <span>⚔ 总输出 <b>${Math.round(mvp.damageDealt).toLocaleString()}</b></span>
+              <span>💀 斩敌 <b>${mvp.kills}</b></span>
+            </div>
+          </div>
+        `;
+      } else {
+        this.elResultMvp.classList.add('hidden');
+        this.elResultMvp.innerHTML = '';
+      }
 
       this.elResultStats.innerHTML = isDev
         ? `
         <span>发展阶段：<b>阶段 ${this.game.developmentEra}/3</b></span>
         <span>开垦沃土：<b>${this.game.reclaimedCount}</b></span>
         <span>奇袭：<b>${this.game.raidsSent}</b></span>
+        <span>歼敌：<b>${this.game.totalKills}</b></span>
+      `
+        : isTrial
+        ? `
+        <span>试炼耗时：<b>${formatClock(this.game.trialElapsedSec)}</b></span>
+        <span>最快纪录：<b>${bestTrial !== null ? formatClock(bestTrial) : '--:--'}</b></span>
+        <span>斩将 Boss：<b>${this.game.bossesKilled}/${this.game.trialBossesTotal}</b></span>
         <span>歼敌：<b>${this.game.totalKills}</b></span>
       `
         : inPvp
@@ -1857,7 +1997,7 @@ export class MobileHudManager {
         : isEndless
         ? `
         <span>波次：<b>第 ${this.game.endlessWaveNum} 波</b></span>
-        <span>纪录：<b>第 ${saveStore.data.bestEndlessWave} 波</b></span>
+        <span>纪录：<b>第 ${bestEndless} 波</b></span>
         <span>歼敌：<b>${this.game.totalKills}</b></span>
         <span>反应：<b>${this.game.totalReactions}</b></span>
       `
@@ -1947,7 +2087,7 @@ export class MobileHudManager {
     } else if (isPvpMode(this.game.pvpMode)) {
       this.elWave.textContent = `对决W${this.game.pvpWaveNumber}`;
     } else if (this.game.gameMode === 'trial') {
-      this.elWave.textContent = `试炼${this.game.currentWaveIdx + 1}/3·${remEnemies}`;
+      this.elWave.textContent = `⏱${formatClock(this.game.trialElapsedSec)}·${this.game.currentWaveIdx + 1}/3`;
     } else if (this.game.campaign.isEndless) {
       this.elWave.textContent = `无尽${this.game.endlessWaveNum}波·${remEnemies}`;
     } else {
@@ -1964,9 +2104,49 @@ export class MobileHudManager {
     this.updateTutorialHud();
     this.updateQuickHealPill();
 
-    // Early wave & streak
-    const showEarly = !this.isTitleVisible() && this.game.canCallWaveEarly();
-    this.elBtnEarlyWave.classList.toggle('hidden', !showEarly);
+    // v2.3 Early Wave Call Pill + Next Wave Intel Brief
+    const early = this.game.canCallWaveEarly();
+    const showEarly = !this.isTitleVisible() && early.ok;
+    const nextPrev = showEarly ? this.game.getNextWavePreview() : null;
+    const earlyKey = showEarly
+      ? `1|${early.bonusGrain}|${early.bonusCoins}|${nextPrev?.waveNum ?? 0}|${nextPrev?.hasBoss ? 1 : 0}|${nextPrev?.summary ?? ''}`
+      : '0';
+    if (earlyKey !== this.lastEarlyKey) {
+      this.lastEarlyKey = earlyKey;
+      this.elBtnEarlyWave.classList.toggle('hidden', !showEarly);
+      this.stageWrap.classList.toggle('early-active', showEarly);
+      if (showEarly) {
+        const coinBonus = early.bonusCoins > 0 ? `/+${early.bonusCoins}钱` : '';
+        this.elBtnEarlyWave.textContent = `⚡ 提前迎战 (+${early.bonusGrain}粮${coinBonus})`;
+      }
+      if (showEarly && nextPrev) {
+        this.elNextWaveBrief.classList.remove('hidden');
+        this.elNextWaveBrief.classList.toggle('has-boss', nextPrev.hasBoss);
+        this.elNextWaveBrief.textContent = nextPrev.hasBoss
+          ? `⚠ Boss来袭 · ${nextPrev.summary}`
+          : `👁 第${nextPrev.waveNum}波：${nextPrev.summary}`;
+      } else {
+        this.elNextWaveBrief.classList.add('hidden');
+      }
+    }
+
+    // v2.3 One-Tap Smart Quick Auto-Upgrade Pill
+    const upgradeCand =
+      !this.isTitleVisible() && this.game.outcome === 'playing'
+        ? this.game.getBestAutoUpgradeCandidate()
+        : null;
+    const qUpKey = upgradeCand?.info.nextSpec
+      ? `${upgradeCand.building.uid}|${upgradeCand.info.nextSpec.level}|${upgradeCand.info.nextSpec.title}`
+      : 'none';
+    if (qUpKey !== this.lastQuickUpgradeKey) {
+      this.lastQuickUpgradeKey = qUpKey;
+      if (upgradeCand?.info.nextSpec) {
+        this.elBtnQuickUpgrade.classList.remove('hidden');
+        this.elBtnQuickUpgrade.textContent = `⬆ 升Lv.${upgradeCand.info.nextSpec.level} ${upgradeCand.info.nextSpec.title.slice(0, 4)}`;
+      } else {
+        this.elBtnQuickUpgrade.classList.add('hidden');
+      }
+    }
 
     const streak = this.game.reactionStreak;
     if (streak >= 2 && !this.isTitleVisible()) {
@@ -1985,10 +2165,9 @@ export class MobileHudManager {
 
     // Global Stance active indicator
     if (this.game.heroes.length > 0) {
-      const assaultCount = this.game.heroes.filter((h) => h.stance === 'assault').length;
-      const mostlyAssault = assaultCount > this.game.heroes.length / 2;
-      this.elBtnAllGuard.classList.toggle('active', !mostlyAssault);
-      this.elBtnAllAssault.classList.toggle('active', mostlyAssault);
+      const maj = this.game.getMajorityHeroStance();
+      this.elBtnAllGuard.classList.toggle('active', maj === 'guard');
+      this.elBtnAllAssault.classList.toggle('active', maj === 'assault');
     }
 
     // Commander Tactical Skills (Artillery / Reinforce)
@@ -2002,8 +2181,14 @@ export class MobileHudManager {
     this.elBtnReinforce.classList.toggle('cooling', reinCd > 0.05);
     this.elBtnReinforce.classList.toggle('armed', this.game.activeCommanderSkill === 'reinforce');
 
-    // PvP / Development Rival Bar & Emote Popup
-    if (isPvpMode(this.game.pvpMode)) {
+    // PvP / Development Rival Bar, Raid Lane Bar & Emote Popup
+    const inPvpNow = isPvpMode(this.game.pvpMode);
+    this.elPvpRaidBar.classList.toggle(
+      'hidden',
+      this.isTitleVisible() || !inPvpNow || this.activeTab !== 'raids'
+    );
+    if (inPvpNow) {
+      this.syncRaidLaneUi();
       const r = this.game.rivalState;
       const mapDef = MAP_THEME_DEFS[this.game.selectedMapTheme] ?? MAP_THEME_DEFS.frontier_bastion;
       this.elRivalName.textContent = r.commanderName;
@@ -2021,7 +2206,8 @@ export class MobileHudManager {
       this.elRivalHpTxt.textContent = String(Math.round(r.citadelHp));
     }
 
-    const em = this.game.activeEmotePopup;
+    // Canvas renderer displays the v2.3 animated Three Kingdoms command pennant when activeEmoteBanner is set
+    const em = this.game.activeEmoteBanner ? null : this.game.activeEmotePopup;
     const emKey = em ? `${em.from}|${em.text}` : '';
     if (emKey !== this.lastEmoteKey) {
       this.lastEmoteKey = emKey;
@@ -2113,7 +2299,8 @@ export class MobileHudManager {
 
     const info = this.game.getDevelopmentEraInfo();
     const mapDef = MAP_THEME_DEFS[this.game.selectedMapTheme] ?? MAP_THEME_DEFS.frontier_bastion;
-    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${mapDef.id}`;
+    const remWaste = this.game.getRemainingWastelandCount();
+    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${mapDef.id}|${remWaste}`;
     if (key === this.lastDevEraKey) return;
     this.lastDevEraKey = key;
 
@@ -2121,6 +2308,10 @@ export class MobileHudManager {
     this.elDevEraBadge.textContent = ERA_ROMAN[info.era] ?? info.title;
     this.elDevEraMap.textContent = `${mapDef.icon} ${mapDef.shortName}`;
     this.elDevEraGoal.textContent = info.goalText;
+    this.elBtnDevReclaim.classList.toggle('hidden', remWaste <= 0);
+    if (remWaste > 0) {
+      this.elBtnDevReclaim.textContent = `🌱 开荒(${remWaste})`;
+    }
     this.elBtnDevAdvance.classList.toggle('hidden', !info.canAdvance);
   }
 
@@ -2636,7 +2827,7 @@ export class MobileHudManager {
       this.elInspHealthTag.textContent = '🚨危急';
       this.elInspHealthTag.className = 'ctx-health-tag critical';
     } else if (healInfo?.needsHeal) {
-      this.elInspHealthTag.textContent = '🩹负伤';
+      this.elInspHealthTag.textContent = '✚负伤';
       this.elInspHealthTag.className = 'ctx-health-tag wounded';
     } else {
       this.elInspHealthTag.textContent = '💚健康';

@@ -139,6 +139,16 @@ export interface ResourceOrbRenderInput {
   flying?: boolean;
 }
 
+export interface BossHudRenderInput {
+  uid: number;
+  name: string;
+  hp: number;
+  maxHp: number;
+  statuses: Record<StatusEffect, number>;
+  skillCharge?: number;
+  subtitle?: string;
+}
+
 // ---------------------------------------------------------------------------
 // Per-UID Movement & Gait Tracker (stateless API, zero allocations per frame)
 // ---------------------------------------------------------------------------
@@ -197,6 +207,45 @@ function sampleHeroGhostHpRatio(uid: number, hpRatio: number, time: number): num
     lastGhostPruneTime = time;
     for (const [k, v] of heroGhostHpMap) {
       if (time - v.lastTime > 12) heroGhostHpMap.delete(k);
+    }
+  }
+  return tr.ghostRatio;
+}
+
+const bossGhostHpMap = new Map<number, HeroGhostHpTrack>();
+let lastBossGhostPruneTime = 0;
+
+function sampleBossGhostHpRatio(uid: number, hpRatio: number, time: number): number {
+  const clamped = Math.max(0, Math.min(1, hpRatio));
+  let tr = bossGhostHpMap.get(uid);
+  if (!tr) {
+    tr = { ghostRatio: clamped, holdTimer: 0, lastRatio: clamped, lastTime: time };
+    bossGhostHpMap.set(uid, tr);
+    return clamped;
+  }
+
+  const rawDt = time - tr.lastTime;
+  if (rawDt > 0.0001) {
+    const dt = Math.min(0.08, rawDt);
+    if (clamped < tr.lastRatio - 0.0015) {
+      tr.holdTimer = 0.28;
+    }
+    if (clamped >= tr.ghostRatio) {
+      tr.ghostRatio = clamped;
+      tr.holdTimer = 0;
+    } else if (tr.holdTimer > 0) {
+      tr.holdTimer = Math.max(0, tr.holdTimer - dt);
+    } else {
+      tr.ghostRatio = Math.max(clamped, tr.ghostRatio - dt * 0.44);
+    }
+    tr.lastRatio = clamped;
+    tr.lastTime = time;
+  }
+
+  if (bossGhostHpMap.size > 24 && time - lastBossGhostPruneTime > 8) {
+    lastBossGhostPruneTime = time;
+    for (const [k, v] of bossGhostHpMap) {
+      if (time - v.lastTime > 16) bossGhostHpMap.delete(k);
     }
   }
   return tr.ghostRatio;
@@ -4332,5 +4381,422 @@ export function drawResourceOrb(
   ctx.fillText(tagText, 0, 17.8);
   ctx.textBaseline = 'alphabetic';
 
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// v2.3.0 Tactical Focus-Fire Target Reticle & Epic Top-Center Boss HUD Bar
+// ---------------------------------------------------------------------------
+
+/**
+ * Renders a sleek rotating 4-quadrant crimson-gold tactical focus-fire reticle around
+ * a player-designated enemy or Boss (`🎯 全军集火`), keeping the target silhouette completely clear.
+ */
+export function drawFocusTargetMarker(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  isBoss: boolean,
+  time: number
+): void {
+  const footY = y + (isBoss ? 32 : 20);
+  const rx = isBoss ? 44 : 28;
+  const ry = rx * 0.37;
+  const pulse = 0.5 + 0.5 * Math.sin(time * 7.5);
+  const rot = time * 1.45;
+
+  ctx.save();
+
+  // 1. Soft crimson-gold lock-on ground wash beneath target (never occludes sprite)
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const halo = ctx.createRadialGradient(x, footY - 2, rx * 0.18, x, footY - 2, rx * 1.24);
+  halo.addColorStop(0, 'rgba(255, 58, 52, 0.04)');
+  halo.addColorStop(0.68, `rgba(255, 62, 54, ${0.22 + pulse * 0.16})`);
+  halo.addColorStop(0.9, `rgba(255, 206, 92, ${0.14 + pulse * 0.12})`);
+  halo.addColorStop(1, 'rgba(255, 48, 36, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.ellipse(x, footY - 2, rx * 1.24, ry * 1.24, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 2. Perspective-projected rotating 4-quadrant crimson-gold tactical reticle ring
+  ctx.save();
+  ctx.translate(x, footY - 2);
+  ctx.scale(1, ry / rx);
+
+  // Subtle counter-rotating inner dotted tracker ring
+  ctx.save();
+  ctx.rotate(-rot * 0.7);
+  ctx.strokeStyle = `rgba(255, 224, 134, ${0.46 + pulse * 0.24})`;
+  ctx.lineWidth = 1.3;
+  ctx.setLineDash([4, 5]);
+  ctx.beginPath();
+  ctx.arc(0, 0, rx * 0.74, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Outer 4-quadrant rotating crimson-gold arcs + inward-breathing gilded arrowheads
+  ctx.rotate(rot);
+  const arcHalfSpan = 0.52;
+  const ringR = rx + (1 - pulse) * 2.6;
+  for (let q = 0; q < 4; q++) {
+    const centerA = (q * Math.PI) / 2;
+
+    // Crimson shadow arc
+    ctx.strokeStyle = 'rgba(180, 22, 26, 0.9)';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, centerA - arcHalfSpan, centerA + arcHalfSpan);
+    ctx.stroke();
+
+    // Molten gold specular core arc
+    ctx.strokeStyle = q % 2 === 0 ? '#ffe074' : '#ff6b58';
+    ctx.lineWidth = 1.65;
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, centerA - arcHalfSpan + 0.06, centerA + arcHalfSpan - 0.06);
+    ctx.stroke();
+
+    // Inward-pointing tactical gilded chevron bracket at each cardinal quadrant
+    ctx.save();
+    ctx.rotate(centerA);
+    const tipX = ringR - 5.2 - pulse * 2.2;
+    ctx.fillStyle = '#ffe688';
+    ctx.strokeStyle = 'rgba(130, 14, 18, 0.92)';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(tipX, 0);
+    ctx.lineTo(tipX + 6.5, -3.6);
+    ctx.lineTo(tipX + 5.0, 0);
+    ctx.lineTo(tipX + 6.5, 3.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // 3. Crisp overhead `🎯 全军集火` micro-badge (clamped safely inside viewport top)
+  const bob = Math.sin(time * 6.4) * 1.8;
+  const badgeY = Math.max(16, y - (isBoss ? 94 : 58) + bob);
+  const label = '🎯 全军集火';
+
+  ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const pw = ctx.measureText(label).width + 12;
+  const ph = 15;
+
+  // Crimson lacquer pill + gilded bronze-gold rim
+  ctx.fillStyle = 'rgba(68, 12, 16, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(x - pw / 2, badgeY - ph / 2, pw, ph, 4.5);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(255, 214, 102, ${0.84 + pulse * 0.16})`;
+  ctx.lineWidth = 1.35;
+  ctx.stroke();
+
+  // Crisp downward golden pointer chevron connecting badge to target
+  ctx.fillStyle = '#ffd666';
+  ctx.beginPath();
+  ctx.moveTo(x - 3.6, badgeY + ph / 2 + 0.5);
+  ctx.lineTo(x + 3.6, badgeY + ph / 2 + 0.5);
+  ctx.lineTo(x, badgeY + ph / 2 + 4.4);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#fff2c4';
+  ctx.fillText(label, x, badgeY + 0.4);
+  ctx.textBaseline = 'alphabetic';
+
+  ctx.restore();
+}
+
+const BOSS_STATUS_META: Array<{ key: StatusEffect; text: string; accent: string; bg: string }> = [
+  { key: 'fire', text: '🔥灼烧', accent: '#ff7a3d', bg: 'rgba(66, 22, 10, 0.9)' },
+  { key: 'lightning', text: '⚡感电', accent: '#c58fff', bg: 'rgba(42, 18, 66, 0.9)' },
+  { key: 'water', text: '💧潮湿', accent: '#5eb8ff', bg: 'rgba(12, 36, 66, 0.9)' },
+  { key: 'wind', text: '🌪风蚀', accent: '#6cebf5', bg: 'rgba(12, 48, 56, 0.9)' },
+  { key: 'armorBreak', text: '🛡破甲', accent: '#ff5c6c', bg: 'rgba(66, 14, 24, 0.9)' },
+  { key: 'charm', text: '💖魅惑', accent: '#ff82ba', bg: 'rgba(66, 16, 44, 0.9)' }
+];
+
+/**
+ * Renders a commercial-grade centered Three Kingdoms Boss War-Banner HUD bar at the top
+ * of the battlefield canvas (`topY = 46` default so it never collides with top banners/HUD).
+ */
+export function drawBossHudBar(
+  ctx: CanvasRenderingContext2D,
+  viewW: number,
+  boss: BossHudRenderInput,
+  time: number,
+  topY = 46
+): void {
+  const maxHp = Math.max(1, boss.maxHp);
+  const hp = Math.max(0, boss.hp);
+  const hpPct = Math.max(0, Math.min(1, hp / maxHp));
+  const ghostPct = sampleBossGhostHpRatio(boss.uid, hpPct, time);
+  const isEnraged = hpPct < 0.3;
+  const enragePulse = isEnraged ? 0.5 + 0.5 * Math.sin(time * 9.5) : 0;
+
+  const w = Math.max(248, Math.min(440, viewW * 0.44));
+  const h = 38;
+  const leftX = (viewW - w) * 0.5;
+  const rightX = leftX + w;
+
+  ctx.save();
+
+  // 1. Subtle drop shadow + Low-HP (<30%) Crimson-Gold Enrage Outer Pulse Aura
+  if (isEnraged) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = `rgba(255, 76, 56, ${0.38 + enragePulse * 0.44})`;
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.roundRect(leftX - 2, topY - 2, w + 4, h + 4, 8);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.fillStyle = 'rgba(6, 3, 2, 0.46)';
+  ctx.beginPath();
+  ctx.roundRect(leftX + 2, topY + 3, w, h, 6);
+  ctx.fill();
+
+  // 2. Dark Lacquer & Bronze Carved War-Banner Backing Frame
+  const panelGrad = ctx.createLinearGradient(leftX, topY, leftX, topY + h);
+  panelGrad.addColorStop(0, isEnraged ? 'rgba(54, 14, 14, 0.94)' : 'rgba(34, 17, 13, 0.92)');
+  panelGrad.addColorStop(0.55, 'rgba(20, 11, 9, 0.93)');
+  panelGrad.addColorStop(1, 'rgba(13, 7, 6, 0.95)');
+  ctx.fillStyle = panelGrad;
+  ctx.beginPath();
+  ctx.roundRect(leftX, topY, w, h, 6);
+  ctx.fill();
+
+  // Ornate gilded dark-bronze outer rim + subtle inner highlight bevel
+  const frameGrad = ctx.createLinearGradient(leftX, topY, rightX, topY + h);
+  if (isEnraged) {
+    frameGrad.addColorStop(0, '#ff8652');
+    frameGrad.addColorStop(0.5, '#ffe078');
+    frameGrad.addColorStop(1, '#e8413a');
+  } else {
+    frameGrad.addColorStop(0, '#d8aa54');
+    frameGrad.addColorStop(0.5, '#ffe496');
+    frameGrad.addColorStop(1, '#9c6e2c');
+  }
+  ctx.strokeStyle = frameGrad;
+  ctx.lineWidth = 1.65;
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 232, 165, 0.22)';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.roundRect(leftX + 2, topY + 2, w - 4, h - 4, 4.5);
+  ctx.stroke();
+
+  // Four sculpted bronze corner rivets + tapered banner side brackets
+  ctx.fillStyle = '#e8c068';
+  for (const [rx, ry] of [
+    [leftX + 5.5, topY + 5.5],
+    [rightX - 5.5, topY + 5.5],
+    [leftX + 5.5, topY + h - 5.5],
+    [rightX - 5.5, topY + h - 5.5]
+  ]) {
+    ctx.beginPath();
+    ctx.arc(rx, ry, 1.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Side sculpted bronze end-caps
+  ctx.fillStyle = '#b6863a';
+  ctx.beginPath();
+  ctx.moveTo(rightX + 1, topY + 11);
+  ctx.lineTo(rightX + 7, topY + h * 0.5);
+  ctx.lineTo(rightX + 1, topY + h - 11);
+  ctx.closePath();
+  ctx.fill();
+
+  // 3. Left Crimson-Gold Dragon-Crest `👑` Medallion
+  const crestX = leftX + 20;
+  const crestY = topY + h * 0.5;
+  const crestR = 14.5;
+
+  ctx.save();
+  const crestGrad = ctx.createRadialGradient(crestX - 3, crestY - 4, 2, crestX, crestY, crestR);
+  crestGrad.addColorStop(0, '#c82a24');
+  crestGrad.addColorStop(0.62, '#6c1012');
+  crestGrad.addColorStop(1, '#2a0608');
+  ctx.fillStyle = crestGrad;
+  ctx.beginPath();
+  ctx.arc(crestX, crestY, crestR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = isEnraged ? '#ffe888' : '#e6bc62';
+  ctx.lineWidth = 1.75;
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 240, 178, 0.42)';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.arc(crestX, crestY, crestR - 3, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.font = '13px "Segoe UI Emoji", "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('👑', crestX, crestY + 0.8);
+  ctx.restore();
+
+  // 4. Header Row: Boss Name + Optional Subtitle / Enrage Pill + Exact HP/MaxHP Readout
+  const barX = leftX + 41;
+  const barW = w - 52;
+  const titleY = topY + 11.5;
+
+  ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = isEnraged ? '#ffe599' : '#fff0c8';
+  ctx.fillText(boss.name, barX, titleY);
+
+  const nameW = ctx.measureText(boss.name).width;
+  if (isEnraged) {
+    const tagX = barX + nameW + 7;
+    ctx.font = 'bold 9px "Microsoft YaHei", sans-serif';
+    const eLabel = '🔥狂暴';
+    const ew = ctx.measureText(eLabel).width + 8;
+    ctx.fillStyle = `rgba(186, 26, 26, ${0.85 + enragePulse * 0.15})`;
+    ctx.beginPath();
+    ctx.roundRect(tagX, titleY - 6, ew, 12, 3.5);
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.fillStyle = '#fff5cc';
+    ctx.textAlign = 'center';
+    ctx.fillText(eLabel, tagX + ew * 0.5, titleY + 0.4);
+  } else if (boss.subtitle) {
+    ctx.font = '10px "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = 'rgba(226, 198, 148, 0.84)';
+    ctx.textAlign = 'left';
+    ctx.fillText(`· ${boss.subtitle}`, barX + nameW + 5, titleY + 0.4);
+  }
+
+  // Crisp exact HP / MaxHP counter on right side of header
+  ctx.font = 'bold 10.5px "Consolas", "Microsoft YaHei", monospace';
+  ctx.textAlign = 'right';
+  ctx.fillStyle = isEnraged ? '#ff9ea4' : '#f4e0b4';
+  ctx.fillText(`${Math.ceil(hp)} / ${Math.ceil(maxHp)}`, barX + barW, titleY + 0.4);
+
+  // 5. Main 10-Segment Crimson-Gold Boss HP Bar + White-Gold Delayed Ghost Trail
+  const barY = topY + 20.5;
+  const barH = 11;
+
+  // Recessed obsidian bar trough
+  ctx.fillStyle = 'rgba(8, 4, 4, 0.96)';
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW, barH, 3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(186, 142, 68, 0.62)';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+
+  // Clip inner fills cleanly inside rounded trough
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(barX + 0.8, barY + 0.8, barW - 1.6, barH - 1.6, 2.2);
+  ctx.clip();
+
+  const innerW = barW - 1.6;
+  const innerX = barX + 0.8;
+  const innerY = barY + 0.8;
+  const innerH = barH - 1.6;
+
+  // White-gold delayed damage trail
+  if (ghostPct > hpPct + 0.003) {
+    const gGrad = ctx.createLinearGradient(innerX, innerY, innerX + innerW, innerY);
+    gGrad.addColorStop(0, '#fff6cc');
+    gGrad.addColorStop(1, '#f0bc58');
+    ctx.fillStyle = gGrad;
+    ctx.fillRect(innerX, innerY, innerW * ghostPct, innerH);
+  }
+
+  // Deep crimson -> gilded scarlet HP fill gradient (intensifies on enrage!)
+  const hpGrad = ctx.createLinearGradient(innerX, innerY, innerX + innerW, innerY + innerH);
+  if (isEnraged) {
+    hpGrad.addColorStop(0, enragePulse > 0.5 ? '#c4181e' : '#961016');
+    hpGrad.addColorStop(0.55, enragePulse > 0.5 ? '#ff4a38' : '#e0282c');
+    hpGrad.addColorStop(1, enragePulse > 0.5 ? '#ffb84d' : '#ff7a38');
+  } else {
+    hpGrad.addColorStop(0, '#85131c');
+    hpGrad.addColorStop(0.52, '#cc282e');
+    hpGrad.addColorStop(0.86, '#e85236');
+    hpGrad.addColorStop(1, '#f4a246');
+  }
+  ctx.fillStyle = hpGrad;
+  ctx.fillRect(innerX, innerY, innerW * hpPct, innerH);
+
+  // Subtle metallic specular sheen across top 30% of filled bar
+  ctx.fillStyle = 'rgba(255, 240, 206, 0.24)';
+  ctx.fillRect(innerX, innerY, innerW * hpPct, innerH * 0.32);
+
+  // 10-segment calibration divider ticks (stronger center 50% divider!)
+  for (let seg = 1; seg < 10; seg++) {
+    const tx = innerX + (innerW * seg) / 10;
+    const isHalf = seg === 5;
+    ctx.fillStyle = isHalf ? 'rgba(255, 224, 140, 0.55)' : 'rgba(12, 6, 5, 0.55)';
+    ctx.fillRect(tx - (isHalf ? 0.8 : 0.5), innerY, isHalf ? 1.6 : 1.0, isHalf ? innerH : innerH * 0.78);
+  }
+  ctx.restore();
+
+  // Optional subtle Boss skill-charge shimmer wire tucked cleanly beneath HP bar
+  if (boss.skillCharge !== undefined && boss.skillCharge > 0) {
+    const charge = Math.max(0, Math.min(1, boss.skillCharge));
+    const cy = barY + barH + 2.2;
+    ctx.fillStyle = 'rgba(255, 198, 72, 0.22)';
+    ctx.fillRect(barX, cy, barW, 2);
+    ctx.fillStyle = charge > 0.82 ? '#fff099' : '#f2a838';
+    ctx.fillRect(barX, cy, barW * charge, 2);
+  }
+
+  // 6. Active Elemental Status Pills cleanly arrayed directly beneath Boss bar
+  const statusMap = boss.statuses as Partial<Record<StatusEffect, number>>;
+  const activeStatuses = BOSS_STATUS_META.filter((s) => (statusMap[s.key] ?? 0) > 0);
+  if (activeStatuses.length > 0) {
+    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const pillH = 15;
+    const pillGap = 5;
+    const pills = activeStatuses.map((s) => {
+      const rem = statusMap[s.key] ?? 0;
+      const text = rem >= 1 ? `${s.text} ${Math.ceil(rem)}s` : s.text;
+      const pw = ctx.measureText(text).width + 10;
+      return { ...s, text, pw };
+    });
+
+    const totalW = pills.reduce((sum, p) => sum + p.pw, 0) + (pills.length - 1) * pillGap;
+    let curX = viewW * 0.5 - totalW * 0.5;
+    const pillY = topY + h + 4;
+
+    for (const p of pills) {
+      ctx.fillStyle = p.bg;
+      ctx.beginPath();
+      ctx.roundRect(curX, pillY, p.pw, pillH, 4.5);
+      ctx.fill();
+      ctx.strokeStyle = p.accent;
+      ctx.lineWidth = 1.05;
+      ctx.stroke();
+
+      ctx.fillStyle = '#fff5e0';
+      ctx.fillText(p.text, curX + p.pw * 0.5, pillY + pillH * 0.5 + 0.4);
+      curX += p.pw + pillGap;
+    }
+  }
+
+  ctx.textBaseline = 'alphabetic';
   ctx.restore();
 }

@@ -416,6 +416,40 @@ export interface TutorialHint {
   highlightBuildingUid?: number;
 }
 
+export interface EarlyWaveStatus {
+  ok: boolean;
+  remainingSec: number;
+  bonusGrain: number;
+  bonusCoins: number;
+  mode: 'prep' | 'next_wave' | 'none';
+}
+
+export interface NextWavePreview {
+  waveNum: number;
+  name: string;
+  summary: string;
+  tip: string;
+  hasBoss: boolean;
+}
+
+export interface MvpHeroSummary {
+  defId: HeroId;
+  name: string;
+  title: string;
+  damageDealt: number;
+  kills: number;
+}
+
+export interface EmoteBannerState {
+  from: 'self' | 'rival';
+  senderName: string;
+  icon: string;
+  text: string;
+  color: string;
+  timer: number;
+  maxTimer: number;
+}
+
 export interface FloatingText {
   x: number;
   y: number;
