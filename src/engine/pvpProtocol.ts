@@ -1,0 +1,1031 @@
+import type { EnemyKind } from '../types';
+
+/**
+ * Battle mode selector:
+ * - `campaign`: classic 5-stage Three Kingdoms campaign
+ * - `pvp_ai`: offline 1v1 competitive Send-Raid PvP vs AI Rival Commander
+ * - `pvp_host`: online WebRTC P2P 1v1 PvP (room creator)
+ * - `pvp_guest`: online WebRTC P2P 1v1 PvP (room joiner)
+ */
+export type PvpMode = 'campaign' | 'pvp_ai' | 'pvp_host' | 'pvp_guest';
+
+export function isPvpMode(mode: PvpMode): boolean {
+  return mode !== 'campaign';
+}
+
+export function isOnlinePvpMode(mode: PvpMode): boolean {
+  return mode === 'pvp_host' || mode === 'pvp_guest';
+}
+
+/**
+ * Send-Raid units players purchase in 1v1 PvP.
+ * Sending a Raid spawns real enemies on the opponent's battlefield AND permanently
+ * boosts the sender's Grain/Iron income rate (Red Alert / Legion TD / Line Tower Wars loop).
+ */
+export type RaidUnitId =
+  | 'raid_infantry'
+  | 'raid_archer'
+  | 'raid_cavalry'
+  | 'raid_ram'
+  | 'raid_boss'
+  | 'raid_caoren';
+
+export interface RaidUnitDef {
+  id: RaidUnitId;
+  name: string;
+  shortName: string;
+  desc: string;
+  enemyKind: EnemyKind;
+  /** Number of enemy units spawned in the opponent's target lane */
+  count: number;
+  /** Spawn stagger interval in seconds when count > 1 */
+  spacingSec: number;
+  grainCost: number;
+  ironCost: number;
+  cooldownSec: number;
+  minTechLevel: 1 | 2 | 3;
+  /** Permanent Grain/sec income bonus granted to sender */
+  incomeGrainBonus: number;
+  /** Permanent Iron/sec income bonus granted to sender */
+  incomeIronBonus: number;
+  /** Immediate siege pressure damage dealt against rival's citadel/morale */
+  directSiegeDmg: number;
+  /** Accent color for HUD card badges & VFX */
+  color: string;
+  /** Sprite/portrait key matching assets.ts (e.g. 'enemy_cavalry') */
+  iconKey: string;
+  /** Compact income badge string for card UI */
+  incomeBadge: string;
+}
+
+export const RAID_DEFS: Record<RaidUnitId, RaidUnitDef> = {
+  raid_infantry: {
+    id: 'raid_infantry',
+    name: '奇袭甲士',
+    shortName: '奇袭步卒',
+    desc: '向对手战线派出2名重甲步卒施压，永久提升产粮+1.5/s、产铁+0.4/s，并造成45点奇袭震慑！',
+    enemyKind: 'infantry',
+    count: 2,
+    spacingSec: 0.7,
+    grainCost: 55,
+    ironCost: 15,
+    cooldownSec: 4,
+    minTechLevel: 1,
+    incomeGrainBonus: 1.5,
+    incomeIronBonus: 0.4,
+    directSiegeDmg: 45,
+    color: '#e07a5f',
+    iconKey: 'enemy_infantry',
+    incomeBadge: '+1.5粮/s'
+  },
+  raid_archer: {
+    id: 'raid_archer',
+    name: '连弩伏兵',
+    shortName: '连弩伏兵',
+    desc: '向对手战线派出2名远程连弩弓手消耗前排，永久产粮+2.0/s、产铁+0.7/s，造成65点奇袭震慑！',
+    enemyKind: 'archer',
+    count: 2,
+    spacingSec: 0.8,
+    grainCost: 75,
+    ironCost: 25,
+    cooldownSec: 5,
+    minTechLevel: 1,
+    incomeGrainBonus: 2.0,
+    incomeIronBonus: 0.7,
+    directSiegeDmg: 65,
+    color: '#f2cc8f',
+    iconKey: 'enemy_archer',
+    incomeBadge: '+2.0粮/s'
+  },
+  raid_cavalry: {
+    id: 'raid_cavalry',
+    name: '虎豹铁骑',
+    shortName: '虎豹铁骑',
+    desc: '派出2名高速奔腾的虎豹铁骑突袭薄弱战线，永久产粮+3.0/s、产铁+1.1/s，造成105点破阵冲击！',
+    enemyKind: 'cavalry',
+    count: 2,
+    spacingSec: 0.9,
+    grainCost: 105,
+    ironCost: 40,
+    cooldownSec: 7,
+    minTechLevel: 1,
+    incomeGrainBonus: 3.0,
+    incomeIronBonus: 1.1,
+    directSiegeDmg: 105,
+    color: '#c77dff',
+    iconKey: 'enemy_cavalry',
+    incomeBadge: '+3.0粮/s'
+  },
+  raid_ram: {
+    id: 'raid_ram',
+    name: '破城冲车',
+    shortName: '破城冲车',
+    desc: '【T2解锁】派出重装攻城冲车直撞敌方防线，永久产粮+4.0/s、产铁+1.6/s，造成165点攻城震荡！',
+    enemyKind: 'ram',
+    count: 1,
+    spacingSec: 0,
+    grainCost: 135,
+    ironCost: 65,
+    cooldownSec: 11,
+    minTechLevel: 2,
+    incomeGrainBonus: 4.0,
+    incomeIronBonus: 1.6,
+    directSiegeDmg: 165,
+    color: '#ff9f1c',
+    iconKey: 'enemy_ram',
+    incomeBadge: '+4.0粮/s'
+  },
+  raid_boss: {
+    id: 'raid_boss',
+    name: '无双猛将',
+    shortName: '猛将压阵',
+    desc: '【T2解锁】派遣猛将华雄亲自突袭对手全线，永久产粮+6.5/s、产铁+2.8/s，造成280点霸王震慑！',
+    enemyKind: 'boss_huaxiong',
+    count: 1,
+    spacingSec: 0,
+    grainCost: 220,
+    ironCost: 110,
+    cooldownSec: 22,
+    minTechLevel: 2,
+    incomeGrainBonus: 6.5,
+    incomeIronBonus: 2.8,
+    directSiegeDmg: 280,
+    color: '#ff4d6d',
+    iconKey: 'boss_huaxiong',
+    incomeBadge: '+6.5粮/s'
+  },
+  raid_caoren: {
+    id: 'raid_caoren',
+    name: '铁壁曹仁冲锋',
+    shortName: '铁壁曹仁',
+    desc: '【T3解锁】派遣八门金锁曹仁率重甲亲卫碾压对手防线，永久产粮+9.5/s、产铁+4.2/s，造成390点铁壁震荡！',
+    enemyKind: 'boss_caoren',
+    count: 1,
+    spacingSec: 0,
+    grainCost: 310,
+    ironCost: 160,
+    cooldownSec: 28,
+    minTechLevel: 3,
+    incomeGrainBonus: 9.5,
+    incomeIronBonus: 4.2,
+    directSiegeDmg: 390,
+    color: '#b5179e',
+    iconKey: 'boss_caoren',
+    incomeBadge: '+9.5粮/s'
+  }
+};
+
+export const RAID_LIST: RaidUnitDef[] = [
+  RAID_DEFS.raid_infantry,
+  RAID_DEFS.raid_archer,
+  RAID_DEFS.raid_cavalry,
+  RAID_DEFS.raid_ram,
+  RAID_DEFS.raid_boss,
+  RAID_DEFS.raid_caoren
+];
+
+export function getRaidDef(id: RaidUnitId): RaidUnitDef {
+  return RAID_DEFS[id];
+}
+
+export function canAffordRaid(
+  raidId: RaidUnitId,
+  grain: number,
+  iron: number,
+  techLevel: 1 | 2 | 3,
+  cooldownRemaining: number
+): { ok: boolean; reason?: string } {
+  const def = RAID_DEFS[raidId];
+  if (techLevel < def.minTechLevel) {
+    return { ok: false, reason: `需主营升至 T${def.minTechLevel} 解锁` };
+  }
+  if (cooldownRemaining > 0.05) {
+    return { ok: false, reason: `调兵冷却中 (${Math.ceil(cooldownRemaining)}s)` };
+  }
+  if (grain < def.grainCost) {
+    return { ok: false, reason: `粮草不足 (需 ${def.grainCost})` };
+  }
+  if (iron < def.ironCost) {
+    return { ok: false, reason: `铁矿不足 (需 ${def.ironCost})` };
+  }
+  return { ok: true };
+}
+
+/**
+ * 6 quick battle ping emotes shared across online P2P and AI PvP.
+ */
+export type EmoteId =
+  | 'attack_mid'
+  | 'hold_line'
+  | 'combo_taunt'
+  | 'gg'
+  | 'lubu_charge'
+  | 'snipe_warn';
+
+export interface EmoteDef {
+  id: EmoteId;
+  text: string;
+  shortLabel: string;
+  color: string;
+}
+
+export const PVP_EMOTES: EmoteDef[] = [
+  { id: 'attack_mid', text: '⚔ 强攻中路!', shortLabel: '⚔ 强攻', color: '#ff6b6b' },
+  { id: 'hold_line', text: '🛡 稳守防线!', shortLabel: '🛡 稳守', color: '#4cc9f0' },
+  { id: 'combo_taunt', text: '🔥 尝尝合体技!', shortLabel: '🔥 合体技', color: '#ff9f1c' },
+  { id: 'gg', text: '🤝 承让了!', shortLabel: '🤝 承让', color: '#ffd166' },
+  { id: 'lubu_charge', text: '🐎 吕布赤兔破阵!', shortLabel: '🐎 吕布', color: '#ff3b5c' },
+  { id: 'snipe_warn', text: '🎯 百步穿杨狙杀!', shortLabel: '🎯 狙杀', color: '#f9c74f' }
+];
+
+export const PVP_EMOTE_MAP: Record<EmoteId, EmoteDef> = {
+  attack_mid: PVP_EMOTES[0],
+  hold_line: PVP_EMOTES[1],
+  combo_taunt: PVP_EMOTES[2],
+  gg: PVP_EMOTES[3],
+  lubu_charge: PVP_EMOTES[4],
+  snipe_warn: PVP_EMOTES[5]
+};
+
+export type SiegeShockwaveSource =
+  | 'fortress_hit'
+  | 'combo_ult'
+  | 'raid_pressure'
+  | 'commander_strike';
+
+export type CommanderStrikeKind =
+  | 'artillery'
+  | 'reinforce'
+  | 'combo_yingxiong'
+  | 'combo_wuhu'
+  | 'combo_jiangdong'
+  | 'combo_generic';
+
+/**
+ * Rich visual strike ping attached to `siege_shockwave` so Commander Artillery and
+ * Combo Ultimates render dramatic cross-battlefield feedback in P2P & AI PvP.
+ */
+export interface CommanderStrikePing {
+  kind: CommanderStrikeKind;
+  title: string;
+  /** Optional normalized X (0..1) on the 15-column battlefield */
+  normX?: number;
+  /** Optional target lane 0..4 */
+  row?: number;
+  /** Optional VFX accent hex color */
+  color?: string;
+}
+
+/**
+ * Typed command messages exchanged between 1v1 PvP peers (and emitted by PvpAiCommander).
+ */
+export type ClientCommand =
+  | {
+      type: 'send_raid';
+      raidId: RaidUnitId;
+      /** Target lane index 0..4 (-1 means random lane) */
+      row: number;
+      seq?: number;
+      sentAt?: number;
+    }
+  | {
+      type: 'emote';
+      emoteId: EmoteId;
+      text: string;
+      sentAt?: number;
+    }
+  | {
+      type: 'siege_shockwave';
+      damage: number;
+      source: SiegeShockwaveSource;
+      label?: string;
+      counterRaidId?: RaidUnitId;
+      row?: number;
+      /** Optional Commander Artillery / Combo visual ping synced across P2P & AI */
+      commanderStrike?: CommanderStrikePing;
+    }
+  | {
+      type: 'rematch';
+      sentAt?: number;
+    }
+  | {
+      type: 'ready';
+      playerName?: string;
+      seed?: number;
+      sentAt?: number;
+    }
+  | {
+      type: 'heartbeat';
+      sentAt: number;
+      replyTo?: number;
+    }
+  | {
+      type: 'surrender';
+      reason?: string;
+    };
+
+export function createSendRaidCommand(raidId: RaidUnitId, row: number, seq?: number): ClientCommand {
+  return {
+    type: 'send_raid',
+    raidId,
+    row,
+    seq,
+    sentAt: Date.now()
+  };
+}
+
+export function createEmoteCommand(emoteId: EmoteId): ClientCommand {
+  const def = PVP_EMOTE_MAP[emoteId];
+  return {
+    type: 'emote',
+    emoteId,
+    text: def.text,
+    sentAt: Date.now()
+  };
+}
+
+export function createSiegeShockwaveCommand(
+  damage: number,
+  source: SiegeShockwaveSource,
+  opts?: {
+    label?: string;
+    counterRaidId?: RaidUnitId;
+    row?: number;
+    commanderStrike?: CommanderStrikePing;
+  }
+): ClientCommand {
+  return {
+    type: 'siege_shockwave',
+    damage: Math.max(1, Math.round(damage)),
+    source,
+    label: opts?.label,
+    counterRaidId: opts?.counterRaidId,
+    row: opts?.row,
+    commanderStrike: opts?.commanderStrike
+  };
+}
+
+export function createCommanderStrikeCommand(
+  damage: number,
+  commanderStrike: CommanderStrikePing,
+  opts?: { label?: string; counterRaidId?: RaidUnitId; row?: number }
+): ClientCommand {
+  return createSiegeShockwaveCommand(damage, 'commander_strike', {
+    label: opts?.label ?? commanderStrike.title,
+    counterRaidId: opts?.counterRaidId,
+    row: opts?.row ?? commanderStrike.row,
+    commanderStrike
+  });
+}
+
+/**
+ * Compact ~5Hz state synchronization packet so both players see real-time
+ * opponent Citadel HP, Fortress HP, Wave/Score, active Heroes, Tech Tier, and Raids.
+ */
+export interface PeerStateSync {
+  citadelHp: number;
+  citadelMaxHp: number;
+  enemyFortressHp: number;
+  enemyFortressMaxHp: number;
+  /** 1-based current wave/phase index */
+  wave: number;
+  score: number;
+  kills: number;
+  heroCount: number;
+  buildingCount: number;
+  techLevel: 1 | 2 | 3;
+  raidIncomeGrain: number;
+  raidsSent: number;
+  activeEnemies: number;
+  outcome: 'playing' | 'won' | 'lost';
+  elapsedSec: number;
+  commanderName: string;
+}
+
+export const PVP_ARENA_CONFIG = {
+  rows: 5,
+  startGrain: 280,
+  startIron: 120,
+  citadelMaxHp: 1200,
+  enemyFortressMaxHp: 2200,
+  stateSyncIntervalSec: 0.2, // 5 Hz
+  comboShockwaveDmg: 140,
+  commanderArtilleryShockwaveDmg: 95,
+  fortressHitShockwaveRatio: 0.35,
+  ambientWaveIntervalSec: 16
+} as const;
+
+export function createDefaultRivalState(commanderName = '对手统帅'): PeerStateSync {
+  return {
+    citadelHp: PVP_ARENA_CONFIG.citadelMaxHp,
+    citadelMaxHp: PVP_ARENA_CONFIG.citadelMaxHp,
+    enemyFortressHp: PVP_ARENA_CONFIG.enemyFortressMaxHp,
+    enemyFortressMaxHp: PVP_ARENA_CONFIG.enemyFortressMaxHp,
+    wave: 1,
+    score: 0,
+    kills: 0,
+    heroCount: 0,
+    buildingCount: 0,
+    techLevel: 1,
+    raidIncomeGrain: 0,
+    raidsSent: 0,
+    activeEnemies: 0,
+    outcome: 'playing',
+    elapsedSec: 0,
+    commanderName
+  };
+}
+
+export interface PvpAmbientSpawnEntry {
+  kind: EnemyKind;
+  row: number;
+  count: number;
+  spacingSec: number;
+}
+
+/**
+ * Generates an escalating neutral background skirmish burst for 1v1 PvP so both
+ * battlefields stay lively even during early economy build-up.
+ */
+export function getPvpAmbientWave(waveNumber: number, rows = PVP_ARENA_CONFIG.rows): PvpAmbientSpawnEntry[] {
+  const safeRows = Math.max(1, rows);
+  const pickRow = (offset: number): number => (waveNumber * 2 + offset) % safeRows;
+  const entries: PvpAmbientSpawnEntry[] = [
+    {
+      kind: 'infantry',
+      row: pickRow(0),
+      count: Math.min(5, 2 + Math.floor(waveNumber / 2)),
+      spacingSec: 1.4
+    },
+    {
+      kind: 'archer',
+      row: pickRow(1),
+      count: Math.min(4, 1 + Math.floor(waveNumber / 2)),
+      spacingSec: 1.7
+    }
+  ];
+
+  if (waveNumber >= 2) {
+    entries.push({
+      kind: 'cavalry',
+      row: pickRow(2),
+      count: Math.min(3, 1 + Math.floor((waveNumber - 1) / 2)),
+      spacingSec: 2.1
+    });
+  }
+  if (waveNumber >= 4 && waveNumber % 2 === 0) {
+    entries.push({
+      kind: 'ram',
+      row: Math.floor(safeRows / 2),
+      count: 1,
+      spacingSec: 0
+    });
+  }
+  if (waveNumber >= 6 && waveNumber % 3 === 0) {
+    const bosses: EnemyKind[] = ['boss_huaxiong', 'boss_xiahoudun', 'boss_caoren'];
+    entries.push({
+      kind: bosses[(Math.floor(waveNumber / 3) - 2) % bosses.length],
+      row: Math.floor(safeRows / 2),
+      count: 1,
+      spacingSec: 0
+    });
+  }
+  return entries;
+}
+
+/**
+ * Runtime type guards for untrusted WebRTC payloads.
+ */
+const VALID_RAID_IDS = new Set<string>(Object.keys(RAID_DEFS));
+const VALID_EMOTE_IDS = new Set<string>(Object.keys(PVP_EMOTE_MAP));
+const VALID_SHOCKWAVE_SOURCES = new Set<string>([
+  'fortress_hit',
+  'combo_ult',
+  'raid_pressure',
+  'commander_strike'
+]);
+const VALID_COMMANDER_STRIKE_KINDS = new Set<string>([
+  'artillery',
+  'reinforce',
+  'combo_yingxiong',
+  'combo_wuhu',
+  'combo_jiangdong',
+  'combo_generic'
+]);
+
+export function isRaidUnitId(val: unknown): val is RaidUnitId {
+  return typeof val === 'string' && VALID_RAID_IDS.has(val);
+}
+
+export function isEmoteId(val: unknown): val is EmoteId {
+  return typeof val === 'string' && VALID_EMOTE_IDS.has(val);
+}
+
+export function isCommanderStrikePing(val: unknown): val is CommanderStrikePing {
+  if (!val || typeof val !== 'object') return false;
+  const obj = val as Record<string, unknown>;
+  return (
+    typeof obj.kind === 'string' &&
+    VALID_COMMANDER_STRIKE_KINDS.has(obj.kind) &&
+    typeof obj.title === 'string'
+  );
+}
+
+export function isClientCommand(val: unknown): val is ClientCommand {
+  if (!val || typeof val !== 'object') return false;
+  const obj = val as Record<string, unknown>;
+  switch (obj.type) {
+    case 'send_raid':
+      return (
+        isRaidUnitId(obj.raidId) &&
+        typeof obj.row === 'number' &&
+        Number.isFinite(obj.row)
+      );
+    case 'emote':
+      return isEmoteId(obj.emoteId) && typeof obj.text === 'string';
+    case 'siege_shockwave':
+      return (
+        typeof obj.damage === 'number' &&
+        Number.isFinite(obj.damage) &&
+        typeof obj.source === 'string' &&
+        VALID_SHOCKWAVE_SOURCES.has(obj.source) &&
+        (obj.commanderStrike === undefined || isCommanderStrikePing(obj.commanderStrike))
+      );
+    case 'rematch':
+    case 'ready':
+    case 'surrender':
+      return true;
+    case 'heartbeat':
+      return typeof obj.sentAt === 'number' && Number.isFinite(obj.sentAt);
+    default:
+      return false;
+  }
+}
+
+export function isPeerStateSync(val: unknown): val is PeerStateSync {
+  if (!val || typeof val !== 'object') return false;
+  const obj = val as Record<string, unknown>;
+  return (
+    typeof obj.citadelHp === 'number' &&
+    typeof obj.citadelMaxHp === 'number' &&
+    typeof obj.enemyFortressHp === 'number' &&
+    typeof obj.enemyFortressMaxHp === 'number' &&
+    typeof obj.wave === 'number' &&
+    typeof obj.score === 'number' &&
+    typeof obj.heroCount === 'number' &&
+    (obj.techLevel === 1 || obj.techLevel === 2 || obj.techLevel === 3) &&
+    (obj.outcome === 'playing' || obj.outcome === 'won' || obj.outcome === 'lost')
+  );
+}
+
+export interface PvpAiOptions {
+  difficulty?: 'normal' | 'hard';
+  commanderName?: string;
+  rows?: number;
+  citadelMaxHp?: number;
+  enemyFortressMaxHp?: number;
+}
+
+export interface PvpAiTickResult {
+  commands: ClientCommand[];
+  state: PeerStateSync;
+}
+
+interface PendingAiRaidPressure {
+  remainingSec: number;
+  dps: number;
+}
+
+/**
+ * Offline 1v1 AI Rival Commander (`pvp_ai` mode).
+ * Simulates a competitive Red-Alert opponent: builds economy, upgrades T1->T2->T3,
+ * deploys heroes, sends timed raids across lanes, reacts with battle emotes, and
+ * takes siege/raid damage from the human player using the exact same ClientCommand
+ * and PeerStateSync contract as WebRTC P2P multiplayer!
+ */
+export class PvpAiCommander {
+  readonly difficulty: 'normal' | 'hard';
+  readonly commanderName: string;
+  private readonly rows: number;
+  private readonly citadelMaxHp: number;
+  private readonly enemyFortressMaxHp: number;
+
+  private elapsedSec = 0;
+  private grain: number = PVP_ARENA_CONFIG.startGrain;
+  private iron: number = PVP_ARENA_CONFIG.startIron;
+  private raidIncomeGrain = 0;
+  private raidIncomeIron = 0;
+  private techLevel: 1 | 2 | 3 = 1;
+
+  private citadelHp: number;
+  private enemyFortressHp: number;
+  private heroCount = 1;
+  private buildingCount = 2;
+  private kills = 0;
+  private score = 0;
+  private raidsSent = 0;
+  private activeEnemies = 0;
+  private outcome: 'playing' | 'won' | 'lost' = 'playing';
+
+  private raidDecisionTimer = 9.5;
+  private emoteCooldown = 6.0;
+  private killAccum = 0;
+  private fortressPushAccum = 0;
+  private raidSeq = 1;
+  private openingEmoteSent = false;
+  private raidCooldowns: Partial<Record<RaidUnitId, number>> = {};
+  private incomingPressures: PendingAiRaidPressure[] = [];
+  private queuedCommands: ClientCommand[] = [];
+
+  constructor(options?: PvpAiOptions) {
+    this.difficulty = options?.difficulty ?? 'normal';
+    this.commanderName =
+      options?.commanderName ??
+      (this.difficulty === 'hard' ? '霸主曹操 · AI' : '魏武都督 · AI');
+    this.rows = Math.max(1, options?.rows ?? PVP_ARENA_CONFIG.rows);
+    this.citadelMaxHp = options?.citadelMaxHp ?? PVP_ARENA_CONFIG.citadelMaxHp;
+    this.enemyFortressMaxHp = options?.enemyFortressMaxHp ?? PVP_ARENA_CONFIG.enemyFortressMaxHp;
+    this.citadelHp = this.citadelMaxHp;
+    this.enemyFortressHp = this.enemyFortressMaxHp;
+  }
+
+  reset(): void {
+    this.elapsedSec = 0;
+    this.grain = PVP_ARENA_CONFIG.startGrain;
+    this.iron = PVP_ARENA_CONFIG.startIron;
+    this.raidIncomeGrain = 0;
+    this.raidIncomeIron = 0;
+    this.techLevel = 1;
+    this.citadelHp = this.citadelMaxHp;
+    this.enemyFortressHp = this.enemyFortressMaxHp;
+    this.heroCount = 1;
+    this.buildingCount = 2;
+    this.kills = 0;
+    this.score = 0;
+    this.raidsSent = 0;
+    this.activeEnemies = 0;
+    this.outcome = 'playing';
+    this.raidDecisionTimer = this.difficulty === 'hard' ? 7.5 : 10.0;
+    this.emoteCooldown = 5.0;
+    this.killAccum = 0;
+    this.fortressPushAccum = 0;
+    this.raidSeq = 1;
+    this.openingEmoteSent = false;
+    this.raidCooldowns = {};
+    this.incomingPressures = [];
+    this.queuedCommands = [];
+  }
+
+  isDefeated(): boolean {
+    return this.citadelHp <= 0 || this.outcome === 'lost';
+  }
+
+  getState(): PeerStateSync {
+    const wave = Math.max(1, 1 + Math.floor(this.elapsedSec / PVP_ARENA_CONFIG.ambientWaveIntervalSec));
+    return {
+      citadelHp: Math.max(0, Math.round(this.citadelHp)),
+      citadelMaxHp: this.citadelMaxHp,
+      enemyFortressHp: Math.max(0, Math.round(this.enemyFortressHp)),
+      enemyFortressMaxHp: this.enemyFortressMaxHp,
+      wave,
+      score: Math.round(this.score),
+      kills: this.kills,
+      heroCount: this.heroCount,
+      buildingCount: this.buildingCount,
+      techLevel: this.techLevel,
+      raidIncomeGrain: Number(this.raidIncomeGrain.toFixed(1)),
+      raidsSent: this.raidsSent,
+      activeEnemies: this.activeEnemies,
+      outcome: this.outcome,
+      elapsedSec: Number(this.elapsedSec.toFixed(1)),
+      commanderName: this.commanderName
+    };
+  }
+
+  /**
+   * Deliver a player command (send_raid, siege_shockwave, emote, rematch) to the AI Rival.
+   * Returns an optional immediate reactive command (such as an emote) if triggered.
+   */
+  receivePlayerCommand(cmd: ClientCommand): ClientCommand | null {
+    if (cmd.type === 'rematch') {
+      this.reset();
+      return { type: 'ready', playerName: this.commanderName, sentAt: Date.now() };
+    }
+
+    if (this.outcome !== 'playing') return null;
+
+    if (cmd.type === 'send_raid') {
+      const def = RAID_DEFS[cmd.raidId];
+      // Defending heroes mitigate a portion of incoming raid burst, but raids always bite!
+      const mitigation = Math.min(0.28, this.heroCount * 0.04);
+      const immediateDmg = Math.max(20, Math.round(def.directSiegeDmg * (1 - mitigation)));
+      const defeated = this.applyDamageToCitadel(immediateDmg);
+
+      // Sustained raid wave pressure over the next few seconds as AI fights off the raid
+      const dotTotal = Math.round(def.directSiegeDmg * 0.55);
+      const dur =
+        cmd.raidId === 'raid_caoren'
+          ? 7.5
+          : cmd.raidId === 'raid_boss'
+          ? 6.5
+          : cmd.raidId === 'raid_ram'
+          ? 5.0
+          : 3.5;
+      this.incomingPressures.push({
+        remainingSec: dur,
+        dps: dotTotal / dur
+      });
+      this.activeEnemies = Math.min(18, this.activeEnemies + def.count);
+
+      if (defeated) {
+        const gg = createEmoteCommand('gg');
+        this.queuedCommands.push(gg);
+        return gg;
+      }
+
+      if (
+        this.emoteCooldown <= 0 &&
+        (cmd.raidId === 'raid_cavalry' ||
+          cmd.raidId === 'raid_ram' ||
+          cmd.raidId === 'raid_boss' ||
+          cmd.raidId === 'raid_caoren')
+      ) {
+        this.emoteCooldown = 14;
+        const reply = createEmoteCommand(cmd.raidId === 'raid_caoren' ? 'snipe_warn' : 'hold_line');
+        return reply;
+      }
+      return null;
+    }
+
+    if (cmd.type === 'siege_shockwave') {
+      const defeated = this.applyDamageToCitadel(cmd.damage);
+      if (cmd.counterRaidId) {
+        const cDef = RAID_DEFS[cmd.counterRaidId];
+        this.incomingPressures.push({
+          remainingSec: 3.5,
+          dps: Math.round(cDef.directSiegeDmg * 0.4) / 3.5
+        });
+      }
+      if (defeated) {
+        return createEmoteCommand('gg');
+      }
+      if ((cmd.source === 'combo_ult' || cmd.source === 'commander_strike') && this.emoteCooldown <= 0) {
+        this.emoteCooldown = 14;
+        const replyId: EmoteId =
+          cmd.commanderStrike?.kind === 'artillery'
+            ? 'snipe_warn'
+            : cmd.commanderStrike?.kind === 'combo_yingxiong'
+            ? 'lubu_charge'
+            : 'combo_taunt';
+        return createEmoteCommand(replyId);
+      }
+      return null;
+    }
+
+    if (cmd.type === 'emote') {
+      if (this.emoteCooldown <= 0) {
+        this.emoteCooldown = 12;
+        const replyId: EmoteId =
+          cmd.emoteId === 'attack_mid'
+            ? 'hold_line'
+            : cmd.emoteId === 'combo_taunt'
+            ? 'lubu_charge'
+            : cmd.emoteId === 'lubu_charge'
+            ? 'hold_line'
+            : cmd.emoteId === 'snipe_warn'
+            ? 'attack_mid'
+            : cmd.emoteId === 'gg'
+            ? 'gg'
+            : 'attack_mid';
+        return createEmoteCommand(replyId);
+      }
+    }
+
+    if (cmd.type === 'surrender') {
+      this.outcome = 'won';
+      return createEmoteCommand('gg');
+    }
+
+    return null;
+  }
+
+  /**
+   * Direct convenience helper for applying siege shockwave damage to AI Citadel.
+   */
+  applyPlayerSiegeDamage(damage: number, source: SiegeShockwaveSource = 'fortress_hit'): void {
+    if (this.outcome !== 'playing') return;
+    const defeated = this.applyDamageToCitadel(damage);
+    if ((source === 'combo_ult' || source === 'commander_strike') && !defeated && this.emoteCooldown <= 0) {
+      this.emoteCooldown = 14;
+      this.queuedCommands.push(createEmoteCommand(source === 'commander_strike' ? 'snipe_warn' : 'hold_line'));
+    }
+  }
+
+  update(dt: number, playerState?: Partial<PeerStateSync>): PvpAiTickResult {
+    const out: ClientCommand[] = [];
+    if (this.queuedCommands.length > 0) {
+      out.push(...this.queuedCommands);
+      this.queuedCommands = [];
+    }
+
+    if (this.outcome !== 'playing' || dt <= 0) {
+      return { commands: out, state: this.getState() };
+    }
+
+    if (playerState?.outcome === 'lost') {
+      this.outcome = 'won';
+      out.push(createEmoteCommand('gg'));
+      return { commands: out, state: this.getState() };
+    }
+
+    const paceMult = this.difficulty === 'hard' ? 1.2 : 1.0;
+    this.elapsedSec += dt;
+    this.emoteCooldown = Math.max(0, this.emoteCooldown - dt);
+
+    // Tick raid cooldowns
+    for (const key of Object.keys(this.raidCooldowns) as RaidUnitId[]) {
+      const rem = this.raidCooldowns[key] ?? 0;
+      if (rem > 0) {
+        this.raidCooldowns[key] = Math.max(0, rem - dt);
+      }
+    }
+
+    // Opening battle ping ~3s in
+    if (!this.openingEmoteSent && this.elapsedSec >= 3.2) {
+      this.openingEmoteSent = true;
+      this.emoteCooldown = 14;
+      out.push(createEmoteCommand('attack_mid'));
+    }
+
+    // Simulated Red Alert economy
+    const baseGrainRate = (8.5 + this.buildingCount * 1.15) * paceMult + this.raidIncomeGrain;
+    const baseIronRate = (2.8 + this.buildingCount * 0.42) * paceMult + this.raidIncomeIron;
+    this.grain += baseGrainRate * dt;
+    this.iron += baseIronRate * dt;
+
+    // Simulated macro growth (buildings, heroes, tech tier)
+    const targetBuildings = Math.min(14, 2 + Math.floor(this.elapsedSec / 11));
+    if (targetBuildings > this.buildingCount && this.grain >= 90) {
+      this.buildingCount++;
+      this.grain -= 55;
+      this.score += 35;
+    }
+
+    const targetHeroes = Math.min(6, 1 + Math.floor(this.elapsedSec / 24));
+    if (targetHeroes > this.heroCount && this.grain >= 130 && this.iron >= 45) {
+      this.heroCount++;
+      this.grain -= 95;
+      this.iron -= 35;
+      this.score += 80;
+    }
+
+    if (this.techLevel === 1 && this.elapsedSec >= 38 && this.grain >= 170 && this.iron >= 75) {
+      this.techLevel = 2;
+      this.grain -= 140;
+      this.iron -= 60;
+      this.score += 150;
+    } else if (this.techLevel === 2 && this.elapsedSec >= 88 && this.grain >= 260 && this.iron >= 120) {
+      this.techLevel = 3;
+      this.grain -= 210;
+      this.iron -= 95;
+      this.score += 240;
+    }
+
+    // Simulated skirmish kills & enemy fortress chipping
+    this.killAccum += (0.28 + this.heroCount * 0.09) * paceMult * dt;
+    if (this.killAccum >= 1) {
+      const gained = Math.floor(this.killAccum);
+      this.killAccum -= gained;
+      this.kills += gained;
+      this.score += gained * 18;
+      this.activeEnemies = Math.max(0, this.activeEnemies - Math.min(gained, 1));
+    }
+
+    // Slow fortress chip by AI's own counter-pushing barracks/heroes (gives urgency!)
+    if (this.elapsedSec > 28) {
+      const aiPushDps = (3.5 + this.heroCount * 1.4 + (this.techLevel - 1) * 3.0) * paceMult;
+      this.fortressPushAccum += aiPushDps * dt;
+      if (this.fortressPushAccum >= 12) {
+        const chip = Math.floor(this.fortressPushAccum);
+        this.fortressPushAccum -= chip;
+        this.enemyFortressHp = Math.max(80, this.enemyFortressHp - chip);
+      }
+    }
+
+    // Apply lingering player-raid pressure against AI citadel
+    let pressureDps = 0;
+    for (let i = this.incomingPressures.length - 1; i >= 0; i--) {
+      const p = this.incomingPressures[i];
+      p.remainingSec -= dt;
+      pressureDps += p.dps;
+      if (p.remainingSec <= 0) {
+        this.incomingPressures.splice(i, 1);
+      }
+    }
+    if (pressureDps > 0) {
+      const defeated = this.applyDamageToCitadel(pressureDps * dt);
+      if (defeated) {
+        out.push(createEmoteCommand('gg'));
+        return { commands: out, state: this.getState() };
+      }
+    }
+
+    // Timed Send-Raid AI decision loop
+    this.raidDecisionTimer -= dt;
+    if (this.raidDecisionTimer <= 0) {
+      const chosen = this.pickBestRaid();
+      if (chosen) {
+        const def = RAID_DEFS[chosen];
+        this.grain -= def.grainCost;
+        this.iron -= def.ironCost;
+        this.raidIncomeGrain += def.incomeGrainBonus;
+        this.raidIncomeIron += def.incomeIronBonus;
+        this.raidCooldowns[chosen] = def.cooldownSec;
+        this.raidsSent++;
+        this.score += 55 + def.minTechLevel * 30;
+
+        // Bias mid lane slightly for dramatic skirmishes, else random lane
+        const row =
+          chosen === 'raid_ram' || chosen === 'raid_boss' || chosen === 'raid_caoren'
+            ? Math.floor(this.rows / 2)
+            : Math.floor(Math.random() * this.rows);
+
+        out.push(createSendRaidCommand(chosen, row, this.raidSeq++));
+
+        if (
+          this.emoteCooldown <= 0 &&
+          (chosen === 'raid_cavalry' ||
+            chosen === 'raid_ram' ||
+            chosen === 'raid_boss' ||
+            chosen === 'raid_caoren')
+        ) {
+          this.emoteCooldown = 16;
+          const pingId: EmoteId =
+            chosen === 'raid_caoren'
+              ? 'lubu_charge'
+              : chosen === 'raid_boss'
+              ? 'combo_taunt'
+              : 'attack_mid';
+          out.push(createEmoteCommand(pingId));
+        }
+
+        const baseWait = this.difficulty === 'hard' ? 8.5 : 11.5;
+        const lateSpeedup = Math.min(3.5, this.elapsedSec / 45);
+        this.raidDecisionTimer = Math.max(5.5, baseWait - lateSpeedup + Math.random() * 3.0);
+      } else {
+        this.raidDecisionTimer = 3.0;
+      }
+    }
+
+    return {
+      commands: out,
+      state: this.getState()
+    };
+  }
+
+  private applyDamageToCitadel(rawDmg: number): boolean {
+    if (this.outcome !== 'playing' || rawDmg <= 0) return this.outcome === 'lost';
+    this.citadelHp = Math.max(0, this.citadelHp - rawDmg);
+    if (this.citadelHp <= 0) {
+      this.citadelHp = 0;
+      this.outcome = 'lost';
+      return true;
+    }
+    return false;
+  }
+
+  private pickBestRaid(): RaidUnitId | null {
+    // Escalate pool smoothly based on match time & tech level
+    const candidates: RaidUnitId[] = [];
+    if (this.elapsedSec >= 105 && this.techLevel >= 3) {
+      candidates.push('raid_caoren', 'raid_boss', 'raid_ram', 'raid_cavalry');
+    } else if (this.elapsedSec >= 75 && this.techLevel >= 2) {
+      candidates.push('raid_boss', 'raid_ram', 'raid_cavalry');
+    } else if (this.elapsedSec >= 40 && this.techLevel >= 2) {
+      candidates.push('raid_ram', 'raid_cavalry', 'raid_archer');
+    } else if (this.elapsedSec >= 22) {
+      candidates.push('raid_cavalry', 'raid_archer', 'raid_infantry');
+    } else {
+      candidates.push('raid_infantry', 'raid_archer');
+    }
+
+    // Filter affordable & off-cooldown options
+    const ready = candidates.filter((id) => {
+      const check = canAffordRaid(
+        id,
+        this.grain,
+        this.iron,
+        this.techLevel,
+        this.raidCooldowns[id] ?? 0
+      );
+      return check.ok;
+    });
+
+    if (ready.length === 0) return null;
+    // Prefer higher-impact unit 65% of the time, else vary for unpredictability
+    if (Math.random() < 0.65) {
+      return ready[0];
+    }
+    return ready[Math.floor(Math.random() * ready.length)];
+  }
+}

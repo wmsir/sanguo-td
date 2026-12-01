@@ -15,6 +15,7 @@ export interface SaveData {
   version: 1;
   tutorialDone: boolean;
   lastCampaignId: string;
+  bestEndlessWave: number;
   records: Record<string, CampaignRecord>;
   totals: {
     wins: number;
@@ -32,6 +33,7 @@ function createDefaultSave(): SaveData {
     version: 1,
     tutorialDone: false,
     lastCampaignId: 'hulao',
+    bestEndlessWave: 0,
     records: {},
     totals: { wins: 0, kills: 0, reactions: 0, combos: 0 },
     audio: { sfxMuted: false, bgmMuted: false, volume: 0.75 }
@@ -56,6 +58,7 @@ class SaveStore {
         version: 1,
         tutorialDone: Boolean(parsed.tutorialDone),
         lastCampaignId: typeof parsed.lastCampaignId === 'string' ? parsed.lastCampaignId : base.lastCampaignId,
+        bestEndlessWave: Math.max(0, Math.floor(Number(parsed.bestEndlessWave) || 0)),
         records: parsed.records && typeof parsed.records === 'object' ? parsed.records : {},
         totals: {
           wins: Number(parsed.totals?.wins) || 0,
@@ -120,6 +123,14 @@ class SaveStore {
     this.data.totals.reactions += reactions;
     this.data.totals.combos += combos;
     this.save();
+  }
+
+  recordEndlessWave(wave: number): void {
+    const clean = Math.max(0, Math.floor(wave));
+    if (clean > this.data.bestEndlessWave) {
+      this.data.bestEndlessWave = clean;
+      this.save();
+    }
   }
 
   setLastCampaign(id: string): void {

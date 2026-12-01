@@ -70,5 +70,19 @@ export const STRATAGEM_POOL: StratagemDef[] = [
     tag: '武将大招',
     desc: '全场武将每秒额外恢复 +4 怒气，个人大招伤害/治疗效果 +25%。',
     color: '#c77dff'
+  },
+  {
+    id: 'outpost_mastery',
+    name: '烽火连城',
+    tag: '据点掌控',
+    desc: '中线烽火据点占领速度 +60%，已占领据点产粮与产铁加成 +50%。',
+    color: '#4ee09c'
+  },
+  {
+    id: 'commander_haste',
+    name: '军令如山',
+    tag: '统帅战术',
+    desc: '【炮火齐射】与【急援先锋】冷却缩短 30%，伤害与治疗威力 +30%。',
+    color: '#ff7b54'
   }
 ];

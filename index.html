@@ -65,6 +65,7 @@
           <button id="btn-pause" class="btn-hud" title="暂停/继续 (快捷键 空格)">⏸</button>
           <button id="btn-fullscreen" class="btn-hud" title="切换全屏">⛶</button>
           <button id="btn-settings" class="btn-hud" title="音频与系统设置">⚙</button>
+          <button id="btn-pvp" class="btn-hud btn-pvp-entry" title="多人联机 / 1v1对抗">🌐 联机</button>
           <button id="btn-codex" class="btn-hud btn-gold-outline" title="查看武将、元素反应与组合技">图鉴</button>
           <button id="btn-campaigns" class="btn-hud" title="切换战役">战役</button>
         </div>
@@ -74,8 +75,24 @@
       <main id="stage-wrap">
         <canvas id="game-canvas"></canvas>
 
-        <!-- Active Roguelike Stratagems Chips -->
-        <div id="stratagem-strip" class="stratagem-strip hidden"></div>
+        <!-- Red-Alert Top Interactive Tactical Radar Minimap -->
+        <div id="minimap-dock" class="minimap-dock" title="红警战术雷达：点击或拖拽秒切战场视野">
+          <button id="btn-cam-home" class="cam-jump-btn" title="视野跳回汉军主城 (H)">家</button>
+          <canvas id="minimap-canvas"></canvas>
+          <div class="cam-jump-col">
+            <button id="btn-cam-mid" class="cam-jump-btn" title="视野切至中军前线 (J)">前线</button>
+            <button id="btn-cam-enemy" class="cam-jump-btn" title="视野推至敌军大营 (K)">敌营</button>
+          </div>
+        </div>
+
+        <!-- Stage Top-Left Stack: Early Wave Call, Reaction Streak & Active Stratagems -->
+        <div id="stage-top-left" class="stage-top-left">
+          <button id="btn-early-wave" class="early-wave-btn hidden" title="提前召唤下一波，立即获得 +45粮 / +15铁 奖励！">
+            ⚡ 提前召波 +45粮
+          </button>
+          <div id="streak-badge" class="streak-badge hidden">🔥 连携 ×2</div>
+          <div id="stratagem-strip" class="stratagem-strip hidden"></div>
+        </div>
 
         <!-- 1-Tap Ready Hero Ultimate Skill Pills -->
         <div id="quick-skills" class="quick-skills"></div>
@@ -113,20 +130,50 @@
           <div id="insp-actions" class="insp-actions"></div>
         </aside>
 
+        <!-- 1v1 PvP Rival Status & Quick Emotes Bar (top-right of stage) -->
+        <aside id="rival-bar" class="rival-bar hidden">
+          <div class="rival-head">
+            <span id="rival-name" class="rival-name">魏武都督 · AI</span>
+            <span id="rival-meta" class="rival-meta">T1 · 0奇袭</span>
+            <span id="rival-ping" class="rival-ping">AI</span>
+          </div>
+          <div class="rival-hp-row">
+            <span class="rival-hp-tag">敌城</span>
+            <div class="rival-track"><div id="rival-hp-fill" class="rival-fill"></div></div>
+            <span id="rival-hp-txt" class="rival-hp-num">1200</span>
+          </div>
+          <div id="rival-emotes" class="rival-emotes"></div>
+        </aside>
+
+        <!-- Floating PvP Emote Speech Popup -->
+        <div id="emote-popup" class="emote-popup hidden"></div>
+
         <!-- Toast / Banner -->
         <div id="stage-toast" class="stage-toast hidden"></div>
       </main>
 
       <!-- Bottom Red-Alert Command Dock -->
       <footer id="command-dock">
-        <div class="dock-tabs">
+        <div id="dock-tabs" class="dock-tabs">
           <button id="tab-buildings" class="dock-tab active">城防建筑</button>
           <button id="tab-heroes" class="dock-tab">三国名将</button>
+          <button id="tab-raids" class="dock-tab raid-tab hidden">⚔ 派兵奇袭</button>
         </div>
 
-        <div class="dock-orders" title="一键统帅全军姿态 (快捷键 G/A)">
+        <div class="dock-orders" title="一键统帅全军姿态 (快捷键 G/X)">
           <button id="btn-all-guard" class="order-btn guard" title="全军固守抗线回血 (G)">🛡全守</button>
-          <button id="btn-all-assault" class="order-btn assault" title="全军突击强攻敌营 (A)">⚔全突</button>
+          <button id="btn-all-assault" class="order-btn assault" title="全军突击强攻敌营 (X)">⚔全突</button>
+        </div>
+
+        <div class="dock-powers" title="统帅战术指令：点击后点选战场落点 (快捷键 E/R)">
+          <button id="btn-cmd-artillery" class="power-btn artillery" title="炮火齐射 (25s CD，快捷键 E)：点击战场召唤3×3炽焰炮火轰炸">
+            <span class="pwr-label">🔥炮火</span>
+            <span id="cd-artillery" class="pwr-cd">就绪</span>
+          </button>
+          <button id="btn-cmd-reinforce" class="power-btn reinforce" title="急援先锋 (30s CD，快捷键 R)：点击战线空降2名精锐并范围治疗">
+            <span class="pwr-label">🥁急援</span>
+            <span id="cd-reinforce" class="pwr-cd">就绪</span>
+          </button>
         </div>
 
         <div id="card-deck" class="card-deck"></div>
@@ -159,7 +206,7 @@
           <div class="title-eyebrow">THREE KINGDOMS TACTICAL FRONTLINE</div>
           <h1 class="title-logo">烽火三国：阵防奇谋</h1>
           <p class="title-tagline">
-            写实 2.5D 三国战争沙盘 · 红警双资源城防反推 · 八大名将攻防切换 · 五大元素反应与合体技
+            写实 2.5D 15格红警大战场 · 12位三国名将与8大合体技 · 统帅炮火与据点争夺 · 1v1联机/无尽守关
           </p>
 
           <div class="title-heroes-strip" id="title-heroes-strip"></div>
@@ -171,7 +218,9 @@
 
           <div class="title-actions">
             <button id="btn-title-start" class="btn-title-primary">⚔ 开始征战</button>
-            <button id="btn-title-sandbox" class="btn-title-gold">🔥 自由演武场（全名将）</button>
+            <button id="btn-title-pvp" class="btn-title-pvp">🌐 多人联机 / 1v1对战</button>
+            <button id="btn-title-endless" class="btn-title-endless">♾ 无尽守关</button>
+            <button id="btn-title-sandbox" class="btn-title-gold">🔥 自由演武场（全12将）</button>
             <button id="btn-title-campaigns" class="btn-title-sub">🗺 战役选关</button>
             <button id="btn-title-codex" class="btn-title-sub">📜 兵法图鉴</button>
           </div>
@@ -179,6 +228,84 @@
           <div id="title-record" class="title-record"></div>
         </div>
       </section>
+
+      <!-- Multiplayer & 1v1 PvP Lobby Modal -->
+      <div id="modal-multiplayer" class="modal hidden">
+        <div class="modal-card mp-card">
+          <div class="modal-head">
+            <h2>🌐 多人联机 · 1v1 红警对抗大厅</h2>
+            <button id="close-multiplayer" class="btn-close-modal">✕</button>
+          </div>
+          <p class="modal-desc">
+            15格大地图双线博弈：防守敌军的同时切换底部<b>【⚔ 派兵奇袭】</b>向对手战线投放虎豹骑、冲车与猛将，永久叠加自身粮铁经济，率先击破敌城或敌营即胜！
+          </p>
+
+          <div class="mp-tabs">
+            <button id="mp-tab-ai" class="mp-tab active">🤖 1v1 人机对决</button>
+            <button id="mp-tab-online" class="mp-tab">🌐 好友联机对战 (WebRTC P2P)</button>
+          </div>
+
+          <!-- Panel 1: 1v1 Solo vs AI Commander -->
+          <div id="mp-panel-ai" class="mp-panel">
+            <div class="mp-ai-options">
+              <button id="btn-ai-normal" class="mp-diff-card active">
+                <div class="mp-diff-title">⚔ 标准 · 魏武都督 AI</div>
+                <div class="mp-diff-desc">节奏均衡，循序升 T2/T3 并定时派出骑兵与冲车奇袭，适合畅快对推。</div>
+              </button>
+              <button id="btn-ai-hard" class="mp-diff-card">
+                <div class="mp-diff-title">🔥 困难 · 霸主曹操 AI</div>
+                <div class="mp-diff-desc">高强度红警经济爆发与频繁铁骑/猛将奇袭，考验元素连携与快速反推！</div>
+              </button>
+            </div>
+            <div class="mp-ai-launch">
+              <button id="btn-start-pvp-ai" class="btn-title-primary">⚔ 立即开战 · 1v1 人机对决</button>
+            </div>
+          </div>
+
+          <!-- Panel 2: Online Friend P2P Room -->
+          <div id="mp-panel-online" class="mp-panel hidden">
+            <div class="mp-online-grid">
+              <div class="mp-box">
+                <h3>🏯 创建联机房间（房主）</h3>
+                <p class="mp-box-desc">免服务器直连，一键生成 6 位房间号发给好友即可实时 1v1 对战！</p>
+                <div class="mp-btn-row">
+                  <button id="btn-mp-create" class="btn-gold">创建房间</button>
+                  <button id="btn-mp-cancel" class="btn-secondary hidden">取消等待</button>
+                </div>
+                <div id="mp-room-code-box" class="mp-code-box hidden">
+                  <span class="mp-code-label">房间号</span>
+                  <strong id="mp-room-code" class="mp-code-val">SG-XXXX</strong>
+                  <button id="btn-mp-copy" class="btn-hud btn-gold-outline">📋 复制</button>
+                </div>
+              </div>
+
+              <div class="mp-box">
+                <h3>⚔ 加入好友房间（挑战者）</h3>
+                <p class="mp-box-desc">输入房主的 6 位房间号（如 <code>SG-A7K2</code> 或后四位）直连开战。</p>
+                <div class="mp-join-row">
+                  <input
+                    id="mp-room-input"
+                    class="mp-room-input"
+                    type="text"
+                    maxlength="7"
+                    placeholder="输入 SG-XXXX"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button id="btn-mp-join" class="btn-primary">加入房间</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="mp-status-bar">
+              <span id="mp-status-dot" class="mp-dot idle"></span>
+              <span id="mp-status-text" class="mp-status-text">未连接 · 可创建房间或输入好友房间号加入</span>
+              <span id="mp-ping-badge" class="mp-ping-badge hidden">-- ms</span>
+              <button id="btn-mp-disconnect" class="btn-danger-outline hidden">断开联机</button>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <!-- Campaign Select Modal -->
       <div id="modal-campaigns" class="modal hidden">
@@ -216,7 +343,7 @@
               <button id="opt-sfx" class="btn-hud active">开启</button>
             </div>
             <div class="setting-shortcuts">
-              <b>桌面快捷键：</b> <code>1-6</code> 选卡 · <code>Q</code> 切建筑/名将 · <code>F</code> 倍速 · <code>空格</code> 暂停 · <code>Esc</code> 取消选中（支持点选或拖拽部署）
+              <b>桌面快捷键：</b> <code>A/D</code> 或 <code>←/→</code> 滚屏 · <code>H/J/K</code> 切主城/前线/敌营 · <code>E/R</code> 炮火齐射/急援先锋 · <code>M</code> 武将移形换位 · <code>G/X</code> 全军固守/突击 · <code>Q</code> 切页签 · <code>1-9</code> 选卡 · <code>F</code> 1x/2x/3x倍速 · <code>空格</code> 暂停 · <code>Esc</code> 取消
             </div>
             <div class="setting-footer">
               <button id="btn-back-title" class="btn-secondary">返回主标题页</button>

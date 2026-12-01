@@ -17,6 +17,10 @@ export type AssetKey =
   | 'hero_zhaoyun'
   | 'hero_caocao'
   | 'hero_guojia'
+  | 'hero_lubu'
+  | 'hero_diaochan'
+  | 'hero_huangzhong'
+  | 'hero_sunshangxiang'
   | 'portrait_liubei'
   | 'portrait_guanyu'
   | 'portrait_zhangfei'
@@ -25,6 +29,10 @@ export type AssetKey =
   | 'portrait_zhaoyun'
   | 'portrait_caocao'
   | 'portrait_guojia'
+  | 'portrait_lubu'
+  | 'portrait_diaochan'
+  | 'portrait_huangzhong'
+  | 'portrait_sunshangxiang'
   | 'ally_footman'
   | 'ally_elite'
   | 'ally_cavalry'
@@ -56,6 +64,10 @@ const ASSET_PATHS: Record<AssetKey, string> = {
   hero_zhaoyun: 'assets/heroes/zhaoyun.png',
   hero_caocao: 'assets/heroes/caocao.png',
   hero_guojia: 'assets/heroes/guojia.png',
+  hero_lubu: 'assets/heroes/lubu.png',
+  hero_diaochan: 'assets/heroes/diaochan.png',
+  hero_huangzhong: 'assets/heroes/huangzhong.png',
+  hero_sunshangxiang: 'assets/heroes/sunshangxiang.png',
   portrait_liubei: 'assets/portraits/liubei.png',
   portrait_guanyu: 'assets/portraits/guanyu.png',
   portrait_zhangfei: 'assets/portraits/zhangfei.png',
@@ -64,6 +76,10 @@ const ASSET_PATHS: Record<AssetKey, string> = {
   portrait_zhaoyun: 'assets/portraits/zhaoyun.png',
   portrait_caocao: 'assets/portraits/caocao.png',
   portrait_guojia: 'assets/portraits/guojia.png',
+  portrait_lubu: 'assets/portraits/lubu.png',
+  portrait_diaochan: 'assets/portraits/diaochan.png',
+  portrait_huangzhong: 'assets/portraits/huangzhong.png',
+  portrait_sunshangxiang: 'assets/portraits/sunshangxiang.png',
   ally_footman: 'assets/units/ally_footman.png',
   ally_elite: 'assets/units/ally_elite.png',
   ally_cavalry: 'assets/units/ally_cavalry.png',

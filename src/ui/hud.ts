@@ -5,7 +5,14 @@ import { HERO_DEFS, HERO_LIST } from '../data/heroes';
 import { STRATAGEM_POOL } from '../data/stratagems';
 import { sound } from '../engine/audio';
 import { GameEngine } from '../engine/game';
+import {
+  isOnlinePvpMode,
+  isPvpMode,
+  PVP_EMOTES,
+  RAID_LIST
+} from '../engine/pvpProtocol';
 import { saveStore } from '../engine/storage';
+import { ConnectionStatus, MultiplayerManager } from '../net/p2p';
 import { assets } from '../render/assets';
 import { BuildingId, ComboId, HeroId } from '../types';
 
@@ -17,13 +24,17 @@ const TUTORIAL_STEPS = [
 ];
 
 export class HudManager {
-  private activeTab: 'buildings' | 'heroes' = 'buildings';
+  private activeTab: 'buildings' | 'heroes' | 'raids' = 'buildings';
+  private mpDifficulty: 'normal' | 'hard' = 'normal';
+  private mp = new MultiplayerManager();
   private lastDeckKey = '';
   private lastComboKey = '';
   private lastInspKey = '';
   private lastRatesKey = '';
   private lastQuickKey = '';
   private lastStratKey = '';
+  private lastEmoteKey = '';
+  private lastStreakShown = 0;
   private tutorialStep = saveStore.data.tutorialDone ? 99 : 0;
   private resetConfirmArmed = false;
 
@@ -44,17 +55,56 @@ export class HudManager {
   private elBtnSpeed = document.getElementById('btn-speed') as HTMLButtonElement;
   private elBtnPause = document.getElementById('btn-pause') as HTMLButtonElement;
 
+  private elDockTabs = document.getElementById('dock-tabs')!;
   private elTabBuildings = document.getElementById('tab-buildings') as HTMLButtonElement;
   private elTabHeroes = document.getElementById('tab-heroes') as HTMLButtonElement;
+  private elTabRaids = document.getElementById('tab-raids') as HTMLButtonElement;
   private elCardDeck = document.getElementById('card-deck')!;
   private elComboTxt = document.getElementById('combo-energy-txt')!;
   private elComboFill = document.getElementById('combo-energy-fill')!;
   private elComboSlots = document.getElementById('combo-slots')!;
 
+  // PvP Rival Bar & Emote Popup
+  private elBtnPvp = document.getElementById('btn-pvp') as HTMLButtonElement;
+  private elRivalBar = document.getElementById('rival-bar')!;
+  private elRivalName = document.getElementById('rival-name')!;
+  private elRivalMeta = document.getElementById('rival-meta')!;
+  private elRivalPing = document.getElementById('rival-ping')!;
+  private elRivalHpFill = document.getElementById('rival-hp-fill')!;
+  private elRivalHpTxt = document.getElementById('rival-hp-txt')!;
+  private elRivalEmotes = document.getElementById('rival-emotes')!;
+  private elEmotePopup = document.getElementById('emote-popup')!;
+
+  // Multiplayer Modal
+  private elModalMp = document.getElementById('modal-multiplayer')!;
+  private elMpTabAi = document.getElementById('mp-tab-ai') as HTMLButtonElement;
+  private elMpTabOnline = document.getElementById('mp-tab-online') as HTMLButtonElement;
+  private elMpPanelAi = document.getElementById('mp-panel-ai')!;
+  private elMpPanelOnline = document.getElementById('mp-panel-online')!;
+  private elBtnAiNormal = document.getElementById('btn-ai-normal') as HTMLButtonElement;
+  private elBtnAiHard = document.getElementById('btn-ai-hard') as HTMLButtonElement;
+  private elBtnMpCreate = document.getElementById('btn-mp-create') as HTMLButtonElement;
+  private elBtnMpCancel = document.getElementById('btn-mp-cancel') as HTMLButtonElement;
+  private elMpRoomCodeBox = document.getElementById('mp-room-code-box')!;
+  private elMpRoomCode = document.getElementById('mp-room-code')!;
+  private elBtnMpCopy = document.getElementById('btn-mp-copy') as HTMLButtonElement;
+  private elMpRoomInput = document.getElementById('mp-room-input') as HTMLInputElement;
+  private elBtnMpJoin = document.getElementById('btn-mp-join') as HTMLButtonElement;
+  private elMpStatusDot = document.getElementById('mp-status-dot')!;
+  private elMpStatusText = document.getElementById('mp-status-text')!;
+  private elMpPingBadge = document.getElementById('mp-ping-badge')!;
+  private elBtnMpDisconnect = document.getElementById('btn-mp-disconnect') as HTMLButtonElement;
+
   private elTutorialBar = document.getElementById('tutorial-bar')!;
   private elTutBadge = document.getElementById('tut-step-badge')!;
   private elTutText = document.getElementById('tut-text')!;
   private elStratStrip = document.getElementById('stratagem-strip')!;
+  private elBtnEarlyWave = document.getElementById('btn-early-wave') as HTMLButtonElement;
+  private elStreakBadge = document.getElementById('streak-badge')!;
+  private elBtnArtillery = document.getElementById('btn-cmd-artillery') as HTMLButtonElement;
+  private elCdArtillery = document.getElementById('cd-artillery')!;
+  private elBtnReinforce = document.getElementById('btn-cmd-reinforce') as HTMLButtonElement;
+  private elCdReinforce = document.getElementById('cd-reinforce')!;
   private elQuickSkills = document.getElementById('quick-skills')!;
   private elBtnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement;
 
@@ -103,6 +153,8 @@ export class HudManager {
 
   constructor(private game: GameEngine) {
     this.bindStaticControls();
+    this.bindMultiplayer();
+    this.buildRivalEmotes();
     this.buildTitleHeroStrip();
     this.buildCodex();
     this.buildCampaignList();
@@ -112,6 +164,7 @@ export class HudManager {
     this.game.onModalStateChange = () => {
       this.buildCampaignList();
       this.updateTitleRecord();
+      this.syncPvpChrome();
       this.syncModals();
     };
     this.game.onActionEvent = (evt) => this.handleTutorialAction(evt);
@@ -126,41 +179,103 @@ export class HudManager {
       !this.elTitleScreen.classList.contains('hidden') ||
       !this.elModalCamp.classList.contains('hidden') ||
       !this.elModalCodex.classList.contains('hidden') ||
-      !this.elModalSettings.classList.contains('hidden');
+      !this.elModalSettings.classList.contains('hidden') ||
+      !this.elModalMp.classList.contains('hidden');
     this.game.systemPaused = anyBlockingModal;
   }
 
   private enterBattle(campaignId?: string): void {
     sound.unlock();
     sound.startBgm();
+    if (this.mp.status !== 'idle') {
+      this.mp.disconnect(true);
+      this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
+    }
     this.elTitleScreen.classList.add('hidden');
     this.elModalCamp.classList.add('hidden');
     this.elModalSettings.classList.add('hidden');
     this.elModalCodex.classList.add('hidden');
+    this.elModalMp.classList.add('hidden');
     if (campaignId) {
       const camp = CAMPAIGNS.find((c) => c.id === campaignId);
       if (camp) this.game.startCampaign(camp, true);
     } else {
       sound.playDrum();
     }
+    this.syncPvpChrome();
     this.syncSystemPause();
     this.syncTutorialBanner();
   }
 
-  switchTab(tab: 'buildings' | 'heroes'): void {
+  private enterPvpBattle(
+    mode: 'pvp_ai' | 'pvp_host' | 'pvp_guest',
+    opts?: { difficulty?: 'normal' | 'hard'; rivalName?: string }
+  ): void {
+    sound.unlock();
+    sound.startBgm();
+    this.elTitleScreen.classList.add('hidden');
+    this.elModalCamp.classList.add('hidden');
+    this.elModalSettings.classList.add('hidden');
+    this.elModalCodex.classList.add('hidden');
+    this.elModalMp.classList.add('hidden');
+    this.elModalResult.classList.add('hidden');
+    this.game.startPvpMatch(mode, opts);
+    this.syncPvpChrome();
+    this.syncSystemPause();
+    this.syncTutorialBanner();
+  }
+
+  private syncPvpChrome(): void {
+    const inPvp = isPvpMode(this.game.pvpMode);
+    this.elTabRaids.classList.toggle('hidden', !inPvp);
+    this.elDockTabs.classList.toggle('has-raids', inPvp);
+    this.elRivalBar.classList.toggle('hidden', !inPvp);
+    this.elBtnPvp.classList.toggle('live', inPvp);
+    if (!inPvp && this.activeTab === 'raids') {
+      this.switchTab('buildings');
+    }
+    this.lastDeckKey = '';
+  }
+
+  switchTab(tab: 'buildings' | 'heroes' | 'raids'): void {
+    if (tab === 'raids' && !isPvpMode(this.game.pvpMode)) return;
     this.activeTab = tab;
     this.elTabBuildings.classList.toggle('active', tab === 'buildings');
     this.elTabHeroes.classList.toggle('active', tab === 'heroes');
+    this.elTabRaids.classList.toggle('active', tab === 'raids');
+    if (tab === 'raids') {
+      this.game.selection = null;
+    }
     this.lastDeckKey = '';
+  }
+
+  cycleDockTab(): void {
+    if (isPvpMode(this.game.pvpMode)) {
+      const next =
+        this.activeTab === 'buildings'
+          ? 'heroes'
+          : this.activeTab === 'heroes'
+          ? 'raids'
+          : 'buildings';
+      this.switchTab(next);
+    } else {
+      this.switchTab(this.activeTab === 'buildings' ? 'heroes' : 'buildings');
+    }
   }
 
   selectSlotByIndex(idx: number): void {
     if (this.activeTab === 'buildings') {
       const b = BUILDING_LIST[idx];
       if (b) this.selectBuildingCard(b.id);
-    } else {
+    } else if (this.activeTab === 'heroes') {
       const h = HERO_LIST[idx];
       if (h) this.selectHeroCard(h.id);
+    } else if (this.activeTab === 'raids') {
+      const r = RAID_LIST[idx];
+      if (r) {
+        this.game.sendRaid(r.id);
+        this.lastDeckKey = '';
+      }
     }
   }
 
@@ -205,6 +320,27 @@ export class HudManager {
     document.getElementById('btn-title-sandbox')!.addEventListener('click', () => {
       this.enterBattle('sandbox');
     });
+    document.getElementById('btn-title-endless')!.addEventListener('click', () => {
+      this.enterBattle('endless');
+    });
+    document.getElementById('btn-title-pvp')!.addEventListener('click', () => {
+      this.openMultiplayerModal();
+    });
+    this.elBtnPvp.addEventListener('click', () => {
+      this.openMultiplayerModal();
+    });
+    this.elBtnEarlyWave.addEventListener('click', () => {
+      sound.unlock();
+      this.game.callWaveEarly();
+    });
+    this.elBtnArtillery.addEventListener('click', () => {
+      sound.unlock();
+      this.game.armCommanderSkill('artillery');
+    });
+    this.elBtnReinforce.addEventListener('click', () => {
+      sound.unlock();
+      this.game.armCommanderSkill('reinforce');
+    });
     document.getElementById('btn-title-campaigns')!.addEventListener('click', () => {
       sound.unlock();
       this.buildCampaignList();
@@ -234,7 +370,7 @@ export class HudManager {
 
     this.elBtnSpeed.addEventListener('click', () => {
       sound.unlock();
-      this.game.timeScale = this.game.timeScale === 1 ? 2 : 1;
+      this.game.cycleTimeScale();
       sound.playClick();
     });
 
@@ -306,6 +442,10 @@ export class HudManager {
     });
 
     document.getElementById('btn-back-title')!.addEventListener('click', () => {
+      if (this.mp.status !== 'idle') {
+        this.mp.disconnect(true);
+        this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
+      }
       this.elModalSettings.classList.add('hidden');
       this.elTitleScreen.classList.remove('hidden');
       this.updateTitleRecord();
@@ -340,6 +480,12 @@ export class HudManager {
       sound.playClick();
     });
 
+    this.elTabRaids.addEventListener('click', () => {
+      sound.unlock();
+      this.switchTab('raids');
+      sound.playClick();
+    });
+
     document.getElementById('insp-close')!.addEventListener('click', () => {
       this.game.inspect = null;
       sound.playClick();
@@ -369,9 +515,21 @@ export class HudManager {
     });
 
     document.getElementById('btn-retry')!.addEventListener('click', () => {
-      this.game.startCampaign(this.game.campaign, true);
-      this.elModalResult.classList.add('hidden');
-      this.syncTutorialBanner();
+      if (this.game.pvpMode === 'pvp_ai') {
+        this.enterPvpBattle('pvp_ai', { difficulty: this.game.pvpDifficulty });
+      } else if (this.game.pvpMode === 'pvp_host' || this.game.pvpMode === 'pvp_guest') {
+        if (this.mp.isConnected) {
+          this.mp.sendCommand({ type: 'rematch', sentAt: Date.now() });
+          this.enterPvpBattle(this.game.pvpMode, { rivalName: this.game.rivalState.commanderName });
+        } else {
+          this.elModalResult.classList.add('hidden');
+          this.openMultiplayerModal('online');
+        }
+      } else {
+        this.game.startCampaign(this.game.campaign, true);
+        this.elModalResult.classList.add('hidden');
+        this.syncTutorialBanner();
+      }
     });
     document.getElementById('btn-open-campaigns')!.addEventListener('click', () => {
       this.elModalResult.classList.add('hidden');
@@ -386,6 +544,214 @@ export class HudManager {
       }
       this.elModalResult.classList.add('hidden');
       this.syncTutorialBanner();
+    });
+  }
+
+  private openMultiplayerModal(initialTab?: 'ai' | 'online'): void {
+    sound.unlock();
+    this.elModalMp.classList.remove('hidden');
+    if (initialTab) {
+      this.switchMpTab(initialTab);
+    }
+    this.syncSystemPause();
+    sound.playClick();
+  }
+
+  private switchMpTab(tab: 'ai' | 'online'): void {
+    this.elMpTabAi.classList.toggle('active', tab === 'ai');
+    this.elMpTabOnline.classList.toggle('active', tab === 'online');
+    this.elMpPanelAi.classList.toggle('hidden', tab !== 'ai');
+    this.elMpPanelOnline.classList.toggle('hidden', tab !== 'online');
+  }
+
+  private buildRivalEmotes(): void {
+    this.elRivalEmotes.innerHTML = '';
+    for (const em of PVP_EMOTES) {
+      const btn = document.createElement('button');
+      btn.className = 'emote-btn';
+      btn.title = `快捷战吼：${em.text}`;
+      btn.textContent = em.shortLabel;
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        this.game.sendEmote(em.id);
+      });
+      this.elRivalEmotes.appendChild(btn);
+    }
+  }
+
+  private updateMpStatusUi(status: ConnectionStatus, message: string): void {
+    this.elMpStatusDot.className = `mp-dot ${status}`;
+    this.elMpStatusText.textContent = message;
+
+    const isWaitingOrCreating = status === 'creating' || status === 'waiting';
+    const isConnected = status === 'connected';
+    const isJoining = status === 'joining';
+
+    this.elBtnMpCreate.disabled = isWaitingOrCreating || isJoining || isConnected;
+    this.elBtnMpJoin.disabled = isWaitingOrCreating || isJoining || isConnected;
+    this.elBtnMpCancel.classList.toggle('hidden', !isWaitingOrCreating);
+    this.elBtnMpDisconnect.classList.toggle('hidden', !isConnected);
+    this.elMpPingBadge.classList.toggle('hidden', !isConnected);
+
+    if (this.mp.roomCode && (isWaitingOrCreating || isConnected)) {
+      this.elMpRoomCode.textContent = this.mp.roomCode;
+      this.elMpRoomCodeBox.classList.remove('hidden');
+    } else if (status === 'idle' || status === 'disconnected' || status === 'error') {
+      this.elMpRoomCodeBox.classList.add('hidden');
+    }
+  }
+
+  private bindMultiplayer(): void {
+    // Wire GameEngine <-> MultiplayerManager bidirectional bridge
+    this.game.onSendPvpCommand = (cmd) => {
+      this.mp.sendCommand(cmd);
+    };
+    this.game.onSyncPvpState = (state) => {
+      this.mp.sendStateThrottled(state, 180);
+    };
+
+    this.mp.onStatusChange = (status, msg) => {
+      this.updateMpStatusUi(status, msg);
+    };
+
+    this.mp.onPingUpdate = (pingMs) => {
+      this.game.pvpPingMs = pingMs;
+      this.elMpPingBadge.textContent = `${pingMs} ms`;
+    };
+
+    this.mp.onConnected = (info) => {
+      this.updateMpStatusUi('connected', `已直连房间 ${info.roomCode}，正在进入 1v1 战场！`);
+      const mode = info.role === 'host' ? 'pvp_host' : 'pvp_guest';
+      const rivalName = info.role === 'host' ? '好友统帅 (客)' : '房主统帅 (主)';
+      this.mp.sendCommand({
+        type: 'ready',
+        playerName: info.role === 'host' ? '房主统帅' : '好友统帅',
+        sentAt: Date.now()
+      });
+      this.enterPvpBattle(mode, { rivalName });
+    };
+
+    this.mp.onCommand = (cmd) => {
+      this.game.receiveRemoteCommand(cmd);
+    };
+
+    this.mp.onStateSync = (sync) => {
+      this.game.receiveRemoteState(sync);
+    };
+
+    this.mp.onDisconnected = (reason) => {
+      this.game.pvpPingMs = 0;
+      this.updateMpStatusUi('disconnected', reason);
+      if (isOnlinePvpMode(this.game.pvpMode) && this.game.outcome === 'playing') {
+        this.game.showToast(`⚠ 联机已断开：${reason}`, 4.0);
+      }
+    };
+
+    this.mp.onError = (message) => {
+      this.elMpStatusText.textContent = message;
+    };
+
+    // Modal DOM controls
+    document.getElementById('close-multiplayer')!.addEventListener('click', () => {
+      this.elModalMp.classList.add('hidden');
+      this.syncSystemPause();
+      sound.playClick();
+    });
+
+    this.elMpTabAi.addEventListener('click', () => {
+      this.switchMpTab('ai');
+      sound.playClick();
+    });
+
+    this.elMpTabOnline.addEventListener('click', () => {
+      this.switchMpTab('online');
+      sound.playClick();
+    });
+
+    this.elBtnAiNormal.addEventListener('click', () => {
+      this.mpDifficulty = 'normal';
+      this.elBtnAiNormal.classList.add('active');
+      this.elBtnAiHard.classList.remove('active');
+      sound.playClick();
+    });
+
+    this.elBtnAiHard.addEventListener('click', () => {
+      this.mpDifficulty = 'hard';
+      this.elBtnAiHard.classList.add('active');
+      this.elBtnAiNormal.classList.remove('active');
+      sound.playClick();
+    });
+
+    document.getElementById('btn-start-pvp-ai')!.addEventListener('click', () => {
+      if (this.mp.status !== 'idle') {
+        this.mp.disconnect(true);
+        this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
+      }
+      this.enterPvpBattle('pvp_ai', { difficulty: this.mpDifficulty });
+    });
+
+    this.elBtnMpCreate.addEventListener('click', async () => {
+      sound.unlock();
+      sound.playClick();
+      try {
+        const code = await this.mp.createRoom();
+        this.elMpRoomCode.textContent = code;
+        this.elMpRoomCodeBox.classList.remove('hidden');
+      } catch {
+        // Error message already displayed via onStatusChange / onError
+      }
+    });
+
+    this.elBtnMpCancel.addEventListener('click', () => {
+      this.mp.disconnect(true);
+      this.updateMpStatusUi('idle', '已取消房间 · 可重新创建或加入好友房间');
+      sound.playClick();
+    });
+
+    this.elBtnMpCopy.addEventListener('click', async () => {
+      const code = this.mp.roomCode || this.elMpRoomCode.textContent || '';
+      if (!code) return;
+      try {
+        await navigator.clipboard.writeText(code);
+        this.elBtnMpCopy.textContent = '✓ 已复制';
+        setTimeout(() => {
+          this.elBtnMpCopy.textContent = '📋 复制';
+        }, 1600);
+      } catch {
+        this.elMpStatusText.textContent = `请手动复制房间号：${code}`;
+      }
+      sound.playClick();
+    });
+
+    const triggerJoin = async () => {
+      sound.unlock();
+      sound.playClick();
+      const raw = this.elMpRoomInput.value.trim();
+      if (!raw) {
+        this.updateMpStatusUi('error', '请先输入好友分享的 6 位房间号（如 SG-A7K2）');
+        return;
+      }
+      try {
+        await this.mp.joinRoom(raw);
+      } catch {
+        // Error surfaced cleanly via onStatusChange / onError
+      }
+    };
+
+    this.elBtnMpJoin.addEventListener('click', () => {
+      void triggerJoin();
+    });
+    this.elMpRoomInput.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        void triggerJoin();
+      }
+    });
+
+    this.elBtnMpDisconnect.addEventListener('click', () => {
+      this.mp.disconnect(false);
+      this.updateMpStatusUi('idle', '已断开联机连接');
+      sound.playClick();
     });
   }
 
@@ -419,12 +785,16 @@ export class HudManager {
 
   private updateTitleRecord(): void {
     const t = saveStore.data.totals;
-    const totalStars = CAMPAIGNS.reduce((acc, c) => acc + saveStore.getRecord(c.id).stars, 0);
-    const maxStars = CAMPAIGNS.length * 3;
-    if (t.wins === 0 && t.kills === 0) {
-      this.elTitleRecord.textContent = '首次出征 · 推荐从【虎牢关前哨】开始，或直接进入【自由演武场】体验全八将';
+    const starCampaigns = CAMPAIGNS.filter((c) => !c.isEndless);
+    const totalStars = starCampaigns.reduce((acc, c) => acc + saveStore.getRecord(c.id).stars, 0);
+    const maxStars = starCampaigns.length * 3;
+    const bestEndless = saveStore.data.bestEndlessWave;
+    if (t.wins === 0 && t.kills === 0 && bestEndless === 0) {
+      this.elTitleRecord.textContent =
+        '首次出征 · 推荐【虎牢关前哨】，或直入【自由演武场】与【无尽守关】体验全 12 名将！';
     } else {
-      this.elTitleRecord.innerHTML = `累计战绩：<span>⭐ ${totalStars}/${maxStars}</span> · <span>胜场 ${t.wins}</span> · <span>歼敌 ${t.kills}</span> · <span>元素反应 ${t.reactions}</span> · <span>合体技 ${t.combos}</span>`;
+      const endlessTag = bestEndless > 0 ? ` · <span>无尽最高 第${bestEndless}波</span>` : '';
+      this.elTitleRecord.innerHTML = `累计战绩：<span>⭐ ${totalStars}/${maxStars}</span>${endlessTag} · <span>胜场 ${t.wins}</span> · <span>歼敌 ${t.kills}</span> · <span>元素反应 ${t.reactions}</span> · <span>合体技 ${t.combos}</span>`;
     }
   }
 
@@ -432,8 +802,13 @@ export class HudManager {
     this.elCampList.innerHTML = '';
     for (const c of CAMPAIGNS) {
       const rec = saveStore.getRecord(c.id);
-      const starStr = '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars);
+      const starStr = c.isEndless
+        ? `🏆 第${saveStore.data.bestEndlessWave}波`
+        : '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars);
       const timeStr = rec.bestTimeSec !== null ? ` · 最快 ${rec.bestTimeSec}s` : '';
+      const badgeText = c.isEndless
+        ? `${c.difficulty} · 全12名将 · 无限波次`
+        : `${c.difficulty} · 敌营 ${c.enemyFortressHp} 耐久${timeStr}`;
       const btn = document.createElement('button');
       btn.className = `camp-card${this.game.campaign.id === c.id ? ' current' : ''}`;
       btn.innerHTML = `
@@ -441,7 +816,7 @@ export class HudManager {
           <div class="camp-title">${c.name}</div>
           <span class="camp-stars">${starStr}</span>
         </div>
-        <span class="camp-badge">${c.difficulty} · 敌营 ${c.enemyFortressHp} 耐久${timeStr}</span>
+        <span class="camp-badge">${badgeText}</span>
         <div class="camp-sub">${c.subtitle}</div>
       `;
       btn.addEventListener('click', () => {
@@ -455,17 +830,18 @@ export class HudManager {
     const base = import.meta.env.BASE_URL || './';
     this.elCodexBody.innerHTML = `
       <div class="codex-sec">
-        <h3>五大元素反应链</h3>
+        <h3>元素反应链与【魅惑】控制</h3>
         <ul>
           <li><b>风 + 火 → 烈焰燎原</b>：3×3爆燃并引燃荒草/火油地，风吹可扩散火海。</li>
           <li><b>水 + 雷 → 感电连锁</b>：跨路线弹跳闪电（4~6次）并附加眩晕。</li>
           <li><b>水 + 火 → 滚烫蒸汽</b>：无视防御高伤并施加【破甲】(+35%受伤害)。</li>
           <li><b>风 + 雷 → 雷暴聚怪</b>：震退并聚拢敌军，配合AoE收割。</li>
+          <li><b>貂蝉【魅惑】</b>：敌军移速 -75%、伤害 -60%、受到伤害 +25%！</li>
           <li><b>破甲 + 【突击】→ 斩将破阵</b>：突击武将命中破甲目标造成 +45% 斩杀暴击！</li>
         </ul>
       </div>
       <div class="codex-sec">
-        <h3>五大名将羁绊与合体技</h3>
+        <h3>八大名将羁绊与合体技（12 位名将）</h3>
         <ul class="codex-combo-list">
           ${COMBO_DEFS.map(
             (c) => `<li>
@@ -481,12 +857,13 @@ export class HudManager {
         </ul>
       </div>
       <div class="codex-sec">
-        <h3>红警基地与进阶兵法</h3>
+        <h3>红警大沙盘与战术交互</h3>
         <ul>
-          <li><b>阻挡上限机制</b>：拒马与张飞可阻挡 3~4 名近战敌军，后排谋士仅阻挡 1 名，注意前排抗线！</li>
-          <li><b>火船引燃火油</b>：周瑜大招与【东风焚赤壁】沿途自动点燃所有荒草火油地。</li>
-          <li><b>粮包手点奖励</b>：点击地图掉落的【粮草包】额外获得 <b>+20%</b> 粮草！</li>
-          <li><b>多端操作</b>：支持点选部署或直接<b>拖拽卡片</b>到战场格位。</li>
+          <li><b>武将移形换位 (M)</b>：点选场上名将点击【📍 移形换位】，0消耗移动至空地或与友方名将互换阵位（5s冷却）。</li>
+          <li><b>统帅战术指令 (E/R)</b>：点击【🔥炮火齐射】或【🥁急援先锋】，再点选15格战场任意位置精准打击或空降增援！</li>
+          <li><b>中线烽火据点与军需宝箱</b>：前推占领中线2座烽火台持续提供 <b>+4粮/+1.5铁/s</b>；点击掉落的【军需宝箱】赢取海量资源或合体战意！</li>
+          <li><b>1x/2x/3x 倍速与提前召波</b>：支持三档倍速，波末可点【⚡提前召波】赢取 +45粮/+15铁 风险奖赏！</li>
+          <li><b>1v1 联机与无尽守关</b>：支持 WebRTC 房间直连 / AI 派兵奇袭对抗，及全12将无限波次【无尽守关】！</li>
         </ul>
       </div>
     `;
@@ -518,20 +895,51 @@ export class HudManager {
     // End result
     if (this.game.outcome !== 'playing') {
       const won = this.game.outcome === 'won';
-      this.elResultStars.textContent = won
-        ? '★'.repeat(this.game.lastStars) + '☆'.repeat(3 - this.game.lastStars)
-        : '';
-      this.elResultStars.classList.toggle('hidden', !won);
-      this.elResultTitle.textContent = won ? '大获全胜！' : '主城失守';
-      this.elResultDesc.textContent = won
+      const inPvp = isPvpMode(this.game.pvpMode);
+      const isEndless = Boolean(this.game.campaign.isEndless);
+      this.elResultStars.textContent =
+        won && !inPvp && !isEndless ? '★'.repeat(this.game.lastStars) + '☆'.repeat(3 - this.game.lastStars) : '';
+      this.elResultStars.classList.toggle('hidden', !won || inPvp || isEndless);
+      this.elResultTitle.textContent = inPvp
+        ? won
+          ? '1v1 对决大获全胜！'
+          : '1v1 对决惜败'
+        : isEndless
+        ? `无尽烽火 · 止步第 ${this.game.endlessWaveNum} 波`
+        : won
+        ? '大获全胜！'
+        : '主城失守';
+      this.elResultDesc.textContent = inPvp
+        ? this.game.pvpOutcomeReason ||
+          (won
+            ? `历时 ${Math.round(this.game.getElapsedSec())} 秒压制对手，累计奇袭 ${this.game.raidsSent} 次！`
+            : `历时 ${Math.round(this.game.getElapsedSec())} 秒防线被破，调整奇袭与固守节奏再战！`)
+        : isEndless
+        ? `成功坚守至第 ${this.game.endlessWaveNum} 波（历史最高纪录：第 ${saveStore.data.bestEndlessWave} 波），历时 ${Math.round(this.game.getElapsedSec())} 秒！`
+        : won
         ? `成功平定【${this.game.campaign.name}】，耗时 ${Math.round(this.game.getElapsedSec())} 秒，获得 ${this.game.lastStars} 星评价！`
         : `防线已被击溃，建议前置拒马与张飞阻挡敌骑、及时切换【固守】并引爆元素反应！`;
-      this.elResultStats.innerHTML = `
+      this.elResultStats.innerHTML = inPvp
+        ? `
+        <span>派兵奇袭：<b>${this.game.raidsSent}</b></span>
+        <span>奇袭产粮：<b>+${this.game.raidIncomeGrain.toFixed(1)}/s</b></span>
+        <span>歼敌：<b>${this.game.totalKills}</b></span>
+        <span>对手残血：<b>${Math.round(this.game.rivalState.citadelHp)}</b></span>
+      `
+        : isEndless
+        ? `
+        <span>抵达波次：<b>第 ${this.game.endlessWaveNum} 波</b></span>
+        <span>最高纪录：<b>第 ${saveStore.data.bestEndlessWave} 波</b></span>
+        <span>歼敌：<b>${this.game.totalKills}</b></span>
+        <span>元素反应：<b>${this.game.totalReactions}</b></span>
+      `
+        : `
         <span>歼敌：<b>${this.game.totalKills}</b></span>
         <span>元素反应：<b>${this.game.totalReactions}</b></span>
         <span>合体技：<b>${this.game.totalCombosUsed}</b></span>
       `;
-      const hasNext = won && CAMPAIGNS.some((c) => c.index === this.game.campaign.index + 1);
+      const hasNext =
+        !inPvp && !isEndless && won && CAMPAIGNS.some((c) => c.index === this.game.campaign.index + 1);
       this.elBtnNextCamp.classList.toggle('hidden', !hasNext);
       this.elModalResult.classList.remove('hidden');
       this.syncTutorialBanner();
@@ -546,18 +954,18 @@ export class HudManager {
       const prog = Math.round(assets.getProgress() * 100);
       this.elTitleLoadFill.style.width = `${prog}%`;
       if (prog >= 100) {
-        this.elTitleLoadTxt.textContent = '全部 29 项写实 2.5D 战场材质与名将立绘已就绪 ✓';
+        this.elTitleLoadTxt.textContent = '全部写实 2.5D 战场材质与 12 位名将立绘已就绪 ✓';
         this.elTitleLoadWrap.classList.add('done');
       } else {
         this.elTitleLoadTxt.textContent = `正在加载写实战场资源... ${prog}%`;
       }
     }
 
-    // Sync Speed & Pause button states cleanly (including keyboard shortcuts)
+    // Sync Speed (1x/2x/3x) & Pause button states cleanly (including keyboard shortcuts)
     const spdTxt = `${this.game.timeScale}x`;
     if (this.elBtnSpeed.textContent !== spdTxt) {
       this.elBtnSpeed.textContent = spdTxt;
-      this.elBtnSpeed.classList.toggle('active', this.game.timeScale === 2);
+      this.elBtnSpeed.classList.toggle('active', this.game.timeScale > 1);
     }
     const pauseTxt = this.game.paused ? '▶' : '⏸';
     if (this.elBtnPause.textContent !== pauseTxt) {
@@ -589,11 +997,74 @@ export class HudManager {
 
     this.elCampName.textContent = this.game.campaign.name;
     const remEnemies = this.game.getRemainingWaveEnemies();
-    this.elWave.textContent = `第 ${this.game.currentWaveIdx + 1}/${this.game.campaign.waves.length} 波 · 剩${remEnemies}敌`;
+    if (isPvpMode(this.game.pvpMode)) {
+      this.elWave.textContent = `对抗第 ${this.game.pvpWaveNumber} 波 · 奇袭${this.game.raidsSent}`;
+    } else if (this.game.campaign.isEndless) {
+      this.elWave.textContent = `无尽第 ${this.game.endlessWaveNum} 波 · 剩${remEnemies}敌`;
+    } else {
+      this.elWave.textContent = `第 ${this.game.currentWaveIdx + 1}/${this.game.campaign.waves.length} 波 · 剩${remEnemies}敌`;
+    }
     this.elOwnBar.style.width = `${Math.max(0, (this.game.ownHp / this.game.ownMaxHp) * 100)}%`;
     this.elOwnTxt.textContent = String(Math.round(this.game.ownHp));
     this.elEnemyBar.style.width = `${Math.max(0, (this.game.enemyFortressHp / this.game.enemyFortressMaxHp) * 100)}%`;
     this.elEnemyTxt.textContent = String(Math.round(this.game.enemyFortressHp));
+
+    // Call Wave Early button & Reaction Streak counter
+    const showEarly = !this.isTitleVisible() && this.game.canCallWaveEarly();
+    this.elBtnEarlyWave.classList.toggle('hidden', !showEarly);
+
+    const streak = this.game.reactionStreak;
+    if (streak >= 2 && !this.isTitleVisible()) {
+      this.elStreakBadge.classList.remove('hidden');
+      if (streak !== this.lastStreakShown) {
+        this.lastStreakShown = streak;
+        this.elStreakBadge.textContent = `🔥 连携 ×${streak}`;
+        this.elStreakBadge.classList.remove('pop');
+        void this.elStreakBadge.offsetWidth;
+        this.elStreakBadge.classList.add('pop');
+      }
+    } else {
+      this.lastStreakShown = 0;
+      this.elStreakBadge.classList.add('hidden');
+    }
+
+    // Commander Tactical Skills (Artillery / Reinforce) status & cooldowns
+    const artCd = this.game.commanderCooldowns.artillery;
+    this.elCdArtillery.textContent = artCd > 0.05 ? `${Math.ceil(artCd)}s` : '就绪';
+    this.elBtnArtillery.classList.toggle('cooling', artCd > 0.05);
+    this.elBtnArtillery.classList.toggle('armed', this.game.activeCommanderSkill === 'artillery');
+
+    const reinCd = this.game.commanderCooldowns.reinforce;
+    this.elCdReinforce.textContent = reinCd > 0.05 ? `${Math.ceil(reinCd)}s` : '就绪';
+    this.elBtnReinforce.classList.toggle('cooling', reinCd > 0.05);
+    this.elBtnReinforce.classList.toggle('armed', this.game.activeCommanderSkill === 'reinforce');
+
+    // Rival Status Bar & Quick Emote Popup (PvP only)
+    if (isPvpMode(this.game.pvpMode)) {
+      const r = this.game.rivalState;
+      this.elRivalName.textContent = r.commanderName;
+      this.elRivalMeta.textContent = `T${r.techLevel} · 奇袭${r.raidsSent}`;
+      this.elRivalPing.textContent = isOnlinePvpMode(this.game.pvpMode)
+        ? this.game.pvpPingMs > 0
+          ? `${this.game.pvpPingMs}ms`
+          : 'P2P'
+        : 'AI';
+      const rPct = Math.max(0, Math.min(100, (r.citadelHp / Math.max(1, r.citadelMaxHp)) * 100));
+      this.elRivalHpFill.style.width = `${rPct}%`;
+      this.elRivalHpTxt.textContent = String(Math.round(r.citadelHp));
+    }
+
+    const em = this.game.activeEmotePopup;
+    const emKey = em ? `${em.from}|${em.text}` : '';
+    if (emKey !== this.lastEmoteKey) {
+      this.lastEmoteKey = emKey;
+      if (em && !this.isTitleVisible()) {
+        this.elEmotePopup.textContent = `${em.from === 'rival' ? `${this.game.rivalState.commanderName}：` : '我方：'}${em.text}`;
+        this.elEmotePopup.className = `emote-popup${em.from === 'rival' ? ' from-rival' : ''}`;
+      } else {
+        this.elEmotePopup.classList.add('hidden');
+      }
+    }
 
     // Toast
     if (this.game.toastTimer > 0 && !this.isTitleVisible()) {
@@ -676,9 +1147,14 @@ export class HudManager {
             const chk = this.game.canPlaceBuilding(b.id);
             return `${b.id}:${chk.ok ? 1 : chk.reason}`;
           }).join('|')
-        : HERO_LIST.map((h) => {
+        : this.activeTab === 'heroes'
+        ? HERO_LIST.map((h) => {
             const chk = this.game.canPlaceHero(h.id);
             return `${h.id}:${chk.ok ? 1 : chk.reason}`;
+          }).join('|')
+        : RAID_LIST.map((r) => {
+            const chk = this.game.canSendRaid(r.id);
+            return `${r.id}:${chk.ok ? 1 : chk.reason}`;
           }).join('|');
 
     const fullKey = `${this.activeTab}|${selKey}|${stateSig}`;
@@ -706,7 +1182,7 @@ export class HudManager {
         );
         this.elCardDeck.appendChild(card);
       }
-    } else {
+    } else if (this.activeTab === 'heroes') {
       for (const h of HERO_LIST) {
         const check = this.game.canPlaceHero(h.id);
         const isSel = this.game.selection?.kind === 'hero' && this.game.selection.id === h.id;
@@ -734,6 +1210,29 @@ export class HudManager {
             if (check.ok) this.onStartCardDrag?.(ev, 'hero', h.id);
           }
         );
+        this.elCardDeck.appendChild(card);
+      }
+    } else {
+      for (const r of RAID_LIST) {
+        const check = this.game.canSendRaid(r.id);
+        const imgPath = r.iconKey.startsWith('boss_')
+          ? `${base}assets/bosses/${r.iconKey}.png`
+          : `${base}assets/units/${r.iconKey}.png`;
+        const card = this.createCardElement(
+          imgPath,
+          r.shortName,
+          r.incomeBadge,
+          `${r.grainCost}粮 ${r.ironCost}铁`,
+          false,
+          check.ok ? undefined : check.reason,
+          () => {
+            this.game.sendRaid(r.id);
+            this.lastDeckKey = '';
+          },
+          () => undefined
+        );
+        card.classList.add('raid-card');
+        card.title = `${r.name}：${r.desc}`;
         this.elCardDeck.appendChild(card);
       }
     }
@@ -818,11 +1317,12 @@ export class HudManager {
     for (const item of combos) {
       const btn = document.createElement('button');
       const isReady = readyEnergy && item.fullReady;
+      const reqFull = item.def.minCountForFull ?? item.def.heroes.length;
       btn.className = `combo-btn${item.fullReady ? ' linked' : ''}${isReady ? ' ready' : ''}`;
       btn.title = `${item.def.name}（${item.def.heroes.map((id) => HERO_DEFS[id].name).join('+')}）：${item.def.ultDesc}`;
       btn.textContent = item.fullReady
         ? `${item.def.name}`
-        : `${item.def.name}(${item.activeCount}/${item.def.heroes.length})`;
+        : `${item.def.name}(${item.activeCount}/${reqFull})`;
       btn.addEventListener('click', () => {
         sound.unlock();
         this.game.triggerComboUltimate(item.def.id as ComboId);
@@ -915,7 +1415,9 @@ export class HudManager {
       this.elInspRageTxt.textContent = `${Math.floor(h.rage)}/100`;
 
       const ready = h.rage >= 100;
-      const key = `h:${h.uid}:${h.stance}:${ready}:${h.autoSkill}`;
+      const moveCd = Math.ceil(this.game.heroMoveCooldowns[h.uid] ?? 0);
+      const isMoving = this.game.repositionHeroUid === h.uid;
+      const key = `h:${h.uid}:${h.stance}:${ready}:${h.autoSkill}:${moveCd}:${isMoving}`;
       if (key === this.lastInspKey) return;
       this.lastInspKey = key;
 
@@ -938,6 +1440,21 @@ export class HudManager {
         this.lastInspKey = '';
       });
       this.elInspActions.appendChild(skillBtn);
+
+      const moveBtn = document.createElement('button');
+      moveBtn.className = `insp-btn cyan${isMoving ? ' active' : ''}`;
+      moveBtn.disabled = moveCd > 0;
+      moveBtn.title = '零消耗移动至空地，或点击另一位友方名将互换阵位 (快捷键 M)';
+      moveBtn.textContent = isMoving
+        ? '📍 点选目标格...'
+        : moveCd > 0
+        ? `📍 移位 (${moveCd}s)`
+        : '📍 移形换位';
+      moveBtn.addEventListener('click', () => {
+        this.game.startRepositionHero(h.uid);
+        this.lastInspKey = '';
+      });
+      this.elInspActions.appendChild(moveBtn);
 
       const autoBtn = document.createElement('button');
       autoBtn.className = 'insp-btn';

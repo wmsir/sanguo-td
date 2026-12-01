@@ -10,6 +10,7 @@ import {
   CampaignDef,
   ComboDef,
   ComboId,
+  CommanderSkillId,
   EnemyInstance,
   EnemyKind,
   GrainOrb,
@@ -18,24 +19,52 @@ import {
   InspectSelection,
   PlacementSelection,
   Projectile,
+  StatusEffect,
+  StrategicOutpost,
   StratagemDef,
-  TileState
+  SupplyCrate,
+  TileState,
+  WaveDef
 } from '../types';
 import { sound } from './audio';
 import { applyElementalStatus, ReactionContext } from './elements';
 import { VfxPool } from './particles';
+import {
+  canAffordRaid,
+  ClientCommand,
+  CommanderStrikeKind,
+  createCommanderStrikeCommand,
+  createDefaultRivalState,
+  createEmoteCommand,
+  createSendRaidCommand,
+  createSiegeShockwaveCommand,
+  EmoteId,
+  getPvpAmbientWave,
+  isOnlinePvpMode,
+  isPvpMode,
+  PeerStateSync,
+  PVP_ARENA_CONFIG,
+  PVP_EMOTE_MAP,
+  PvpAiCommander,
+  PvpMode,
+  RAID_DEFS,
+  RaidUnitId
+} from './pvpProtocol';
 import { saveStore } from './storage';
 
-export const STAGE_W = 1280;
-export const STAGE_H = 560;
+export const VIEW_W = 1280;
+export const VIEW_H = 560;
+export const WORLD_W = 1920;
+export const STAGE_W = VIEW_W;
+export const STAGE_H = VIEW_H;
 export const ROWS = 5;
-export const COLS = 9;
-export const GRID_X = 152;
+export const COLS = 15;
+export const GRID_X = 156;
 export const GRID_Y = 30;
 export const CELL_W = 104;
 export const CELL_H = 100;
-export const ENEMY_SPAWN_X = GRID_X + COLS * CELL_W + 22;
-export const ENEMY_FORTRESS_X = GRID_X + COLS * CELL_W + 4;
+export const ENEMY_FORTRESS_X = GRID_X + COLS * CELL_W + 6; // 1722
+export const ENEMY_SPAWN_X = GRID_X + COLS * CELL_W + 26; // 1742
 export const PLAYER_CITADEL_X = 138;
 
 interface PendingSpawn {
@@ -57,7 +86,7 @@ export class GameEngine {
   enemyFortressMaxHp = 1400;
 
   comboEnergy = 0;
-  timeScale: 1 | 2 = 1;
+  timeScale: 1 | 2 | 3 = 1;
   paused = false;
   systemPaused = true; // Paused during title screen or system modals (Campaigns/Codex/Settings)
   outcome: 'playing' | 'won' | 'lost' = 'playing';
@@ -91,8 +120,49 @@ export class GameEngine {
   selection: PlacementSelection = null;
   inspect: InspectSelection = null;
   hoverCell: { row: number; col: number } | null = null;
+  hoverWorldPos: { x: number; y: number } | null = null;
   toastText = '';
   toastTimer = 0;
+
+  // v1.2 Tactical Gameplay Systems: Hero Reposition, Commander Skills, Outposts, Crates, Streak, Endless
+  repositionHeroUid: number | null = null;
+  heroMoveCooldowns: Record<number, number> = {};
+  activeCommanderSkill: CommanderSkillId | null = null;
+  commanderCooldowns: Record<CommanderSkillId, number> = { artillery: 0, reinforce: 0 };
+  readonly commanderMaxCd: Record<CommanderSkillId, number> = { artillery: 25, reinforce: 30 };
+  outposts: StrategicOutpost[] = [];
+  crates: SupplyCrate[] = [];
+  reactionStreak = 0;
+  reactionStreakTimer = 0;
+  endlessWaveNum = 1;
+
+  private crateSpawnTimer = 24;
+  private crateKillAccum = 0;
+  private endlessWaveDef: WaveDef | null = null;
+
+  // Red-Alert scrollable battlefield camera state
+  cameraX = 0;
+  targetCameraX = 0;
+  readonly maxCameraX = WORLD_W - VIEW_W; // 640
+
+  // 1v1 PvP & Online Multiplayer state
+  pvpMode: PvpMode = 'campaign';
+  pvpDifficulty: 'normal' | 'hard' = 'normal';
+  rivalState: PeerStateSync = createDefaultRivalState();
+  raidCooldowns: Partial<Record<RaidUnitId, number>> = {};
+  raidIncomeGrain = 0;
+  raidIncomeIron = 0;
+  raidsSent = 0;
+  pvpWaveNumber = 1;
+  pvpPingMs = 0;
+  pvpOutcomeReason = '';
+  activeEmotePopup: { from: 'self' | 'rival'; text: string; color: string; timer: number } | null = null;
+
+  private pvpAi: PvpAiCommander | null = null;
+  private pvpAmbientTimer = 6.0;
+  private pvpSyncAccum = 0;
+  private pvpFortressShockAccum = 0;
+  private raidSeq = 1;
 
   private nextUid = 1;
   private elapsedTotal = 0;
@@ -101,6 +171,8 @@ export class GameEngine {
 
   onModalStateChange?: () => void;
   onActionEvent?: (evt: 'build' | 'hero' | 'stance' | 'combo' | 'tech') => void;
+  onSendPvpCommand?: (cmd: ClientCommand) => void;
+  onSyncPvpState?: (state: PeerStateSync) => void;
 
   constructor(campaignId?: string) {
     const camp = CAMPAIGNS.find((c) => c.id === campaignId) ?? CAMPAIGNS[0];
@@ -111,10 +183,40 @@ export class GameEngine {
     return this.elapsedTotal;
   }
 
+  setCameraX(x: number, instant = false): void {
+    const clamped = Math.max(0, Math.min(this.maxCameraX, x));
+    this.targetCameraX = clamped;
+    if (instant) {
+      this.cameraX = clamped;
+    }
+  }
+
+  panCamera(dx: number, instant = false): void {
+    this.setCameraX(this.targetCameraX + dx, instant);
+  }
+
+  centerCameraOnWorldX(worldX: number, instant = false): void {
+    this.setCameraX(worldX - VIEW_W / 2, instant);
+  }
+
+  getOutpostIncome(): { grainPerSec: number; ironPerSec: number; capturedCount: number } {
+    const mult = this.hasStratagem('outpost_mastery') ? 1.5 : 1;
+    let capturedCount = 0;
+    for (const op of this.outposts) {
+      if (op.owner === 'player') capturedCount++;
+    }
+    return {
+      grainPerSec: capturedCount * 4.0 * mult,
+      ironPerSec: capturedCount * 1.5 * mult,
+      capturedCount
+    };
+  }
+
   getIncomeRates(): { grainPerSec: number; ironPerSec: number } {
     const econStratMult = this.hasStratagem('grain_harvest') ? 1.35 : 1;
-    let grainPerSec = 7.0;
-    let ironPerSec = 2.2;
+    const outpostInc = this.getOutpostIncome();
+    let grainPerSec = 7.0 + this.raidIncomeGrain + outpostInc.grainPerSec;
+    let ironPerSec = 2.2 + this.raidIncomeIron + outpostInc.ironPerSec;
     for (const b of this.buildings) {
       const spd = this.getBuildingSpeedMult(b);
       if (b.defId === 'granary') {
@@ -129,6 +231,36 @@ export class GameEngine {
       grainPerSec: Math.round(grainPerSec * 10) / 10,
       ironPerSec: Math.round(ironPerSec * 10) / 10
     };
+  }
+
+  cycleTimeScale(): 1 | 2 | 3 {
+    if (isOnlinePvpMode(this.pvpMode)) {
+      this.timeScale = 1;
+      this.showToast('在线联机保持 1x 实时同步！', 1.8);
+      return 1;
+    }
+    this.timeScale = this.timeScale === 1 ? 2 : this.timeScale === 2 ? 3 : 1;
+    return this.timeScale;
+  }
+
+  cancelTargeting(): void {
+    this.selection = null;
+    this.repositionHeroUid = null;
+    this.activeCommanderSkill = null;
+  }
+
+  private bumpStreak(amount = 1): void {
+    this.reactionStreak += amount;
+    this.reactionStreakTimer = 5.5;
+  }
+
+  private initOutposts(): void {
+    const p1 = this.cellCenter(1, 7);
+    const p2 = this.cellCenter(3, 8);
+    this.outposts = [
+      { id: 1, label: '北烽火据点', row: 1, col: 7, x: p1.x, y: p1.y, progress: 0, owner: 'neutral' },
+      { id: 2, label: '南烽火据点', row: 3, col: 8, x: p2.x, y: p2.y, progress: 0, owner: 'neutral' }
+    ];
   }
 
   getIncomingLaneWarnings(): number[] {
@@ -192,6 +324,18 @@ export class GameEngine {
   }
 
   startCampaign(camp: CampaignDef, playIntroSound = true): void {
+    this.pvpMode = 'campaign';
+    this.pvpAi = null;
+    this.raidCooldowns = {};
+    this.raidIncomeGrain = 0;
+    this.raidIncomeIron = 0;
+    this.raidsSent = 0;
+    this.pvpWaveNumber = 1;
+    this.pvpFortressShockAccum = 0;
+    this.pvpOutcomeReason = '';
+    this.activeEmotePopup = null;
+    this.rivalState = createDefaultRivalState();
+
     this.campaign = camp;
     saveStore.setLastCampaign(camp.id);
     this.grain = camp.startGrain;
@@ -233,6 +377,19 @@ export class GameEngine {
     this.taoyuanInvulnTimer = 0;
     this.selection = null;
     this.inspect = null;
+    this.repositionHeroUid = null;
+    this.heroMoveCooldowns = {};
+    this.activeCommanderSkill = null;
+    this.commanderCooldowns = { artillery: 0, reinforce: 0 };
+    this.crates = [];
+    this.crateSpawnTimer = 22;
+    this.crateKillAccum = 0;
+    this.reactionStreak = 0;
+    this.reactionStreakTimer = 0;
+    this.endlessWaveNum = 1;
+    this.endlessWaveDef = null;
+    this.cameraX = 0;
+    this.targetCameraX = 0;
     this.elapsedTotal = 0;
 
     this.tiles = Array.from({ length: ROWS }, (_, r) =>
@@ -247,10 +404,378 @@ export class GameEngine {
       }))
     );
 
+    this.initOutposts();
     this.setupWave(0);
     this.showToast(`${camp.name} — 开始布阵！`);
     if (playIntroSound) sound.playDrum();
     this.onModalStateChange?.();
+  }
+
+  startPvpMatch(
+    mode: 'pvp_ai' | 'pvp_host' | 'pvp_guest',
+    opts?: { difficulty?: 'normal' | 'hard'; rivalName?: string }
+  ): void {
+    const arenaBase = CAMPAIGNS.find((c) => c.id === 'sandbox') ?? CAMPAIGNS[CAMPAIGNS.length - 1];
+    this.campaign = {
+      ...arenaBase,
+      id: mode,
+      name: mode === 'pvp_ai' ? '1v1 人机对决 · 群雄争霸' : '1v1 在线联机 · 烽火对决',
+      subtitle: '派兵奇袭压制对手并叠加经济，摧毁敌营或击溃对手主城即胜！',
+      unlockAllTech: false,
+      startGrain: PVP_ARENA_CONFIG.startGrain,
+      startIron: PVP_ARENA_CONFIG.startIron,
+      enemyFortressHp: PVP_ARENA_CONFIG.enemyFortressMaxHp
+    };
+
+    this.pvpMode = mode;
+    this.pvpDifficulty = opts?.difficulty ?? 'normal';
+    this.grain = PVP_ARENA_CONFIG.startGrain;
+    this.iron = PVP_ARENA_CONFIG.startIron;
+    this.techLevel = 1;
+    this.ownMaxHp = PVP_ARENA_CONFIG.citadelMaxHp;
+    this.ownHp = this.ownMaxHp;
+    this.enemyFortressMaxHp = PVP_ARENA_CONFIG.enemyFortressMaxHp;
+    this.enemyFortressHp = this.enemyFortressMaxHp;
+
+    this.comboEnergy = 30;
+    this.timeScale = 1;
+    this.outcome = 'playing';
+    this.lastStars = 0;
+    this.paused = false;
+    this.awaitingStratagem = false;
+    this.stratagemChoices = [];
+    this.pickedStratagems.clear();
+    sound.setBossIntensity(false);
+
+    this.currentWaveIdx = 0;
+    this.waveElapsed = 0;
+    this.waveClearDelay = 0;
+    this.pendingSpawns = [];
+    this.totalKills = 0;
+    this.totalReactions = 0;
+    this.totalCombosUsed = 0;
+
+    this.raidCooldowns = {};
+    this.raidIncomeGrain = 0;
+    this.raidIncomeIron = 0;
+    this.raidsSent = 0;
+    this.pvpWaveNumber = 1;
+    this.pvpAmbientTimer = PVP_ARENA_CONFIG.ambientWaveIntervalSec;
+    this.pvpSyncAccum = 0;
+    this.pvpFortressShockAccum = 0;
+    this.pvpOutcomeReason = '';
+    this.activeEmotePopup = null;
+    this.raidSeq = 1;
+
+    this.buildings = [];
+    this.heroes = [];
+    this.allies = [];
+    this.enemies = [];
+    this.projectiles = [];
+    this.orbs = [];
+    this.vfx.clear();
+    this.heroCooldowns = {};
+    this.arrowShotCounter.clear();
+    this.caocaoAttackCounter = 0;
+    this.frenzyTimer = 0;
+    this.taoyuanInvulnTimer = 0;
+    this.selection = null;
+    this.inspect = null;
+    this.repositionHeroUid = null;
+    this.heroMoveCooldowns = {};
+    this.activeCommanderSkill = null;
+    this.commanderCooldowns = { artillery: 0, reinforce: 0 };
+    this.crates = [];
+    this.crateSpawnTimer = 24;
+    this.crateKillAccum = 0;
+    this.reactionStreak = 0;
+    this.reactionStreakTimer = 0;
+    this.cameraX = 0;
+    this.targetCameraX = 0;
+    this.elapsedTotal = 0;
+
+    this.tiles = Array.from({ length: ROWS }, (_, r) =>
+      Array.from({ length: COLS }, (_, c) => ({
+        row: r,
+        col: c,
+        terrain: this.campaign.terrainPreset[r]?.[c] ?? 'plain',
+        burningTimer: 0,
+        burnTickAccum: 0,
+        occupantKind: 'none',
+        occupantId: null
+      }))
+    );
+    this.initOutposts();
+
+    if (mode === 'pvp_ai') {
+      this.pvpAi = new PvpAiCommander({
+        difficulty: this.pvpDifficulty,
+        commanderName: opts?.rivalName,
+        rows: ROWS,
+        citadelMaxHp: PVP_ARENA_CONFIG.citadelMaxHp,
+        enemyFortressMaxHp: PVP_ARENA_CONFIG.enemyFortressMaxHp
+      });
+      this.rivalState = this.pvpAi.getState();
+    } else {
+      this.pvpAi = null;
+      this.rivalState = createDefaultRivalState(
+        opts?.rivalName ?? (mode === 'pvp_host' ? '在线对手 (客)' : '在线对手 (主)')
+      );
+    }
+
+    // Queue opening ambient wave skirmish so battle starts lively
+    this.queuePvpAmbientWave(1, 3.0);
+
+    const title = mode === 'pvp_ai' ? '1v1 人机对决开始' : '1v1 在线对战开始';
+    const sub = '切换底部【⚔ 派兵奇袭】突袭对手并叠加经济，率先破城即胜！';
+    this.vfx.showBanner(title, sub, '#ffd166', 2.4);
+    this.showToast(`${title} — 准备布阵与派兵奇袭！`, 2.8);
+    sound.playDrum();
+    this.onModalStateChange?.();
+    if (isOnlinePvpMode(mode)) {
+      this.onSyncPvpState?.(this.getLocalPeerState());
+    }
+  }
+
+  private queuePvpAmbientWave(waveNumber: number, initialDelay = 0.8): void {
+    const entries = getPvpAmbientWave(waveNumber, ROWS);
+    for (const entry of entries) {
+      for (let i = 0; i < entry.count; i++) {
+        this.pendingSpawns.push({
+          triggerTime: this.waveElapsed + initialDelay + i * entry.spacingSec,
+          row: entry.row,
+          kind: entry.kind
+        });
+      }
+    }
+    this.pendingSpawns.sort((a, b) => a.triggerTime - b.triggerTime);
+  }
+
+  getLocalPeerState(): PeerStateSync {
+    const score =
+      this.totalKills * 22 +
+      this.raidsSent * 65 +
+      this.heroes.length * 80 +
+      this.buildings.length * 30 +
+      (this.techLevel - 1) * 160;
+    return {
+      citadelHp: Math.max(0, Math.round(this.ownHp)),
+      citadelMaxHp: this.ownMaxHp,
+      enemyFortressHp: Math.max(0, Math.round(this.enemyFortressHp)),
+      enemyFortressMaxHp: this.enemyFortressMaxHp,
+      wave: this.pvpWaveNumber,
+      score,
+      kills: this.totalKills,
+      heroCount: this.heroes.length,
+      buildingCount: this.buildings.length,
+      techLevel: this.techLevel,
+      raidIncomeGrain: Number(this.raidIncomeGrain.toFixed(1)),
+      raidsSent: this.raidsSent,
+      activeEnemies: this.enemies.length,
+      outcome: this.outcome,
+      elapsedSec: Number(this.elapsedTotal.toFixed(1)),
+      commanderName: this.pvpMode === 'pvp_host' ? '房主统帅' : this.pvpMode === 'pvp_guest' ? '挑战统帅' : '汉军统帅'
+    };
+  }
+
+  canSendRaid(raidId: RaidUnitId): { ok: boolean; reason?: string } {
+    if (!isPvpMode(this.pvpMode)) return { ok: false, reason: '仅限对战模式' };
+    return canAffordRaid(raidId, this.grain, this.iron, this.techLevel, this.raidCooldowns[raidId] ?? 0);
+  }
+
+  sendRaid(raidId: RaidUnitId, row = -1): boolean {
+    if (!isPvpMode(this.pvpMode) || this.outcome !== 'playing') return false;
+    const check = this.canSendRaid(raidId);
+    if (!check.ok) {
+      this.showToast(check.reason ?? '暂时无法派兵奇袭');
+      return false;
+    }
+
+    const def = RAID_DEFS[raidId];
+    this.grain -= def.grainCost;
+    this.iron -= def.ironCost;
+    this.raidIncomeGrain += def.incomeGrainBonus;
+    this.raidIncomeIron += def.incomeIronBonus;
+    this.raidsSent++;
+    this.raidCooldowns[raidId] = def.cooldownSec;
+    this.gainComboEnergy(6);
+
+    const targetRow = row >= 0 && row < ROWS ? row : Math.floor(Math.random() * ROWS);
+    const cmd = createSendRaidCommand(raidId, targetRow, this.raidSeq++);
+
+    if (this.pvpMode === 'pvp_ai' && this.pvpAi) {
+      const reply = this.pvpAi.receivePlayerCommand(cmd);
+      this.rivalState = this.pvpAi.getState();
+      if (reply) this.receiveRemoteCommand(reply);
+      if (this.pvpAi.isDefeated()) {
+        this.winGame('奇袭大军攻破对手主城！');
+      }
+    } else if (isOnlinePvpMode(this.pvpMode)) {
+      this.onSendPvpCommand?.(cmd);
+      this.onSyncPvpState?.(this.getLocalPeerState());
+    }
+
+    if (raidId === 'raid_boss') {
+      sound.playCombo();
+      this.vfx.triggerShake(5, 0.25);
+    } else {
+      sound.playDrum();
+    }
+    this.haptic(16);
+    this.showToast(
+      `⚔ 派兵奇袭【${def.name}】！永久产粮 +${def.incomeGrainBonus}/s，产铁 +${def.incomeIronBonus}/s`,
+      2.6
+    );
+    return true;
+  }
+
+  sendEmote(emoteId: EmoteId): boolean {
+    if (!isPvpMode(this.pvpMode)) return false;
+    const def = PVP_EMOTE_MAP[emoteId];
+    if (!def) return false;
+    const cmd = createEmoteCommand(emoteId);
+    this.activeEmotePopup = { from: 'self', text: def.text, color: def.color, timer: 2.8 };
+    sound.playClick();
+
+    if (this.pvpMode === 'pvp_ai' && this.pvpAi) {
+      const reply = this.pvpAi.receivePlayerCommand(cmd);
+      if (reply) {
+        this.receiveRemoteCommand(reply);
+      }
+    } else if (isOnlinePvpMode(this.pvpMode)) {
+      this.onSendPvpCommand?.(cmd);
+    }
+    return true;
+  }
+
+  receiveRemoteCommand(cmd: ClientCommand): void {
+    if (!isPvpMode(this.pvpMode)) return;
+
+    switch (cmd.type) {
+      case 'send_raid': {
+        const def = RAID_DEFS[cmd.raidId];
+        if (!def) return;
+        const lane = cmd.row >= 0 && cmd.row < ROWS ? cmd.row : Math.floor(Math.random() * ROWS);
+        for (let i = 0; i < def.count; i++) {
+          this.pendingSpawns.push({
+            triggerTime: this.waveElapsed + 0.35 + i * def.spacingSec,
+            row: lane,
+            kind: def.enemyKind
+          });
+        }
+        this.pendingSpawns.sort((a, b) => a.triggerTime - b.triggerTime);
+        sound.playDrum();
+        this.vfx.triggerShake(cmd.raidId === 'raid_boss' ? 6 : 3.5, 0.22);
+        this.showToast(`⚠ 对手奇袭！第${lane + 1}路【${def.name}】来袭！`, 2.8);
+        if (cmd.raidId === 'raid_boss') {
+          this.vfx.showBanner('敌将奇袭压阵', `对手派出了【${def.name}】直冲第${lane + 1}路！`, '#ff595e', 2.2);
+        }
+        break;
+      }
+      case 'siege_shockwave': {
+        if (this.outcome !== 'playing') return;
+        const dmg = Math.max(1, Math.round(cmd.damage));
+        this.ownHp = Math.max(0, this.ownHp - dmg);
+        this.vfx.triggerShake(cmd.commanderStrike ? 7 : 5.5, 0.3);
+        this.vfx.addText(
+          PLAYER_CITADEL_X + 36,
+          STAGE_H / 2 - 40,
+          `${cmd.label ?? '敌方攻城震荡'} -${dmg}!`,
+          cmd.commanderStrike?.color ?? '#ff6b6b',
+          15
+        );
+        if (cmd.commanderStrike) {
+          this.vfx.showBanner(
+            `⚠ 对手施放 · ${cmd.commanderStrike.title}`,
+            `震荡波重创我方主城 -${dmg} 耐久！`,
+            cmd.commanderStrike.color ?? '#ff6b6b',
+            1.8
+          );
+        }
+        sound.playExplosion();
+        if (cmd.counterRaidId) {
+          const cDef = RAID_DEFS[cmd.counterRaidId];
+          if (cDef) {
+            this.pendingSpawns.push({
+              triggerTime: this.waveElapsed + 0.5,
+              row: cmd.row ?? Math.floor(ROWS / 2),
+              kind: cDef.enemyKind
+            });
+            this.pendingSpawns.sort((a, b) => a.triggerTime - b.triggerTime);
+          }
+        }
+        if (this.ownHp <= 0) {
+          this.loseGame('主城在对手攻势下失守！');
+        }
+        break;
+      }
+      case 'emote': {
+        const def = PVP_EMOTE_MAP[cmd.emoteId];
+        this.activeEmotePopup = {
+          from: 'rival',
+          text: cmd.text || def?.text || '⚔ 接招!',
+          color: def?.color ?? '#ffd166',
+          timer: 3.2
+        };
+        sound.playClick();
+        break;
+      }
+      case 'surrender': {
+        if (this.outcome === 'playing') {
+          this.winGame('对手已鸣金认输，我军大胜！');
+        }
+        break;
+      }
+      case 'rematch': {
+        if (this.pvpMode === 'pvp_host' || this.pvpMode === 'pvp_guest') {
+          this.startPvpMatch(this.pvpMode, { rivalName: this.rivalState.commanderName });
+        }
+        break;
+      }
+      case 'ready': {
+        if (cmd.playerName) {
+          this.rivalState = { ...this.rivalState, commanderName: cmd.playerName };
+        }
+        break;
+      }
+      case 'heartbeat':
+        break;
+    }
+  }
+
+  receiveRemoteState(sync: PeerStateSync): void {
+    if (!isPvpMode(this.pvpMode)) return;
+    this.rivalState = sync;
+    if (isOnlinePvpMode(this.pvpMode) && this.outcome === 'playing') {
+      if (sync.outcome === 'lost' || sync.citadelHp <= 0) {
+        this.winGame('对手主城已攻破，我军赢得 1v1 联机胜利！');
+      } else if (sync.outcome === 'won') {
+        this.loseGame('对手率先攻破防线赢得本局！');
+      }
+    }
+  }
+
+  private emitPvpSiegeShockwave(
+    damage: number,
+    source: 'fortress_hit' | 'combo_ult' | 'raid_pressure' | 'commander_strike',
+    label?: string,
+    commanderStrike?: { kind: CommanderStrikeKind; title: string; normX?: number; row?: number; color?: string }
+  ): void {
+    if (!isPvpMode(this.pvpMode) || this.outcome !== 'playing' || damage <= 0) return;
+    const cmd =
+      source === 'commander_strike' && commanderStrike
+        ? createCommanderStrikeCommand(damage, commanderStrike, { label })
+        : createSiegeShockwaveCommand(damage, source, { label, commanderStrike });
+    if (this.pvpMode === 'pvp_ai' && this.pvpAi) {
+      const reply = this.pvpAi.receivePlayerCommand(cmd);
+      this.rivalState = this.pvpAi.getState();
+      if (reply) this.receiveRemoteCommand(reply);
+      if (this.pvpAi.isDefeated()) {
+        this.winGame('雷霆攻势震碎对手主城！');
+      }
+    } else if (isOnlinePvpMode(this.pvpMode)) {
+      this.onSendPvpCommand?.(cmd);
+    }
   }
 
   cellCenter(row: number, col: number): { x: number; y: number } {
@@ -272,11 +797,87 @@ export class GameEngine {
     this.toastTimer = duration;
   }
 
+  private generateEndlessWave(waveNum: number): WaveDef {
+    const isBossWave = waveNum % 3 === 0;
+    const bossCycle: EnemyKind[] = ['boss_huaxiong', 'boss_xiahoudun', 'boss_caoren', 'boss_caocao_ship'];
+    const bossKind = bossCycle[(Math.floor(waveNum / 3) - 1) % bossCycle.length];
+    const bossNames: Record<string, string> = {
+      boss_huaxiong: '猛将华雄',
+      boss_xiahoudun: '独眼夏侯惇',
+      boss_caoren: '八门曹仁',
+      boss_caocao_ship: '楼船曹操'
+    };
+    const spawns: WaveDef['spawns'] = [
+      {
+        delay: 1.5,
+        row: (waveNum * 2) % ROWS,
+        kind: 'infantry',
+        count: Math.min(10, 3 + Math.floor(waveNum * 0.8)),
+        spacing: Math.max(0.85, 1.65 - waveNum * 0.05)
+      },
+      {
+        delay: 4.5,
+        row: (waveNum * 2 + 1) % ROWS,
+        kind: 'archer',
+        count: Math.min(8, 2 + Math.floor(waveNum * 0.65)),
+        spacing: Math.max(0.95, 1.8 - waveNum * 0.04)
+      },
+      {
+        delay: 8.0,
+        row: (waveNum * 2 + 2) % ROWS,
+        kind: 'cavalry',
+        count: Math.min(7, 2 + Math.floor(waveNum * 0.55)),
+        spacing: Math.max(1.1, 2.2 - waveNum * 0.05)
+      }
+    ];
+    if (waveNum >= 2) {
+      spawns.push({
+        delay: 10.5,
+        row: (waveNum + 3) % ROWS,
+        kind: 'ram',
+        count: Math.min(3, 1 + Math.floor(waveNum / 4)),
+        spacing: 3.4
+      });
+    }
+    if (isBossWave) {
+      spawns.push({
+        delay: 12.0,
+        row: 2,
+        kind: bossKind,
+        count: 1,
+        spacing: 1.0
+      });
+      if (waveNum >= 12) {
+        spawns.push({
+          delay: 15.0,
+          row: 1,
+          kind: bossCycle[Math.floor(waveNum / 3) % bossCycle.length],
+          count: 1,
+          spacing: 1.0
+        });
+      }
+    }
+    return {
+      name: `无尽第 ${waveNum} 波${isBossWave ? ' · Boss压境' : ''}`,
+      bossAnnouncement: isBossWave
+        ? `无尽第 ${waveNum} 波强敌【${bossNames[bossKind]}】亲率大军压境！`
+        : undefined,
+      spawns
+    };
+  }
+
   private setupWave(idx: number): void {
     this.currentWaveIdx = idx;
     this.waveElapsed = 0;
     this.pendingSpawns = [];
-    const wave = this.campaign.waves[idx];
+    let wave: WaveDef | undefined;
+    if (this.campaign.isEndless) {
+      this.endlessWaveNum = idx + 1;
+      wave = idx === 0 ? this.campaign.waves[0] : this.generateEndlessWave(this.endlessWaveNum);
+      this.endlessWaveDef = wave;
+    } else {
+      wave = this.campaign.waves[idx];
+    }
     if (!wave) return;
 
     for (const sp of wave.spawns) {
@@ -299,6 +900,27 @@ export class GameEngine {
     }
   }
 
+  canCallWaveEarly(): boolean {
+    if (isPvpMode(this.pvpMode) || this.outcome !== 'playing' || this.awaitingStratagem) return false;
+    const hasNext = Boolean(this.campaign.isEndless) || this.currentWaveIdx < this.campaign.waves.length - 1;
+    return hasNext && this.pendingSpawns.length === 0 && this.enemies.length <= 2;
+  }
+
+  callWaveEarly(): boolean {
+    if (!this.canCallWaveEarly()) return false;
+    this.grain += 45;
+    this.iron += 15;
+    this.waveClearDelay = 0;
+    if (this.campaign.isEndless) {
+      saveStore.recordEndlessWave(this.endlessWaveNum);
+    }
+    this.vfx.addText(this.cameraX + VIEW_W / 2, 110, '⚡ 提前召波 +45粮 / +15铁！', '#ffe066', 16);
+    this.showToast('⚡ 提前召波成功！获得风险奖赏 +45 粮草 / +15 铁矿', 2.6);
+    sound.playDrum();
+    this.openStratagemPicker();
+    return true;
+  }
+
   hasStratagem(id: string): boolean {
     return this.pickedStratagems.has(id);
   }
@@ -307,7 +929,8 @@ export class GameEngine {
     const onField = new Set(this.heroes.map((h) => h.defId));
     return COMBO_DEFS.map((def) => {
       const activeCount = def.heroes.filter((id) => onField.has(id)).length;
-      const fullReady = activeCount === def.heroes.length;
+      const reqFull = def.minCountForFull ?? def.heroes.length;
+      const fullReady = activeCount >= reqFull;
       return { def, activeCount, fullReady };
     });
   }
@@ -497,8 +1120,290 @@ export class GameEngine {
     }
   }
 
+  private recalcHeroTileAtk(h: HeroInstance): void {
+    const def = HERO_DEFS[h.defId];
+    const tile = this.tiles[h.homeRow]?.[h.homeCol];
+    const highlandBonus = tile?.terrain === 'highland' ? 1.15 : 1;
+    h.atk = Math.round(def.atk * highlandBonus);
+  }
+
+  startRepositionHero(uid: number): boolean {
+    const h = this.heroes.find((x) => x.uid === uid);
+    if (!h) return false;
+    const cd = this.heroMoveCooldowns[uid] ?? 0;
+    if (cd > 0.05) {
+      this.showToast(`移形换位冷却中 (${Math.ceil(cd)}s)`);
+      return false;
+    }
+    this.selection = null;
+    this.activeCommanderSkill = null;
+    this.repositionHeroUid = this.repositionHeroUid === uid ? null : uid;
+    if (this.repositionHeroUid !== null) {
+      this.showToast(`📍 为【${HERO_DEFS[h.defId].name}】选择新空地移动，或点击友方名将互换位置！`, 3.0);
+    }
+    sound.playClick();
+    return true;
+  }
+
+  executeReposition(row: number, col: number): boolean {
+    if (this.repositionHeroUid === null) return false;
+    const h = this.heroes.find((x) => x.uid === this.repositionHeroUid);
+    if (!h) {
+      this.repositionHeroUid = null;
+      return false;
+    }
+    const targetTile = this.tiles[row]?.[col];
+    if (!targetTile) return false;
+    if (row === h.homeRow && col === h.homeCol) {
+      this.repositionHeroUid = null;
+      sound.playClick();
+      return true;
+    }
+    if (targetTile.occupantKind === 'building') {
+      this.showToast('目标格位有城防建筑，请选择空地或友方名将！');
+      return false;
+    }
+
+    const oldTile = this.tiles[h.homeRow]?.[h.homeCol];
+    const dstPos = this.cellCenter(row, col);
+
+    if (targetTile.occupantKind === 'none') {
+      if (oldTile) {
+        oldTile.occupantKind = 'none';
+        oldTile.occupantId = null;
+      }
+      this.vfx.burst(h.x, h.y, '#5ceeff', 10, 85, 3.5);
+      h.homeRow = row;
+      h.homeCol = col;
+      h.row = row;
+      h.col = col;
+      h.x = dstPos.x;
+      h.y = dstPos.y;
+      targetTile.occupantKind = 'hero';
+      targetTile.occupantId = h.uid;
+      this.recalcHeroTileAtk(h);
+      this.vfx.addWave(dstPos.x, dstPos.y, 58, '#5ceeff', 0.32);
+      this.vfx.burst(dstPos.x, dstPos.y, '#8ef5ff', 12, 95, 3.5);
+      this.vfx.addText(dstPos.x, dstPos.y - 30, '移形换位!', '#7cf5ff', 14);
+      this.heroMoveCooldowns[h.uid] = 5.0;
+      this.repositionHeroUid = null;
+      sound.playBuild();
+      this.haptic(14);
+      return true;
+    }
+
+    if (targetTile.occupantKind === 'hero' && targetTile.occupantId !== null) {
+      const other = this.heroes.find((x) => x.uid === targetTile.occupantId);
+      if (!other || other.uid === h.uid) {
+        this.repositionHeroUid = null;
+        return false;
+      }
+      const oldRow = h.homeRow;
+      const oldCol = h.homeCol;
+      const oldPos = this.cellCenter(oldRow, oldCol);
+
+      h.homeRow = row;
+      h.homeCol = col;
+      h.row = row;
+      h.col = col;
+      h.x = dstPos.x;
+      h.y = dstPos.y;
+
+      other.homeRow = oldRow;
+      other.homeCol = oldCol;
+      other.row = oldRow;
+      other.col = oldCol;
+      other.x = oldPos.x;
+      other.y = oldPos.y;
+
+      targetTile.occupantKind = 'hero';
+      targetTile.occupantId = h.uid;
+      if (oldTile) {
+        oldTile.occupantKind = 'hero';
+        oldTile.occupantId = other.uid;
+      }
+      this.recalcHeroTileAtk(h);
+      this.recalcHeroTileAtk(other);
+
+      this.vfx.addWave(dstPos.x, dstPos.y, 55, '#5ceeff', 0.32);
+      this.vfx.addWave(oldPos.x, oldPos.y, 55, '#ffd166', 0.32);
+      this.vfx.addText(dstPos.x, dstPos.y - 30, '互换阵位!', '#7cf5ff', 14);
+      this.heroMoveCooldowns[h.uid] = 5.0;
+      this.repositionHeroUid = null;
+      sound.playBuild();
+      this.haptic(16);
+      return true;
+    }
+
+    return false;
+  }
+
+  armCommanderSkill(skill: CommanderSkillId): boolean {
+    if (this.outcome !== 'playing') return false;
+    if (this.activeCommanderSkill === skill) {
+      this.activeCommanderSkill = null;
+      sound.playClick();
+      return true;
+    }
+    const cd = this.commanderCooldowns[skill] ?? 0;
+    if (cd > 0.05) {
+      this.showToast(
+        `${skill === 'artillery' ? '炮火齐射' : '急援先锋'} 冷却中 (${Math.ceil(cd)}s)`
+      );
+      return false;
+    }
+    this.selection = null;
+    this.repositionHeroUid = null;
+    this.activeCommanderSkill = skill;
+    this.showToast(
+      skill === 'artillery'
+        ? '🔥 请点击战场任意位置召唤【炮火齐射】3×3轰炸！'
+        : '🥁 请点击任意战线位置召唤【急援先锋】精锐与治疗！',
+      3.0
+    );
+    sound.playClick();
+    return true;
+  }
+
+  castCommanderSkillAt(worldX: number, worldY: number): boolean {
+    const skill = this.activeCommanderSkill;
+    if (!skill || this.outcome !== 'playing') return false;
+    const x = Math.max(GRID_X + 10, Math.min(ENEMY_FORTRESS_X + 26, worldX));
+    const y = Math.max(GRID_Y + 20, Math.min(GRID_Y + ROWS * CELL_H - 20, worldY));
+    const cdMult = this.hasStratagem('commander_haste') ? 0.7 : 1;
+    const powMult = this.hasStratagem('commander_haste') ? 1.3 : 1;
+
+    if (skill === 'artillery') {
+      this.commanderCooldowns.artillery = this.commanderMaxCd.artillery * cdMult;
+      this.activeCommanderSkill = null;
+      this.vfx.triggerShake(8, 0.4);
+      this.vfx.triggerFlash('#ff7b3b', 0.2);
+      sound.playExplosion();
+      sound.playFire();
+      this.haptic(28);
+      this.bumpStreak(1);
+
+      const radius = 165;
+      const dmg = Math.round(190 * powMult);
+      this.vfx.addWave(x, y, radius, '#ff6d2e', 0.48);
+      for (let k = 0; k < 6; k++) {
+        const ox = x + (Math.cos((k / 6) * Math.PI * 2) * 58);
+        const oy = y + (Math.sin((k / 6) * Math.PI * 2) * 44);
+        this.vfx.burst(ox, oy, k % 2 === 0 ? '#ff7b29' : '#ffd166', 14, 150, 4.5);
+        this.vfx.addWave(ox, oy, 54, '#ff9f43', 0.32);
+      }
+      this.vfx.addText(x, y - 42, '🔥 统帅令 · 炮火齐射!', '#ff9b42', 17);
+
+      // Damage enemies & apply fire
+      for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
+        if (Math.hypot(e.x - x, e.y - y) <= radius) {
+          const ramBonus = e.kind === 'ram' ? 1.6 : 1;
+          this.damageEnemy(e, dmg * ramBonus, false, undefined, '#ff944d');
+          this.applyStatus(e, 'fire', 5.5);
+        }
+      }
+      // Ignite grass_oil tiles in 3x3 around target
+      const cell = this.worldToCell(x, y);
+      if (cell) {
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            const t = this.tiles[cell.row + dr]?.[cell.col + dc];
+            if (t && t.terrain === 'grass_oil') {
+              t.burningTimer = Math.max(t.burningTimer, 8.5);
+            }
+          }
+        }
+      }
+      // Siege hit on Enemy Fortress if targeted near right camp
+      if (x >= ENEMY_FORTRESS_X - 155) {
+        this.damageEnemyFortress(Math.round(220 * powMult));
+      }
+      if (isPvpMode(this.pvpMode)) {
+        this.emitPvpSiegeShockwave(
+          PVP_ARENA_CONFIG.commanderArtilleryShockwaveDmg,
+          'commander_strike',
+          '炮火齐射',
+          {
+            kind: 'artillery',
+            title: '统帅·炮火齐射',
+            normX: Math.min(1, Math.max(0, x / WORLD_W)),
+            row: cell?.row ?? 2,
+            color: '#ff6d2e'
+          }
+        );
+      }
+      return true;
+    }
+
+    if (skill === 'reinforce') {
+      this.commanderCooldowns.reinforce = this.commanderMaxCd.reinforce * cdMult;
+      this.activeCommanderSkill = null;
+      const row = Math.max(0, Math.min(ROWS - 1, Math.floor((y - GRID_Y) / CELL_H)));
+      const spawnX = Math.min(ENEMY_FORTRESS_X - 48, Math.max(GRID_X + 20, x));
+      this.spawnAllyUnit('elite', row, spawnX - 10);
+      this.spawnAllyUnit('elite', row, spawnX + 18);
+      this.healArea(spawnX, GRID_Y + row * CELL_H + CELL_H / 2, 165, Math.round(165 * powMult));
+      this.vfx.addWave(spawnX, GRID_Y + row * CELL_H + CELL_H / 2, 155, '#5ce69a', 0.44);
+      this.vfx.burst(spawnX, GRID_Y + row * CELL_H + CELL_H / 2, '#ffd166', 16, 120, 4);
+      this.vfx.addText(spawnX, GRID_Y + row * CELL_H + 14, '🥁 急援先锋 · 精锐增援!', '#7ef2a6', 16);
+      sound.playDrum();
+      sound.playGrain();
+      this.haptic(22);
+      return true;
+    }
+
+    return false;
+  }
+
+  private spawnSupplyCrate(worldX?: number, worldY?: number): void {
+    if (this.crates.length >= 2) return;
+    const col = 5 + Math.floor(Math.random() * 6); // cols 5..10 mid-map
+    const row = Math.floor(Math.random() * ROWS);
+    const center = this.cellCenter(row, col);
+    const x = worldX !== undefined ? Math.max(GRID_X + 40, Math.min(ENEMY_FORTRESS_X - 40, worldX)) : center.x;
+    const targetY = worldY !== undefined ? Math.max(GRID_Y + 30, Math.min(GRID_Y + ROWS * CELL_H - 30, worldY)) : center.y;
+    const kind: 'resources' | 'combo' = Math.random() < 0.65 ? 'resources' : 'combo';
+    this.crates.push({
+      uid: this.nextUid++,
+      x,
+      y: Math.max(GRID_Y, targetY - 56),
+      targetY,
+      age: 0,
+      maxAge: 18,
+      kind,
+      collected: false
+    });
+    this.showToast('📦 中线空投【军需宝箱】！点击拾取粮铁或合体战意！', 2.4);
+  }
+
+  private collectCrate(crate: SupplyCrate): void {
+    if (crate.collected) return;
+    crate.collected = true;
+    sound.playCombo();
+    this.haptic(18);
+    this.vfx.addWave(crate.x, crate.y, 75, '#ffd166', 0.35);
+    this.vfx.burst(crate.x, crate.y, '#ffe066', 18, 130, 4);
+    if (crate.kind === 'resources') {
+      this.grain += 65;
+      this.iron += 25;
+      this.vfx.addText(crate.x, crate.y - 24, '📦 军需补给 +65粮 / +25铁!', '#ffe066', 15);
+    } else {
+      this.gainComboEnergy(22);
+      this.vfx.addText(crate.x, crate.y - 24, '📦 战意鼓舞 +22% 合体战意!', '#ff9f43', 15);
+    }
+  }
+
   handleCanvasClick(x: number, y: number): boolean {
-    // 1. Check Grain Orbs first (sweeps nearby orbs within 105px for juicy multi-collect!)
+    // 0. Check Supply Crates first (high-priority juicy mid-map pickup!)
+    for (const crate of this.crates) {
+      if (!crate.collected && Math.hypot(crate.x - x, crate.y - y) <= 44) {
+        this.collectCrate(crate);
+        return true;
+      }
+    }
+
+    // 1. Check Grain Orbs (sweeps nearby orbs within 105px for juicy multi-collect!)
     let sweptAny = false;
     for (const orb of this.orbs) {
       if (!orb.flying && !orb.collected && Math.hypot(orb.x - x, orb.y - y) <= 34) {
@@ -523,10 +1428,21 @@ export class GameEngine {
       return true;
     }
 
+    // 1b. Active Commander Tactical Skill click-to-aim!
+    if (this.activeCommanderSkill) {
+      return this.castCommanderSkillAt(x, y);
+    }
+
     const cell = this.worldToCell(x, y);
     if (!cell) {
       this.selection = null;
+      this.repositionHeroUid = null;
       return false;
+    }
+
+    // 1c. Active Hero Reposition / Swap click!
+    if (this.repositionHeroUid !== null) {
+      return this.executeReposition(cell.row, cell.col);
     }
 
     // 2. If placement tool is selected, try to place on empty cell
@@ -689,6 +1605,7 @@ export class GameEngine {
     const def = HERO_DEFS[h.defId];
     const skillMult = this.hasStratagem('hero_rage') ? 1.25 : 1;
     this.gainComboEnergy(14);
+    this.bumpStreak(1);
     this.vfx.addText(h.x, h.y - 42, `${def.name}·${def.skillName}!`, def.accentColor, 16);
     this.vfx.addWave(h.x, h.y, 120, def.accentColor, 0.4);
 
@@ -734,7 +1651,7 @@ export class GameEngine {
         this.vfx.triggerShake(7, 0.3);
         for (const e of this.enemies) {
           if (Math.abs(e.row - h.row) <= 1 && e.x >= h.x - 60 && e.x <= h.x + 360) {
-            e.x = Math.min(1085, e.x + (e.isBoss ? 36 : 90));
+            e.x = Math.min(ENEMY_FORTRESS_X - 8, e.x + (e.isBoss ? 36 : 90));
             e.stunTimer = Math.max(e.stunTimer, 1.8);
             this.damageEnemy(e, Math.round(115 * skillMult), true);
             this.applyStatus(e, 'lightning', 6);
@@ -747,7 +1664,7 @@ export class GameEngine {
         this.vfx.showBanner('七星借东风', '东风席卷全阵，引爆风系连携！', '#88e0ff', 1.4);
         this.vfx.triggerShake(4, 0.25);
         for (const e of this.enemies) {
-          e.x = Math.min(1085, e.x + (e.isBoss ? 35 : 85));
+          e.x = Math.min(ENEMY_FORTRESS_X - 8, e.x + (e.isBoss ? 35 : 85));
           this.damageEnemy(e, Math.round(90 * skillMult), true);
           this.applyStatus(e, 'wind', 6.5);
         }
@@ -771,7 +1688,7 @@ export class GameEngine {
           hitIds: new Set(),
           applyStatus: 'fire',
           siegeMult: 1.5,
-          life: 3.0,
+          life: 5.2,
           color: '#ff6622'
         });
         break;
@@ -803,7 +1720,7 @@ export class GameEngine {
       case 'guojia': {
         sound.playLightning();
         this.vfx.triggerShake(5, 0.25);
-        const cx = Math.min(980, h.x + 260);
+        const cx = Math.min(ENEMY_FORTRESS_X - 110, h.x + 260);
         const cy = h.y;
         this.vfx.addWave(cx, cy, 190, '#7cf5e6', 0.45);
         for (const e of this.enemies) {
@@ -812,6 +1729,109 @@ export class GameEngine {
             this.applyStatus(e, 'water', 6);
             this.applyStatus(e, 'lightning', 6);
           }
+        }
+        break;
+      }
+      case 'lubu': {
+        sound.playExplosion();
+        sound.playFire();
+        this.vfx.triggerShake(8, 0.35);
+        this.vfx.addWave(h.x + 90, h.y, 210, '#ff4238', 0.48);
+        this.vfx.addSlash(h.x + 65, h.y - 6, 95, 0, '#ff5238', 0.3);
+        const yingxiong = this.isComboPassiveActive('yingxiong');
+        let totalDealt = 0;
+        for (const e of this.enemies) {
+          if (Math.abs(e.row - h.row) <= 1 && e.x >= h.x - 55 && e.x <= h.x + 390) {
+            const dmg = Math.round(265 * skillMult * (yingxiong ? 1.3 : 1));
+            e.statuses.armorBreak = Math.max(e.statuses.armorBreak, 6.5);
+            this.damageEnemy(e, dmg, true, '天下无双!', '#ff5238');
+            this.applyStatus(e, 'fire', 6.5);
+            totalDealt += dmg;
+          }
+        }
+        if (yingxiong && totalDealt > 0) {
+          h.hp = Math.min(h.maxHp, h.hp + Math.round(totalDealt * 0.12));
+        }
+        if (ENEMY_FORTRESS_X - h.x <= 360) {
+          this.damageEnemyFortress(Math.round(180 * skillMult));
+        }
+        break;
+      }
+      case 'diaochan': {
+        sound.playWater();
+        const charmDur = (this.isComboPassiveActive('yingxiong') ? 3.8 : 2.8);
+        this.vfx.addWave(h.x + 140, h.y, 240, '#ff85c0', 0.5);
+        this.vfx.burst(h.x + 120, h.y, '#ffb3d9', 22, 130, 4);
+        this.healArea(WORLD_W / 2, STAGE_H / 2, 2400, Math.round(170 * skillMult));
+        for (const e of this.enemies) {
+          if (Math.abs(e.row - h.row) <= 1 && e.x >= h.x - 120) {
+            this.damageEnemy(e, Math.round(95 * skillMult), true, '倾国魅惑!', '#ff9ad0');
+            this.applyStatus(e, 'charm', charmDur);
+            this.applyStatus(e, 'wind', 6.0);
+          }
+        }
+        break;
+      }
+      case 'huangzhong': {
+        sound.playArrow();
+        sound.playFire();
+        this.vfx.triggerShake(5, 0.25);
+        // Lock onto highest-HP enemy ANYWHERE across all 15 columns!
+        let sniperTarget: EnemyInstance | null = null;
+        for (const e of this.enemies) {
+          if (e.hp > 0 && (!sniperTarget || e.hp > sniperTarget.hp)) {
+            sniperTarget = e;
+          }
+        }
+        const tx = sniperTarget ? sniperTarget.x : ENEMY_FORTRESS_X + 18;
+        const ty = sniperTarget ? sniperTarget.y : h.y;
+        const ang = Math.atan2(ty - h.y, tx - h.x);
+        this.projectiles.push({
+          uid: this.nextUid++,
+          fromEnemy: false,
+          kind: 'meteor_arrow',
+          row: sniperTarget ? sniperTarget.row : h.row,
+          x: h.x + 20,
+          y: h.y - 12,
+          vx: Math.cos(ang) * 760,
+          vy: Math.sin(ang) * 760,
+          dmg: Math.round(380 * skillMult),
+          splashRadius: 95,
+          pierce: 1,
+          hitIds: new Set(),
+          applyStatus: 'fire',
+          extraStatus: 'armorBreak',
+          siegeMult: 1.5,
+          life: 3.2,
+          color: '#ffd452'
+        });
+        break;
+      }
+      case 'sunshangxiang': {
+        sound.playLightning();
+        const lanes = [Math.max(0, h.row - 1), h.row, Math.min(ROWS - 1, h.row + 1)];
+        for (let k = 0; k < 5; k++) {
+          const r = lanes[k % lanes.length];
+          const ly = GRID_Y + r * CELL_H + CELL_H / 2 + (k - 2) * 8;
+          this.projectiles.push({
+            uid: this.nextUid++,
+            fromEnemy: false,
+            kind: 'chakram',
+            row: r,
+            x: h.x + 16,
+            y: h.y - 6,
+            vx: 500,
+            vy: (ly - h.y) * 1.1,
+            dmg: Math.round(105 * skillMult),
+            splashRadius: 0,
+            pierce: 1,
+            bouncesLeft: 3,
+            hitIds: new Set(),
+            applyStatus: 'lightning',
+            siegeMult: 1.0,
+            life: 2.8,
+            color: '#ffd166'
+          });
         }
         break;
       }
@@ -841,15 +1861,31 @@ export class GameEngine {
     const def = COMBO_DEFS.find((c) => c.id === comboId)!;
     this.vfx.triggerFlash(def.color, 0.32);
     this.vfx.showBanner(`合体技 · ${def.ultName}`, def.ultDesc, def.color, 2.3);
+    this.bumpStreak(2);
     this.onActionEvent?.('combo');
+    if (isPvpMode(this.pvpMode)) {
+      const strikeKind: CommanderStrikeKind =
+        comboId === 'yingxiong'
+          ? 'combo_yingxiong'
+          : comboId === 'wuhu'
+          ? 'combo_wuhu'
+          : comboId === 'jiangdong'
+          ? 'combo_jiangdong'
+          : 'combo_generic';
+      this.emitPvpSiegeShockwave(PVP_ARENA_CONFIG.comboShockwaveDmg, 'combo_ult', def.ultName, {
+        kind: strikeKind,
+        title: `合体技·${def.ultName}`,
+        color: def.color
+      });
+    }
 
     switch (comboId) {
       case 'taoyuan': {
         this.taoyuanInvulnTimer = 3.2;
-        this.healArea(STAGE_W / 2, STAGE_H / 2, 999, Math.round(300 * mult));
+        this.healArea(WORLD_W / 2, STAGE_H / 2, 2400, Math.round(300 * mult));
         for (const e of this.enemies) {
           e.stunTimer = Math.max(e.stunTimer, 2.2);
-          e.x = Math.min(1085, e.x + 55);
+          e.x = Math.min(ENEMY_FORTRESS_X - 8, e.x + 55);
           this.damageEnemy(e, Math.round(240 * mult), true, '桃园破千军!', '#ffd166');
         }
         for (const r of [1, 2, 3]) {
@@ -859,7 +1895,7 @@ export class GameEngine {
       }
       case 'chibi': {
         for (const e of this.enemies) {
-          e.x = Math.min(1085, e.x + (e.isBoss ? 40 : 80));
+          e.x = Math.min(ENEMY_FORTRESS_X - 8, e.x + (e.isBoss ? 40 : 80));
           this.applyStatus(e, 'wind', 7);
         }
         for (const r of [1, 2, 3]) {
@@ -879,7 +1915,7 @@ export class GameEngine {
             hitIds: new Set(),
             applyStatus: 'fire',
             siegeMult: 1.6,
-            life: 3.0,
+            life: 4.5,
             color: '#ff551a'
           });
         }
@@ -887,7 +1923,7 @@ export class GameEngine {
       }
       case 'shuiyan': {
         for (const e of this.enemies) {
-          e.x = Math.min(1085, e.x + (e.isBoss ? 65 : 160));
+          e.x = Math.min(ENEMY_FORTRESS_X - 8, e.x + (e.isBoss ? 65 : 160));
           this.damageEnemy(e, Math.round(160 * mult), true);
           this.applyStatus(e, 'water', 7);
         }
@@ -917,12 +1953,97 @@ export class GameEngine {
           this.spawnAllyUnit('cavalry', r, GRID_X + 70);
           const cy = GRID_Y + r * CELL_H + CELL_H / 2;
           this.vfx.addWave(GRID_X + 520, cy, 110, '#c77dff', 0.5);
+          this.vfx.addWave(GRID_X + 1080, cy, 110, '#c77dff', 0.5);
         }
         for (const e of this.enemies) {
           this.damageEnemy(e, Math.round(210 * mult), true, '虎豹奔雷!', '#c77dff');
           this.applyStatus(e, 'lightning', 5);
         }
         this.damageEnemyFortress(Math.round(220 * mult));
+        break;
+      }
+      case 'yingxiong': {
+        // Full-field petal charm + 3-lane Red Hare fiery halberd charge + Fortress hit!
+        this.healArea(WORLD_W / 2, STAGE_H / 2, 2400, Math.round(200 * mult));
+        for (const r of [1, 2, 3]) {
+          const cy = GRID_Y + r * CELL_H + CELL_H / 2;
+          this.vfx.addWave(GRID_X + 620, cy, 150, '#ff6699', 0.52);
+          this.vfx.addWave(GRID_X + 1220, cy, 150, '#ff4d38', 0.52);
+          this.vfx.addSlash(GRID_X + 920, cy, 120, 0, '#ff5238', 0.35);
+          this.vfx.burst(GRID_X + 860, cy, '#ff9ad0', 18, 160, 4);
+        }
+        for (const e of this.enemies) {
+          this.applyStatus(e, 'charm', 3.0);
+          e.statuses.armorBreak = Math.max(e.statuses.armorBreak, 7.5);
+          this.damageEnemy(e, Math.round(275 * mult), true, '无双闭月舞!', '#ff6699');
+          this.applyStatus(e, 'fire', 6.5);
+        }
+        this.damageEnemyFortress(Math.round(290 * mult));
+        break;
+      }
+      case 'wuhu': {
+        // 5-lane synchronized shockwave + golden arrow rain + silver dragon sweeps + fortress smash!
+        for (let r = 0; r < ROWS; r++) {
+          const cy = GRID_Y + r * CELL_H + CELL_H / 2;
+          this.vfx.addLightning(GRID_X + 100, cy, ENEMY_FORTRESS_X, cy, '#ffd452');
+          this.vfx.addWave(GRID_X + 760, cy, 130, '#ffbe3b', 0.5);
+          this.vfx.burst(ENEMY_FORTRESS_X - 18, cy, '#ffd452', 12, 150, 4);
+        }
+        for (const e of this.enemies) {
+          e.statuses.armorBreak = Math.max(e.statuses.armorBreak, 8.0);
+          e.x = Math.min(ENEMY_FORTRESS_X - 8, e.x + (e.isBoss ? 40 : 95));
+          this.damageEnemy(e, Math.round(265 * mult), true, '五虎震天威!', '#ffbe3b');
+          this.applyStatus(e, 'fire', 5.0);
+        }
+        this.damageEnemyFortress(Math.round(350 * mult));
+        break;
+      }
+      case 'jiangdong': {
+        // 3-lane fireboats + 6 bouncing sky-lightning chakrams!
+        for (const r of [1, 2, 3]) {
+          const cy = GRID_Y + r * CELL_H + CELL_H / 2;
+          this.projectiles.push({
+            uid: this.nextUid++,
+            fromEnemy: false,
+            kind: 'fireboat',
+            row: r,
+            x: GRID_X + 40,
+            y: cy,
+            vx: 430,
+            vy: 0,
+            dmg: Math.round(230 * mult),
+            splashRadius: 82,
+            pierce: 99,
+            hitIds: new Set(),
+            applyStatus: 'fire',
+            siegeMult: 1.5,
+            life: 4.5,
+            color: '#ff6d2e'
+          });
+        }
+        for (let r = 0; r < ROWS; r++) {
+          const cy = GRID_Y + r * CELL_H + CELL_H / 2;
+          this.projectiles.push({
+            uid: this.nextUid++,
+            fromEnemy: false,
+            kind: 'chakram',
+            row: r,
+            x: GRID_X + 120,
+            y: cy,
+            vx: 560,
+            vy: 0,
+            dmg: Math.round(170 * mult),
+            splashRadius: 0,
+            pierce: 1,
+            bouncesLeft: 4,
+            hitIds: new Set(),
+            applyStatus: 'lightning',
+            siegeMult: 1.2,
+            life: 3.4,
+            color: '#ffe066'
+          });
+        }
+        this.damageEnemyFortress(Math.round(240 * mult));
         break;
       }
     }
@@ -998,6 +2119,7 @@ export class GameEngine {
         this.damageEnemy(e, dmg, ignoreArmor, label, color),
       onGainComboEnergy: (amt) => {
         this.totalReactions++;
+        this.bumpStreak(1);
         this.gainComboEnergy(amt);
       },
       onIgniteTile: (r, c, dur) => {
@@ -1006,11 +2128,12 @@ export class GameEngine {
           t.burningTimer = Math.max(t.burningTimer, dur);
         }
       },
-      worldToCell: (x, y) => this.worldToCell(x, y)
+      worldToCell: (x, y) => this.worldToCell(x, y),
+      maxKnockbackX: ENEMY_FORTRESS_X - 10
     };
   }
 
-  private applyStatus(enemy: EnemyInstance, status: 'wind' | 'fire' | 'water' | 'lightning' | 'armorBreak', dur = 5.5): void {
+  private applyStatus(enemy: EnemyInstance, status: StatusEffect, dur = 5.5): void {
     applyElementalStatus(enemy, status, this.createReactionContext(), dur);
   }
 
@@ -1026,6 +2149,9 @@ export class GameEngine {
     if (enemy.statuses.armorBreak > 0 && !ignoreArmor) {
       const breakMult = this.hasStratagem('steam_pierce') ? 1.5 : 1.35;
       dmg *= breakMult;
+    }
+    if (enemy.statuses.charm > 0) {
+      dmg *= 1.25;
     }
     const finalDmg = Math.max(1, Math.round(dmg));
     enemy.hp -= finalDmg;
@@ -1046,6 +2172,13 @@ export class GameEngine {
     if (enemy.isBoss) {
       sound.playExplosion();
       this.vfx.addText(enemy.x, enemy.y - 36, `击破 ${enemy.name}！+${enemy.grainReward}粮/+${enemy.ironReward}铁`, '#ffd166', 16);
+      this.spawnSupplyCrate(enemy.x, enemy.y);
+    } else {
+      this.crateKillAccum++;
+      if (this.crateKillAccum >= 14) {
+        this.crateKillAccum = 0;
+        this.spawnSupplyCrate(enemy.x, enemy.y);
+      }
     }
   }
 
@@ -1055,25 +2188,50 @@ export class GameEngine {
     this.enemyFortressHp = Math.max(0, this.enemyFortressHp - dmg);
     this.vfx.addText(ENEMY_FORTRESS_X + 34, STAGE_H / 2 - 40 + (Math.random() - 0.5) * 80, `-${dmg}`, '#ff944d', 14);
     this.vfx.burst(ENEMY_FORTRESS_X + 18, STAGE_H / 2 + (Math.random() - 0.5) * 140, '#ff8833', 6, 80, 3.5);
+    if (isPvpMode(this.pvpMode)) {
+      this.pvpFortressShockAccum += dmg * PVP_ARENA_CONFIG.fortressHitShockwaveRatio;
+      if (this.pvpFortressShockAccum >= 22) {
+        const shock = Math.floor(this.pvpFortressShockAccum);
+        this.pvpFortressShockAccum -= shock;
+        this.emitPvpSiegeShockwave(shock, 'fortress_hit', '反推震荡');
+      }
+    }
     if (this.enemyFortressHp <= 0) {
-      this.winGame('敌方大营已被攻破！');
+      if (this.campaign.isEndless) {
+        // Endless survival plunder reward + enemy rebuilds a tougher bastion!
+        this.grain += 350;
+        this.iron += 150;
+        this.ownHp = Math.min(this.ownMaxHp, this.ownHp + 250);
+        this.enemyFortressMaxHp += 1500;
+        this.enemyFortressHp = this.enemyFortressMaxHp;
+        sound.playCombo();
+        this.vfx.triggerFlash('#ffd166', 0.25);
+        this.vfx.showBanner('攻陷敌军前哨！', '缴获军资 +350粮/+150铁、主城+250，敌军增援新大营！', '#ffd166', 2.2);
+      } else {
+        this.winGame(isPvpMode(this.pvpMode) ? '率先攻破敌方大营，赢得 1v1 胜利！' : '敌方大营已被攻破！');
+      }
     }
   }
 
   private winGame(reason: string): void {
     if (this.outcome !== 'playing') return;
     this.outcome = 'won';
+    this.pvpOutcomeReason = reason;
     const hpRatio = this.ownHp / Math.max(1, this.ownMaxHp);
     const stars: 1 | 2 | 3 = hpRatio >= 0.8 ? 3 : hpRatio >= 0.45 ? 2 : 1;
     this.lastStars = stars;
-    saveStore.recordVictory(
-      this.campaign.id,
-      stars,
-      this.elapsedTotal,
-      this.totalKills,
-      this.totalReactions,
-      this.totalCombosUsed
-    );
+    if (!isPvpMode(this.pvpMode)) {
+      saveStore.recordVictory(
+        this.campaign.id,
+        stars,
+        this.elapsedTotal,
+        this.totalKills,
+        this.totalReactions,
+        this.totalCombosUsed
+      );
+    } else if (isOnlinePvpMode(this.pvpMode)) {
+      this.onSyncPvpState?.(this.getLocalPeerState());
+    }
     sound.setBossIntensity(false);
     this.vfx.triggerFlash('#ffd166', 0.35);
     this.vfx.showBanner('大获全胜', reason, '#ffd166', 3.0);
@@ -1081,13 +2239,26 @@ export class GameEngine {
     this.onModalStateChange?.();
   }
 
-  private loseGame(): void {
+  private loseGame(reason = '整顿军备，择阵再战！'): void {
     if (this.outcome !== 'playing') return;
     this.outcome = 'lost';
+    this.pvpOutcomeReason = reason;
     this.lastStars = 0;
-    saveStore.recordDefeatStats(this.totalKills, this.totalReactions, this.totalCombosUsed);
+    if (this.campaign.isEndless) {
+      saveStore.recordEndlessWave(this.endlessWaveNum);
+    }
+    if (!isPvpMode(this.pvpMode)) {
+      saveStore.recordDefeatStats(this.totalKills, this.totalReactions, this.totalCombosUsed);
+    } else if (isOnlinePvpMode(this.pvpMode)) {
+      this.onSyncPvpState?.(this.getLocalPeerState());
+    }
     sound.setBossIntensity(false);
-    this.vfx.showBanner('主城失守', '整顿军备，择阵再战！', '#ff595e', 3.0);
+    this.vfx.showBanner(
+      this.campaign.isEndless ? `无尽止步 第${this.endlessWaveNum}波` : '主城失守',
+      reason,
+      '#ff595e',
+      3.0
+    );
     sound.playDefeat();
     this.onModalStateChange?.();
   }
@@ -1122,7 +2293,9 @@ export class GameEngine {
   private spawnEnemy(kind: EnemyKind, row: number): void {
     const r = row >= 0 && row < ROWS ? row : Math.floor(Math.random() * ROWS);
     const cy = GRID_Y + r * CELL_H + CELL_H / 2;
-    const waveScale = 1 + this.currentWaveIdx * 0.16;
+    const waveScale = this.campaign.isEndless
+      ? 1 + (this.endlessWaveNum - 1) * 0.14
+      : 1 + this.currentWaveIdx * 0.16;
 
     const specs: Record<
       EnemyKind,
@@ -1139,7 +2312,8 @@ export class GameEngine {
     };
 
     const sp = specs[kind];
-    const hp = Math.round(sp.hp * (sp.isBoss ? 1 : waveScale));
+    const bossScale = this.campaign.isEndless ? 1 + Math.max(0, this.endlessWaveNum - 3) * 0.11 : 1;
+    const hp = Math.round(sp.hp * (sp.isBoss ? bossScale : waveScale));
     this.enemies.push({
       uid: this.nextUid++,
       kind,
@@ -1150,12 +2324,12 @@ export class GameEngine {
       y: cy + (sp.isBoss ? 0 : (Math.random() - 0.5) * 10),
       hp,
       maxHp: hp,
-      atk: Math.round(sp.atk * (sp.isBoss ? 1 : 1 + this.currentWaveIdx * 0.1)),
+      atk: Math.round(sp.atk * (sp.isBoss ? bossScale : 1 + this.currentWaveIdx * 0.1)),
       speed: sp.speed,
       rangePx: sp.range,
       attackTimer: 0.4,
       attackInterval: sp.interval,
-      statuses: { wind: 0, fire: 0, water: 0, lightning: 0, armorBreak: 0 },
+      statuses: { wind: 0, fire: 0, water: 0, lightning: 0, armorBreak: 0, charm: 0 },
       stunTimer: 0,
       hitFlash: 0,
       grainReward: sp.grain,
@@ -1167,41 +2341,112 @@ export class GameEngine {
   }
 
   update(rawDt: number): void {
+    // Smooth camera lerp works even while paused for tactical battlefield inspection!
+    const camAlpha = 1 - Math.exp(-14 * rawDt);
+    if (Math.abs(this.targetCameraX - this.cameraX) < 0.35) {
+      this.cameraX = this.targetCameraX;
+    } else {
+      this.cameraX += (this.targetCameraX - this.cameraX) * camAlpha;
+    }
+
     if (this.toastTimer > 0) {
       this.toastTimer = Math.max(0, this.toastTimer - rawDt);
     }
+    if (this.activeEmotePopup) {
+      this.activeEmotePopup.timer -= rawDt;
+      if (this.activeEmotePopup.timer <= 0) {
+        this.activeEmotePopup = null;
+      }
+    }
     this.vfx.update(rawDt);
 
-    if (this.paused || this.systemPaused || this.awaitingStratagem || this.outcome !== 'playing') {
+    const onlineLive = isOnlinePvpMode(this.pvpMode);
+    if (
+      (!onlineLive && (this.paused || this.systemPaused)) ||
+      this.awaitingStratagem ||
+      this.outcome !== 'playing'
+    ) {
       return;
     }
 
-    const dt = rawDt * this.timeScale;
+    const dt = rawDt * (onlineLive ? 1 : this.timeScale);
     this.elapsedTotal += dt;
     this.waveElapsed += dt;
 
     if (this.frenzyTimer > 0) this.frenzyTimer = Math.max(0, this.frenzyTimer - dt);
     if (this.taoyuanInvulnTimer > 0) this.taoyuanInvulnTimer = Math.max(0, this.taoyuanInvulnTimer - dt);
+    if (this.reactionStreakTimer > 0) {
+      this.reactionStreakTimer = Math.max(0, this.reactionStreakTimer - rawDt);
+      if (this.reactionStreakTimer === 0) {
+        this.reactionStreak = 0;
+      }
+    }
 
-    // Passive resource trickle
-    this.trickleGrainAccum += 7.0 * dt;
+    // Passive resource trickle (including PvP Send-Raid bonus + Captured Outpost income!)
+    const outpostInc = this.getOutpostIncome();
+    this.trickleGrainAccum += (7.0 + this.raidIncomeGrain + outpostInc.grainPerSec) * dt;
     if (this.trickleGrainAccum >= 1) {
       const add = Math.floor(this.trickleGrainAccum);
       this.grain += add;
       this.trickleGrainAccum -= add;
     }
-    this.trickleIronAccum += 2.2 * dt;
+    this.trickleIronAccum += (2.2 + this.raidIncomeIron + outpostInc.ironPerSec) * dt;
     if (this.trickleIronAccum >= 1) {
       const add = Math.floor(this.trickleIronAccum);
       this.iron += add;
       this.trickleIronAccum -= add;
     }
 
-    // Cooldowns for retreated/defeated heroes
+    // Cooldowns for heroes, reposition, commander skills & PvP raids
     for (const key of Object.keys(this.heroCooldowns) as HeroId[]) {
       const v = this.heroCooldowns[key] ?? 0;
       if (v > 0) {
         this.heroCooldowns[key] = Math.max(0, v - dt);
+      }
+    }
+    for (const uidStr of Object.keys(this.heroMoveCooldowns)) {
+      const uid = Number(uidStr);
+      const v = this.heroMoveCooldowns[uid] ?? 0;
+      if (v > 0) {
+        this.heroMoveCooldowns[uid] = Math.max(0, v - dt);
+      }
+    }
+    for (const sk of ['artillery', 'reinforce'] as CommanderSkillId[]) {
+      if (this.commanderCooldowns[sk] > 0) {
+        this.commanderCooldowns[sk] = Math.max(0, this.commanderCooldowns[sk] - dt);
+      }
+    }
+    for (const key of Object.keys(this.raidCooldowns) as RaidUnitId[]) {
+      const v = this.raidCooldowns[key] ?? 0;
+      if (v > 0) {
+        this.raidCooldowns[key] = Math.max(0, v - dt);
+      }
+    }
+
+    // PvP ambient skirmish waves, AI Rival Commander tick & online P2P state sync
+    if (isPvpMode(this.pvpMode)) {
+      this.pvpAmbientTimer -= dt;
+      if (this.pvpAmbientTimer <= 0) {
+        this.pvpWaveNumber++;
+        this.pvpAmbientTimer = PVP_ARENA_CONFIG.ambientWaveIntervalSec;
+        this.queuePvpAmbientWave(this.pvpWaveNumber, 0.6);
+      }
+
+      if (this.pvpMode === 'pvp_ai' && this.pvpAi) {
+        const tick = this.pvpAi.update(dt, this.getLocalPeerState());
+        this.rivalState = tick.state;
+        for (const cmd of tick.commands) {
+          this.receiveRemoteCommand(cmd);
+        }
+        if (this.pvpAi.isDefeated() && this.outcome === 'playing') {
+          this.winGame('成功击溃敌方统帅主城！');
+        }
+      } else if (onlineLive) {
+        this.pvpSyncAccum += rawDt;
+        if (this.pvpSyncAccum >= PVP_ARENA_CONFIG.stateSyncIntervalSec) {
+          this.pvpSyncAccum = 0;
+          this.onSyncPvpState?.(this.getLocalPeerState());
+        }
       }
     }
 
@@ -1212,6 +2457,8 @@ export class GameEngine {
     }
 
     this.updateTiles(dt);
+    this.updateOutposts(dt);
+    this.updateCrates(dt);
     this.updateOrbs(dt);
     this.updateBuildings(dt);
     this.updateHeroes(dt);
@@ -1224,12 +2471,20 @@ export class GameEngine {
     this.allies = this.allies.filter((a) => a.hp > 0);
     sound.setBossIntensity(this.enemies.some((e) => e.isBoss));
 
-    // Check wave completion
-    if (this.pendingSpawns.length === 0 && this.enemies.length === 0 && this.outcome === 'playing') {
+    // Check campaign / endless wave completion (PvP continues until Citadel or Fortress falls)
+    if (
+      !isPvpMode(this.pvpMode) &&
+      this.pendingSpawns.length === 0 &&
+      this.enemies.length === 0 &&
+      this.outcome === 'playing'
+    ) {
       this.waveClearDelay += dt;
       if (this.waveClearDelay >= 1.2) {
         this.waveClearDelay = 0;
-        if (this.currentWaveIdx < this.campaign.waves.length - 1) {
+        if (this.campaign.isEndless) {
+          saveStore.recordEndlessWave(this.endlessWaveNum);
+          this.openStratagemPicker();
+        } else if (this.currentWaveIdx < this.campaign.waves.length - 1) {
           this.openStratagemPicker();
         } else {
           this.enemyFortressHp = 0;
@@ -1238,6 +2493,80 @@ export class GameEngine {
       }
     } else {
       this.waveClearDelay = 0;
+    }
+  }
+
+  getCurrentWaveLabel(): string {
+    if (this.campaign.isEndless) {
+      return this.endlessWaveDef?.name ?? `无尽第 ${this.endlessWaveNum} 波`;
+    }
+    return this.campaign.waves[this.currentWaveIdx]?.name ?? '';
+  }
+
+  private updateOutposts(dt: number): void {
+    const capSpeed = this.hasStratagem('outpost_mastery') ? 26 : 16;
+    const radius = 155;
+    for (const op of this.outposts) {
+      let friendlyPower = 0;
+      let enemyPower = 0;
+      for (const h of this.heroes) {
+        if (Math.hypot(h.x - op.x, h.y - op.y) <= radius) friendlyPower += 2;
+      }
+      for (const a of this.allies) {
+        if (Math.hypot(a.x - op.x, a.y - op.y) <= radius) friendlyPower += 1;
+      }
+      for (const b of this.buildings) {
+        if (Math.hypot(b.x - op.x, b.y - op.y) <= radius) friendlyPower += 0.6;
+      }
+      for (const e of this.enemies) {
+        if (e.hp > 0 && Math.hypot(e.x - op.x, e.y - op.y) <= radius) {
+          enemyPower += e.isBoss ? 3 : 1;
+        }
+      }
+      const net = friendlyPower - enemyPower;
+      if (Math.abs(net) > 0.1) {
+        const prevOwner = op.owner;
+        const delta = Math.sign(net) * Math.min(2.2, Math.abs(net)) * capSpeed * dt;
+        op.progress = Math.max(-100, Math.min(100, op.progress + delta));
+        if (op.progress >= 100 && prevOwner !== 'player') {
+          op.owner = 'player';
+          this.vfx.addWave(op.x, op.y, 95, '#4ee09c', 0.42);
+          this.vfx.burst(op.x, op.y, '#ffd166', 16, 110, 4);
+          this.vfx.addText(op.x, op.y - 34, `⚑ 占领${op.label}！+4粮/+1.5铁/s`, '#7ef2a6', 14);
+          this.showToast(`⚑ 已占领【${op.label}】！持续提供 +4 粮/s 与 +1.5 铁/s！`, 2.6);
+          sound.playCombo();
+        } else if (op.progress <= -100 && prevOwner !== 'enemy') {
+          op.owner = 'enemy';
+          this.vfx.addText(op.x, op.y - 32, `敌占${op.label}!`, '#ff6b6b', 13);
+        } else if (prevOwner === 'player' && op.progress <= 20) {
+          op.owner = 'neutral';
+          this.showToast(`⚠ 【${op.label}】陷入争夺，失去资源加成！`, 2.2);
+        } else if (prevOwner === 'enemy' && op.progress >= -20) {
+          op.owner = 'neutral';
+        }
+      }
+    }
+  }
+
+  private updateCrates(dt: number): void {
+    this.crateSpawnTimer -= dt;
+    if (this.crateSpawnTimer <= 0) {
+      this.crateSpawnTimer = 28;
+      this.spawnSupplyCrate();
+    }
+    for (let i = this.crates.length - 1; i >= 0; i--) {
+      const c = this.crates[i];
+      if (c.collected) {
+        this.crates.splice(i, 1);
+        continue;
+      }
+      c.age += dt;
+      if (c.y < c.targetY) {
+        c.y = Math.min(c.targetY, c.y + 88 * dt);
+      }
+      if (c.age >= c.maxAge) {
+        this.crates.splice(i, 1);
+      }
     }
   }
 
@@ -1285,8 +2614,8 @@ export class GameEngine {
         continue;
       }
       if (orb.flying) {
-        // Smooth glide toward top-left grain counter
-        const tx = 86;
+        // Smooth glide toward visible top-left grain counter in current viewport
+        const tx = this.cameraX + 86;
         const ty = 14;
         const dx = tx - orb.x;
         const dy = ty - orb.y;
@@ -1487,7 +2816,7 @@ export class GameEngine {
             pierce: 1,
             hitIds: new Set(),
             siegeMult: 1.6,
-            life: 2.4,
+            life: 3.2,
             color: '#a38d74'
           });
           sound.playExplosion();
@@ -1530,7 +2859,14 @@ export class GameEngine {
       if (h.skillAnimTimer > 0) h.skillAnimTimer = Math.max(0, h.skillAnimTimer - dt);
       if (h.dashTimer > 0) h.dashTimer = Math.max(0, h.dashTimer - dt);
 
-      const rageMult = h.defId === 'zhugeliang' && this.isComboPassiveActive('longdan') ? 1.25 : 1;
+      let rageMult = h.defId === 'zhugeliang' && this.isComboPassiveActive('longdan') ? 1.25 : 1;
+      // Diao Chan Assault rage aura: +35% rage regen to nearby heroes!
+      for (const dc of this.heroes) {
+        if (dc.defId === 'diaochan' && dc.stance === 'assault' && Math.hypot(dc.x - h.x, dc.y - h.y) <= 170) {
+          rageMult *= 1.35;
+          break;
+        }
+      }
       h.rage = Math.min(100, h.rage + rageRegenBase * rageMult * dt);
       if (h.autoSkill && h.rage >= 100) {
         this.triggerHeroSkill(h.uid);
@@ -1538,7 +2874,12 @@ export class GameEngine {
 
       // Movement logic for melee advancing heroes in assault stance vs returning in guard stance
       const homePos = this.cellCenter(h.homeRow, h.homeCol);
-      const isMeleeAdvancer = h.defId === 'guanyu' || h.defId === 'zhangfei' || h.defId === 'zhaoyun' || h.defId === 'liubei';
+      const isMeleeAdvancer =
+        h.defId === 'guanyu' ||
+        h.defId === 'zhangfei' ||
+        h.defId === 'zhaoyun' ||
+        h.defId === 'liubei' ||
+        h.defId === 'lubu';
 
       if (h.stance === 'guard' || (h.defId === 'zhaoyun' && h.hp < h.maxHp * 0.28)) {
         // Return smoothly to home tile
@@ -1546,7 +2887,7 @@ export class GameEngine {
         const dy = homePos.y - h.y;
         const dist = Math.hypot(dx, dy);
         if (dist > 4) {
-          const spd = h.defId === 'zhaoyun' ? 210 : 120;
+          const spd = h.defId === 'zhaoyun' || h.defId === 'lubu' ? 210 : 120;
           h.x += (dx / dist) * Math.min(dist, spd * dt);
           h.y += (dy / dist) * Math.min(dist, spd * dt);
         }
@@ -1559,7 +2900,7 @@ export class GameEngine {
         const targetX = laneEnemy ? Math.max(homePos.x, laneEnemy.x - 42) : ENEMY_FORTRESS_X - 24;
         const dx = targetX - h.x;
         if (Math.abs(dx) > 6) {
-          let moveSpd = h.defId === 'zhaoyun' ? 115 : 68;
+          let moveSpd = h.defId === 'zhaoyun' ? 115 : h.defId === 'lubu' ? 110 : 68;
           if (h.defId === 'zhaoyun' && this.isComboPassiveActive('longdan')) moveSpd *= 1.3;
           if (this.frenzyTimer > 0) moveSpd *= 1.3;
           h.x += Math.sign(dx) * Math.min(Math.abs(dx), moveSpd * dt);
@@ -1589,13 +2930,23 @@ export class GameEngine {
       const liubeiSpd = this.getLiubeiSpeedMult(h.x, h.y);
       let atkSpeedMult = liubeiSpd * (this.frenzyTimer > 0 ? 1.4 : 1);
       if (h.defId === 'zhouyu' && h.stance === 'assault') atkSpeedMult *= 1.35;
+      if (h.defId === 'sunshangxiang' && h.stance === 'assault') atkSpeedMult *= 1.35;
+      if (
+        this.isComboPassiveActive('jiangdong') &&
+        (def.element === 'fire' || def.element === 'lightning')
+      ) {
+        atkSpeedMult *= 1.25;
+      }
 
       h.attackTimer -= dt * atkSpeedMult;
       if (h.attackTimer > 0) continue;
 
       const rangePx = def.rangeTiles * CELL_W + highlandRange;
-      const laneScope = def.rangeTiles >= 3.5 ? 2 : 1;
-      const target = this.findNearestEnemy(h.x, h.y, rangePx, laneScope);
+      const laneScope = def.rangeTiles >= 7 ? 4 : def.rangeTiles >= 3.5 ? 2 : 1;
+      const target =
+        h.defId === 'huangzhong' && h.stance === 'guard'
+          ? this.findPrioritySniperTarget(h.x, h.y, rangePx)
+          : this.findNearestEnemy(h.x, h.y, rangePx, laneScope);
       const canHitFort =
         (h.stance === 'assault' || def.rangeTiles >= 4.5) && ENEMY_FORTRESS_X - h.x <= Math.max(rangePx, 54);
 
@@ -1606,10 +2957,21 @@ export class GameEngine {
 
       h.attackTimer = def.attackInterval;
       h.rage = Math.min(100, h.rage + 12);
+      let comboAtkMult = 1;
+      if (h.defId === 'lubu' && this.isComboPassiveActive('yingxiong')) {
+        comboAtkMult *= 1.3;
+      }
+      if (
+        (h.defId === 'guanyu' || h.defId === 'zhangfei' || h.defId === 'zhaoyun' || h.defId === 'huangzhong') &&
+        this.isComboPassiveActive('wuhu')
+      ) {
+        comboAtkMult *= this.isComboFullActive('wuhu') ? 1.2 : 1.15;
+      }
       const baseDmg =
         h.atk *
         foundryAtk *
         techAtkMult *
+        comboAtkMult *
         (h.stance === 'assault' ? assaultStratDmg : 1);
 
       this.executeHeroAttack(h, target, baseDmg, canHitFort);
@@ -1626,7 +2988,7 @@ export class GameEngine {
     const tx = target ? target.x : ENEMY_FORTRESS_X + 18;
     const ty = target ? target.y : h.y;
 
-    const dealMelee = (enemy: EnemyInstance, dmg: number, status?: 'water' | 'lightning' | 'armorBreak') => {
+    const dealMelee = (enemy: EnemyInstance, dmg: number, status?: StatusEffect) => {
       let mult = 1;
       let critLabel: string | undefined;
       if (isAssault && enemy.statuses.armorBreak > 0) {
@@ -1637,8 +2999,18 @@ export class GameEngine {
         mult *= 1.5;
         critLabel = '龙胆暴击!';
       }
-      this.damageEnemy(enemy, dmg * mult, false, critLabel, critLabel ? '#ff595e' : '#fff');
+      if (
+        (h.defId === 'guanyu' || h.defId === 'zhangfei' || h.defId === 'zhaoyun') &&
+        this.isComboFullActive('wuhu') &&
+        Math.random() < 0.22
+      ) {
+        mult *= 1.5;
+        critLabel = '五虎暴击!';
+      }
+      const finalAmt = dmg * mult;
+      this.damageEnemy(enemy, finalAmt, false, critLabel, critLabel ? '#ff595e' : '#fff');
       if (status) this.applyStatus(enemy, status, 5.5);
+      return finalAmt;
     };
 
     switch (h.defId) {
@@ -1801,6 +3173,178 @@ export class GameEngine {
         });
         break;
       }
+      case 'lubu': {
+        sound.playSlash();
+        if (isAssault) sound.playFire();
+        this.vfx.addSlash(h.x + 38, h.y - 6, 72, -0.05, isAssault ? '#ff5238' : '#e63946', 0.25);
+        this.vfx.addWave(h.x + 42, h.y, 82, '#ff4d38', 0.24);
+        const hits = this.enemies.filter(
+          (e) => e.hp > 0 && Math.abs(e.row - h.row) <= 1 && e.x >= h.x - 36 && e.x <= h.x + 205
+        );
+        const yingxiong = this.isComboPassiveActive('yingxiong');
+        let totalDealt = 0;
+        if (hits.length > 0) {
+          for (const e of hits.slice(0, 4)) {
+            totalDealt += dealMelee(e, baseDmg * (isAssault ? 1.15 : 1.0), isAssault ? 'fire' : undefined);
+          }
+          if (yingxiong && totalDealt > 0) {
+            h.hp = Math.min(h.maxHp, h.hp + Math.round(totalDealt * 0.15));
+          }
+        } else if (canHitFort) {
+          this.damageEnemyFortress(baseDmg * 1.25);
+        }
+        break;
+      }
+      case 'diaochan': {
+        sound.playWater();
+        const ang = Math.atan2(ty - h.y, tx - h.x);
+        const charmDur = this.isComboPassiveActive('yingxiong') ? 3.5 : 2.5;
+        if (!isAssault) {
+          this.projectiles.push({
+            uid: this.nextUid++,
+            fromEnemy: false,
+            kind: 'petal_ribbon',
+            row: h.row,
+            x: h.x + 14,
+            y: h.y - 8,
+            vx: Math.cos(ang) * 430,
+            vy: Math.sin(ang) * 430,
+            dmg: baseDmg * 0.9,
+            splashRadius: 44,
+            pierce: 1,
+            hitIds: new Set(),
+            applyStatus: 'charm',
+            extraStatus: 'wind',
+            siegeMult: 0.85,
+            life: 1.8,
+            color: '#ff9ad0'
+          });
+          if (target) {
+            target.statuses.charm = Math.max(target.statuses.charm, charmDur);
+          }
+        } else {
+          this.projectiles.push({
+            uid: this.nextUid++,
+            fromEnemy: false,
+            kind: 'petal_ribbon',
+            row: h.row,
+            x: h.x + 14,
+            y: h.y - 8,
+            vx: Math.cos(ang) * 470,
+            vy: Math.sin(ang) * 470,
+            dmg: baseDmg * 1.15,
+            splashRadius: 0,
+            pierce: 3,
+            hitIds: new Set(),
+            applyStatus: 'wind',
+            extraStatus: 'charm',
+            siegeMult: 1.0,
+            life: 1.9,
+            color: '#ff70b8'
+          });
+        }
+        break;
+      }
+      case 'huangzhong': {
+        sound.playArrow();
+        const ang = Math.atan2(ty - h.y, tx - h.x);
+        const wuhuCrit = this.isComboFullActive('wuhu') && Math.random() < 0.25 ? 1.5 : 1;
+        if (!isAssault) {
+          // Guard: ultra-long 8.5-tile precision armorBreak sniper shot!
+          const sniperCrit = (target && (target.isBoss || target.kind === 'ram') ? 1.4 : 1.15) * wuhuCrit;
+          this.projectiles.push({
+            uid: this.nextUid++,
+            fromEnemy: false,
+            kind: 'sniper_arrow',
+            row: target ? target.row : h.row,
+            x: h.x + 18,
+            y: h.y - 10,
+            vx: Math.cos(ang) * 740,
+            vy: Math.sin(ang) * 740,
+            dmg: baseDmg * sniperCrit,
+            splashRadius: 0,
+            pierce: 1,
+            hitIds: new Set(),
+            applyStatus: 'armorBreak',
+            siegeMult: 1.25,
+            life: 2.2,
+            color: '#ffd452'
+          });
+        } else {
+          // Assault: 3-arrow flaming volley applying fire!
+          for (const spread of [-0.14, 0, 0.14]) {
+            const a = ang + spread;
+            this.projectiles.push({
+              uid: this.nextUid++,
+              fromEnemy: false,
+              kind: 'fire_arrow',
+              row: h.row,
+              x: h.x + 16,
+              y: h.y - 10,
+              vx: Math.cos(a) * 560,
+              vy: Math.sin(a) * 560,
+              dmg: baseDmg * 0.62 * wuhuCrit,
+              splashRadius: 0,
+              pierce: 1,
+              hitIds: new Set(),
+              applyStatus: 'fire',
+              siegeMult: 1.0,
+              life: 2.0,
+              color: '#ff8a3d'
+            });
+          }
+        }
+        break;
+      }
+      case 'sunshangxiang': {
+        sound.playArrow();
+        const ang = Math.atan2(ty - h.y, tx - h.x);
+        if (!isAssault) {
+          this.projectiles.push({
+            uid: this.nextUid++,
+            fromEnemy: false,
+            kind: 'chakram',
+            row: h.row,
+            x: h.x + 14,
+            y: h.y - 8,
+            vx: Math.cos(ang) * 520,
+            vy: Math.sin(ang) * 520,
+            dmg: baseDmg * 0.95,
+            splashRadius: 0,
+            pierce: 1,
+            bouncesLeft: 2,
+            hitIds: new Set(),
+            applyStatus: 'lightning',
+            siegeMult: 1.0,
+            life: 2.2,
+            color: '#ffd166'
+          });
+        } else {
+          for (const offset of [-0.07, 0.07]) {
+            const a = ang + offset;
+            this.projectiles.push({
+              uid: this.nextUid++,
+              fromEnemy: false,
+              kind: 'chakram',
+              row: h.row,
+              x: h.x + 14,
+              y: h.y - 8,
+              vx: Math.cos(a) * 540,
+              vy: Math.sin(a) * 540,
+              dmg: baseDmg * 0.68,
+              splashRadius: 0,
+              pierce: 1,
+              bouncesLeft: 1,
+              hitIds: new Set(),
+              applyStatus: 'lightning',
+              siegeMult: 1.0,
+              life: 1.9,
+              color: '#ffe066'
+            });
+          }
+        }
+        break;
+      }
     }
   }
 
@@ -1885,6 +3429,7 @@ export class GameEngine {
         if (e.attackTimer <= 0) {
           e.attackTimer = e.attackInterval;
           if (e.kind === 'archer' || e.kind === 'boss_caocao_ship') {
+            const charmAtkMult = e.statuses.charm > 0 ? 0.4 : 1;
             this.projectiles.push({
               uid: this.nextUid++,
               fromEnemy: true,
@@ -1894,7 +3439,7 @@ export class GameEngine {
               y: e.y - 8,
               vx: -420,
               vy: 0,
-              dmg: e.atk,
+              dmg: Math.max(1, Math.round(e.atk * charmAtkMult)),
               splashRadius: 0,
               pierce: 1,
               hitIds: new Set(),
@@ -1912,6 +3457,7 @@ export class GameEngine {
         let speedMult = 1;
         if (e.statuses.water > 0) speedMult *= shuiyanActive ? 0.55 : 0.72;
         if (e.statuses.wind > 0) speedMult *= 0.85;
+        if (e.statuses.charm > 0) speedMult *= 0.25;
         if (inWater) speedMult *= 0.85;
         e.x -= e.speed * speedMult * dt;
 
@@ -2008,7 +3554,9 @@ export class GameEngine {
     e: EnemyInstance,
     target: { kind: 'hero'; unit: HeroInstance } | { kind: 'building'; unit: BuildingInstance } | { kind: 'ally'; unit: AllyUnit }
   ): void {
-    const dmg = e.kind === 'ram' && target.kind === 'building' ? Math.round(e.atk * 1.65) : e.atk;
+    const charmMult = e.statuses.charm > 0 ? 0.4 : 1;
+    const raw = e.kind === 'ram' && target.kind === 'building' ? e.atk * 1.65 : e.atk;
+    const dmg = Math.max(1, Math.round(raw * charmMult));
     if (target.kind === 'hero') {
       this.damageHero(target.unit, dmg);
     } else if (target.kind === 'ally') {
@@ -2062,7 +3610,7 @@ export class GameEngine {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
 
-      if (p.life <= 0 || p.x < 0 || p.x > STAGE_W + 40) {
+      if (p.life <= 0 || p.x < 0 || p.x > WORLD_W + 60) {
         this.projectiles.splice(i, 1);
         continue;
       }
@@ -2144,22 +3692,55 @@ export class GameEngine {
       let consumed = false;
       for (const e of this.enemies) {
         if (e.hp <= 0 || p.hitIds.has(e.uid)) continue;
-        const hitDist = p.kind === 'fireboat' || p.kind === 'water_wave' ? 42 : 26;
+        const hitDist =
+          p.kind === 'fireboat' || p.kind === 'water_wave' || p.kind === 'meteor_arrow' ? 42 : 28;
         if (Math.hypot(e.x - p.x, e.y - p.y) <= hitDist) {
           p.hitIds.add(e.uid);
+          const ignoreArmor = p.kind === 'meteor_arrow';
+          const hitLabel = p.kind === 'meteor_arrow' ? '定军斩将!' : undefined;
           if (p.splashRadius > 0 && p.kind !== 'fireboat' && p.kind !== 'water_wave') {
-            this.vfx.addWave(p.x, p.y, p.splashRadius, p.color, 0.25);
+            this.vfx.addWave(p.x, p.y, p.splashRadius, p.color, 0.28);
+            if (p.kind === 'meteor_arrow') {
+              this.vfx.triggerShake(5, 0.22);
+              sound.playExplosion();
+            }
             for (const sub of this.enemies) {
               if (sub.hp > 0 && Math.hypot(sub.x - p.x, sub.y - p.y) <= p.splashRadius) {
-                this.damageEnemy(sub, p.dmg, false);
-                if (p.applyStatus) this.applyStatus(sub, p.applyStatus);
+                this.damageEnemy(sub, p.dmg, ignoreArmor, sub.uid === e.uid ? hitLabel : undefined, p.color);
+                if (p.applyStatus) this.applyStatus(sub, p.applyStatus, p.applyStatus === 'charm' ? 2.6 : 5.5);
+                if (p.extraStatus) this.applyStatus(sub, p.extraStatus, p.extraStatus === 'charm' ? 1.8 : 5.5);
               }
             }
           } else {
-            this.damageEnemy(e, p.dmg, false);
-            if (p.applyStatus) this.applyStatus(e, p.applyStatus);
+            this.damageEnemy(e, p.dmg, ignoreArmor, hitLabel, hitLabel ? p.color : '#fff');
+            if (p.applyStatus) this.applyStatus(e, p.applyStatus, p.applyStatus === 'charm' ? 2.6 : 5.5);
+            if (p.extraStatus) this.applyStatus(e, p.extraStatus, p.extraStatus === 'charm' ? 1.8 : 5.5);
           }
-          this.vfx.burst(p.x, p.y, p.color, 5, 65, 3);
+          this.vfx.burst(p.x, p.y, p.color, p.kind === 'meteor_arrow' ? 14 : 5, 80, 3.2);
+
+          // Ricocheting gilded chakram bounces to next unhit enemy!
+          if (p.kind === 'chakram' && p.bouncesLeft && p.bouncesLeft > 0) {
+            let nextTarget: EnemyInstance | null = null;
+            let bestDist = 265;
+            for (const cand of this.enemies) {
+              if (cand.hp <= 0 || p.hitIds.has(cand.uid)) continue;
+              const d = Math.hypot(cand.x - p.x, cand.y - p.y);
+              if (d < bestDist) {
+                bestDist = d;
+                nextTarget = cand;
+              }
+            }
+            if (nextTarget) {
+              p.bouncesLeft--;
+              const ang = Math.atan2(nextTarget.y - p.y, nextTarget.x - p.x);
+              p.vx = Math.cos(ang) * 560;
+              p.vy = Math.sin(ang) * 560;
+              p.life = Math.max(p.life, 0.85);
+              this.vfx.addLightning(p.x, p.y, nextTarget.x, nextTarget.y, '#ffe066');
+              break;
+            }
+          }
+
           p.pierce--;
           if (p.pierce <= 0) {
             consumed = true;
@@ -2171,6 +3752,23 @@ export class GameEngine {
         this.projectiles.splice(i, 1);
       }
     }
+  }
+
+  private findPrioritySniperTarget(x: number, y: number, maxRange: number): EnemyInstance | null {
+    let bestPriority: EnemyInstance | null = null;
+    let bestScore = -1;
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const d = Math.hypot(e.x - x, e.y - y);
+      if (d > maxRange) continue;
+      const priorityBonus = e.isBoss ? 100000 : e.kind === 'ram' ? 50000 : 0;
+      const score = priorityBonus + e.hp;
+      if (score > bestScore) {
+        bestScore = score;
+        bestPriority = e;
+      }
+    }
+    return bestPriority;
   }
 
   private findNearestEnemy(x: number, y: number, maxRange: number, maxRowDiff: number): EnemyInstance | null {

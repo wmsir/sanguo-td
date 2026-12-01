@@ -17,6 +17,7 @@ export interface ReactionContext {
   onGainComboEnergy: (amount: number) => void;
   onIgniteTile: (row: number, col: number, duration: number) => void;
   worldToCell: (x: number, y: number) => { row: number; col: number } | null;
+  maxKnockbackX: number;
 }
 
 /**
@@ -184,7 +185,7 @@ export function applyElementalStatus(
     for (const e of ctx.enemies) {
       if (e.hp <= 0) continue;
       if (Math.hypot(e.x - target.x, e.y - target.y) <= 130) {
-        e.x = Math.min(1080, e.x + (e.isBoss ? 32 : 76));
+        e.x = Math.min(ctx.maxKnockbackX, e.x + (e.isBoss ? 32 : 76));
         e.stunTimer = Math.max(e.stunTimer, 0.7);
         ctx.onDamageEnemy(e, dmg, true);
       }

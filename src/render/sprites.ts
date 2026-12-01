@@ -4,11 +4,183 @@ import {
   BuildingInstance,
   EnemyInstance,
   GrainOrb,
+  HeroDef,
   HeroInstance,
   StatusEffect,
   TerrainType
 } from '../types';
+import {
+  CavalryRenderParams,
+  drawAnimatedCavalry,
+  drawCavalryDashAfterimage
+} from './animatedCavalry';
 import { AssetKey, assets } from './assets';
+
+export { drawAnimatedCavalry, drawCavalryDashAfterimage };
+export type { CavalryRenderParams };
+
+// ---------------------------------------------------------------------------
+// Per-UID Movement & Gait Tracker (stateless API, zero allocations per frame)
+// ---------------------------------------------------------------------------
+
+interface FootMotionTrack {
+  lastX: number;
+  lastY: number;
+  lastTime: number;
+  smoothSpeed: number;
+  stridePhase: number;
+  moveAmp: number;
+}
+
+const footMotionMap = new Map<number, FootMotionTrack>();
+let lastFootPruneTime = 0;
+
+function sampleFootMotion(
+  uid: number,
+  x: number,
+  y: number,
+  time: number,
+  explicitMoving: boolean | undefined,
+  isStunned: boolean,
+  baseRate: number
+): FootMotionTrack {
+  let track = footMotionMap.get(uid);
+  if (!track) {
+    track = {
+      lastX: x,
+      lastY: y,
+      lastTime: time,
+      smoothSpeed: explicitMoving === false ? 0 : 40,
+      stridePhase: (uid * 2.13) % (Math.PI * 2),
+      moveAmp: explicitMoving === false ? 0 : 1
+    };
+    footMotionMap.set(uid, track);
+    return track;
+  }
+
+  const rawDt = time - track.lastTime;
+  if (rawDt <= 0.0001) return track;
+
+  const dt = Math.min(0.06, rawDt);
+  if (rawDt > 0.35) {
+    track.lastX = x;
+    track.lastY = y;
+    track.lastTime = time;
+    return track;
+  }
+
+  const dist = Math.hypot(x - track.lastX, y - track.lastY);
+  const instSpeed = dist / dt;
+  track.smoothSpeed += (instSpeed - track.smoothSpeed) * Math.min(1, dt * 11);
+
+  const moving = !isStunned && (explicitMoving !== undefined ? explicitMoving : track.smoothSpeed > 6);
+  const targetAmp = moving ? 1 : 0;
+  track.moveAmp += (targetAmp - track.moveAmp) * Math.min(1, dt * 10);
+
+  if (moving) {
+    const cadence = baseRate + Math.min(4.5, track.smoothSpeed * 0.05);
+    track.stridePhase += dt * cadence;
+  }
+
+  track.lastX = x;
+  track.lastY = y;
+  track.lastTime = time;
+
+  if (footMotionMap.size > 220 && time - lastFootPruneTime > 4) {
+    lastFootPruneTime = time;
+    for (const [k, v] of footMotionMap) {
+      if (time - v.lastTime > 6) footMotionMap.delete(k);
+    }
+  }
+
+  return track;
+}
+
+interface AttackAnimState {
+  lungeX: number;
+  tilt: number;
+  scaleX: number;
+  scaleY: number;
+  strikeGlow: number; // 0..1 right at weapon impact peak
+}
+
+/**
+ * Computes tactile anticipation + strike lunge + elastic recovery from attackTimer.
+ * Works cleanly with game.ts: attackTimer resets to attackInterval ONLY when an attack fires.
+ */
+function computeAttackMotion(
+  attackTimer: number,
+  attackInterval: number,
+  facing: 1 | -1,
+  isEngaged: boolean,
+  style: 'melee' | 'crossbow' | 'caster' | 'hero_melee'
+): AttackAnimState {
+  const elapsed = attackInterval - attackTimer;
+
+  if (style === 'crossbow') {
+    if (elapsed >= 0 && elapsed < 0.22) {
+      const t = elapsed / 0.22;
+      const kick = Math.sin(Math.pow(t, 0.5) * Math.PI);
+      return {
+        lungeX: -facing * kick * 3.8,
+        tilt: -facing * kick * 0.065,
+        scaleX: 1 - kick * 0.035,
+        scaleY: 1 + kick * 0.025,
+        strikeGlow: t < 0.45 ? 1 - t / 0.45 : 0
+      };
+    }
+    return { lungeX: 0, tilt: 0, scaleX: 1, scaleY: 1, strikeGlow: 0 };
+  }
+
+  if (style === 'caster') {
+    if (elapsed >= 0 && elapsed < 0.28) {
+      const t = elapsed / 0.28;
+      const pulse = Math.sin(Math.pow(t, 0.55) * Math.PI);
+      return {
+        lungeX: facing * pulse * 3.5,
+        tilt: -facing * pulse * 0.065,
+        scaleX: 1 - pulse * 0.02,
+        scaleY: 1 + pulse * 0.04,
+        strikeGlow: pulse
+      };
+    }
+    return { lungeX: 0, tilt: 0, scaleX: 1, scaleY: 1, strikeGlow: 0 };
+  }
+
+  // Melee / Hero melee: snappy forward thrust + follow-through
+  const dur = style === 'hero_melee' ? 0.28 : 0.25;
+  if (elapsed >= 0 && elapsed < dur) {
+    const t = elapsed / dur;
+    const punch = Math.sin(Math.pow(t, 0.52) * Math.PI);
+    const amp = style === 'hero_melee' ? 8.5 : 7.2;
+    return {
+      lungeX: facing * punch * amp,
+      tilt: facing * punch * (style === 'hero_melee' ? 0.115 : 0.105),
+      scaleX: 1 + punch * 0.065,
+      scaleY: 1 - punch * 0.042,
+      strikeGlow: t < 0.5 ? Math.sin((t / 0.5) * Math.PI) : 0
+    };
+  }
+
+  // Subtle coiled wind-up right before strike when engaged in melee
+  if (isEngaged && attackTimer > 0 && attackTimer < 0.14) {
+    const w = 1 - attackTimer / 0.14;
+    const ease = w * w;
+    return {
+      lungeX: -facing * ease * 2.4,
+      tilt: -facing * ease * 0.045,
+      scaleX: 1 - ease * 0.025,
+      scaleY: 1 + ease * 0.02,
+      strikeGlow: 0
+    };
+  }
+
+  return { lungeX: 0, tilt: 0, scaleX: 1, scaleY: 1, strikeGlow: 0 };
+}
+
+// ---------------------------------------------------------------------------
+// Shared Ground Shadow, Marching Stride Shadows, Dust Puffs & Pontoon Raft
+// ---------------------------------------------------------------------------
 
 /**
  * Draws a directional top-left sunlit contact + cast shadow on the battlefield floor.
@@ -43,12 +215,116 @@ function drawGroundShadow(
 }
 
 /**
+ * Draws alternating left/right marching boot contact shadows directly under moving foot soldiers.
+ */
+function drawMarchStrideShadows(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  footY: number,
+  stridePhase: number,
+  moveAmp: number,
+  spread = 7.5
+): void {
+  if (moveAmp < 0.12) return;
+  const s = Math.sin(stridePhase);
+  const c = Math.cos(stridePhase);
+  const leftPlant = Math.max(0.25, 0.65 + c * 0.35);
+  const rightPlant = Math.max(0.25, 0.65 - c * 0.35);
+
+  ctx.save();
+  // Back/leading boot shadow 1
+  ctx.fillStyle = `rgba(8, 5, 3, ${0.34 * moveAmp * leftPlant})`;
+  ctx.beginPath();
+  ctx.ellipse(x + s * spread, footY + 0.8, 5.2, 2.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Opposing boot shadow 2
+  ctx.fillStyle = `rgba(8, 5, 3, ${0.34 * moveAmp * rightPlant})`;
+  ctx.beginPath();
+  ctx.ellipse(x - s * spread, footY + 1.6, 5.2, 2.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draws deterministic soft loess dust puffs kicked up beneath marching infantry boots.
+ */
+function drawFootDustPuffs(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  footY: number,
+  stridePhase: number,
+  facing: 1 | -1,
+  moveAmp: number,
+  uid: number,
+  scale = 1
+): void {
+  if (moveAmp < 0.2) return;
+
+  ctx.save();
+  for (let step = 0; step < 2; step++) {
+    const offset = step * Math.PI;
+    const raw = ((stridePhase + offset) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+    const t = raw / (Math.PI * 2);
+    if (t > 0.62) continue;
+
+    const u = t / 0.62;
+    const jitter = Math.sin(uid * 2.3 + step * 3.7) * 2.2;
+    const px = x - facing * (5 + u * 16 * scale) + jitter;
+    const py = footY - 1.5 - u * 6.5 * scale;
+    const r = (2.4 + u * 6.4) * scale;
+    const alpha = Math.pow(1 - u, 1.5) * 0.42 * moveAmp;
+    if (alpha < 0.025) continue;
+
+    ctx.globalAlpha = alpha;
+    const g = ctx.createRadialGradient(px, py - r * 0.2, r * 0.1, px, py, r);
+    g.addColorStop(0, 'rgba(208, 180, 140, 0.85)');
+    g.addColorStop(1, 'rgba(145, 118, 84, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(px, py, r * 1.25, r * 0.78, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws a brief subtle metallic weapon glint / thrust slash spark during unit melee strikes.
+ */
+function drawMeleeThrustGlint(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  facing: 1 | -1,
+  intensity: number,
+  color = 'rgba(255, 242, 205, 0.75)'
+): void {
+  if (intensity <= 0.08) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = intensity * 0.72;
+  ctx.translate(x + facing * 19, y - 4);
+  ctx.scale(facing, 1);
+
+  const grad = ctx.createLinearGradient(-6, 0, 14, 0);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  grad.addColorStop(0.55, color);
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(-4, 0, 14, -0.58, 0.58);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
  * Draws a wooden floating pontoon raft when a building or hero stands on shallow water.
  */
 function drawPontoonRaft(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
   ctx.save();
-  ctx.translate(x, y);
   // Water displacement shadow
+  ctx.translate(x, y);
   ctx.fillStyle = 'rgba(8, 28, 42, 0.45)';
   ctx.beginPath();
   ctx.roundRect(-w / 2 + 3, -h / 2 + 5, w, h, 5);
@@ -106,6 +382,456 @@ function drawBottomAnchoredSprite(
   return { drawW, drawH };
 }
 
+// ---------------------------------------------------------------------------
+// Hero Cape / Banner Accent Shimmer & Zhao Yun Guard Sparks
+// ---------------------------------------------------------------------------
+
+/**
+ * Draws a delicate shaded cherry-blossom / rose petal used by Diao Chan & charmed enemies.
+ */
+function drawRosePetal(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  angle: number,
+  alpha: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.globalAlpha = alpha;
+  const g = ctx.createRadialGradient(-size * 0.2, -size * 0.2, size * 0.1, 0, 0, size);
+  g.addColorStop(0, '#ffe0ef');
+  g.addColorStop(0.55, '#ff86b8');
+  g.addColorStop(1, '#d94885');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(0, -size);
+  ctx.bezierCurveTo(size * 0.9, -size * 0.7, size * 0.85, size * 0.7, 0, size);
+  ctx.bezierCurveTo(-size * 0.85, size * 0.7, -size * 0.9, -size * 0.7, 0, -size);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawHeroCapeShimmer(
+  ctx: CanvasRenderingContext2D,
+  h: HeroInstance,
+  def: HeroDef,
+  time: number,
+  footY: number,
+  moveAmp: number
+): void {
+  const heroId = h.defId as string;
+  const isAssault = h.stance === 'assault';
+  const windFreq = isAssault ? 6.8 : 3.8;
+  const flutter = Math.sin(time * windFreq + h.uid * 1.3);
+  const flutter2 = Math.cos(time * (windFreq * 0.8) + h.uid * 2.1);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Two subtle fluttering silk wind-ribbons trailing behind hero shoulders/cape
+  for (let i = 0; i < 2; i++) {
+    const startX = h.x - 10 - i * 4;
+    const startY = footY - 56 + i * 11;
+    const len = (20 + i * 7) * (isAssault ? 1.25 : 0.92) + moveAmp * 8;
+    const endX = startX - len;
+    const endY = startY + 6 + (i === 0 ? flutter : flutter2) * (isAssault ? 5.5 : 3.2);
+    const cpX = startX - len * 0.52;
+    const cpY = startY - 3 - (i === 0 ? flutter2 : flutter) * 4.0;
+
+    const grad = ctx.createLinearGradient(startX, startY, endX, endY);
+    grad.addColorStop(0, def.accentColor);
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+    ctx.globalAlpha = (isAssault ? 0.24 : 0.14) + 0.05 * Math.sin(time * 5 + i + h.uid);
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = i === 0 ? 3.2 : 2.1;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.quadraticCurveTo(cpX, cpY, endX, endY);
+    ctx.stroke();
+  }
+
+  // Zhao Yun silver-dragon subtle spear aura sparks even while in Guard stance
+  if (heroId === 'zhaoyun') {
+    for (let s = 0; s < 3; s++) {
+      const p = (time * 1.9 + s * 0.33 + h.uid * 0.17) % 1;
+      const sx = h.x + 12 + p * 26;
+      const sy = footY - 46 - p * 18 + Math.sin(time * 9 + s) * 2.5;
+      ctx.globalAlpha = Math.sin(p * Math.PI) * 0.65;
+      ctx.fillStyle = '#b4ecff';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.8 * (1 - p * 0.4), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (heroId === 'lubu') {
+    // Lu Bu crimson-gold 霸体 unstoppable warlord ember aura
+    const pulse = 0.24 + 0.12 * Math.sin(time * 7.5 + h.uid);
+    const aura = ctx.createRadialGradient(h.x, footY - 42, 4, h.x, footY - 42, 40);
+    aura.addColorStop(0, `rgba(255, 198, 92, ${pulse * 0.65})`);
+    aura.addColorStop(0.55, `rgba(235, 58, 36, ${pulse})`);
+    aura.addColorStop(1, 'rgba(180, 16, 12, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(h.x, footY - 42, 40, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let s = 0; s < 5; s++) {
+      const p = (time * 1.65 + s * 0.2 + h.uid * 0.13) % 1;
+      const sx = h.x + Math.sin(time * 4.2 + s * 1.8) * 20;
+      const sy = footY - 12 - p * 68;
+      ctx.globalAlpha = Math.sin(p * Math.PI) * 0.82;
+      ctx.fillStyle = s % 2 === 0 ? '#ffd26a' : '#ff5e36';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.0 * (1 - p * 0.45), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (heroId === 'diaochan') {
+    // Diao Chan rose-gold silk dance aura + fluttering cherry-blossom petals
+    const pulse = 0.16 + 0.08 * Math.sin(time * 4.5 + h.uid);
+    const aura = ctx.createRadialGradient(h.x, footY - 44, 4, h.x, footY - 44, 38);
+    aura.addColorStop(0, `rgba(255, 178, 214, ${pulse})`);
+    aura.addColorStop(1, 'rgba(255, 110, 170, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(h.x, footY - 44, 38, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  // Foreground-safe delicate rose petals orbiting Diao Chan
+  if (heroId === 'diaochan') {
+    for (let i = 0; i < 4; i++) {
+      const ang = time * 1.9 + i * (Math.PI / 2) + h.uid;
+      const px = h.x + Math.cos(ang) * (22 + Math.sin(time * 2.8 + i) * 5);
+      const py = footY - 42 + Math.sin(ang * 1.3) * 16;
+      const a = 0.48 + 0.34 * Math.sin(time * 3.5 + i);
+      drawRosePetal(ctx, px, py, 3.2, ang + time * 1.2, a);
+    }
+  }
+}
+
+/**
+ * Draws foreground distinctive weapon shimmer overlays for Huang Zhong (golden bowstring/arrow glint)
+ * and Sun Shangxiang (crackling electric chakram sparks) cleanly atop the hero sprite.
+ */
+function drawHeroForegroundAccent(
+  ctx: CanvasRenderingContext2D,
+  h: HeroInstance,
+  time: number,
+  footY: number,
+  attackInterval: number
+): void {
+  const heroId = h.defId as string;
+
+  if (heroId === 'huangzhong') {
+    // Golden arrowhead sunlight glint + taut bowstring shimmer intensifying right before snipe release
+    const drawCharge = h.attackTimer < 0.35 ? 1 - h.attackTimer / 0.35 : 0;
+    const justFired = attackInterval - h.attackTimer >= 0 && attackInterval - h.attackTimer < 0.2;
+    const intensity = justFired ? 0.95 : 0.42 + drawCharge * 0.48 + 0.12 * Math.sin(time * 8 + h.uid);
+    const tipX = h.x + 31;
+    const tipY = footY - 54;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(tipX, tipY, 1, tipX, tipY, 11 + drawCharge * 5);
+    g.addColorStop(0, `rgba(255, 250, 198, ${intensity})`);
+    g.addColorStop(0.5, `rgba(255, 196, 68, ${intensity * 0.55})`);
+    g.addColorStop(1, 'rgba(255, 140, 24, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 11 + drawCharge * 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp 4-point golden sniper star glint
+    ctx.strokeStyle = `rgba(255, 244, 178, ${intensity * 0.85})`;
+    ctx.lineWidth = 1.2;
+    const arm = 5 + drawCharge * 3.5;
+    ctx.beginPath();
+    ctx.moveTo(tipX - arm, tipY);
+    ctx.lineTo(tipX + arm, tipY);
+    ctx.moveTo(tipX, tipY - arm);
+    ctx.lineTo(tipX, tipY + arm);
+    ctx.stroke();
+    ctx.restore();
+  } else if (heroId === 'sunshangxiang') {
+    // Crackling electric chakram sparks dancing around her twin gilded rings
+    const rings = [
+      { x: h.x + 23, y: footY - 60, r: 9.5 },
+      { x: h.x - 14, y: footY - 34, r: 8.5 }
+    ];
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let idx = 0; idx < rings.length; idx++) {
+      const ring = rings[idx];
+      const baseAng = time * (5.8 + idx * 1.4) + h.uid + idx * 2.1;
+      for (let s = 0; s < 2; s++) {
+        const a1 = baseAng + s * Math.PI;
+        const a2 = a1 + 0.55;
+        const x1 = ring.x + Math.cos(a1) * ring.r;
+        const y1 = ring.y + Math.sin(a1) * ring.r;
+        const x2 = ring.x + Math.cos(a2) * ring.r;
+        const y2 = ring.y + Math.sin(a2) * ring.r;
+        const mx = (x1 + x2) * 0.5 + Math.sin(time * 26 + s + idx) * 2.4;
+        const my = (y1 + y2) * 0.5 + Math.cos(time * 24 + s) * 2.4;
+
+        ctx.strokeStyle = s === 0 ? 'rgba(165, 232, 255, 0.78)' : 'rgba(255, 226, 128, 0.75)';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(mx, my);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(235, 248, 255, 0.9)';
+        ctx.beginPath();
+        ctx.arc(x2, y2, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  } else if (heroId === 'lubu' && h.stance === 'guard') {
+    // Crimson-gold glint on Lu Bu's Sky Piercer Halberd crescent blades in Guard stance
+    const gx = h.x + 31;
+    const gy = footY - 52;
+    const flicker = 0.45 + 0.25 * Math.sin(time * 11 + h.uid);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(gx, gy, 1, gx, gy, 12);
+    g.addColorStop(0, `rgba(255, 224, 152, ${flicker})`);
+    g.addColorStop(0.55, `rgba(255, 86, 38, ${flicker * 0.55})`);
+    g.addColorStop(1, 'rgba(200, 24, 16, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(gx, gy, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Building Micro-Animations (Pennants, Chimney Smoke, Trebuchet Arm, Granary Glow)
+// ---------------------------------------------------------------------------
+
+/**
+ * Draws a realistic rippling cloth war pennant on a building flagpole.
+ */
+function drawFlutteringPennant(
+  ctx: CanvasRenderingContext2D,
+  poleX: number,
+  poleY: number,
+  length: number,
+  height: number,
+  dir: 1 | -1,
+  time: number,
+  seed: number,
+  primaryDark: string,
+  primaryLit: string,
+  trimGold: string
+): void {
+  const segs = 6;
+  const topPts: Array<{ x: number; y: number }> = [];
+  const botPts: Array<{ x: number; y: number }> = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs;
+    const wave = Math.sin(time * 6.4 - u * 4.4 + seed) * (1.2 + u * 3.4);
+    const droop = u * u * 2.6;
+    const px = poleX + dir * u * length;
+    const pyTop = poleY + wave + droop;
+    const hHere = height * (1 - u * 0.28);
+    topPts.push({ x: px, y: pyTop });
+    botPts.push({ x: px, y: pyTop + hHere });
+  }
+
+  ctx.save();
+  // Shaded fabric wave gradient
+  const fGrad = ctx.createLinearGradient(poleX, poleY, poleX + dir * length, poleY + height);
+  fGrad.addColorStop(0, primaryDark);
+  fGrad.addColorStop(0.42, primaryLit);
+  fGrad.addColorStop(0.75, primaryDark);
+  fGrad.addColorStop(1, primaryLit);
+  ctx.fillStyle = fGrad;
+
+  ctx.beginPath();
+  ctx.moveTo(topPts[0].x, topPts[0].y);
+  for (let i = 1; i <= segs; i++) {
+    ctx.lineTo(topPts[i].x, topPts[i].y);
+  }
+  // Forked Han swallowtail notches at trailing edge
+  const tailMidY = (topPts[segs].y + botPts[segs].y) * 0.5;
+  ctx.lineTo(topPts[segs].x - dir * length * 0.22, tailMidY);
+  for (let i = segs; i >= 0; i--) {
+    ctx.lineTo(botPts[i].x, botPts[i].y);
+  }
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle sunlit gold top hem gleam
+  ctx.strokeStyle = trimGold;
+  ctx.globalAlpha = 0.65;
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(topPts[0].x, topPts[0].y + 0.5);
+  for (let i = 1; i <= segs; i++) {
+    ctx.lineTo(topPts[i].x, topPts[i].y + 0.5);
+  }
+  ctx.stroke();
+
+  // Pole finial glint
+  ctx.globalAlpha = 0.9;
+  ctx.fillStyle = trimGold;
+  ctx.beginPath();
+  ctx.arc(poleX, poleY - 0.8, 1.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draws gentle curling smoke puffs rising from the Foundry stone chimney + rising forge sparks.
+ */
+function drawFoundryChimneyAndSparks(
+  ctx: CanvasRenderingContext2D,
+  chimneyX: number,
+  chimneyY: number,
+  hearthX: number,
+  hearthY: number,
+  time: number,
+  uid: number,
+  level: number
+): void {
+  ctx.save();
+  // 4 staggered soft volumetric smoke puffs drifting gently upward & rightward
+  const puffCount = 4;
+  for (let i = 0; i < puffCount; i++) {
+    const p = ((time * 0.42 + i / puffCount + uid * 0.13) % 1);
+    const driftX = p * 16 + Math.sin(time * 1.9 + i * 2.1 + uid) * (2.5 + p * 3.5);
+    const riseY = -p * 32;
+    const px = chimneyX + driftX;
+    const py = chimneyY + riseY;
+    const r = 3.8 + p * 9.5;
+    const alpha = Math.sin(p * Math.PI) * (0.28 + level * 0.04);
+
+    const g = ctx.createRadialGradient(px - r * 0.2, py - r * 0.2, r * 0.1, px, py, r);
+    g.addColorStop(0, `rgba(176, 166, 156, ${alpha})`);
+    g.addColorStop(0.55, `rgba(98, 92, 88, ${alpha * 0.62})`);
+    g.addColorStop(1, 'rgba(62, 58, 56, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(px, py, r * 1.15, r * 0.88, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Molten hearth pulsing glow + tiny rising orange forge sparks
+  ctx.globalCompositeOperation = 'lighter';
+  const glow = 0.24 + 0.12 * Math.sin(time * 9.5 + uid);
+  const fg = ctx.createRadialGradient(hearthX, hearthY, 2, hearthX, hearthY, 24);
+  fg.addColorStop(0, `rgba(255, 165, 58, ${glow})`);
+  fg.addColorStop(1, 'rgba(255, 80, 10, 0)');
+  ctx.fillStyle = fg;
+  ctx.beginPath();
+  ctx.arc(hearthX, hearthY, 24, 0, Math.PI * 2);
+  ctx.fill();
+
+  for (let s = 0; s < 3; s++) {
+    const p = ((time * 1.35 + s * 0.34 + uid * 0.27) % 1);
+    const sx = hearthX + Math.sin(time * 6 + s * 3.1) * 4.5 + p * 6;
+    const sy = hearthY - p * 22;
+    const alpha = Math.sin(p * Math.PI) * 0.85;
+    ctx.fillStyle = `rgba(255, 198, 92, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.35 * (1 - p * 0.45), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws flickering flames & embers on the Trebuchet's hanging fireball sling.
+ */
+function drawTrebuchetFireSling(
+  ctx: CanvasRenderingContext2D,
+  slingX: number,
+  slingY: number,
+  time: number,
+  uid: number,
+  tension: number
+): void {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const flicker = 0.65 + 0.35 * Math.sin(time * 18 + uid * 2.1);
+  const r = (9 + tension * 3.5) * (0.9 + flicker * 0.16);
+
+  const g = ctx.createRadialGradient(slingX, slingY - 2, 1.5, slingX, slingY - 2, r);
+  g.addColorStop(0, `rgba(255, 242, 175, ${0.58 * flicker})`);
+  g.addColorStop(0.5, `rgba(255, 132, 34, ${0.42 * flicker})`);
+  g.addColorStop(1, 'rgba(255, 60, 10, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(slingX, slingY - 2, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Rising fireball sparks
+  for (let i = 0; i < 3; i++) {
+    const p = ((time * 1.85 + i * 0.33 + uid * 0.19) % 1);
+    const px = slingX + Math.sin(time * 8 + i * 2.4) * 3.2;
+    const py = slingY - 4 - p * 16;
+    ctx.fillStyle = `rgba(255, 206, 98, ${Math.sin(p * Math.PI) * 0.82})`;
+    ctx.beginPath();
+    ctx.arc(px, py, 1.3 * (1 - p * 0.4), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws shimmering golden harvest glow & drifting grain sparkles on the Granary.
+ */
+function drawGranaryShimmer(
+  ctx: CanvasRenderingContext2D,
+  gx: number,
+  gy: number,
+  time: number,
+  uid: number,
+  actionTimer: number
+): void {
+  const readyBoost = actionTimer < 1.4 ? 1 + (1.4 - actionTimer) * 0.45 : 1;
+  const pulse = (0.22 + 0.11 * Math.sin(time * 4.2 + uid)) * readyBoost;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(gx, gy, 2, gx, gy, 26);
+  g.addColorStop(0, `rgba(255, 232, 130, ${Math.min(0.65, pulse)})`);
+  g.addColorStop(0.6, `rgba(245, 190, 66, ${Math.min(0.35, pulse * 0.55)})`);
+  g.addColorStop(1, 'rgba(240, 175, 45, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(gx, gy, 26, 15, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Drifting golden harvest motes rising from the grain sacks
+  for (let i = 0; i < 4; i++) {
+    const p = ((time * 0.72 + i * 0.25 + uid * 0.17) % 1);
+    const mx = gx - 11 + i * 7.5 + Math.sin(time * 3.2 + i * 1.9) * 2.5;
+    const my = gy - p * 20;
+    const a = Math.sin(p * Math.PI) * Math.min(0.9, 0.52 * readyBoost);
+    ctx.fillStyle = `rgba(255, 238, 152, ${a})`;
+    ctx.beginPath();
+    ctx.arc(mx, my, 1.45 * (1 - p * 0.35), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// Public Sprite Draw Functions (100% compatible with canvasRenderer.ts)
+// ---------------------------------------------------------------------------
+
 export function drawHeroSprite(
   ctx: CanvasRenderingContext2D,
   h: HeroInstance,
@@ -114,20 +840,31 @@ export function drawHeroSprite(
   terrain: TerrainType = 'plain'
 ): void {
   const def = HERO_DEFS[h.defId];
+  const heroId = h.defId as string;
   const footY = h.y + 30;
+  const isMountedZhaoyun = heroId === 'zhaoyun' && h.stance === 'assault';
+  const isMountedLubu = heroId === 'lubu' && h.stance === 'assault';
+  const isMountedHero = isMountedZhaoyun || isMountedLubu;
 
   if (terrain === 'water') {
-    drawPontoonRaft(ctx, h.x, footY - 3, 66, 22);
+    drawPontoonRaft(ctx, h.x, footY - 3, isMountedHero ? 78 : 66, 22);
   }
 
   // Ground shadow
-  drawGroundShadow(ctx, h.x, footY, 26, 10, 0.48);
+  drawGroundShadow(
+    ctx,
+    h.x,
+    footY,
+    isMountedLubu ? 34 : isMountedZhaoyun ? 32 : 26,
+    isMountedHero ? 11.5 : 10,
+    0.48
+  );
 
   ctx.save();
   // Selection golden tactical ring
   if (isSelected) {
     ctx.beginPath();
-    ctx.ellipse(h.x, footY - 2, 34, 13, 0, 0, Math.PI * 2);
+    ctx.ellipse(h.x, footY - 2, isMountedHero ? 39 : 34, isMountedHero ? 14.5 : 13, 0, 0, Math.PI * 2);
     ctx.strokeStyle = '#ffd166';
     ctx.lineWidth = 2.6;
     ctx.stroke();
@@ -135,8 +872,8 @@ export function drawHeroSprite(
 
   // Stance tactical ground emblem (Guard = Sapphire Shield Ring, Assault = Crimson War Ring)
   ctx.beginPath();
-  ctx.ellipse(h.x, footY - 2, 28, 10.5, 0, 0, Math.PI * 2);
-  const ringGrad = ctx.createRadialGradient(h.x, footY - 2, 4, h.x, footY - 2, 30);
+  ctx.ellipse(h.x, footY - 2, isMountedHero ? 33 : 28, 10.5, 0, 0, Math.PI * 2);
+  const ringGrad = ctx.createRadialGradient(h.x, footY - 2, 4, h.x, footY - 2, isMountedHero ? 35 : 30);
   if (h.stance === 'guard') {
     ringGrad.addColorStop(0, 'rgba(65, 175, 255, 0.05)');
     ringGrad.addColorStop(0.75, 'rgba(65, 175, 255, 0.28)');
@@ -146,12 +883,28 @@ export function drawHeroSprite(
     ringGrad.addColorStop(0, 'rgba(255, 72, 66, 0.06)');
     ringGrad.addColorStop(0.75, 'rgba(255, 84, 58, 0.3)');
     ringGrad.addColorStop(1, 'rgba(255, 168, 76, 0.72)');
-    ctx.strokeStyle = 'rgba(255, 110, 82, 0.9)';
+    ctx.strokeStyle = isMountedLubu ? 'rgba(255, 182, 76, 0.95)' : 'rgba(255, 110, 82, 0.9)';
   }
   ctx.fillStyle = ringGrad;
   ctx.fill();
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = isMountedLubu ? 2.0 : 1.6;
   ctx.stroke();
+
+  // Lu Bu crimson-gold 霸体 fiery ground aura ring
+  if (heroId === 'lubu') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const bp = 0.25 + 0.16 * Math.sin(time * 8 + h.uid);
+    const bg = ctx.createRadialGradient(h.x, footY - 4, 5, h.x, footY - 4, 42);
+    bg.addColorStop(0, `rgba(255, 198, 92, ${bp * 0.65})`);
+    bg.addColorStop(0.6, `rgba(235, 56, 32, ${bp})`);
+    bg.addColorStop(1, 'rgba(180, 14, 10, 0)');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.ellipse(h.x, footY - 4, 42, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
   // Ready-to-ult pulsing golden halo
   if (h.rage >= 100) {
@@ -178,72 +931,141 @@ export function drawHeroSprite(
   }
   ctx.restore();
 
-  // Lively breathing + assault stride + skill surge animation
-  const breath = Math.sin(time * (h.stance === 'assault' ? 7.5 : 3.2) + h.uid);
-  const scaleY = 1 + breath * 0.022;
-  const scaleX = 1 - breath * 0.012;
-  const lungeX = h.skillAnimTimer > 0 ? Math.sin(h.skillAnimTimer * 18) * 6 : 0;
-  const tilt = h.stance === 'assault' ? 0.045 + breath * 0.03 : breath * 0.012;
+  // Route Assault Zhao Yun (白龙驹) & Assault Lu Bu (赤兔马) through articulated galloping cavalry renderer!
+  if (isMountedZhaoyun || isMountedLubu) {
+    const cavalryParams: CavalryRenderParams = {
+      x: h.x,
+      y: h.y,
+      footY,
+      uid: h.uid,
+      time,
+      theme: isMountedLubu ? 'chitu_mount' : 'zhaoyun_mount',
+      speedHint: isMountedLubu ? 122 : 115,
+      attackTimer: h.attackTimer,
+      attackInterval: def.attackInterval,
+      dashTimer: h.dashTimer,
+      skillAnimTimer: h.skillAnimTimer,
+      hitFlash: h.hitFlash,
+      facing: h.facing,
+      scale: isMountedLubu ? 1.15 : 1.12
+    };
 
-  const spriteKey = `hero_${h.defId}` as AssetKey;
-  const img = assets.get(spriteKey);
-
-  if (img) {
-    // Zhao Yun Silver-Dragon dash phantom afterimages during 七进七出
     if (h.dashTimer > 0) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (let g = 1; g <= 3; g++) {
-        ctx.globalAlpha = 0.42 - g * 0.1;
-        drawBottomAnchoredSprite(ctx, img, h.x - g * 24, footY - 2, 88, 96, 1.05, 0.96, 0.08);
-      }
-      const beam = ctx.createLinearGradient(h.x - 90, h.y, h.x + 180, h.y);
-      beam.addColorStop(0, 'rgba(120, 220, 255, 0)');
-      beam.addColorStop(0.5, 'rgba(180, 242, 255, 0.55)');
-      beam.addColorStop(1, 'rgba(120, 220, 255, 0)');
-      ctx.globalAlpha = 0.8;
-      ctx.fillStyle = beam;
-      ctx.fillRect(h.x - 90, h.y - 16, 270, 32);
-      ctx.restore();
+      drawCavalryDashAfterimage(ctx, cavalryParams);
     }
 
-    drawBottomAnchoredSprite(
-      ctx,
-      img,
-      h.x + lungeX,
-      footY - (h.stance === 'assault' ? Math.abs(breath) * 2.5 : 0),
-      88,
-      96,
-      scaleX,
-      scaleY,
-      tilt
+    drawAnimatedCavalry(ctx, cavalryParams);
+  } else {
+    // Standing / Marching Hero Animation with breathing squash/stretch, attack swing recoil & cape shimmer
+    const isMeleeHero =
+      heroId === 'guanyu' ||
+      heroId === 'zhangfei' ||
+      heroId === 'liubei' ||
+      heroId === 'zhaoyun' ||
+      heroId === 'lubu';
+    const atkStyle =
+      heroId === 'huangzhong'
+        ? 'crossbow'
+        : isMeleeHero || heroId === 'sunshangxiang'
+        ? 'hero_melee'
+        : 'caster';
+    const footTrack = sampleFootMotion(h.uid, h.x, h.y, time, undefined, false, 8.6);
+    const atkMotion = computeAttackMotion(
+      h.attackTimer,
+      def.attackInterval,
+      h.facing,
+      h.stance === 'assault',
+      atkStyle
     );
 
-    // Hit flash rim glow (cheap & fast without ctx.filter)
-    if (h.hitFlash > 0) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const fg = ctx.createRadialGradient(h.x, h.y - 6, 4, h.x, h.y - 6, 36);
-      fg.addColorStop(0, 'rgba(255, 160, 120, 0.55)');
-      fg.addColorStop(1, 'rgba(255, 80, 60, 0)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.arc(h.x, h.y - 6, 36, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+    // Advancing footstep shadows & dust puffs for melee heroes walking forward
+    if (footTrack.moveAmp > 0.15) {
+      drawMarchStrideShadows(ctx, h.x, footY, footTrack.stridePhase, footTrack.moveAmp, 8.5);
+      drawFootDustPuffs(ctx, h.x, footY, footTrack.stridePhase, h.facing, footTrack.moveAmp, h.uid, 1.1);
     }
-  } else {
-    // Graceful fallback while image loads
-    ctx.fillStyle = def.color;
-    ctx.beginPath();
-    ctx.arc(h.x, h.y, 20, 0, Math.PI * 2);
-    ctx.fill();
+
+    // Subtle fluttering cape / banner wind shimmer behind shoulders + distinctive hero auras
+    drawHeroCapeShimmer(ctx, h, def, time, footY, footTrack.moveAmp);
+
+    // Multi-harmonic lively breathing + assault stride + skill surge + attack swing recoil
+    const breath = Math.sin(time * (h.stance === 'assault' ? 6.8 : 3.4) + h.uid);
+    const marchBounce =
+      footTrack.moveAmp > 0.1 ? Math.abs(Math.sin(footTrack.stridePhase)) * 3.0 * footTrack.moveAmp : 0;
+    const scaleY = (1 + breath * 0.024) * atkMotion.scaleY;
+    const scaleX = (1 - breath * 0.014) * atkMotion.scaleX;
+    const skillLungeX = h.skillAnimTimer > 0 ? Math.sin(h.skillAnimTimer * 18) * 6 : 0;
+    const marchTilt = footTrack.moveAmp * Math.cos(footTrack.stridePhase) * 0.036;
+    const baseTilt = h.stance === 'assault' ? 0.04 + breath * 0.022 : breath * 0.012;
+    const tilt = baseTilt + marchTilt + atkMotion.tilt;
+
+    const spriteKey = `hero_${h.defId}` as AssetKey;
+    const img = assets.get(spriteKey);
+
+    if (img) {
+      // Zhao Yun Silver-Dragon dash phantom afterimages during 七进七出 (if triggered in Guard stance)
+      if (h.dashTimer > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let g = 1; g <= 3; g++) {
+          ctx.globalAlpha = 0.42 - g * 0.1;
+          drawBottomAnchoredSprite(ctx, img, h.x - g * 24, footY - 2, 88, 96, 1.05, 0.96, 0.08);
+        }
+        const beam = ctx.createLinearGradient(h.x - 90, h.y, h.x + 180, h.y);
+        beam.addColorStop(0, 'rgba(120, 220, 255, 0)');
+        beam.addColorStop(0.5, 'rgba(180, 242, 255, 0.55)');
+        beam.addColorStop(1, 'rgba(120, 220, 255, 0)');
+        ctx.globalAlpha = 0.8;
+        ctx.fillStyle = beam;
+        ctx.fillRect(h.x - 90, h.y - 16, 270, 32);
+        ctx.restore();
+      }
+
+      drawBottomAnchoredSprite(
+        ctx,
+        img,
+        h.x + skillLungeX + atkMotion.lungeX,
+        footY - marchBounce - (h.stance === 'assault' ? Math.abs(breath) * 1.8 : 0),
+        heroId === 'lubu' ? 96 : 88,
+        heroId === 'lubu' ? 104 : 96,
+        scaleX,
+        scaleY,
+        tilt
+      );
+
+      // Foreground distinctive weapon shimmer (Huang Zhong bow glint, Sun Shangxiang electric chakrams, Lu Bu halberd)
+      drawHeroForegroundAccent(ctx, h, time, footY, def.attackInterval);
+
+      // Subtle weapon swing / spell cast accent glint on attack
+      if (atkMotion.strikeGlow > 0.1) {
+        drawMeleeThrustGlint(ctx, h.x + atkMotion.lungeX * 0.6, h.y - 8, h.facing, atkMotion.strikeGlow, def.accentColor);
+      }
+
+      // Hit flash rim glow (cheap & fast without ctx.filter)
+      if (h.hitFlash > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const fg = ctx.createRadialGradient(h.x, h.y - 6, 4, h.x, h.y - 6, 36);
+        fg.addColorStop(0, 'rgba(255, 160, 120, 0.55)');
+        fg.addColorStop(1, 'rgba(255, 80, 60, 0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(h.x, h.y - 6, 36, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else {
+      // Graceful fallback while image loads
+      ctx.fillStyle = def.color;
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, 20, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // Sculpted Hero HP & Rage Bar + Nameplate
   const barW = 54;
   const bx = h.x - barW / 2;
-  const by = footY - 94;
+  const by = footY - (isMountedLubu ? 105 : isMountedZhaoyun ? 98 : heroId === 'lubu' ? 99 : 94);
 
   // Name badge pill
   ctx.save();
@@ -348,31 +1170,145 @@ export function drawBuildingSprite(
   const img = assets.get(`bld_${b.defId}` as AssetKey);
   if (img) {
     const scaleBoost = b.level === 3 ? 1.07 : b.level === 2 ? 1.03 : 1;
-    drawBottomAnchoredSprite(
+
+    // Subtle building mechanical micro-motion (Trebuchet rocking arm tension, Arrow Tower shot recoil, Hit shake)
+    let tilt = 0;
+    let bScaleX = 1;
+    let bScaleY = 1;
+    let offsetX = 0;
+    let trebuchetTension = 0;
+
+    if (b.defId === 'trebuchet') {
+      // Gentle living tension sway + wind-up lean before launch + snappy launch recoil after firing
+      const idleRock = Math.sin(time * 2.3 + b.uid) * 0.015;
+      if (b.actionTimer > 2.2) {
+        // Fresh boulder launch recoil kick & damped wobble
+        const p = Math.min(1, (b.actionTimer - 2.2) / 0.4);
+        tilt = 0.048 * Math.sin(p * Math.PI) + idleRock;
+        bScaleY = 1 + p * 0.025;
+        bScaleX = 1 - p * 0.018;
+      } else if (b.actionTimer > 0.05 && b.actionTimer < 1.15) {
+        // Building winch tension as counterweight draws back
+        trebuchetTension = 1 - b.actionTimer / 1.15;
+        tilt = -0.026 * trebuchetTension + idleRock;
+        bScaleY = 1 - trebuchetTension * 0.018;
+        bScaleX = 1 + trebuchetTension * 0.014;
+      } else {
+        tilt = idleRock;
+      }
+    } else if (b.defId === 'arrow_tower' && b.actionTimer > 0.65) {
+      // Subtle ballista bowstring kickback right on shot
+      const recoil = Math.min(1, (b.actionTimer - 0.65) / 0.2);
+      offsetX = -recoil * 1.6;
+      bScaleY = 1 + recoil * 0.012;
+    } else if (b.defId === 'barracks' && b.actionTimer < 0.7) {
+      // Subtle war-drum rallying pulse right before spawning a troop
+      const drumPulse = Math.sin(time * 16 + b.uid) * (1 - b.actionTimer / 0.7);
+      bScaleY = 1 + drumPulse * 0.018;
+      bScaleX = 1 - drumPulse * 0.012;
+    }
+
+    if (b.hitFlash > 0) {
+      offsetX += Math.sin(time * 48 + b.uid) * 1.6;
+    }
+
+    const { drawW, drawH } = drawBottomAnchoredSprite(
       ctx,
       img,
-      b.x,
+      b.x + offsetX,
       footY,
       86 * scaleBoost,
       96 * scaleBoost,
-      1,
-      1,
-      0
+      bScaleX,
+      bScaleY,
+      tilt
     );
 
-    // Subtle molten glow for Foundry forge hearth
-    if (b.defId === 'foundry') {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const glow = 0.22 + 0.1 * Math.sin(time * 9 + b.uid);
-      const fg = ctx.createRadialGradient(b.x, b.y + 4, 2, b.x, b.y + 4, 26);
-      fg.addColorStop(0, `rgba(255, 140, 40, ${glow})`);
-      fg.addColorStop(1, 'rgba(255, 80, 10, 0)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y + 4, 26, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+    const leftX = b.x + offsetX - drawW / 2;
+    const topY = footY - drawH;
+    const pt = (u: number, v: number) => ({
+      x: leftX + u * drawW,
+      y: topY + v * drawH
+    });
+
+    // Building-specific lively micro-animations anchored to exact sprite landmarks
+    if (b.defId === 'barracks') {
+      // Fluttering crimson-gold war pennant on right camp flagpole
+      const flagBase = pt(0.822, 0.068);
+      drawFlutteringPennant(
+        ctx,
+        flagBase.x,
+        flagBase.y,
+        drawW * 0.18,
+        drawH * 0.14,
+        1,
+        time,
+        b.uid * 1.7,
+        '#6e1416',
+        '#ba2528',
+        '#e8c468'
+      );
+      // Warm gate rally gleam right before troops march out
+      if (b.actionTimer < 0.8) {
+        const gate = pt(0.75, 0.70);
+        const a = (1 - b.actionTimer / 0.8) * 0.35;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const g = ctx.createRadialGradient(gate.x, gate.y, 1, gate.x, gate.y, 16);
+        g.addColorStop(0, `rgba(255, 210, 118, ${a})`);
+        g.addColorStop(1, 'rgba(255, 170, 60, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(gate.x, gate.y, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (b.defId === 'arrow_tower') {
+      // Fluttering Han war pennant on left turret flagpole
+      const flagBase = pt(0.115, 0.22);
+      drawFlutteringPennant(
+        ctx,
+        flagBase.x,
+        flagBase.y,
+        drawW * 0.135,
+        drawH * 0.095,
+        -1,
+        time,
+        b.uid * 2.3,
+        '#5c1420',
+        '#9f232c',
+        '#f0cf72'
+      );
+      // Ballista firing spark glint when shooting
+      if (b.actionTimer > 0.65) {
+        const prod = pt(0.87, 0.34);
+        const a = Math.min(1, (b.actionTimer - 0.65) / 0.2) * 0.55;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const g = ctx.createRadialGradient(prod.x, prod.y, 1, prod.x, prod.y, 11);
+        g.addColorStop(0, `rgba(255, 224, 130, ${a})`);
+        g.addColorStop(1, 'rgba(255, 150, 40, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(prod.x, prod.y, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (b.defId === 'foundry') {
+      // Rising chimney smoke puffs + pulsing molten furnace hearth glow & embers
+      const chimney = pt(0.275, 0.14);
+      const hearth = pt(0.35, 0.56);
+      drawFoundryChimneyAndSparks(ctx, chimney.x, chimney.y, hearth.x, hearth.y, time, b.uid, b.level);
+    } else if (b.defId === 'trebuchet') {
+      // Flickering flame & rising sparks on the hanging fireball sling
+      const sling = pt(0.088, 0.345);
+      // Follow slight arm tilt around base
+      const tiltDy = -tilt * drawW * 0.38;
+      drawTrebuchetFireSling(ctx, sling.x, sling.y + tiltDy, time, b.uid, trebuchetTension);
+    } else if (b.defId === 'granary') {
+      // Shimmering sunlit golden grain glow & drifting harvest motes over open grain sacks
+      const sacks = pt(0.515, 0.80);
+      drawGranaryShimmer(ctx, sacks.x, sacks.y, time, b.uid, b.actionTimer);
     }
 
     if (b.hitFlash > 0) {
@@ -428,23 +1364,83 @@ export function drawBuildingSprite(
 
 export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time: number): void {
   const footY = a.y + 18;
-  drawGroundShadow(ctx, a.x, footY, a.kind === 'cavalry' ? 24 : 15, 7, 0.4);
 
-  const stride = Math.sin(time * (a.kind === 'cavalry' ? 12 : 9) + a.uid);
+  // Route Ally Cavalry through true 4-beat articulated galloping warhorse renderer!
+  if (a.kind === 'cavalry') {
+    drawGroundShadow(ctx, a.x, footY, 27, 9, 0.36);
+    drawAnimatedCavalry(ctx, {
+      x: a.x,
+      y: a.y,
+      footY,
+      uid: a.uid,
+      time,
+      theme: 'ally_cavalry',
+      speedHint: a.speed,
+      attackTimer: a.attackTimer,
+      attackInterval: a.attackInterval,
+      hitFlash: a.hitFlash,
+      facing: 1
+    });
+
+    if (a.hp < a.maxHp) {
+      ctx.fillStyle = 'rgba(0,0,0,0.78)';
+      ctx.fillRect(a.x - 18, footY - 78, 36, 4.5);
+      ctx.fillStyle = '#56e38f';
+      ctx.fillRect(a.x - 17.5, footY - 77.5, 35 * Math.max(0, a.hp / a.maxHp), 3.5);
+    }
+    return;
+  }
+
+  // Footman & Elite Infantry: marching stride shadows, dust puffs & weapon thrust / shield bash recoil
+  drawGroundShadow(ctx, a.x, footY, 15, 7, 0.4);
+  const track = sampleFootMotion(a.uid, a.x, a.y, time, undefined, false, 9.2);
+  const atk = computeAttackMotion(a.attackTimer, a.attackInterval, 1, track.moveAmp < 0.35, 'melee');
+
+  drawMarchStrideShadows(ctx, a.x, footY, track.stridePhase, track.moveAmp, 6.8);
+  drawFootDustPuffs(ctx, a.x, footY, track.stridePhase, 1, track.moveAmp, a.uid, 0.85);
+
+  const strideSin = Math.sin(track.stridePhase) * track.moveAmp;
+  const idleBreath = Math.sin(time * 4.2 + a.uid) * (1 - track.moveAmp) * 0.015;
+  const stepLift = Math.abs(strideSin) * 2.5;
   const img = assets.get(`ally_${a.kind}` as AssetKey);
+
   if (img) {
-    const h = a.kind === 'cavalry' ? 74 : a.kind === 'elite' ? 62 : 56;
+    const h = a.kind === 'elite' ? 62 : 56;
     drawBottomAnchoredSprite(
       ctx,
       img,
-      a.x,
-      footY - Math.abs(stride) * (a.kind === 'cavalry' ? 3.5 : 2),
+      a.x + atk.lungeX,
+      footY - stepLift,
       h,
       h * 1.25,
-      1,
-      1 + stride * 0.02,
-      stride * 0.045
+      atk.scaleX * (1 - idleBreath * 0.6),
+      (1 + strideSin * 0.022 + idleBreath) * atk.scaleY,
+      strideSin * 0.045 + atk.tilt
     );
+
+    if (atk.strikeGlow > 0.1) {
+      drawMeleeThrustGlint(
+        ctx,
+        a.x + atk.lungeX * 0.5,
+        footY - h * 0.46,
+        1,
+        atk.strikeGlow,
+        a.kind === 'elite' ? 'rgba(180, 255, 210, 0.8)' : 'rgba(255, 240, 195, 0.75)'
+      );
+    }
+
+    if (a.hitFlash > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const fg = ctx.createRadialGradient(a.x, footY - 26, 2, a.x, footY - 26, 22);
+      fg.addColorStop(0, 'rgba(255, 200, 160, 0.55)');
+      fg.addColorStop(1, 'rgba(255, 90, 50, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(a.x, footY - 26, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   if (a.hp < a.maxHp) {
@@ -457,9 +1453,11 @@ export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time:
 
 export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance, time: number): void {
   const isShip = e.kind === 'boss_caocao_ship';
+  const isCavalry = e.kind === 'cavalry';
+  const isFootUnit = e.kind === 'infantry' || e.kind === 'archer';
   const footY = e.y + (e.isBoss ? 32 : e.kind === 'ram' ? 26 : 20);
-  const shadowRx = isShip ? 52 : e.isBoss ? 32 : e.kind === 'ram' ? 36 : e.kind === 'cavalry' ? 26 : 16;
-  drawGroundShadow(ctx, e.x, footY, shadowRx, shadowRx * 0.36, 0.48);
+  const shadowRx = isShip ? 52 : e.isBoss ? 32 : e.kind === 'ram' ? 36 : isCavalry ? 27 : 16;
+  drawGroundShadow(ctx, e.x, footY, shadowRx, shadowRx * 0.36, isCavalry ? 0.42 : 0.48);
 
   // Boss sinister crimson warlord ring
   if (e.isBoss) {
@@ -472,10 +1470,6 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     ctx.restore();
   }
 
-  const stride = e.stunTimer > 0 ? 0 : Math.sin(time * (e.kind === 'cavalry' ? 12 : 7.5) + e.uid);
-  const assetKey = (e.isBoss ? e.kind : `enemy_${e.kind}`) as AssetKey;
-  const img = assets.get(assetKey);
-
   let spriteH = 60;
   let maxW = 74;
   if (isShip) {
@@ -487,40 +1481,127 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
   } else if (e.kind === 'ram') {
     spriteH = 74;
     maxW = 98;
-  } else if (e.kind === 'cavalry') {
-    spriteH = 74;
-    maxW = 88;
+  } else if (isCavalry) {
+    spriteH = 78;
+    maxW = 94;
   }
 
-  if (img) {
-    drawBottomAnchoredSprite(
-      ctx,
-      img,
+  // Route Enemy Tiger-Leopard Cavalry through true 4-beat articulated galloping black warhorse renderer!
+  if (isCavalry) {
+    drawAnimatedCavalry(ctx, {
+      x: e.x,
+      y: e.y,
+      footY,
+      uid: e.uid,
+      time,
+      theme: 'enemy_cavalry',
+      isMoving: e.blockedByUid === null && e.stunTimer <= 0,
+      speedHint: e.speed,
+      isStunned: e.stunTimer > 0,
+      attackTimer: e.attackTimer,
+      attackInterval: e.attackInterval,
+      hitFlash: e.hitFlash,
+      facing: -1
+    });
+  } else {
+    const isMoving = e.blockedByUid === null && e.stunTimer <= 0;
+    const isStunned = e.stunTimer > 0;
+    const track = sampleFootMotion(
+      e.uid,
       e.x,
-      footY - (isShip || e.kind === 'ram' ? 0 : Math.abs(stride) * 2.5),
-      spriteH,
-      maxW,
-      1,
-      1 + stride * 0.018,
-      isShip || e.kind === 'ram' ? stride * 0.012 : -stride * 0.04
+      e.y,
+      time,
+      isMoving,
+      isStunned,
+      e.isBoss ? 6.2 : e.kind === 'ram' ? 5.2 : 8.2
     );
 
-    if (e.hitFlash > 0) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const r = e.isBoss ? 48 : 28;
-      const fg = ctx.createRadialGradient(e.x, e.y - 8, 2, e.x, e.y - 8, r);
-      fg.addColorStop(0, 'rgba(255, 220, 180, 0.6)');
-      fg.addColorStop(1, 'rgba(255, 90, 60, 0)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.arc(e.x, e.y - 8, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+    const atkStyle = e.kind === 'archer' || isShip ? 'crossbow' : 'melee';
+    const atk = isStunned
+      ? { lungeX: 0, tilt: 0, scaleX: 1, scaleY: 1, strikeGlow: 0 }
+      : computeAttackMotion(e.attackTimer, e.attackInterval, -1, e.blockedByUid !== null, atkStyle);
+
+    // Marching leg stride shadows & subtle boot dust puffs for foot units & bosses
+    if (isFootUnit) {
+      drawMarchStrideShadows(ctx, e.x, footY, track.stridePhase, track.moveAmp, 6.8);
+      drawFootDustPuffs(ctx, e.x, footY, track.stridePhase, -1, track.moveAmp, e.uid, 0.85);
+    } else if (!isShip && track.moveAmp > 0.2) {
+      // Heavy siege ram wheel dust / warlord stride dust
+      drawFootDustPuffs(ctx, e.x, footY, track.stridePhase, -1, track.moveAmp, e.uid, e.isBoss ? 1.2 : 1.05);
+    }
+
+    const stride = isStunned ? 0 : Math.sin(track.stridePhase) * track.moveAmp;
+    const idleBreath = isStunned ? 0 : Math.sin(time * 3.8 + e.uid) * (1 - track.moveAmp) * 0.014;
+    const stunJitter = isStunned ? Math.sin(time * 34 + e.uid) * 1.4 : 0;
+    const assetKey = (e.isBoss ? e.kind : `enemy_${e.kind}`) as AssetKey;
+    const img = assets.get(assetKey);
+
+    if (img) {
+      const bobY = isShip
+        ? Math.sin(time * 2.4 + e.uid) * 2.2
+        : e.kind === 'ram'
+        ? Math.abs(stride) * 1.1
+        : Math.abs(stride) * 2.6;
+
+      drawBottomAnchoredSprite(
+        ctx,
+        img,
+        e.x + atk.lungeX + stunJitter,
+        footY - bobY,
+        spriteH,
+        maxW,
+        atk.scaleX * (1 - idleBreath * 0.5),
+        (1 + stride * 0.02 + idleBreath) * atk.scaleY,
+        (isShip || e.kind === 'ram' ? stride * 0.012 : -stride * 0.042) + atk.tilt
+      );
+
+      // Subtle weapon thrust / crossbow spark glint on attack
+      if (atk.strikeGlow > 0.12 && !isShip) {
+        if (e.kind === 'archer') {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const gx = e.x - 20;
+          const gy = footY - spriteH * 0.62;
+          const g = ctx.createRadialGradient(gx, gy, 1, gx, gy, 9);
+          g.addColorStop(0, `rgba(255, 224, 150, ${atk.strikeGlow * 0.72})`);
+          g.addColorStop(1, 'rgba(255, 130, 60, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(gx, gy, 9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else {
+          drawMeleeThrustGlint(
+            ctx,
+            e.x + atk.lungeX * 0.5,
+            footY - spriteH * 0.46,
+            -1,
+            atk.strikeGlow,
+            e.isBoss ? 'rgba(255, 140, 120, 0.85)' : 'rgba(255, 218, 192, 0.72)'
+          );
+        }
+      }
+
+      if (e.hitFlash > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const r = e.isBoss ? 48 : 28;
+        const fg = ctx.createRadialGradient(e.x, e.y - 8, 2, e.x, e.y - 8, r);
+        fg.addColorStop(0, 'rgba(255, 220, 180, 0.6)');
+        fg.addColorStop(1, 'rgba(255, 90, 60, 0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y - 8, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
   }
 
-  // Elemental body visual cues (Burning flames / Electric crackle / Frost mist)
+  // Elemental body visual cues (Burning flames / Rose Charm petals)
+  const statusMap = e.statuses as Partial<Record<string, number>>;
+  const charmTimer = statusMap.charm ?? 0;
+
   if (e.statuses.fire > 0) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -533,6 +1614,30 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     ctx.arc(e.x, e.y - 6, 26, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  }
+
+  if (charmTimer > 0) {
+    // Glowing rose-pink charm mist + swirling floating cherry-blossom petals
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const pulse = 0.28 + 0.14 * Math.sin(time * 6.5 + e.uid);
+    const r = e.isBoss ? 38 : 25;
+    const cg = ctx.createRadialGradient(e.x, e.y - 8, 3, e.x, e.y - 8, r);
+    cg.addColorStop(0, `rgba(255, 150, 205, ${pulse})`);
+    cg.addColorStop(1, 'rgba(255, 86, 158, 0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y - 8, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    const orbitR = e.isBoss ? 26 : 18;
+    for (let i = 0; i < 4; i++) {
+      const ang = time * 3.1 + i * (Math.PI / 2) + e.uid;
+      const px = e.x + Math.cos(ang) * orbitR;
+      const py = e.y - 12 + Math.sin(ang * 1.4) * 11;
+      drawRosePetal(ctx, px, py, e.isBoss ? 3.8 : 3.0, ang * 1.5, 0.85);
+    }
   }
 
   if (e.stunTimer > 0) {
@@ -565,14 +1670,15 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     ctx.fillText(e.name, e.x, by - 5);
   }
 
-  const badges: Array<{ key: StatusEffect; text: string; bg: string }> = [
+  const badges: Array<{ key: StatusEffect | 'charm'; text: string; bg: string }> = [
     { key: 'wind', text: '风', bg: '#5ad2f4' },
     { key: 'fire', text: '火', bg: '#ff6d2e' },
     { key: 'water', text: '水', bg: '#3c99ff' },
     { key: 'lightning', text: '雷', bg: '#b47aff' },
-    { key: 'armorBreak', text: '破', bg: '#ff4757' }
+    { key: 'armorBreak', text: '破', bg: '#ff4757' },
+    { key: 'charm', text: '魅', bg: '#ff6ea8' }
   ];
-  const active = badges.filter((b) => e.statuses[b.key] > 0);
+  const active = badges.filter((b) => (statusMap[b.key] ?? 0) > 0);
   if (active.length > 0) {
     const startX = e.x - ((active.length - 1) * 15) / 2;
     active.forEach((b, idx) => {
@@ -644,5 +1750,421 @@ export function drawGrainOrb(ctx: CanvasRenderingContext2D, orb: GrainOrb, time:
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('粮', 0, 3);
+  ctx.restore();
+}
+
+/**
+ * Renders a realistic glowing iron-bound wooden Han war supply chest (`军需宝箱`)
+ * with sunlit golden rays, pulsing ground beckon ring, and floating `军需` seal.
+ */
+export function drawSupplyCrate(
+  ctx: CanvasRenderingContext2D,
+  crate: { x: number; y: number; uid: number; kind?: string },
+  time: number
+): void {
+  const bob = Math.sin(time * 4.2 + crate.uid) * 2.8;
+  const pulse = 0.65 + 0.35 * Math.sin(time * 5.8 + crate.uid);
+  const footY = crate.y + 16;
+
+  // Ground shadow + golden clickable pulse ring
+  drawGroundShadow(ctx, crate.x, footY, 20, 7.5, 0.44);
+
+  ctx.save();
+  const ringR = 23 + Math.sin(time * 5 + crate.uid) * 2.5;
+  ctx.strokeStyle = `rgba(255, 218, 102, ${0.42 + pulse * 0.38})`;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.ellipse(crate.x, footY - 1, ringR, ringR * 0.38, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Additive rotating golden sunlit rays behind chest
+  ctx.save();
+  ctx.translate(crate.x, crate.y - 2 + bob);
+  ctx.globalCompositeOperation = 'lighter';
+  const halo = ctx.createRadialGradient(0, 0, 3, 0, 0, 34);
+  halo.addColorStop(0, `rgba(255, 228, 128, ${0.48 * pulse})`);
+  halo.addColorStop(0.55, `rgba(255, 180, 56, ${0.22 * pulse})`);
+  halo.addColorStop(1, 'rgba(255, 150, 30, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, 0, 34, 0, Math.PI * 2);
+  ctx.fill();
+
+  const rayCount = 6;
+  for (let i = 0; i < rayCount; i++) {
+    const ang = time * 0.65 + (i * Math.PI * 2) / rayCount + crate.uid;
+    ctx.save();
+    ctx.rotate(ang);
+    const rg = ctx.createLinearGradient(0, 0, 30, 0);
+    rg.addColorStop(0, `rgba(255, 236, 158, ${0.32 * pulse})`);
+    rg.addColorStop(1, 'rgba(255, 200, 80, 0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.moveTo(0, -1.5);
+    ctx.lineTo(30, -5);
+    ctx.lineTo(30, 5);
+    ctx.lineTo(0, 1.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // Realistic 2.5D Iron-Bound Wooden Han War Supply Chest
+  ctx.translate(crate.x, crate.y + bob);
+
+  // Chest front body (weathered lacquered timber)
+  const bodyGrad = ctx.createLinearGradient(-16, -6, 16, 12);
+  bodyGrad.addColorStop(0, '#8f5d32');
+  bodyGrad.addColorStop(0.55, '#683f1e');
+  bodyGrad.addColorStop(1, '#3d220e');
+  ctx.fillStyle = bodyGrad;
+  ctx.beginPath();
+  ctx.roundRect(-16, -4, 32, 16, 2.5);
+  ctx.fill();
+
+  // Chest beveled top lid catching warm top-left sunlight
+  const lidGrad = ctx.createLinearGradient(-17, -14, 17, -3);
+  lidGrad.addColorStop(0, '#ba8248');
+  lidGrad.addColorStop(0.5, '#8a582b');
+  lidGrad.addColorStop(1, '#4c2c12');
+  ctx.fillStyle = lidGrad;
+  ctx.beginPath();
+  ctx.moveTo(-17, -4);
+  ctx.lineTo(-14.5, -13);
+  ctx.lineTo(14.5, -13);
+  ctx.lineTo(17, -4);
+  ctx.closePath();
+  ctx.fill();
+
+  // Horizontal plank seam + golden interior gleam peeking under lid
+  ctx.fillStyle = `rgba(255, 232, 138, ${0.45 + pulse * 0.4})`;
+  ctx.fillRect(-15.5, -4.5, 31, 1.3);
+
+  // Dark forged iron vertical reinforcement bands & corner clasps
+  const ironGrad = ctx.createLinearGradient(0, -13, 0, 12);
+  ironGrad.addColorStop(0, '#5a5c63');
+  ironGrad.addColorStop(0.5, '#2b2d33');
+  ironGrad.addColorStop(1, '#191a1f');
+  ctx.fillStyle = ironGrad;
+  ctx.fillRect(-13, -12.6, 3.4, 24.4);
+  ctx.fillRect(9.6, -12.6, 3.4, 24.4);
+  ctx.fillRect(-16.5, 9.6, 33, 2.5);
+
+  // Sculpted brass/gold central war-chest padlock plate
+  const lockGrad = ctx.createLinearGradient(-4, -7, 4, 3);
+  lockGrad.addColorStop(0, '#fff0a8');
+  lockGrad.addColorStop(0.5, '#e2b042');
+  lockGrad.addColorStop(1, '#8c5f18');
+  ctx.fillStyle = lockGrad;
+  ctx.beginPath();
+  ctx.roundRect(-4.2, -6.2, 8.4, 8.6, 2);
+  ctx.fill();
+  ctx.fillStyle = '#33200a';
+  ctx.beginPath();
+  ctx.arc(0, -2.0, 1.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle brass rivets along iron bands
+  ctx.fillStyle = '#e5be64';
+  for (const rx of [-11.3, 11.3]) {
+    for (const ry of [-9.5, 0.5, 7.5]) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 0.85, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Rising golden sparkles above crate
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 3; i++) {
+    const p = (time * 1.15 + i * 0.34 + crate.uid * 0.19) % 1;
+    const sx = -10 + i * 10 + Math.sin(time * 5 + i) * 2.5;
+    const sy = -14 - p * 18;
+    ctx.fillStyle = `rgba(255, 242, 168, ${Math.sin(p * Math.PI) * 0.9})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.6 * (1 - p * 0.35), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Floating bronze-framed `军需` seal badge above chest
+  const tagY = -23 + Math.sin(time * 5.2 + crate.uid) * 1.8;
+  ctx.fillStyle = 'rgba(24, 15, 8, 0.88)';
+  ctx.beginPath();
+  ctx.roundRect(-16, tagY - 7.5, 32, 15, 4);
+  ctx.fill();
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffe999';
+  ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(crate.kind === 'rage' ? '战意' : '军需', 0, tagY + 0.5);
+  ctx.textBaseline = 'alphabetic';
+
+  ctx.restore();
+}
+
+/**
+ * Renders a realistic 2.5D capturable Strategic Outpost (`中线烽火据点`)
+ * with carved stone beacon brazier, animated beacon fire, fluttering capture banner,
+ * and perspective circular radial capture progress ring.
+ */
+export function drawStrategicOutpost(
+  ctx: CanvasRenderingContext2D,
+  outpost: {
+    x: number;
+    y: number;
+    progress: number;
+    owner: 'neutral' | 'player' | 'enemy';
+    label?: string;
+  },
+  time: number
+): void {
+  const footY = outpost.y + 18;
+  const pct = Math.min(1, Math.abs(outpost.progress) / 100);
+  const leaningPlayer = outpost.owner === 'player' || (outpost.owner === 'neutral' && outpost.progress > 0);
+  const leaningEnemy = outpost.owner === 'enemy' || (outpost.owner === 'neutral' && outpost.progress < 0);
+
+  const ringColor = leaningPlayer
+    ? '#4ee89a'
+    : leaningEnemy
+    ? '#ff4d5e'
+    : '#c8bfa8';
+  const glowRgb = leaningPlayer
+    ? '78, 232, 154'
+    : leaningEnemy
+    ? '255, 77, 94'
+    : '218, 198, 148';
+
+  // 1. Tactical ground capture zone + circular radial progress ring in 2.5D perspective
+  ctx.save();
+  ctx.translate(outpost.x, footY - 1);
+  ctx.scale(1, 0.4);
+
+  // Subtle etched stone territory circle
+  const zoneGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, 48);
+  zoneGrad.addColorStop(0, `rgba(${glowRgb}, ${outpost.owner === 'neutral' ? 0.08 : 0.22})`);
+  zoneGrad.addColorStop(0.78, `rgba(${glowRgb}, ${outpost.owner === 'neutral' ? 0.05 : 0.14})`);
+  zoneGrad.addColorStop(1, `rgba(${glowRgb}, 0)`);
+  ctx.fillStyle = zoneGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, 48, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Base recessed capture ring track
+  ctx.strokeStyle = 'rgba(20, 16, 12, 0.62)';
+  ctx.lineWidth = 5.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 42, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(195, 180, 152, 0.34)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(0, 0, 42, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Radial capture progress arc sweeping clockwise from top (-PI/2)
+  if (pct > 0.01) {
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 4.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, 42, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2);
+    ctx.stroke();
+
+    // Inner golden trim when fully captured
+    if (outpost.owner !== 'neutral') {
+      ctx.strokeStyle = outpost.owner === 'player' ? 'rgba(255, 228, 122, 0.72)' : 'rgba(255, 148, 120, 0.72)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 36, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // Ground shadow under stone beacon pedestal & flagpole
+  drawGroundShadow(ctx, outpost.x, footY, 22, 8.5, 0.48);
+
+  // 2. Tall weathered timber flagpole + live animated fluttering capture banner
+  const poleX = outpost.x + 14;
+  const poleBaseY = footY - 4;
+  const poleTopY = footY - 62;
+  ctx.save();
+  const poleGrad = ctx.createLinearGradient(poleX - 1.5, 0, poleX + 2, 0);
+  poleGrad.addColorStop(0, '#8a6946');
+  poleGrad.addColorStop(0.5, '#593f26');
+  poleGrad.addColorStop(1, '#2e1e11');
+  ctx.fillStyle = poleGrad;
+  ctx.fillRect(poleX - 1.6, poleTopY, 3.2, poleBaseY - poleTopY);
+
+  // Banner colors matching ownership: neutral grey / emerald-gold Han / crimson Wei
+  const bannerPal =
+    outpost.owner === 'player'
+      ? { dark: '#14663c', lit: '#2ec976', trim: '#ffe078' }
+      : outpost.owner === 'enemy'
+      ? { dark: '#66121c', lit: '#d42c3e', trim: '#ffb088' }
+      : { dark: '#4d4a45', lit: '#8c867c', trim: '#d6ccb8' };
+
+  drawFlutteringPennant(
+    ctx,
+    poleX + 1,
+    poleTopY + 2,
+    24,
+    13,
+    1,
+    time,
+    outpost.x * 0.13 + outpost.y * 0.07,
+    bannerPal.dark,
+    bannerPal.lit,
+    bannerPal.trim
+  );
+  ctx.restore();
+
+  // 3. Realistic 2.5D Carved Stone Beacon Brazier Pedestal
+  ctx.save();
+  ctx.translate(outpost.x - 4, footY - 2);
+
+  // Lower stone plinth
+  const plinthGrad = ctx.createLinearGradient(-16, -6, 16, 4);
+  plinthGrad.addColorStop(0, '#9c9282');
+  plinthGrad.addColorStop(0.5, '#6b6358');
+  plinthGrad.addColorStop(1, '#3b352f');
+  ctx.fillStyle = plinthGrad;
+  ctx.beginPath();
+  ctx.moveTo(-16, 1);
+  ctx.lineTo(-13, -7);
+  ctx.lineTo(13, -7);
+  ctx.lineTo(16, 1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Tapered carved stone pillar shaft
+  const shaftGrad = ctx.createLinearGradient(-11, -24, 11, -7);
+  shaftGrad.addColorStop(0, '#aba08e');
+  shaftGrad.addColorStop(0.55, '#736a5e');
+  shaftGrad.addColorStop(1, '#3d3730');
+  ctx.fillStyle = shaftGrad;
+  ctx.beginPath();
+  ctx.moveTo(-11, -7);
+  ctx.lineTo(-8.5, -24);
+  ctx.lineTo(8.5, -24);
+  ctx.lineTo(11, -7);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cast-iron beacon fire bowl atop stone column
+  const bowlGrad = ctx.createLinearGradient(-12, -31, 12, -22);
+  bowlGrad.addColorStop(0, '#5a5c64');
+  bowlGrad.addColorStop(0.5, '#2b2d33');
+  bowlGrad.addColorStop(1, '#16171c');
+  ctx.fillStyle = bowlGrad;
+  ctx.beginPath();
+  ctx.moveTo(-12.5, -30);
+  ctx.lineTo(12.5, -30);
+  ctx.quadraticCurveTo(10, -23, 7, -23);
+  ctx.lineTo(-7, -23);
+  ctx.quadraticCurveTo(-10, -23, -12.5, -30);
+  ctx.closePath();
+  ctx.fill();
+
+  // Glowing ember bed inside brazier bowl
+  const fireAmp = outpost.owner === 'neutral' ? 0.35 + pct * 0.45 : 1.0;
+  const flicker = 0.8 + 0.2 * Math.sin(time * 15 + outpost.x);
+
+  ctx.fillStyle =
+    outpost.owner === 'player'
+      ? '#ffdf78'
+      : outpost.owner === 'enemy'
+      ? '#ff6b4a'
+      : '#c97c38';
+  ctx.beginPath();
+  ctx.ellipse(0, -30, 9.5, 2.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Animated beacon flame tongues & smoke wisp
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const flameH = (12 + 10 * fireAmp) * flicker;
+  const sway = Math.sin(time * 9.5 + outpost.x) * 2.4;
+
+  // Outer radial beacon glow
+  const fHalo = ctx.createRadialGradient(0, -34, 2, 0, -34, 24 * fireAmp + 6);
+  fHalo.addColorStop(0, `rgba(${glowRgb}, ${0.52 * fireAmp * flicker})`);
+  fHalo.addColorStop(0.55, `rgba(255, 168, 56, ${0.32 * fireAmp})`);
+  fHalo.addColorStop(1, 'rgba(255, 120, 20, 0)');
+  ctx.fillStyle = fHalo;
+  ctx.beginPath();
+  ctx.arc(0, -34, 24 * fireAmp + 6, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Layered flickering flame lick
+  const flameGrad = ctx.createLinearGradient(0, -30, 0, -30 - flameH);
+  if (outpost.owner === 'player') {
+    flameGrad.addColorStop(0, 'rgba(255, 248, 192, 0.95)');
+    flameGrad.addColorStop(0.5, 'rgba(104, 245, 162, 0.82)');
+    flameGrad.addColorStop(1, 'rgba(255, 210, 82, 0)');
+  } else if (outpost.owner === 'enemy') {
+    flameGrad.addColorStop(0, 'rgba(255, 232, 160, 0.95)');
+    flameGrad.addColorStop(0.45, 'rgba(255, 76, 68, 0.86)');
+    flameGrad.addColorStop(1, 'rgba(180, 16, 26, 0)');
+  } else {
+    flameGrad.addColorStop(0, 'rgba(255, 224, 145, 0.85)');
+    flameGrad.addColorStop(0.6, 'rgba(255, 134, 48, 0.6)');
+    flameGrad.addColorStop(1, 'rgba(200, 70, 20, 0)');
+  }
+  ctx.fillStyle = flameGrad;
+  ctx.beginPath();
+  ctx.moveTo(-7.5, -30);
+  ctx.quadraticCurveTo(-5, -30 - flameH * 0.65, sway, -30 - flameH);
+  ctx.quadraticCurveTo(5, -30 - flameH * 0.65, 7.5, -30);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Gentle rising smoke wisp above beacon
+  for (let i = 0; i < 2; i++) {
+    const p = (time * 0.55 + i * 0.5 + outpost.x * 0.03) % 1;
+    const sx = p * 12 + Math.sin(time * 2.6 + i * 2) * 3;
+    const sy = -38 - p * 26;
+    const sr = 3.5 + p * 7;
+    const sa = Math.sin(p * Math.PI) * 0.22;
+    const sg = ctx.createRadialGradient(sx, sy, 1, sx, sy, sr);
+    sg.addColorStop(0, `rgba(175, 168, 160, ${sa})`);
+    sg.addColorStop(1, 'rgba(90, 86, 82, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // 4. Compact sculpted tactical status nameplate below outpost
+  const text =
+    outpost.label ??
+    (outpost.owner === 'player' ? '汉军烽火台' : outpost.owner === 'enemy' ? '敌占烽火台' : '中立烽火台');
+  ctx.save();
+  ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  const tw = ctx.measureText(text).width + 12;
+  const pillY = footY + 11;
+  ctx.fillStyle = 'rgba(16, 12, 8, 0.84)';
+  ctx.beginPath();
+  ctx.roundRect(outpost.x - tw / 2, pillY - 7, tw, 14, 4);
+  ctx.fill();
+  ctx.strokeStyle = ringColor;
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.fillStyle =
+    outpost.owner === 'player' ? '#b8ffd8' : outpost.owner === 'enemy' ? '#ffb8c0' : '#eadfc8';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, outpost.x, pillY + 0.5);
+  ctx.textBaseline = 'alphabetic';
   ctx.restore();
 }

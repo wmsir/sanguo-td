@@ -55,5 +55,39 @@ export const COMBO_DEFS: ComboDef[] = [
     passiveDesc: '曹操+郭嘉同场：全部粮仓、工坊、箭塔与兵营运转速度+25%',
     ultDesc: '5路齐出虎豹重骑冲击全阵，携雷云暴击沿途敌军并重锤敌方大营！',
     color: '#c77dff'
+  },
+  {
+    id: 'yingxiong',
+    name: '英雄美人',
+    ultName: '无双闭月舞',
+    heroes: ['lubu', 'diaochan'],
+    minCountForMinor: 2,
+    minorDesc: '吕布攻击+30%并附15%吸血，貂蝉魅惑+1秒',
+    passiveDesc: '吕布+貂蝉同场：吕布攻击+30%且攻击回复15%生命，貂蝉魅惑延长1秒',
+    ultDesc: '漫天花雨全场魅惑2.8秒！吕布策赤兔三路烈焰画戟破阵并重创敌方大营！',
+    color: '#ff6699'
+  },
+  {
+    id: 'wuhu',
+    name: '五虎上将',
+    ultName: '五虎震天威',
+    heroes: ['guanyu', 'zhangfei', 'zhaoyun', 'huangzhong'],
+    minCountForMinor: 2,
+    minCountForFull: 3,
+    minorDesc: '2位五虎同场：五虎上将攻击+15%',
+    passiveDesc: '3位及以上五虎同场：五虎上将攻击+20%且享22%暴击率，解锁合体技！',
+    ultDesc: '五路同步金光震荡、流星箭雨与银龙突袭横扫全战场，巨力粉碎敌方大营！',
+    color: '#ffbe3b'
+  },
+  {
+    id: 'jiangdong',
+    name: '江东豪杰',
+    ultName: '火凤雷凰舞',
+    heroes: ['zhouyu', 'sunshangxiang'],
+    minCountForMinor: 2,
+    minorDesc: '全队火/雷武将攻速+25%',
+    passiveDesc: '周瑜+孙尚香同场：全队火属性与雷属性武将攻速提升25%',
+    ultDesc: '三路炽焰火船齐发，漫天雷光乾坤圈全屏弹射引爆烈焰与雷暴！',
+    color: '#ff7f45'
   }
 ];

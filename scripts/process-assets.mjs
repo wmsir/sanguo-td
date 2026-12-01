@@ -226,14 +226,17 @@ async function removeBackgroundToPng(inputPath, outPath, opts) {
   return { cropW, cropH };
 }
 
-async function makeHeroPortrait(cleanPngPath, outPath) {
+async function makeHeroPortrait(cleanPngPath, outPath, opts = {}) {
   const meta = await sharp(cleanPngPath).metadata();
   const w = meta.width || 240;
   const h = meta.height || 240;
-  // Crop upper 58% bust centered horizontally for commanding portrait framing
-  const size = Math.min(w, Math.round(h * 0.62));
-  const left = Math.max(0, Math.round((w - size) / 2));
-  const top = 0;
+  const { focusX = 0.5, focusY = 0, scale = 0.62 } = opts;
+  // Crop commanding square bust portrait focused cleanly on hero face & crown
+  const size = Math.max(48, Math.min(w, h, Math.round(Math.max(w, h) * scale)));
+  const maxLeft = Math.max(0, w - size);
+  const maxTop = Math.max(0, h - size);
+  const left = Math.max(0, Math.min(maxLeft, Math.round(w * focusX - size / 2)));
+  const top = Math.max(0, Math.min(maxTop, Math.round(h * focusY)));
 
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   await sharp(cleanPngPath)
@@ -244,7 +247,51 @@ async function makeHeroPortrait(cleanPngPath, outPath) {
 }
 
 async function main() {
-  console.log('Processing photorealistic Three Kingdoms assets...');
+  const onlyNewHeroes = process.argv.includes('--only-new-heroes');
+  console.log(
+    onlyNewHeroes
+      ? 'Processing 4 new v1.2 photorealistic heroes...'
+      : 'Processing photorealistic Three Kingdoms assets...'
+  );
+
+  const newHeroes = [
+    {
+      id: 'lubu',
+      mode: 'white',
+      src: path.join(ARTIFACT_DIR, 'hero_lubu_elevated_1796113599601.jpg'),
+      portrait: { focusX: 0.52, focusY: 0.14, scale: 0.44 }
+    },
+    {
+      id: 'diaochan',
+      mode: 'white',
+      src: path.join(ARTIFACT_DIR, 'hero_diaochan_1796113562394.jpg'),
+      portrait: { focusX: 0.36, focusY: 0.0, scale: 0.46 }
+    },
+    {
+      id: 'huangzhong',
+      mode: 'white',
+      src: path.join(ARTIFACT_DIR, 'hero_huangzhong_final_1796113624473.jpg'),
+      portrait: { focusX: 0.36, focusY: 0.07, scale: 0.48 }
+    },
+    {
+      id: 'sunshangxiang',
+      mode: 'white',
+      src: path.join(ARTIFACT_DIR, 'hero_sunshangxiang_1796113625027.jpg'),
+      portrait: { focusX: 0.58, focusY: 0.03, scale: 0.50 }
+    }
+  ];
+
+  if (onlyNewHeroes) {
+    fs.mkdirSync(path.join(OUT_DIR, 'portraits'), { recursive: true });
+    for (const h of newHeroes) {
+      const out = path.join(OUT_DIR, `heroes/${h.id}.png`);
+      await removeBackgroundToPng(h.src, out, { mode: h.mode, maxSize: 280 });
+      await makeHeroPortrait(out, path.join(OUT_DIR, `portraits/${h.id}.png`), h.portrait);
+      console.log(`✓ heroes/${h.id}.png + portrait`);
+    }
+    console.log('4 NEW HERO ASSETS PROCESSED SUCCESSFULLY!');
+    return;
+  }
 
   // 1. Battlefield Panorama Backdrop (1280 x 560)
   const mapSrc = findLatest('battlefield_base');
@@ -289,7 +336,7 @@ async function main() {
     console.log(`✓ buildings/${id}.png + thumb`);
   }
 
-  // 4. 8 Heroes + Portraits
+  // 4. 12 Heroes + Portraits (8 original + 4 pinned v1.2 additions)
   const heroes = [
     { id: 'liubei', mode: 'white' },
     { id: 'guanyu', mode: 'white' },
@@ -298,12 +345,14 @@ async function main() {
     { id: 'zhouyu', mode: 'white' },
     { id: 'zhaoyun', mode: 'green' },
     { id: 'caocao', mode: 'white' },
-    { id: 'guojia', mode: 'white' }
+    { id: 'guojia', mode: 'white' },
+    ...newHeroes
   ];
   for (const h of heroes) {
     const out = path.join(OUT_DIR, `heroes/${h.id}.png`);
-    await removeBackgroundToPng(findLatest(`hero_${h.id}`), out, { mode: h.mode, maxSize: 280 });
-    await makeHeroPortrait(out, path.join(OUT_DIR, `portraits/${h.id}.png`));
+    const src = h.src || findLatest(`hero_${h.id}`);
+    await removeBackgroundToPng(src, out, { mode: h.mode, maxSize: 280 });
+    await makeHeroPortrait(out, path.join(OUT_DIR, `portraits/${h.id}.png`), h.portrait);
     console.log(`✓ heroes/${h.id}.png + portrait`);
   }
 

@@ -2,7 +2,7 @@ import { CampaignDef, TerrainType } from '../types';
 
 function makeGrid(overrides: Array<[number, number, TerrainType]>): TerrainType[][] {
   const grid: TerrainType[][] = Array.from({ length: 5 }, () =>
-    Array.from({ length: 9 }, () => 'plain' as TerrainType)
+    Array.from({ length: 15 }, () => 'plain' as TerrainType)
   );
   for (const [r, c, t] of overrides) {
     if (grid[r] && grid[r][c]) {
@@ -22,12 +22,20 @@ export const CAMPAIGNS: CampaignDef[] = [
     startGrain: 240,
     startIron: 100,
     enemyFortressHp: 1400,
-    availableHeroes: ['liubei', 'guanyu', 'zhangfei'],
+    availableHeroes: ['liubei', 'guanyu', 'zhangfei', 'sunshangxiang'],
     terrainPreset: makeGrid([
       [1, 2, 'highland'],
       [3, 2, 'highland'],
       [2, 5, 'grass_oil'],
-      [2, 6, 'grass_oil']
+      [2, 6, 'grass_oil'],
+      [1, 7, 'grass_oil'],
+      [3, 7, 'grass_oil'],
+      [0, 8, 'highland'],
+      [4, 8, 'highland'],
+      [2, 11, 'grass_oil'],
+      [1, 12, 'grass_oil'],
+      [2, 12, 'grass_oil'],
+      [3, 12, 'grass_oil']
     ]),
     waves: [
       {
@@ -71,7 +79,7 @@ export const CAMPAIGNS: CampaignDef[] = [
     startGrain: 250,
     startIron: 110,
     enemyFortressHp: 2000,
-    availableHeroes: ['liubei', 'guanyu', 'zhangfei', 'zhugeliang', 'zhouyu'],
+    availableHeroes: ['liubei', 'guanyu', 'zhangfei', 'sunshangxiang', 'zhugeliang', 'zhouyu', 'huangzhong'],
     terrainPreset: makeGrid([
       [1, 1, 'highland'],
       [3, 1, 'highland'],
@@ -81,7 +89,19 @@ export const CAMPAIGNS: CampaignDef[] = [
       [2, 5, 'grass_oil'],
       [2, 6, 'grass_oil'],
       [3, 4, 'grass_oil'],
-      [3, 5, 'grass_oil']
+      [3, 5, 'grass_oil'],
+      [0, 7, 'highland'],
+      [4, 7, 'highland'],
+      [1, 9, 'grass_oil'],
+      [1, 10, 'grass_oil'],
+      [2, 9, 'grass_oil'],
+      [2, 10, 'grass_oil'],
+      [2, 11, 'grass_oil'],
+      [3, 9, 'grass_oil'],
+      [3, 10, 'grass_oil'],
+      [2, 12, 'grass_oil'],
+      [0, 12, 'highland'],
+      [4, 12, 'highland']
     ]),
     waves: [
       {
@@ -126,18 +146,40 @@ export const CAMPAIGNS: CampaignDef[] = [
     startGrain: 270,
     startIron: 125,
     enemyFortressHp: 2600,
-    availableHeroes: ['liubei', 'guanyu', 'zhangfei', 'zhugeliang', 'zhouyu', 'zhaoyun', 'caocao'],
+    availableHeroes: [
+      'liubei',
+      'guanyu',
+      'zhangfei',
+      'sunshangxiang',
+      'zhugeliang',
+      'zhouyu',
+      'zhaoyun',
+      'huangzhong',
+      'diaochan',
+      'caocao'
+    ],
     terrainPreset: makeGrid([
+      [0, 1, 'highland'],
+      [2, 2, 'highland'],
+      [4, 1, 'highland'],
       [0, 4, 'water'],
       [1, 4, 'water'],
       [2, 4, 'water'],
       [3, 4, 'water'],
       [4, 4, 'water'],
-      [2, 2, 'highland'],
-      [0, 1, 'highland'],
-      [4, 1, 'highland'],
       [1, 6, 'grass_oil'],
-      [3, 6, 'grass_oil']
+      [3, 6, 'grass_oil'],
+      [2, 7, 'highland'],
+      [0, 9, 'water'],
+      [1, 9, 'water'],
+      [3, 9, 'water'],
+      [4, 9, 'water'],
+      [2, 10, 'water'],
+      [0, 11, 'highland'],
+      [4, 11, 'highland'],
+      [1, 12, 'grass_oil'],
+      [2, 12, 'grass_oil'],
+      [3, 12, 'grass_oil']
     ]),
     waves: [
       {
@@ -182,8 +224,24 @@ export const CAMPAIGNS: CampaignDef[] = [
     startGrain: 300,
     startIron: 140,
     enemyFortressHp: 3400,
-    availableHeroes: ['liubei', 'guanyu', 'zhangfei', 'zhugeliang', 'zhouyu', 'zhaoyun', 'caocao', 'guojia'],
+    availableHeroes: [
+      'liubei',
+      'guanyu',
+      'zhangfei',
+      'sunshangxiang',
+      'zhugeliang',
+      'zhouyu',
+      'zhaoyun',
+      'huangzhong',
+      'diaochan',
+      'caocao',
+      'guojia',
+      'lubu'
+    ],
     terrainPreset: makeGrid([
+      [0, 1, 'highland'],
+      [2, 1, 'highland'],
+      [4, 1, 'highland'],
       [1, 3, 'water'],
       [2, 3, 'water'],
       [3, 3, 'water'],
@@ -192,10 +250,21 @@ export const CAMPAIGNS: CampaignDef[] = [
       [2, 5, 'grass_oil'],
       [3, 5, 'grass_oil'],
       [4, 5, 'grass_oil'],
+      [1, 6, 'grass_oil'],
       [2, 6, 'grass_oil'],
-      [0, 1, 'highland'],
-      [2, 1, 'highland'],
-      [4, 1, 'highland']
+      [3, 6, 'grass_oil'],
+      [0, 8, 'highland'],
+      [2, 8, 'highland'],
+      [4, 8, 'highland'],
+      [0, 10, 'water'],
+      [1, 10, 'water'],
+      [2, 10, 'water'],
+      [3, 10, 'water'],
+      [4, 10, 'water'],
+      [1, 12, 'grass_oil'],
+      [2, 12, 'grass_oil'],
+      [3, 12, 'grass_oil'],
+      [2, 13, 'grass_oil']
     ]),
     waves: [
       {
@@ -243,7 +312,20 @@ export const CAMPAIGNS: CampaignDef[] = [
     startGrain: 340,
     startIron: 160,
     enemyFortressHp: 3000,
-    availableHeroes: ['liubei', 'guanyu', 'zhangfei', 'zhugeliang', 'zhouyu', 'zhaoyun', 'caocao', 'guojia'],
+    availableHeroes: [
+      'liubei',
+      'guanyu',
+      'zhangfei',
+      'sunshangxiang',
+      'zhugeliang',
+      'zhouyu',
+      'zhaoyun',
+      'huangzhong',
+      'diaochan',
+      'caocao',
+      'guojia',
+      'lubu'
+    ],
     unlockAllTech: true,
     terrainPreset: makeGrid([
       [0, 1, 'highland'],
@@ -255,7 +337,19 @@ export const CAMPAIGNS: CampaignDef[] = [
       [1, 5, 'grass_oil'],
       [2, 5, 'grass_oil'],
       [3, 5, 'grass_oil'],
-      [2, 6, 'grass_oil']
+      [2, 6, 'grass_oil'],
+      [0, 7, 'highland'],
+      [4, 7, 'highland'],
+      [2, 8, 'grass_oil'],
+      [1, 9, 'grass_oil'],
+      [2, 9, 'grass_oil'],
+      [3, 9, 'grass_oil'],
+      [1, 11, 'water'],
+      [2, 11, 'water'],
+      [3, 11, 'water'],
+      [0, 13, 'highland'],
+      [2, 13, 'highland'],
+      [4, 13, 'highland']
     ]),
     waves: [
       {
@@ -284,6 +378,65 @@ export const CAMPAIGNS: CampaignDef[] = [
           { delay: 8, row: 2, kind: 'ram', count: 2, spacing: 3.5 },
           { delay: 12, row: 0, kind: 'cavalry', count: 4, spacing: 1.8 },
           { delay: 14, row: 4, kind: 'archer', count: 4, spacing: 1.5 }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'endless',
+    index: 6,
+    name: '无尽烽火 · 极限守关',
+    subtitle: '无限波次极限挑战！全12名将解锁，每波献策、每3波Boss压境，冲击最高波次纪录！',
+    difficulty: '无尽极限',
+    startGrain: 300,
+    startIron: 140,
+    enemyFortressHp: 4500,
+    isEndless: true,
+    availableHeroes: [
+      'liubei',
+      'guanyu',
+      'zhangfei',
+      'sunshangxiang',
+      'zhugeliang',
+      'zhouyu',
+      'zhaoyun',
+      'huangzhong',
+      'diaochan',
+      'caocao',
+      'guojia',
+      'lubu'
+    ],
+    terrainPreset: makeGrid([
+      [0, 1, 'highland'],
+      [2, 1, 'highland'],
+      [4, 1, 'highland'],
+      [1, 3, 'water'],
+      [2, 3, 'water'],
+      [3, 3, 'water'],
+      [0, 5, 'grass_oil'],
+      [1, 5, 'grass_oil'],
+      [2, 5, 'grass_oil'],
+      [3, 5, 'grass_oil'],
+      [4, 5, 'grass_oil'],
+      [2, 6, 'grass_oil'],
+      [0, 7, 'highland'],
+      [4, 7, 'highland'],
+      [1, 9, 'water'],
+      [2, 9, 'water'],
+      [3, 9, 'water'],
+      [1, 11, 'grass_oil'],
+      [2, 11, 'grass_oil'],
+      [3, 11, 'grass_oil'],
+      [0, 12, 'highland'],
+      [4, 12, 'highland']
+    ]),
+    waves: [
+      {
+        name: '无尽第 1 波：先遣斥候',
+        spawns: [
+          { delay: 1.8, row: 2, kind: 'infantry', count: 4, spacing: 1.6 },
+          { delay: 5.5, row: 1, kind: 'archer', count: 3, spacing: 1.8 },
+          { delay: 9.5, row: 3, kind: 'cavalry', count: 2, spacing: 2.2 }
         ]
       }
     ]

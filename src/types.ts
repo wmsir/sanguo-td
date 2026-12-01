@@ -1,6 +1,6 @@
 export type ElementType = 'wind' | 'fire' | 'water' | 'lightning' | 'physical' | 'support';
 
-export type StatusEffect = 'wind' | 'fire' | 'water' | 'lightning' | 'armorBreak';
+export type StatusEffect = 'wind' | 'fire' | 'water' | 'lightning' | 'armorBreak' | 'charm';
 
 export type TerrainType = 'plain' | 'grass_oil' | 'water' | 'highland';
 
@@ -14,7 +14,11 @@ export type HeroId =
   | 'zhouyu'
   | 'zhaoyun'
   | 'caocao'
-  | 'guojia';
+  | 'guojia'
+  | 'lubu'
+  | 'diaochan'
+  | 'huangzhong'
+  | 'sunshangxiang';
 
 export type BuildingId =
   | 'granary'
@@ -39,13 +43,18 @@ export type ComboId =
   | 'chibi'
   | 'shuiyan'
   | 'longdan'
-  | 'weiwu';
+  | 'weiwu'
+  | 'yingxiong'
+  | 'wuhu'
+  | 'jiangdong';
+
+export type CommanderSkillId = 'artillery' | 'reinforce';
 
 export interface HeroDef {
   id: HeroId;
   name: string;
   title: string;
-  faction: 'shu' | 'wu' | 'wei';
+  faction: 'shu' | 'wu' | 'wei' | 'qun';
   tier: 1 | 2 | 3;
   grainCost: number;
   ironCost: number;
@@ -83,6 +92,7 @@ export interface ComboDef {
   ultName: string;
   heroes: HeroId[];
   minCountForMinor: number;
+  minCountForFull?: number;
   minorDesc: string;
   passiveDesc: string;
   ultDesc: string;
@@ -122,6 +132,7 @@ export interface CampaignDef {
   enemyFortressHp: number;
   availableHeroes: HeroId[];
   unlockAllTech?: boolean;
+  isEndless?: boolean;
   terrainPreset: TerrainType[][];
   waves: WaveDef[];
 }
@@ -222,7 +233,20 @@ export interface EnemyInstance {
 export interface Projectile {
   uid: number;
   fromEnemy: boolean;
-  kind: 'arrow' | 'fire_arrow' | 'boulder' | 'wind_blade' | 'lightning_orb' | 'water_wave' | 'fireboat' | 'sword_beam' | 'frost_bolt';
+  kind:
+    | 'arrow'
+    | 'fire_arrow'
+    | 'boulder'
+    | 'wind_blade'
+    | 'lightning_orb'
+    | 'water_wave'
+    | 'fireboat'
+    | 'sword_beam'
+    | 'frost_bolt'
+    | 'petal_ribbon'
+    | 'sniper_arrow'
+    | 'meteor_arrow'
+    | 'chakram';
   row: number;
   x: number;
   y: number;
@@ -236,12 +260,36 @@ export interface Projectile {
   dmg: number;
   splashRadius: number;
   pierce: number;
+  bouncesLeft?: number;
   hitIds: Set<number>;
   applyStatus?: StatusEffect;
+  extraStatus?: StatusEffect;
   siegeMult: number;
   isAssaultCrit?: boolean;
   life: number;
   color: string;
+}
+
+export interface StrategicOutpost {
+  id: number;
+  label: string;
+  row: number;
+  col: number;
+  x: number;
+  y: number;
+  progress: number; // -100..+100 (+100 = player captured)
+  owner: 'neutral' | 'player' | 'enemy';
+}
+
+export interface SupplyCrate {
+  uid: number;
+  x: number;
+  y: number;
+  targetY: number;
+  age: number;
+  maxAge: number;
+  kind: 'resources' | 'combo';
+  collected: boolean;
 }
 
 export interface SlashEffect {
