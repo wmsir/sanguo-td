@@ -236,7 +236,14 @@ body {
 .siege-fortify-btn:active:not(:disabled),
 .btn-auto-upgrade:active:not(:disabled),
 .early-wave-btn:active:not(:disabled),
-.placement-cancel-btn:active:not(:disabled) {
+.placement-cancel-btn:active:not(:disabled),
+.troop-main-btn:active:not(:disabled),
+.troop-rally-btn:active:not(:disabled),
+.troop-form-btn:active:not(:disabled),
+.troop-cfg-btn:active:not(:disabled),
+.formation-preset-btn:active:not(:disabled),
+.troop-order-chip:active:not(:disabled),
+.insp-train-btn:active:not(:disabled) {
   transform: translateY(1px);
   filter: brightness(0.96);
 }
@@ -1124,12 +1131,577 @@ body {
   max-width: min(440px, calc(100% - 332px));
 }
 
+.placement-hint-bar.above-troop-bar {
+  bottom: 56px;
+}
+
+.placement-hint-bar.above-troop-bar.avoid-inspector {
+  left: 12px;
+  bottom: 56px;
+  transform: none;
+  max-width: min(440px, calc(100% - 332px));
+}
+
 .placement-hint-bar.above-tutorial {
   bottom: 96px;
 }
 
+.placement-hint-bar.above-troop-bar.above-tutorial {
+  bottom: 102px;
+}
+
 .placement-hint-bar.above-squad {
   bottom: 104px;
+}
+
+.placement-hint-bar.above-troop-bar.above-squad {
+  bottom: 146px;
+}
+
+.inspector.above-troop-bar {
+  bottom: 58px;
+}
+
+.squad-bar.above-troop-bar {
+  bottom: 56px;
+}
+
+.tutorial-bar.above-troop-bar {
+  bottom: 56px;
+}
+
+.voice-subtitle.above-troop-bar {
+  bottom: 58px;
+}
+
+/* ==================== Development Mode Per-Unit-Class Quick Command Bar ==================== */
+.troop-cmd-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 196px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(42, 29, 18, 0.96) 0%, rgba(20, 14, 9, 0.98) 100%);
+  border: 1.5px solid #c59546;
+  box-shadow: inset 0 1px 0 rgba(255, 234, 178, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.52), 0 8px 24px rgba(0, 0, 0, 0.84);
+  z-index: 24;
+  white-space: nowrap;
+}
+
+.troop-cluster {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid #7d5d32;
+  background: rgba(16, 11, 8, 0.82);
+  flex-shrink: 0;
+}
+
+.troop-cluster.cav {
+  border-color: #b54f3c;
+}
+
+.troop-cluster.inf {
+  border-color: #3d8e68;
+}
+
+.troop-cluster.rng {
+  border-color: #4683b5;
+}
+
+.troop-main-btn {
+  padding: 4px 8px;
+  border: none;
+  background: linear-gradient(180deg, #3c291c 0%, #22160e 100%);
+  color: #f7ebd2;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1.2;
+  transition: filter 0.14s ease, background 0.14s ease, transform 0.08s ease;
+}
+
+.troop-main-btn.cav {
+  background: linear-gradient(180deg, #52241d 0%, #2e130f 100%);
+  color: #ffe3d4;
+}
+
+.troop-main-btn.cav.active {
+  background: linear-gradient(180deg, #a83324 0%, #6b1d14 100%);
+  color: #fff6e0;
+  box-shadow: inset 0 0 10px rgba(255, 196, 92, 0.28);
+}
+
+.troop-main-btn.inf {
+  background: linear-gradient(180deg, #1e4232 0%, #11261c 100%);
+  color: #d9ffec;
+}
+
+.troop-main-btn.inf.active {
+  background: linear-gradient(180deg, #257a55 0%, #144a32 100%);
+  color: #f2fff8;
+  box-shadow: inset 0 0 10px rgba(126, 242, 166, 0.28);
+}
+
+.troop-main-btn.rng {
+  background: linear-gradient(180deg, #1d3952 0%, #102130 100%);
+  color: #dcf2ff;
+}
+
+.troop-main-btn.rng.active {
+  background: linear-gradient(180deg, #25689e 0%, #154066 100%);
+  color: #f0f9ff;
+  box-shadow: inset 0 0 10px rgba(120, 220, 255, 0.28);
+}
+
+.troop-main-btn.has-ult {
+  box-shadow: inset 0 0 0 1px rgba(255, 224, 102, 0.72);
+}
+
+.troop-main-btn:hover,
+.troop-rally-btn:hover,
+.troop-form-btn:hover,
+.troop-cfg-btn:hover {
+  filter: brightness(1.16);
+}
+
+.troop-rally-btn {
+  padding: 4px 6px;
+  border: none;
+  border-left: 1px solid rgba(255, 224, 155, 0.24);
+  background: linear-gradient(180deg, #342417 0%, #1c130c 100%);
+  color: #f5d896;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1.2;
+  transition: filter 0.12s ease, background 0.14s ease, transform 0.08s ease;
+}
+
+.troop-rally-btn.planted {
+  background: linear-gradient(180deg, #543a19 0%, #2e1f0d 100%);
+  color: #ffe799;
+}
+
+.troop-rally-btn.arming {
+  background: linear-gradient(180deg, #d98218 0%, #8a4909 100%);
+  color: #ffffff;
+  animation: pulse-gold 0.9s infinite;
+}
+
+.troop-form-btn,
+.troop-cfg-btn {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid #9e7538;
+  background: linear-gradient(180deg, #4b341c 0%, #281b0e 100%);
+  color: #ffe8b3;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1.2;
+  flex-shrink: 0;
+  transition: filter 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+}
+
+.troop-form-btn.active {
+  border-color: #ffe066;
+  background: linear-gradient(180deg, #9c5918 0%, #5e320b 100%);
+  color: #fff9e6;
+  box-shadow: 0 0 10px rgba(247, 206, 104, 0.35);
+}
+
+.troop-cfg-btn {
+  border-color: #7c6342;
+  background: linear-gradient(180deg, #35271b 0%, #1d140e 100%);
+  color: #ebd6b0;
+}
+
+/* Upward Three Kingdoms Formation & Orders Popover */
+.troop-formation-pop {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  right: 0;
+  width: min(504px, calc(100vw - 284px));
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(38, 26, 17, 0.97) 0%, rgba(18, 12, 8, 0.99) 100%);
+  border: 1.5px solid #d4a34c;
+  box-shadow: inset 0 1px 0 rgba(255, 234, 180, 0.28), 0 12px 34px rgba(0, 0, 0, 0.88);
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  white-space: normal;
+}
+
+.tfp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--gold);
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(212, 163, 76, 0.32);
+}
+
+.troop-formation-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.formation-preset-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid #7a5c32;
+  background: linear-gradient(180deg, rgba(52, 36, 22, 0.9) 0%, rgba(28, 19, 12, 0.94) 100%);
+  color: #f6e7ca;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, filter 0.14s ease, transform 0.08s ease;
+}
+
+.formation-preset-btn:hover {
+  border-color: var(--gold);
+  filter: brightness(1.1);
+}
+
+.formation-preset-btn.active {
+  border-color: #ffe066;
+  background: linear-gradient(180deg, rgba(132, 68, 20, 0.92) 0%, rgba(68, 34, 12, 0.96) 100%);
+  box-shadow: 0 0 10px rgba(247, 206, 104, 0.3);
+}
+
+.fp-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #ffe399;
+}
+
+.fp-desc {
+  font-size: 9.8px;
+  color: #d6c3a4;
+  line-height: 1.3;
+}
+
+.troop-orders-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(212, 163, 76, 0.25);
+}
+
+.troop-order-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tor-label {
+  width: 54px;
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #f3d796;
+}
+
+.tor-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 1;
+}
+
+.troop-order-chip {
+  padding: 2.5px 7px;
+  border-radius: 5px;
+  border: 1px solid #6f5430;
+  background: rgba(24, 16, 11, 0.85);
+  color: #dfd0b6;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.12s ease, filter 0.12s ease, transform 0.08s ease;
+}
+
+.troop-order-chip:hover {
+  border-color: var(--gold);
+  color: #fff6df;
+}
+
+.troop-order-chip.active {
+  border-color: #ffe066;
+  background: linear-gradient(180deg, #99461a 0%, #5c250d 100%);
+  color: #fff8e2;
+}
+
+.troop-order-flag {
+  padding: 2.5px 6px;
+  border-radius: 5px;
+  border: 1px solid #96723b;
+  background: linear-gradient(180deg, #422e18 0%, #24180c 100%);
+  color: #ffe299;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.troop-order-flag.arming {
+  border-color: #ffe066;
+  background: linear-gradient(180deg, #d98218 0%, #8a4909 100%);
+  color: #ffffff;
+}
+
+/* ==================== Troop Quick-Action & Hotkey Settings Modal ==================== */
+.troop-cfg-modal {
+  width: min(860px, 94vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.troop-cfg-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 880px) {
+  .troop-cfg-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.troop-cfg-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(44, 31, 20, 0.94) 0%, rgba(22, 15, 10, 0.97) 100%);
+  border: 1.5px solid #7d5d32;
+  box-shadow: inset 0 1px 0 rgba(255, 228, 165, 0.16);
+}
+
+.troop-cfg-card.cavalry {
+  border-top: 3px solid #e86b4a;
+}
+
+.troop-cfg-card.infantry {
+  border-top: 3px solid #4ee09c;
+}
+
+.troop-cfg-card.ranged {
+  border-top: 3px solid #58d6ff;
+}
+
+.tcc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(212, 163, 76, 0.28);
+}
+
+.tcc-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--gold);
+}
+
+.tcc-count {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(212, 163, 76, 0.35);
+  color: #f3e0bc;
+}
+
+.tcc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #e6d2b2;
+}
+
+.tcc-select {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid #8a6838;
+  background: #1a120c;
+  color: #fff2d4;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tcc-select:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+
+.tcc-desc {
+  font-size: 10.5px;
+  color: #9bf5c4;
+  line-height: 1.35;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: rgba(12, 26, 18, 0.6);
+  border: 1px solid rgba(94, 230, 159, 0.25);
+}
+
+.tcc-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #bcecff;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: rgba(14, 34, 48, 0.55);
+  border: 1px solid rgba(88, 214, 255, 0.28);
+}
+
+.tcc-live {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(212, 163, 76, 0.28);
+}
+
+.tcc-live-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #d8c29e;
+}
+
+.tcc-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tcc-order-pill {
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid #6e522e;
+  background: rgba(20, 14, 9, 0.88);
+  color: #dfd0b6;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tcc-order-pill.active {
+  border-color: #ffe066;
+  background: linear-gradient(180deg, #9c461a 0%, #5c250d 100%);
+  color: #fff9e4;
+}
+
+.tcc-plant-btn {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid #b58843;
+  background: linear-gradient(180deg, #52381c 0%, #2b1c0d 100%);
+  color: #ffe5a6;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.tcc-plant-btn:hover {
+  border-color: var(--gold);
+  filter: brightness(1.14);
+}
+
+.troop-cfg-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(184, 138, 62, 0.3);
+}
+
+/* Barracks Training Troop Preference Toggle inside Inspector */
+.insp-train-row {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(18, 12, 8, 0.65);
+  border: 1px solid rgba(196, 150, 74, 0.35);
+}
+
+.insp-train-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--gold);
+  white-space: nowrap;
+  margin-right: 2px;
+}
+
+.insp-train-btn {
+  flex: 1;
+  padding: 3px 5px;
+  border-radius: 5px;
+  border: 1px solid #6b4f2b;
+  background: linear-gradient(180deg, #342417 0%, #1d130c 100%);
+  color: #decba8;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.12s ease, filter 0.12s ease, transform 0.08s ease;
+}
+
+.insp-train-btn:hover {
+  border-color: var(--gold);
+  color: #fff6dc;
+}
+
+.insp-train-btn.active {
+  border-color: #ffe066;
+  background: linear-gradient(180deg, #9c4a19 0%, #5c280c 100%);
+  color: #fff9e6;
+}
+
+.insp-train-btn.infantry.active {
+  border-color: #6df29c;
+  background: linear-gradient(180deg, #1f6b43 0%, #114027 100%);
+}
+
+.insp-train-btn.cavalry.active {
+  border-color: #ff9466;
+  background: linear-gradient(180deg, #9e3121 0%, #5e180f 100%);
 }
 
 .placement-hint-text {
@@ -5625,17 +6197,52 @@ body {
   }
 }
 
+@media (max-width: 1340px) {
+  .troop-cmd-bar {
+    right: 12px;
+    left: auto;
+    transform: none;
+    max-width: calc(100% - 266px);
+    gap: 4px;
+    padding: 3px 6px;
+  }
+
+  .troop-main-btn,
+  .troop-form-btn,
+  .troop-cfg-btn {
+    font-size: 10px;
+    padding: 3.5px 6px;
+  }
+
+  .troop-rally-btn {
+    font-size: 10px;
+    padding: 3.5px 5px;
+  }
+}
+
 @media (max-width: 1320px) {
   .placement-hint-bar {
     bottom: 46px;
+  }
+
+  .placement-hint-bar.above-troop-bar {
+    bottom: 56px;
   }
 
   .placement-hint-bar.above-tutorial {
     bottom: 96px;
   }
 
+  .placement-hint-bar.above-troop-bar.above-tutorial {
+    bottom: 102px;
+  }
+
   .placement-hint-bar.above-squad {
     bottom: 104px;
+  }
+
+  .placement-hint-bar.above-troop-bar.above-squad {
+    bottom: 146px;
   }
 }
 
@@ -5644,6 +6251,23 @@ body {
     max-width: min(352px, calc(100% - 488px));
     font-size: 11.5px;
     padding: 4px 12px;
+  }
+
+  .troop-cmd-bar {
+    gap: 3px;
+    padding: 3px 5px;
+  }
+
+  .troop-main-btn,
+  .troop-form-btn,
+  .troop-cfg-btn {
+    font-size: 9.5px;
+    padding: 3px 5px;
+  }
+
+  .troop-rally-btn {
+    font-size: 9.5px;
+    padding: 3px 4px;
   }
 }
 

@@ -346,10 +346,19 @@ canvas.addEventListener('pointerdown', (ev) => {
     return;
   }
 
-  // Immediate placement / commander skill aim / hero reposition on single tap
-  if (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null) {
+  // Immediate placement / commander skill aim / hero reposition / rally banner plant on single tap
+  if (
+    game.selection ||
+    game.activeCommanderSkill ||
+    game.repositionHeroUid !== null ||
+    game.rallyPlacementClass !== null
+  ) {
+    const wasRally = game.rallyPlacementClass !== null;
     activeCanvasPointers.delete(ev.pointerId);
-    game.handleCanvasClick(world.x, world.y);
+    const handled = game.handleCanvasClick(world.x, world.y);
+    if (wasRally && handled) {
+      triggerHaptic(14);
+    }
     pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
     return;
   }
@@ -493,6 +502,7 @@ canvas.addEventListener('pointerup', (ev) => {
     !game.selection &&
     !game.activeCommanderSkill &&
     game.repositionHeroUid === null &&
+    game.rallyPlacementClass === null &&
     now - lastTapTime < 340 &&
     Math.hypot(world.x - lastTapX, world.y - lastTapY) < 42;
   lastTapTime = now;

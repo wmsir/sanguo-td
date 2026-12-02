@@ -299,10 +299,37 @@
             </div>
           </div>
 
-          <!-- Active Build / Hero Deployment Hint Bar (visible only while game.selection !== null) -->
+          <!-- Active Build / Hero Deployment / Rally Banner Hint Bar -->
           <div id="placement-hint-bar" class="placement-hint-bar hidden" aria-live="polite">
             <span id="placement-hint-text" class="placement-hint-text">🔨 放置【屯田粮仓】 · 左键落子 · Shift 连建 · 右键/Esc 取消</span>
-            <button id="btn-placement-cancel" class="placement-cancel-btn" title="取消当前放置/部署 (右键或 Esc)" aria-label="取消放置">✕</button>
+            <button id="btn-placement-cancel" class="placement-cancel-btn" title="取消当前操作 (右键或 Esc)" aria-label="取消放置">✕</button>
+          </div>
+
+          <!-- Development Mode Per-Unit-Class Quick Command Bar & Formation Popover -->
+          <div id="troop-cmd-bar" class="troop-cmd-bar hidden" role="toolbar" aria-label="发展模式分兵种快捷指挥栏">
+            <div id="troop-formation-pop" class="troop-formation-pop hidden" role="dialog" aria-label="三国排兵布阵面板">
+              <div class="tfp-head">
+                <span>⚔ 三国排兵布阵 · 一键变阵 &amp; 分兵种军令</span>
+                <button id="btn-formation-pop-close" class="insp-close" aria-label="关闭阵型面板">✕</button>
+              </div>
+              <div id="troop-formation-grid" class="troop-formation-grid"></div>
+              <div id="troop-orders-matrix" class="troop-orders-matrix"></div>
+            </div>
+
+            <div class="troop-cluster cav">
+              <button id="btn-troop-cav" class="troop-main-btn cav">🐎 骑(0)·集结 [T]</button>
+              <button id="btn-rally-cav" class="troop-rally-btn cav" title="点击战场任意格设立【骑兵】集结战旗">🚩</button>
+            </div>
+            <div class="troop-cluster inf">
+              <button id="btn-troop-inf" class="troop-main-btn inf">🛡 步(0)·固守 [Y]</button>
+              <button id="btn-rally-inf" class="troop-rally-btn inf" title="点击战场任意格设立【步兵】盾墙防线战旗">🚩</button>
+            </div>
+            <div class="troop-cluster rng">
+              <button id="btn-troop-rng" class="troop-main-btn rng">🏹 弓(0)·斩将 [O]</button>
+              <button id="btn-rally-rng" class="troop-rally-btn rng" title="点击战场任意格设立【弓弩炮】火力焦点旗">🚩</button>
+            </div>
+            <button id="btn-troop-formation" class="troop-form-btn" title="展开四大经典三国阵型与分兵种军令面板（按 P 键快速循环变阵）">⚔ 鱼鳞阵 [P]</button>
+            <button id="btn-troop-config" class="troop-cfg-btn" title="自定义骑/步/弓三兵种快捷键、快捷动作与开局默认军令">⚙ 设置</button>
           </div>
 
           <!-- Non-intrusive Guided Onboarding Bar (Easy Mode First Run) -->
@@ -481,7 +508,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Armory, Codex & Music Toggle -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v2.8</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v2.9</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill" data-diff="easy">🌿 休闲入门</button>
                 <button class="diff-pill active" data-diff="normal">⚔ 铁血征战 <small>推荐</small></button>
@@ -884,13 +911,31 @@
               <div><b>PC RTS 键鼠操作：</b></div>
               <div>· <code>左键点敌军</code> 切换🎯全军集火 · <code>左键拖拽</code> 框选多名武将 · <code>Shift+左键</code> 连续建造同种建筑 · <code>双击建筑/满怒名将</code> 快捷升阶/放大招</div>
               <div>· <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 滚屏 · <code>右键空地</code> 取消建造/选中 · <code>鼠标滚轮</code> / <code>+ -</code> 自由缩放 (0.22x~4.00x) · <code>M</code> 全景 · <code>0</code> 重置</div>
-              <div>· <code>C / I / B</code> 轻骑斥候 / 密探步兵 / 营哨军犬（双营模式） · <code>N</code> 提前迎战领赏 · <code>U</code> 智能快捷升阶 · <code>V</code> 史实守城秘计 · <code>F1~F3</code> 召唤编队 · <code>Tab</code> 实时DPS战报</div>
-              <div>· <code>H / J / K</code> 跳我营 / 智能前线 / 敌营 · <code>G / X</code> 固守 / 突击 · <code>E / R</code> 炮火 / 急援 · <code>Q</code> 切页 · <code>1-9</code> 选卡 · <code>F</code> 倍速 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
+              <div>· <code>C / I / B</code> 轻骑斥候 / 密探步兵 / 营哨军犬（双营模式） · <code>T / Y / O</code> 骑/步/弓快捷军令（可自定义） · <code>P</code> 循环排兵布阵 · <code>Tab</code> 实时DPS战报</div>
+              <div>· <code>N</code> 提前迎战领赏 · <code>U</code> 智能快捷升阶 · <code>V</code> 史实守城秘计 · <code>F1~F3</code> 召唤编队 · <code>H / J / K</code> 跳我营 / 前线 / 敌营 · <code>G / X</code> 固守 / 突击 · <code>E / R</code> 炮火 / 急援 · <code>Q</code> 切页 · <code>1-9</code> 选卡 · <code>F</code> 倍速 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
             </div>
             <div class="setting-footer">
               <button id="btn-back-title" class="btn-secondary">返回主标题页</button>
               <button id="btn-reset-save" class="btn-danger-outline">重置全部战绩存档</button>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Development Mode Per-Unit-Class Quick Command & Hotkey Settings Modal -->
+      <div id="modal-troop-config" class="modal hidden">
+        <div class="modal-card modal-wide troop-cfg-modal">
+          <div class="modal-head">
+            <h2>⚔ 排兵布阵 · 分兵种快捷指挥与热键设置</h2>
+            <button id="close-troop-config" class="btn-close-modal">✕</button>
+          </div>
+          <p class="modal-desc">
+            为发展争霸模式的 <b>🐎 骑兵</b>、<b>🛡 步兵</b> 与 <b>🏹 弓弩炮</b> 自定义安全快捷键（冲突自动对调）、一键触发动作与开局默认军令，所有设置自动持久保存！
+          </p>
+          <div id="troop-cfg-cards" class="troop-cfg-grid"></div>
+          <div class="troop-cfg-footer">
+            <button id="btn-troop-cfg-reset" class="btn-secondary">↺ 恢复默认</button>
+            <button id="btn-troop-cfg-save" class="btn-gold">✅ 保存并生效</button>
           </div>
         </div>
       </div>

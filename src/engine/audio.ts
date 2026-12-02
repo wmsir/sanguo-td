@@ -553,6 +553,23 @@ class SoundEngine {
     this.tone(1318.5, 1760, 0.09, 'sine', 0.06, 0.045);
   }
 
+  /** Stately Three Kingdoms war horn + crisp taiko tap for troop orders & battle formations */
+  playFormationHorn(): void {
+    this.tone(132, 54, 0.19, 'sine', 0.16, 0);
+    this.noise(0.055, 920, 0.07);
+    this.tone(220.0, 293.66, 0.18, 'sawtooth', 0.055, 0.02);
+    this.tone(293.66, 329.63, 0.24, 'triangle', 0.095, 0.08);
+    this.tone(440.0, 440.0, 0.26, 'triangle', 0.075, 0.15);
+  }
+
+  /** Firm wooden banner-pole thud + antique brass chime when planting a rally flag */
+  playFlagPlant(): void {
+    this.tone(152, 52, 0.15, 'sine', 0.17, 0);
+    this.noise(0.06, 740, 0.085);
+    this.tone(659.25, 659.25, 0.12, 'triangle', 0.075, 0.035);
+    this.tone(987.77, 1318.5, 0.18, 'sine', 0.06, 0.075);
+  }
+
   /** Heavy wooden sling whip + taut rope release when trebuchet launches a boulder */
   playBoulderThrow(): void {
     this.noise(0.11, 520, 0.09);

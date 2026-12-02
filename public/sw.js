@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sanguo-td-v2.8.0';
+const CACHE_NAME = 'sanguo-td-v2.9.0';
 const CORE_URLS = ['./', './index.html', './manifest.json', './icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {

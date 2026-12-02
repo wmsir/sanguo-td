@@ -290,6 +290,7 @@ export interface BuildingInstance {
   upgradeTargetLevel?: 2 | 3 | 4;
   assignedArtisanUid?: number | null;
   foundryCycleCount?: number;
+  trainPref?: 'auto' | 'infantry' | 'cavalry';
 }
 
 export interface ArtisanWorker {
@@ -323,6 +324,9 @@ export interface AllyUnit {
   attackAnim?: number;
   armorPierce?: number;
   cleaveRadius?: number;
+  flankBurstReady?: boolean;
+  holdingLine?: boolean;
+  targetRow?: number;
 }
 
 export interface EnemyInstance {
@@ -744,3 +748,61 @@ export type InspectSelection =
   | { kind: 'building'; uid: number }
   | { kind: 'hero'; uid: number }
   | null;
+
+// ==================== v2.9 Per-Class Quick Commands, Custom Hotkeys & Battle Formations ====================
+export type TroopClassId = 'cavalry' | 'infantry' | 'ranged';
+export type CavalryOrder = 'rally' | 'flank' | 'charge' | 'retreat';
+export type InfantryOrder = 'hold' | 'rally' | 'advance' | 'retreat';
+export type RangedOrder = 'snipe_boss' | 'volley' | 'protect_flank';
+export type TroopOrder = CavalryOrder | InfantryOrder | RangedOrder;
+export type FormationPresetId =
+  | 'yulin_guard'
+  | 'fengshi_charge'
+  | 'heyi_flank'
+  | 'juzhong_rally';
+
+export type TroopQuickActionKind =
+  | 'toggle_charge_rally'
+  | 'flank_weak_lane'
+  | 'toggle_hold_advance'
+  | 'rally_at_flag'
+  | 'retreat_defend'
+  | 'toggle_snipe_volley'
+  | 'protect_flank'
+  | 'select_and_focus'
+  | 'cast_class_skills';
+
+export interface TroopClassQuickConfig {
+  classId: TroopClassId;
+  hotkey: string;
+  quickAction: TroopQuickActionKind;
+  defaultOrder: TroopOrder;
+  autoAvoidWater?: boolean;
+}
+
+export interface TroopClassRuntimeState {
+  classId: TroopClassId;
+  order: TroopOrder;
+  rallyRow: number;
+  rallyCol: number;
+  rallyActive: boolean;
+  pulseTimer: number;
+  lastExecutedNote: string;
+}
+
+export interface TroopClassSummary {
+  classId: TroopClassId;
+  label: string;
+  icon: string;
+  order: TroopOrder;
+  orderLabel: string;
+  hotkey: string;
+  quickAction: TroopQuickActionKind;
+  quickActionLabel: string;
+  allyCount: number;
+  heroCount: number;
+  readySkills: number;
+  rallyRow: number;
+  rallyCol: number;
+  rallyActive: boolean;
+}

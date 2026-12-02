@@ -8,7 +8,7 @@ import {
   ROWS,
   STAGE_H
 } from '../engine/game';
-import { BuildingId, MapTheme } from '../types';
+import { BuildingId, MapTheme, TroopClassId } from '../types';
 import { AssetKey, assets } from './assets';
 
 type MiniBuildingFaction = 'player' | 'enemy' | 'ghost';
@@ -1207,6 +1207,109 @@ export class MinimapController {
         ctx.strokeStyle = '#071b24';
         ctx.lineWidth = 0.7;
         ctx.stroke();
+      }
+    }
+
+    // 15b. 双营排兵布阵：各兵种微缩集结战旗 + 骑兵侧翼/冲锋虚线战术箭矢
+    if (dualBase) {
+      const cavSt = this.game.troopStates.cavalry;
+      if (cavSt && (cavSt.order === 'flank' || cavSt.order === 'charge')) {
+        const startX = (GRID_X + (cavSt.rallyCol + 0.5) * CELL_W) * sx;
+        const startY = (GRID_Y + cavSt.rallyRow * CELL_H + CELL_H / 2) * sy;
+        const destRow = cavSt.order === 'flank' ? this.game.resolveBestFlankRow() : cavSt.rallyRow;
+        const endX = Math.min(foeX - 6, Math.max(startX + 26, (GRID_X + (gridCols - 4.5) * CELL_W) * sx));
+        const endY = (GRID_Y + destRow * CELL_H + CELL_H / 2) * sy;
+        const midX = (startX + endX) * 0.5;
+        const ctrlY =
+          cavSt.order === 'flank'
+            ? Math.max(8, Math.min(h - 8, endY + (destRow <= 1 ? -7 : 7)))
+            : (startY + endY) * 0.5;
+
+        ctx.save();
+        ctx.strokeStyle =
+          cavSt.order === 'flank' ? 'rgba(255, 198, 88, 0.84)' : 'rgba(255, 114, 72, 0.88)';
+        ctx.lineWidth = 1.35;
+        ctx.setLineDash([4, 3]);
+        ctx.lineDashOffset = -timeSec * 14;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.quadraticCurveTo(midX, ctrlY, endX, endY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 箭头尖端
+        const ang = Math.atan2(endY - ctrlY, endX - midX);
+        const headLen = 4.6;
+        ctx.fillStyle = cavSt.order === 'flank' ? '#ffd166' : '#ff7b4c';
+        ctx.beginPath();
+        ctx.moveTo(endX, endY);
+        ctx.lineTo(endX - Math.cos(ang - 0.52) * headLen, endY - Math.sin(ang - 0.52) * headLen);
+        ctx.lineTo(endX - Math.cos(ang + 0.52) * headLen, endY - Math.sin(ang + 0.52) * headLen);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const bannerPalette: Record<TroopClassId, { fill: string; trim: string; xShift: number }> = {
+        cavalry: { fill: '#e04238', trim: '#ffd166', xShift: -2.2 },
+        infantry: { fill: '#2eb872', trim: '#f0cf82', xShift: 0 },
+        ranged: { fill: '#35a4e8', trim: '#ffe08a', xShift: 2.2 }
+      };
+
+      for (const cls of ['ranged', 'infantry', 'cavalry'] as TroopClassId[]) {
+        const st = this.game.troopStates[cls];
+        if (!st?.rallyActive) continue;
+        const pal = bannerPalette[cls];
+        const bx = (GRID_X + (st.rallyCol + 0.5) * CELL_W) * sx + pal.xShift;
+        const by = (GRID_Y + st.rallyRow * CELL_H + CELL_H / 2) * sy;
+
+        ctx.save();
+        // 集结底座环与指令脉冲扩散圈
+        ctx.strokeStyle = pal.trim;
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.ellipse(bx, by + 1.5, 3.2, 1.5, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        if (st.pulseTimer > 0) {
+          const pFrac = 1 - Math.min(1, st.pulseTimer / 1.5);
+          ctx.globalAlpha = Math.max(0.12, 1 - pFrac);
+          ctx.strokeStyle = pal.trim;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.arc(bx, by, 3.5 + pFrac * 9.5, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+
+        // 战旗木杆 + 飘动燕尾旗面 + 铜枪尖
+        const poleH = h >= 72 ? 9.5 : 7.5;
+        const flutter = Math.sin(timeSec * 8 + pal.xShift) * 0.9;
+        ctx.strokeStyle = '#f5d488';
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        ctx.moveTo(bx, by + 1.4);
+        ctx.lineTo(bx, by - poleH);
+        ctx.stroke();
+
+        ctx.fillStyle = pal.fill;
+        ctx.beginPath();
+        ctx.moveTo(bx + 0.4, by - poleH);
+        ctx.lineTo(bx + 6.4, by - poleH + 2.0 + flutter);
+        ctx.lineTo(bx + 4.4, by - poleH + 3.2 + flutter * 0.6);
+        ctx.lineTo(bx + 6.0, by - poleH + 4.4 + flutter);
+        ctx.lineTo(bx + 0.4, by - poleH + 4.6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = pal.trim;
+        ctx.lineWidth = 0.65;
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff1b8';
+        ctx.beginPath();
+        ctx.arc(bx, by - poleH - 0.5, 1.0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
     }
 

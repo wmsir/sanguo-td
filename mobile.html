@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v2.8 — 古风实景沙盘舆图、双侦察（轻骑斥候/密探步兵）与营哨军犬/疑兵假营谍战、物理抛石弹坑与26格诸侯双营争霸。"
+      content="烽火三国：阵防奇谋 手游触控版 v2.9 — 发展模式分兵种快捷指挥与排兵布阵、古风实景沙盘舆图、双侦察与军犬疑兵谍战、物理抛石弹坑与26格诸侯双营争霸。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -264,6 +264,14 @@
           <button id="btn-placement-cancel" class="phb-cancel" type="button">✕ 取消</button>
         </div>
 
+        <!-- Left-Thumb Development Mode Per-Unit-Class Quick Command Bar (v2.9) -->
+        <div id="troop-cmd-bar" class="troop-cmd-bar hidden" role="group" aria-label="分兵种快捷指挥与布阵">
+          <button id="btn-troop-cav" class="tcb-btn cav" type="button" title="铁骑军快捷号令">🐎骑·集结</button>
+          <button id="btn-troop-inf" class="tcb-btn inf" type="button" title="重步营快捷号令">🛡步·固守</button>
+          <button id="btn-troop-rng" class="tcb-btn rng" type="button" title="弓弩炮快捷号令">🏹弓·斩将</button>
+          <button id="btn-troop-config" class="tcb-btn cfg" type="button" title="排兵布阵与分兵种设置">⚔布阵</button>
+        </div>
+
         <!-- Floating Contextual Quick-Action Pill (Anchored right near tapped Hero or Building!) -->
         <aside id="inspector" class="ctx-pill hidden" role="dialog" aria-label="单位快捷操作">
           <div class="ctx-pill-head">
@@ -388,7 +396,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Armory + Codex + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v2.8</span>
+              <span class="mobile-badge">📱 手游 v2.9</span>
               <h1 class="title-logo">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -838,6 +846,37 @@
               </div>
             </div>
           </details>
+        </div>
+      </div>
+
+      <!-- Development Mode Formation & Per-Class Quick-Action Settings Sheet (v2.9) -->
+      <div id="modal-troop-config" class="modal hidden" role="dialog" aria-modal="true" aria-label="排兵布阵与分兵种快捷设置">
+        <div class="modal-card troop-cfg-card">
+          <div class="modal-head troop-cfg-head">
+            <h2>⚔ 排兵布阵 · 分兵种快捷指挥</h2>
+            <button id="close-troop-config" class="btn-close-modal" type="button" aria-label="关闭布阵面板">✕</button>
+          </div>
+
+          <div class="troop-cfg-section">
+            <div class="troop-cfg-sec-head">
+              <span class="troop-cfg-sec-title">⚔ 一键排兵布阵</span>
+              <span id="troop-cfg-active-form" class="troop-cfg-active-pill">自由阵势</span>
+            </div>
+            <div id="troop-formation-grid" class="troop-formation-grid"></div>
+          </div>
+
+          <div class="troop-cfg-section">
+            <div class="troop-cfg-sec-head">
+              <span class="troop-cfg-sec-title">🚩 分兵种实时号令与快捷按钮设置</span>
+              <span class="troop-cfg-sec-hint">左下角快捷按钮按下方自定动作执行</span>
+            </div>
+            <div id="troop-class-rows" class="troop-class-rows"></div>
+          </div>
+
+          <div class="troop-cfg-foot">
+            <button id="btn-troop-reset" class="btn-secondary troop-foot-btn" type="button">↺ 恢复默认</button>
+            <button id="btn-troop-done" class="btn-gold troop-foot-btn" type="button">✅ 完成</button>
+          </div>
         </div>
       </div>
 

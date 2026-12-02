@@ -13,7 +13,14 @@ import {
   STAGE_H,
   VIEW_W
 } from '../engine/game';
-import { Projectile } from '../types';
+import {
+  CavalryOrder,
+  InfantryOrder,
+  Projectile,
+  RangedOrder,
+  TroopClassId,
+  TroopClassRuntimeState
+} from '../types';
 import { AssetKey, assets } from './assets';
 import {
   drawAllySprite,
@@ -273,17 +280,42 @@ export function renderGame(
   // 4b. Inspected Unit Live Range & Aura Overlay
   drawSelectedRangeOverlay(ctx, game);
 
-  // 5. Placement Hover Preview, Semantic Hover Feedback, Hero Reposition Preview, Commander Reticle & Tutorial
+  // 4c. Development Mode Per-Class War Banner Ground Markings (Flank Arrows, Shield Wall Lines, Focus Rings)
+  const isDualBase = game.isDualBaseMode();
+  if (isDualBase) {
+    drawTroopRallyFlags(ctx, game, timeSec, 'ground');
+  }
+
+  // 5. Placement Hover Preview, Semantic Hover Feedback, Hero Reposition Preview, Rally Placement, Commander Reticle & Tutorial
   drawTutorialHighlights(ctx, game, timeSec);
   drawPlacementPreview(ctx, game, timeSec);
   drawHoverInteractFeedback(ctx, game, timeSec);
   drawRepositionPreview(ctx, game, timeSec);
+  drawRallyPlacementPreview(ctx, game, timeSec);
   drawCommanderReticle(ctx, game, timeSec);
 
-  // 6. Depth-sorted 2.5D Entities (Player Buildings/Heroes/Allies + Rival Base/Ghosts + Visible Enemies)
+  // 6. Depth-sorted 2.5D Entities (Player Buildings/Heroes/Allies + War Banners + Rival Base/Ghosts + Visible Enemies)
   type DrawItem = { y: number; fn: () => void };
   const items: DrawItem[] = [];
   const fogActive = game.isFogActive();
+  const activeRangedOrder: RangedOrder | null = isDualBase
+    ? (game.troopStates.ranged.order as RangedOrder)
+    : null;
+  const activeCavalryOrder: CavalryOrder | null = isDualBase
+    ? (game.troopStates.cavalry.order as CavalryOrder)
+    : null;
+  const activeInfantryOrder: InfantryOrder | null = isDualBase
+    ? (game.troopStates.infantry.order as InfantryOrder)
+    : null;
+
+  if (isDualBase) {
+    for (const entry of getVisibleTroopRallyEntries(game)) {
+      items.push({
+        y: entry.flagY + 1,
+        fn: () => drawClassicalWarBanner(ctx, entry.cls, entry.flagX, entry.flagY, timeSec)
+      });
+    }
+  }
 
   for (const b of game.buildings) {
     const isSel = game.inspect?.kind === 'building' && game.inspect.uid === b.uid;
@@ -295,7 +327,8 @@ export function renderGame(
         drawBuildingSprite(ctx, b, isSel, timeSec, terrain, {
           canUpgrade,
           upgradeProgress: b.upgradeProgress,
-          upgradeTargetLevel: b.upgradeTargetLevel
+          upgradeTargetLevel: b.upgradeTargetLevel,
+          rangedOrder: activeRangedOrder
         })
     });
   }
@@ -381,7 +414,11 @@ export function renderGame(
   for (const a of game.allies) {
     items.push({
       y: a.y + 2,
-      fn: () => drawAllySprite(ctx, a, timeSec)
+      fn: () =>
+        drawAllySprite(ctx, a, timeSec, {
+          cavalryOrder: activeCavalryOrder,
+          infantryOrder: activeInfantryOrder
+        })
     });
   }
   for (const e of game.enemies) {
@@ -1634,7 +1671,8 @@ function drawHoverInteractFeedback(ctx: CanvasRenderingContext2D, game: GameEngi
     !game.hoverWorldPos ||
     game.selection !== null ||
     game.activeCommanderSkill !== null ||
-    game.repositionHeroUid !== null
+    game.repositionHeroUid !== null ||
+    game.rallyPlacementClass !== null
   ) {
     return;
   }
@@ -1911,6 +1949,733 @@ function drawRepositionPreview(ctx: CanvasRenderingContext2D, game: GameEngine, 
       ctx.fillText(label, tx + CELL_W / 2, ty + 18);
     }
   }
+  ctx.restore();
+}
+
+interface TroopRallyRenderEntry {
+  cls: TroopClassId;
+  st: TroopClassRuntimeState;
+  centerX: number;
+  centerY: number;
+  flagX: number;
+  flagY: number;
+}
+
+const TROOP_BANNER_ORDER: readonly TroopClassId[] = ['cavalry', 'infantry', 'ranged'];
+
+function getVisibleTroopRallyEntries(game: GameEngine): TroopRallyRenderEntry[] {
+  if (!game.isDualBaseMode()) return [];
+  const raw: Array<{ cls: TroopClassId; st: TroopClassRuntimeState }> = [];
+  for (const cls of TROOP_BANNER_ORDER) {
+    const st = game.troopStates[cls];
+    if (!st) continue;
+    const visible =
+      st.rallyActive ||
+      (cls === 'infantry' && (st.order === 'hold' || st.order === 'rally')) ||
+      (cls === 'cavalry' && st.order === 'rally') ||
+      st.pulseTimer > 0;
+    if (visible) {
+      raw.push({ cls, st });
+    }
+  }
+  if (raw.length === 0) return [];
+
+  // Group by tile so co-located class banners fan cleanly (-16 / 0 / +16px) with zero overlap
+  const tileGroups = new Map<string, Array<{ cls: TroopClassId; st: TroopClassRuntimeState }>>();
+  for (const item of raw) {
+    const key = `${item.st.rallyRow}:${item.st.rallyCol}`;
+    const list = tileGroups.get(key);
+    if (list) list.push(item);
+    else tileGroups.set(key, [item]);
+  }
+
+  const out: TroopRallyRenderEntry[] = [];
+  for (const group of tileGroups.values()) {
+    const count = group.length;
+    group.forEach((item, idx) => {
+      const offsetX =
+        count === 1 ? 0 : count === 2 ? (idx === 0 ? -16 : 16) : (idx - 1) * 16;
+      const center = game.cellCenter(item.st.rallyRow, item.st.rallyCol);
+      out.push({
+        cls: item.cls,
+        st: item.st,
+        centerX: center.x,
+        centerY: center.y,
+        flagX: center.x + offsetX,
+        flagY: center.y + 18
+      });
+    });
+  }
+  return out;
+}
+
+/**
+ * Draws a hand-crafted 2.5D classical Chinese silk war banner with animated 2-sine cloth flutter,
+ * lacquered wooden pole, distinct bronze finial, drop shadow, and sealed calligraphy character.
+ */
+function drawClassicalWarBanner(
+  ctx: CanvasRenderingContext2D,
+  cls: TroopClassId,
+  baseX: number,
+  baseY: number,
+  time: number,
+  alpha = 1,
+  scale = 1
+): void {
+  const phase = cls === 'cavalry' ? 0.4 : cls === 'infantry' ? 2.1 : 4.0;
+  const w1 = Math.sin(time * 5.6 + phase);
+  const w2 = Math.sin(time * 9.8 + phase * 1.7);
+  const tipFlutter = w1 * 2.4 + w2 * 1.1;
+  const midFlutter = w1 * 1.3 - w2 * 0.6;
+
+  ctx.save();
+  ctx.translate(baseX, baseY);
+  ctx.scale(scale, scale);
+  ctx.globalAlpha = alpha;
+
+  // 1. Soft angled 2.5D ground contact shadow
+  ctx.fillStyle = 'rgba(14, 9, 5, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(6, 1.5, 13.5, 4.4, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Base earth-planted bronze socket ring
+  ctx.fillStyle = '#4e331c';
+  ctx.beginPath();
+  ctx.ellipse(0, 0.5, 4.2, 1.7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(232, 194, 108, 0.65)';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+
+  // 2. Lacquered dark wood banner pole with warm sunlit left edge
+  const poleH = cls === 'infantry' ? 50 : 52;
+  ctx.strokeStyle = '#2d1a0e';
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, -poleH);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#7c4f2b';
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.moveTo(-0.7, -1);
+  ctx.lineTo(-0.7, -poleH + 1);
+  ctx.stroke();
+
+  // 3. Silk Banner Cloth + Distinct Finial per Class
+  if (cls === 'cavalry') {
+    // Crimson-and-gold triangular swallow-tail pennant (骑)
+    const topY = -poleH + 4;
+    const botY = -poleH + 28;
+    const len = 34;
+
+    const silkGrad = ctx.createLinearGradient(0, topY, len, botY);
+    silkGrad.addColorStop(0, '#c92c32');
+    silkGrad.addColorStop(0.55, '#b8252a');
+    silkGrad.addColorStop(1, '#7a1217');
+
+    ctx.fillStyle = silkGrad;
+    ctx.beginPath();
+    ctx.moveTo(1.5, topY);
+    ctx.quadraticCurveTo(len * 0.48, topY - 1.5 + midFlutter, len, topY + 4 + tipFlutter);
+    ctx.lineTo(len - 8.5, (topY + botY) * 0.5 + midFlutter * 0.9);
+    ctx.lineTo(len - 1.5, botY - 2 + tipFlutter * 1.15);
+    ctx.quadraticCurveTo(len * 0.46, botY + 1.5 + midFlutter, 1.5, botY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle sunlit silk fold highlight
+    ctx.fillStyle = 'rgba(255, 224, 158, 0.16)';
+    ctx.beginPath();
+    ctx.moveTo(2, topY + 2);
+    ctx.quadraticCurveTo(len * 0.45, topY + 3 + midFlutter, len * 0.72, topY + 7 + tipFlutter * 0.5);
+    ctx.lineTo(len * 0.62, topY + 11 + midFlutter);
+    ctx.quadraticCurveTo(len * 0.36, topY + 8 + midFlutter * 0.5, 2, topY + 8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Gilded brocade edge trim
+    ctx.strokeStyle = '#f2c66d';
+    ctx.lineWidth = 1.45;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(1.5, topY);
+    ctx.quadraticCurveTo(len * 0.48, topY - 1.5 + midFlutter, len, topY + 4 + tipFlutter);
+    ctx.lineTo(len - 8.5, (topY + botY) * 0.5 + midFlutter * 0.9);
+    ctx.lineTo(len - 1.5, botY - 2 + tipFlutter * 1.15);
+    ctx.quadraticCurveTo(len * 0.46, botY + 1.5 + midFlutter, 1.5, botY);
+    ctx.stroke();
+
+    // Dark-lacquer bronze seal disc + golden character `骑`
+    const cx = 11.5;
+    const cy = (topY + botY) * 0.5 + midFlutter * 0.35;
+    ctx.fillStyle = 'rgba(26, 12, 10, 0.88)';
+    ctx.strokeStyle = '#f2c66d';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = 'bold 10.5px "KaiTi", "STKaiti", "Microsoft YaHei", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff0b8';
+    ctx.fillText('骑', cx, cy + 0.5);
+    ctx.textBaseline = 'alphabetic';
+
+    // Brass lotus finial + fluttering crimson tassel
+    ctx.fillStyle = '#e8bd5a';
+    ctx.beginPath();
+    ctx.arc(0, -poleH - 2, 3.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-2.4, -poleH - 3.5);
+    ctx.lineTo(0, -poleH - 8.8);
+    ctx.lineTo(2.4, -poleH - 3.5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#d93238';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.moveTo(0, -poleH + 1);
+    ctx.quadraticCurveTo(-5.5, -poleH + 6 + midFlutter * 0.6, -7.5 + tipFlutter * 0.4, -poleH + 13);
+    ctx.stroke();
+  } else if (cls === 'infantry') {
+    // Jade-emerald & bronze rectangular command banner (步)
+    const topY = -poleH + 5;
+    const h = 24;
+    const w = 26;
+
+    // Top bronze-tipped horizontal crossbar
+    ctx.strokeStyle = '#5c391d';
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.moveTo(-1, topY);
+    ctx.lineTo(w + 2, topY + midFlutter * 0.25);
+    ctx.stroke();
+    ctx.fillStyle = '#e8c56b';
+    ctx.beginPath();
+    ctx.arc(w + 2.5, topY + midFlutter * 0.25, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    const silkGrad = ctx.createLinearGradient(1, topY, w, topY + h);
+    silkGrad.addColorStop(0, '#27916c');
+    silkGrad.addColorStop(0.55, '#1f7a5a');
+    silkGrad.addColorStop(1, '#104733');
+
+    ctx.fillStyle = silkGrad;
+    ctx.beginPath();
+    ctx.moveTo(1.5, topY + 0.5);
+    ctx.quadraticCurveTo(w * 0.5, topY - 0.8 + midFlutter * 0.35, w, topY + 0.8 + tipFlutter * 0.35);
+    ctx.quadraticCurveTo(w + 1.8 + midFlutter * 0.5, topY + h * 0.5, w - 0.5 + tipFlutter * 0.85, topY + h + midFlutter * 0.4);
+    ctx.quadraticCurveTo(w * 0.5, topY + h + 1.5 + midFlutter * 0.5, 1.5, topY + h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Brocade golden border frame + lower gold fringe notches
+    ctx.strokeStyle = '#e8c56b';
+    ctx.lineWidth = 1.45;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(232, 197, 107, 0.72)';
+    ctx.lineWidth = 1.1;
+    for (let f = 0; f < 4; f++) {
+      const fx = 5 + f * 5.8 + tipFlutter * 0.15;
+      const fy = topY + h + 0.6 + midFlutter * 0.4;
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx + tipFlutter * 0.25, fy + 3.6);
+      ctx.stroke();
+    }
+
+    // Dark-bronze seal disc + pale-gold character `步`
+    const cx = 13.5 + midFlutter * 0.25;
+    const cy = topY + h * 0.5 + midFlutter * 0.25;
+    ctx.fillStyle = 'rgba(12, 34, 26, 0.88)';
+    ctx.strokeStyle = '#e8c56b';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = 'bold 10.5px "KaiTi", "STKaiti", "Microsoft YaHei", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#e9fff5';
+    ctx.fillText('步', cx, cy + 0.5);
+    ctx.textBaseline = 'alphabetic';
+
+    // Polished bronze spearhead finial (`矛尖`) + jade cord tassel
+    ctx.fillStyle = '#e8c56b';
+    ctx.beginPath();
+    ctx.moveTo(0, -poleH - 10.5);
+    ctx.lineTo(3.1, -poleH - 2.2);
+    ctx.lineTo(0, -poleH + 0.6);
+    ctx.lineTo(-3.1, -poleH - 2.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#fff3c4';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(0, -poleH - 9.5);
+    ctx.lineTo(0, -poleH - 1.5);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#4ad99d';
+    ctx.lineWidth = 1.55;
+    ctx.beginPath();
+    ctx.moveTo(0, -poleH + 1);
+    ctx.quadraticCurveTo(-4.8, -poleH + 5.5 + midFlutter * 0.5, -6.5 + tipFlutter * 0.3, -poleH + 11.5);
+    ctx.stroke();
+  } else {
+    // Indigo-azure & gold feathered focus banner (弓)
+    const topY = -poleH + 4;
+    const botY = -poleH + 28;
+    const len = 31;
+
+    const silkGrad = ctx.createLinearGradient(0, topY, len, botY);
+    silkGrad.addColorStop(0, '#367fd0');
+    silkGrad.addColorStop(0.55, '#2b6cb0');
+    silkGrad.addColorStop(1, '#153864');
+
+    ctx.fillStyle = silkGrad;
+    ctx.beginPath();
+    ctx.moveTo(1.5, topY);
+    ctx.quadraticCurveTo(len * 0.5, topY - 1.2 + midFlutter * 0.85, len, topY + 2.5 + tipFlutter * 0.9);
+    // Feathered tri-plume trailing edge
+    ctx.lineTo(len - 5.2, topY + 8.5 + midFlutter);
+    ctx.lineTo(len + 1.0, (topY + botY) * 0.5 + tipFlutter);
+    ctx.lineTo(len - 5.2, botY - 8.0 + midFlutter);
+    ctx.lineTo(len - 1.2, botY - 1.5 + tipFlutter * 1.05);
+    ctx.quadraticCurveTo(len * 0.48, botY + 1.2 + midFlutter * 0.85, 1.5, botY);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#f2d06b';
+    ctx.lineWidth = 1.4;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Dark indigo-gold seal disc + crisp golden character `弓`
+    const cx = 12.2;
+    const cy = (topY + botY) * 0.5 + midFlutter * 0.3;
+    ctx.fillStyle = 'rgba(12, 24, 46, 0.88)';
+    ctx.strokeStyle = '#f2d06b';
+    ctx.lineWidth = 1.15;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = 'bold 10.5px "KaiTi", "STKaiti", "Microsoft YaHei", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#e8f6ff';
+    ctx.fillText('弓', cx, cy + 0.5);
+    ctx.textBaseline = 'alphabetic';
+
+    // Bronze feather-crest finial + azure twin ribbons
+    ctx.fillStyle = '#f2d06b';
+    ctx.beginPath();
+    ctx.moveTo(0, -poleH - 9.2);
+    ctx.quadraticCurveTo(4.2, -poleH - 5.5, 0, -poleH - 0.5);
+    ctx.quadraticCurveTo(-4.2, -poleH - 5.5, 0, -poleH - 9.2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#7cc8ff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -poleH + 1);
+    ctx.quadraticCurveTo(-5.2, -poleH + 5 + midFlutter * 0.5, -7.2 + tipFlutter * 0.35, -poleH + 12);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws the refined translucent bronze-jade vertical shield wall formation line along an Infantry Hold column edge.
+ */
+function drawInfantryShieldWallLine(
+  ctx: CanvasRenderingContext2D,
+  lineX: number,
+  centerY: number,
+  time: number,
+  alpha = 1
+): void {
+  const halfH = CELL_H * 0.52;
+  const pulse = 0.78 + 0.22 * Math.sin(time * 4.2);
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Soft translucent jade-emerald vertical energy ribbon
+  const bandGrad = ctx.createLinearGradient(lineX - 8, centerY, lineX + 8, centerY);
+  bandGrad.addColorStop(0, 'rgba(31, 122, 90, 0)');
+  bandGrad.addColorStop(0.5, `rgba(62, 212, 152, ${0.26 * pulse})`);
+  bandGrad.addColorStop(1, 'rgba(31, 122, 90, 0)');
+  ctx.fillStyle = bandGrad;
+  ctx.fillRect(lineX - 8, centerY - halfH, 16, halfH * 2);
+
+  // Crisp bronze-gold spine line with glowing jade highlight
+  const lineGrad = ctx.createLinearGradient(lineX, centerY - halfH, lineX, centerY + halfH);
+  lineGrad.addColorStop(0, 'rgba(232, 197, 107, 0.12)');
+  lineGrad.addColorStop(0.18, `rgba(232, 197, 107, ${0.78 * pulse})`);
+  lineGrad.addColorStop(0.5, `rgba(118, 246, 188, ${0.88 * pulse})`);
+  lineGrad.addColorStop(0.82, `rgba(232, 197, 107, ${0.78 * pulse})`);
+  lineGrad.addColorStop(1, 'rgba(232, 197, 107, 0.12)');
+  ctx.strokeStyle = lineGrad;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(lineX, centerY - halfH);
+  ctx.lineTo(lineX, centerY + halfH);
+  ctx.stroke();
+
+  // 3 refined rightward bronze-jade chevron shield glyphs along the defensive edge
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const frac of [-0.54, 0, 0.54]) {
+    const cy = centerY + halfH * frac;
+    ctx.fillStyle = `rgba(31, 122, 90, ${0.52 * pulse})`;
+    ctx.strokeStyle = `rgba(232, 197, 107, ${0.86 * pulse})`;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(lineX - 3.5, cy - 6.2);
+    ctx.lineTo(lineX + 2.4, cy - 4.2);
+    ctx.lineTo(lineX + 5.2, cy);
+    ctx.lineTo(lineX + 2.4, cy + 4.2);
+    ctx.lineTo(lineX - 3.5, cy + 6.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws Development Mode per-class Three Kingdoms war banners & ground tactical markings
+ * (cavalry staging ring & curved flank thrust arrow, infantry shield wall formation line,
+ * ranged focus rings, and expanding silk-gold order shockwaves).
+ */
+function drawTroopRallyFlags(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  time: number,
+  pass: 'ground' | 'banners' | 'all' = 'all'
+): void {
+  const entries = getVisibleTroopRallyEntries(game);
+  if (entries.length === 0) return;
+
+  if (pass === 'ground' || pass === 'all') {
+    ctx.save();
+    for (const entry of entries) {
+      const { cls, st, centerX, centerY, flagX, flagY } = entry;
+      const pulse = 0.78 + 0.22 * Math.sin(time * 4.5 + (cls === 'cavalry' ? 0 : cls === 'infantry' ? 2 : 4));
+
+      if (cls === 'cavalry') {
+        // Soft dashed crimson-gold staging / flank ground ring
+        const rx = 34;
+        const ry = 13.5;
+        const rg = ctx.createRadialGradient(centerX, centerY + 14, 4, centerX, centerY + 14, rx);
+        rg.addColorStop(0, 'rgba(235, 86, 68, 0.04)');
+        rg.addColorStop(0.75, 'rgba(235, 86, 68, 0.16)');
+        rg.addColorStop(1, 'rgba(235, 86, 68, 0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.ellipse(centerX, centerY + 14, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(235, 86, 68, 0.42)';
+        ctx.lineWidth = 1.45;
+        ctx.setLineDash([6, 5]);
+        ctx.lineDashOffset = -time * 18;
+        ctx.beginPath();
+        ctx.ellipse(centerX, centerY + 14, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // When Cavalry is in `flank` order: sleek curved golden-red tactical thrust arrow arcing toward resolved flank row!
+        if (st.order === 'flank') {
+          const flankRow = game.resolveBestFlankRow();
+          const endCol = Math.min(game.gridCols - 4, Math.max(st.rallyCol + 5, 16));
+          const targetPt = game.cellCenter(flankRow, endCol);
+          const sx = centerX + 14;
+          const sy = centerY + 8;
+          const ex = Math.min(game.enemyFortressX - 92, Math.max(sx + 135, targetPt.x));
+          const ey = targetPt.y + 4;
+          const cpx = (sx + ex) * 0.5;
+          const edgeBias = flankRow <= 1 ? -34 : flankRow >= ROWS - 2 ? 34 : sy > ey ? -26 : 26;
+          const cpy = (sy + ey) * 0.5 + edgeBias;
+
+          ctx.save();
+          // Soft warm crimson-gold glow underlay
+          ctx.strokeStyle = `rgba(235, 86, 68, ${0.22 * pulse})`;
+          ctx.lineWidth = 6.5;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(cpx, cpy, ex, ey);
+          ctx.stroke();
+
+          // Sleek dashed marching golden-crimson thrust shaft
+          const arrowGrad = ctx.createLinearGradient(sx, sy, ex, ey);
+          arrowGrad.addColorStop(0, 'rgba(242, 198, 109, 0.78)');
+          arrowGrad.addColorStop(0.55, 'rgba(238, 108, 68, 0.88)');
+          arrowGrad.addColorStop(1, 'rgba(255, 214, 102, 0.94)');
+          ctx.strokeStyle = arrowGrad;
+          ctx.lineWidth = 2.4;
+          ctx.setLineDash([10, 7]);
+          ctx.lineDashOffset = -time * 42;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(cpx, cpy, ex, ey);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Sharp curved arrowhead pointing along tangent at end of Bezier
+          const angle = Math.atan2(ey - cpy, ex - cpx);
+          ctx.translate(ex, ey);
+          ctx.rotate(angle);
+          ctx.fillStyle = '#f2c66d';
+          ctx.strokeStyle = '#a31e24';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(10, 0);
+          ctx.lineTo(-7, -6.2);
+          ctx.lineTo(-3.2, 0);
+          ctx.lineTo(-7, 6.2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else if (cls === 'infantry') {
+        // Subtle jade-bronze staging ground ring
+        ctx.strokeStyle = 'rgba(72, 212, 154, 0.34)';
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([5, 5]);
+        ctx.lineDashOffset = -time * 12;
+        ctx.beginPath();
+        ctx.ellipse(centerX, centerY + 14, 30, 11.8, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Refined vertical translucent bronze-jade shield wall formation line when `order === 'hold'`!
+        if (st.order === 'hold') {
+          const wallX = GRID_X + (st.rallyCol + 0.88) * CELL_W;
+          drawInfantryShieldWallLine(ctx, wallX, centerY, time, 0.95);
+        }
+      } else {
+        // Ranged soft concentric indigo-azure & gold focus rings on targeted tile
+        const cx = centerX;
+        const cy = centerY + 14;
+        const fg = ctx.createRadialGradient(cx, cy, 4, cx, cy, 34);
+        fg.addColorStop(0, 'rgba(110, 198, 255, 0.16)');
+        fg.addColorStop(0.7, 'rgba(43, 108, 176, 0.14)');
+        fg.addColorStop(1, 'rgba(43, 108, 176, 0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 34, 13.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(118, 196, 255, ${0.46 * pulse})`;
+        ctx.lineWidth = 1.35;
+        ctx.setLineDash([5, 5]);
+        ctx.lineDashOffset = time * 16;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 32, 12.6, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.strokeStyle = `rgba(242, 208, 107, ${0.58 * pulse})`;
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 18, 7.2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Expanding silk-gold order shockwave ring when `st.pulseTimer > 0`
+      if (st.pulseTimer > 0) {
+        const p = 1 - Math.max(0, Math.min(1, st.pulseTimer / 1.5));
+        const fade = Math.sin(p * Math.PI);
+        const shockRx = 18 + p * 56;
+        const shockRy = shockRx * 0.4;
+        const tint =
+          cls === 'cavalry'
+            ? `rgba(244, 114, 82, ${fade * 0.72})`
+            : cls === 'infantry'
+            ? `rgba(88, 232, 168, ${fade * 0.72})`
+            : `rgba(104, 192, 255, ${fade * 0.72})`;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = tint;
+        ctx.lineWidth = 3.0 * (1 - p * 0.5);
+        ctx.beginPath();
+        ctx.ellipse(flagX, flagY, shockRx, shockRy, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(255, 226, 132, ${fade * 0.88})`;
+        ctx.lineWidth = 1.6 * (1 - p * 0.4);
+        ctx.beginPath();
+        ctx.ellipse(flagX, flagY, shockRx * 0.78, shockRy * 0.78, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  if (pass === 'banners' || pass === 'all') {
+    for (const entry of entries) {
+      drawClassicalWarBanner(ctx, entry.cls, entry.flagX, entry.flagY, time);
+    }
+  }
+}
+
+/**
+ * Interactive ghost war banner + lane guidance band + floating Chinese pill when placing a Troop Rally Flag.
+ */
+function drawRallyPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+  const cls = game.rallyPlacementClass;
+  if (!cls || !game.hoverCell) return;
+  const { row, col } = game.hoverCell;
+  if (row < 0 || row >= ROWS || col < 0 || col >= game.gridCols) return;
+
+  const tx = GRID_X + col * CELL_W;
+  const ty = GRID_Y + row * CELL_H;
+  const center = game.cellCenter(row, col);
+  const pulse = 0.68 + 0.32 * Math.sin(time * 7.2);
+
+  const cfg =
+    cls === 'cavalry'
+      ? {
+          name: '骑兵',
+          stroke: '#f28b66',
+          fill: 'rgba(184, 37, 42, 0.22)',
+          band: 'rgba(184, 37, 42, 0.09)',
+          border: 'rgba(242, 198, 109, 0.85)'
+        }
+      : cls === 'infantry'
+      ? {
+          name: '步兵',
+          stroke: '#6df2b4',
+          fill: 'rgba(31, 122, 90, 0.22)',
+          band: 'rgba(31, 122, 90, 0.09)',
+          border: 'rgba(232, 197, 107, 0.85)'
+        }
+      : {
+          name: '弓弩',
+          stroke: '#7cc8ff',
+          fill: 'rgba(43, 108, 176, 0.22)',
+          band: 'rgba(43, 108, 176, 0.09)',
+          border: 'rgba(242, 208, 107, 0.85)'
+        };
+
+  ctx.save();
+
+  // 1. Subtle full-lane tactical guidance band across hovered row
+  const bandW = game.gridCols * CELL_W;
+  ctx.fillStyle = cfg.band;
+  ctx.fillRect(GRID_X, ty + 2, bandW, CELL_H - 4);
+  ctx.strokeStyle = cfg.stroke;
+  ctx.globalAlpha = 0.34;
+  ctx.lineWidth = 1.1;
+  ctx.setLineDash([8, 6]);
+  ctx.lineDashOffset = -time * 28;
+  ctx.beginPath();
+  ctx.moveTo(GRID_X, ty + 2);
+  ctx.lineTo(GRID_X + bandW, ty + 2);
+  ctx.moveTo(GRID_X, ty + CELL_H - 2);
+  ctx.lineTo(GRID_X + bandW, ty + CELL_H - 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+
+  // 2. Crisp pulsing tile highlight + gilded corner brackets
+  ctx.fillStyle = cfg.fill;
+  ctx.fillRect(tx + 2, ty + 2, CELL_W - 4, CELL_H - 4);
+  ctx.strokeStyle = cfg.border;
+  ctx.lineWidth = 2.2;
+  ctx.strokeRect(tx + 2, ty + 2, CELL_W - 4, CELL_H - 4);
+
+  const brk = 10;
+  ctx.strokeStyle = '#fff0b8';
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  // TL
+  ctx.moveTo(tx + 3, ty + 3 + brk);
+  ctx.lineTo(tx + 3, ty + 3);
+  ctx.lineTo(tx + 3 + brk, ty + 3);
+  // TR
+  ctx.moveTo(tx + CELL_W - 3 - brk, ty + 3);
+  ctx.lineTo(tx + CELL_W - 3, ty + 3);
+  ctx.lineTo(tx + CELL_W - 3, ty + 3 + brk);
+  // BL
+  ctx.moveTo(tx + 3, ty + CELL_H - 3 - brk);
+  ctx.lineTo(tx + 3, ty + CELL_H - 3);
+  ctx.lineTo(tx + 3 + brk, ty + CELL_H - 3);
+  // BR
+  ctx.moveTo(tx + CELL_W - 3 - brk, ty + CELL_H - 3);
+  ctx.lineTo(tx + CELL_W - 3, ty + CELL_H - 3);
+  ctx.lineTo(tx + CELL_W - 3, ty + CELL_H - 3 - brk);
+  ctx.stroke();
+
+  // Optional class preview ground motif (infantry shield wall line / cavalry ring / ranged focus rings)
+  if (cls === 'infantry') {
+    drawInfantryShieldWallLine(ctx, GRID_X + (col + 0.88) * CELL_W, center.y, time, 0.72);
+  } else if (cls === 'ranged') {
+    ctx.strokeStyle = 'rgba(124, 200, 255, 0.62)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.ellipse(center.x, center.y + 14, 34, 13.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else {
+    ctx.strokeStyle = 'rgba(242, 139, 102, 0.62)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.ellipse(center.x, center.y + 14, 34, 13.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // 3. Translucent pulsing ghost 2.5D war banner right on the hovered tile
+  drawClassicalWarBanner(ctx, cls, center.x, center.y + 18, time, 0.64 + 0.2 * pulse, 1.04);
+
+  // 4. Compact floating dark-lacquer Chinese canvas pill safely clamped inside visible frame
+  const pillText = `🚩 点击设立【${cfg.name}】阵位 · 右键取消`;
+  ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(pillText).width + 16;
+  const ph = 20;
+  const visLeft = game.cameraX + 12;
+  const visRight = game.cameraX + game.getVisibleWorldW() - 12;
+  const pillCx = Math.max(visLeft + tw * 0.5, Math.min(visRight - tw * 0.5, center.x));
+  const pillCy = Math.max(22, center.y - 46);
+
+  ctx.fillStyle = 'rgba(18, 12, 8, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(pillCx - tw * 0.5, pillCy - ph * 0.5, tw, ph, 6);
+  ctx.fill();
+  ctx.strokeStyle = cfg.border;
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  ctx.fillStyle = '#fff5d8';
+  ctx.fillText(pillText, pillCx, pillCy + 0.5);
+  ctx.textBaseline = 'alphabetic';
+
   ctx.restore();
 }
 

@@ -30,7 +30,15 @@ import {
 } from '../data/siegeScenarios';
 import { STRATAGEM_POOL } from '../data/stratagems';
 import { BGM_THEME_LABELS, BgmTheme, sound } from '../engine/audio';
-import { GameEngine } from '../engine/game';
+import {
+  FORMATION_PRESETS,
+  FORMATION_PRESET_LIST,
+  GameEngine,
+  TROOP_CLASS_META,
+  TROOP_ORDER_META,
+  TROOP_QUICK_ACTION_OPTIONS,
+  TROOP_SAFE_HOTKEYS
+} from '../engine/game';
 import {
   isOnlinePvpMode,
   isPvpMode,
@@ -43,7 +51,15 @@ import { saveStore } from '../engine/storage';
 import { AuthStatus, fwptAuth } from '../net/fwptAuth';
 import { ConnectionStatus, MultiplayerManager } from '../net/p2p';
 import { assets } from '../render/assets';
-import { BuildingId, ComboId, HeroId, MapTheme } from '../types';
+import {
+  BuildingId,
+  ComboId,
+  HeroId,
+  MapTheme,
+  TroopClassId,
+  TroopOrder,
+  TroopQuickActionKind
+} from '../types';
 
 const ELEMENT_LABELS: Record<string, string> = {
   wind: '风',
@@ -94,6 +110,9 @@ export class HudManager {
   private lastSpyIntelKey = '';
   private lastStrategyKey = '';
   private lastPlacementKey = '';
+  private lastTroopBarKey = '';
+  private lastFormationPopKey = '';
+  private formationPopOpen = false;
   private dismissedSpyReportAt = -1;
   private siegeScenarioId: SiegeScenarioId = 'hefei_215';
   private siegeRole: SiegeRole = 'defender';
@@ -158,6 +177,24 @@ export class HudManager {
   private elPlacementHintBar = document.getElementById('placement-hint-bar')!;
   private elPlacementHintText = document.getElementById('placement-hint-text')!;
   private elBtnPlacementCancel = document.getElementById('btn-placement-cancel') as HTMLButtonElement;
+  private elTroopCmdBar = document.getElementById('troop-cmd-bar')!;
+  private elBtnTroopCav = document.getElementById('btn-troop-cav') as HTMLButtonElement;
+  private elBtnTroopInf = document.getElementById('btn-troop-inf') as HTMLButtonElement;
+  private elBtnTroopRng = document.getElementById('btn-troop-rng') as HTMLButtonElement;
+  private elBtnRallyCav = document.getElementById('btn-rally-cav') as HTMLButtonElement;
+  private elBtnRallyInf = document.getElementById('btn-rally-inf') as HTMLButtonElement;
+  private elBtnRallyRng = document.getElementById('btn-rally-rng') as HTMLButtonElement;
+  private elBtnTroopFormation = document.getElementById('btn-troop-formation') as HTMLButtonElement;
+  private elBtnTroopConfig = document.getElementById('btn-troop-config') as HTMLButtonElement;
+  private elTroopFormationPop = document.getElementById('troop-formation-pop')!;
+  private elBtnFormationPopClose = document.getElementById('btn-formation-pop-close') as HTMLButtonElement;
+  private elTroopFormationGrid = document.getElementById('troop-formation-grid')!;
+  private elTroopOrdersMatrix = document.getElementById('troop-orders-matrix')!;
+  private elModalTroopConfig = document.getElementById('modal-troop-config')!;
+  private elTroopCfgCards = document.getElementById('troop-cfg-cards')!;
+  private elBtnTroopCfgReset = document.getElementById('btn-troop-cfg-reset') as HTMLButtonElement;
+  private elBtnTroopCfgSave = document.getElementById('btn-troop-cfg-save') as HTMLButtonElement;
+  private elCloseTroopConfig = document.getElementById('close-troop-config') as HTMLButtonElement;
   private elDpsOverlay = document.getElementById('dps-overlay')!;
   private elDpsHeroList = document.getElementById('dps-hero-list')!;
   private elDpsReactions = document.getElementById('dps-reactions')!;
@@ -545,6 +582,7 @@ export class HudManager {
     }
     const modals = [
       this.elModalPause,
+      this.elModalTroopConfig,
       this.elModalArmory,
       this.elModalMp,
       this.elModalSettings,
@@ -558,6 +596,13 @@ export class HudManager {
         sound.playClick();
         return true;
       }
+    }
+    if (this.formationPopOpen) {
+      this.formationPopOpen = false;
+      this.elTroopFormationPop.classList.add('hidden');
+      this.elBtnTroopFormation.classList.remove('active');
+      sound.playClick();
+      return true;
     }
     return false;
   }
@@ -786,6 +831,7 @@ export class HudManager {
       !this.elModalCamp.classList.contains('hidden') ||
       !this.elModalCodex.classList.contains('hidden') ||
       !this.elModalSettings.classList.contains('hidden') ||
+      !this.elModalTroopConfig.classList.contains('hidden') ||
       !this.elModalMp.classList.contains('hidden') ||
       !this.elModalArmory.classList.contains('hidden');
     this.game.systemPaused = anyBlockingModal;
@@ -800,6 +846,7 @@ export class HudManager {
     this.elModalPause.classList.add('hidden');
     this.elModalCamp.classList.add('hidden');
     this.elModalSettings.classList.add('hidden');
+    this.elModalTroopConfig.classList.add('hidden');
     this.elModalCodex.classList.add('hidden');
     this.elModalMp.classList.add('hidden');
     this.elModalArmory.classList.add('hidden');
@@ -814,10 +861,19 @@ export class HudManager {
     this.lastSpyIntelKey = '';
     this.lastStrategyKey = '';
     this.lastPlacementKey = '';
+    this.lastTroopBarKey = '';
+    this.lastFormationPopKey = '';
+    this.formationPopOpen = false;
     this.dismissedSpyReportAt = -1;
     this.elSpyIntelCard.classList.add('hidden');
     this.elStrategyPill.classList.add('hidden');
     this.elPlacementHintBar.classList.add('hidden');
+    this.elTroopFormationPop.classList.add('hidden');
+    this.elTroopCmdBar.classList.add('hidden');
+    this.elInspector.classList.remove('above-troop-bar');
+    this.elSquadBar.classList.remove('above-troop-bar');
+    this.elTutorialBar.classList.remove('above-troop-bar');
+    this.elVoiceSub.classList.remove('above-troop-bar');
   }
 
   private enterBattle(campaignId?: string): void {
@@ -1141,7 +1197,131 @@ export class HudManager {
       sound.unlock();
       this.game.cancelTargeting();
       this.lastPlacementKey = '';
+      this.lastTroopBarKey = '';
       this.lastDeckKey = '';
+      sound.playClick();
+    });
+
+    // Development Mode Per-Unit-Class Quick Command Bar, Formation Popover & Custom Settings Modal
+    const bindTroopClassBtn = (btn: HTMLButtonElement, cls: TroopClassId): void => {
+      const buildTip = (): string => {
+        const s = this.game.getTroopClassSummaries().find((x) => x.classId === cls);
+        if (!s) return '';
+        const meta = TROOP_CLASS_META[cls];
+        const ord = TROOP_ORDER_META[s.order];
+        const actOpt = TROOP_QUICK_ACTION_OPTIONS[cls].find((o) => o.kind === s.quickAction);
+        const rallyStr = s.rallyActive
+          ? `第 ${s.rallyRow + 1} 路 · 第 ${s.rallyCol + 1} 列`
+          : `默认阵位（第 ${s.rallyRow + 1} 路 · 第 ${s.rallyCol + 1} 列）`;
+        return `
+          <div class="tt-head"><b>${meta.icon} ${meta.label} · ${ord.icon} ${ord.label}</b><span class="tt-tag">快捷键 ${s.hotkey}</span></div>
+          <div class="tt-stats">
+            <span>在阵士兵 <b>${s.allyCount}</b></span>
+            <span>同系名将 <b>${s.heroCount}</b></span>
+          </div>
+          <div class="tt-desc">${ord.desc}</div>
+          <div class="tt-tip">⚡ 点击 / 按 [${s.hotkey}]：<b>${actOpt?.label ?? s.quickActionLabel}</b> — ${actOpt?.desc ?? ''}</div>
+          <div class="tt-meta">🚩 集结旗位：${rallyStr}</div>
+        `;
+      };
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        this.game.executeTroopQuickAction(cls);
+        this.lastTroopBarKey = '';
+        this.lastFormationPopKey = '';
+      });
+      btn.addEventListener('pointerenter', (ev) => {
+        if (ev.pointerType === 'mouse') {
+          this.showTooltipAt(ev.clientX, ev.clientY, buildTip(), 'ui');
+        }
+      });
+      btn.addEventListener('pointermove', (ev) => {
+        if (ev.pointerType === 'mouse' && this.tooltipSource === 'ui') {
+          this.showTooltipAt(ev.clientX, ev.clientY, buildTip(), 'ui');
+        }
+      });
+      btn.addEventListener('pointerleave', () => this.hideTooltip('ui'));
+    };
+    bindTroopClassBtn(this.elBtnTroopCav, 'cavalry');
+    bindTroopClassBtn(this.elBtnTroopInf, 'infantry');
+    bindTroopClassBtn(this.elBtnTroopRng, 'ranged');
+
+    const bindRallyBtn = (btn: HTMLButtonElement, cls: TroopClassId): void => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        sound.unlock();
+        if (this.game.rallyPlacementClass === cls) {
+          this.game.cancelTargeting();
+        } else {
+          this.game.armRallyPlacement(cls);
+        }
+        this.lastTroopBarKey = '';
+        this.lastPlacementKey = '';
+        sound.playClick();
+      });
+    };
+    bindRallyBtn(this.elBtnRallyCav, 'cavalry');
+    bindRallyBtn(this.elBtnRallyInf, 'infantry');
+    bindRallyBtn(this.elBtnRallyRng, 'ranged');
+
+    this.elBtnTroopFormation.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      sound.unlock();
+      this.formationPopOpen = !this.formationPopOpen;
+      this.elTroopFormationPop.classList.toggle('hidden', !this.formationPopOpen);
+      this.elBtnTroopFormation.classList.toggle('active', this.formationPopOpen);
+      if (this.formationPopOpen) {
+        this.lastFormationPopKey = '';
+        this.renderFormationPopover();
+      }
+      sound.playClick();
+    });
+    this.elBtnFormationPopClose.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.formationPopOpen = false;
+      this.elTroopFormationPop.classList.add('hidden');
+      this.elBtnTroopFormation.classList.remove('active');
+      sound.playClick();
+    });
+    document.addEventListener('pointerdown', (ev) => {
+      if (!this.formationPopOpen) return;
+      const target = ev.target as Node | null;
+      if (
+        target &&
+        !this.elTroopFormationPop.contains(target) &&
+        !this.elBtnTroopFormation.contains(target)
+      ) {
+        this.formationPopOpen = false;
+        this.elTroopFormationPop.classList.add('hidden');
+        this.elBtnTroopFormation.classList.remove('active');
+      }
+    });
+
+    this.elBtnTroopConfig.addEventListener('click', () => {
+      sound.unlock();
+      this.openTroopConfigModal();
+    });
+    const closeTroopCfg = (showSavedToast: boolean): void => {
+      this.elModalTroopConfig.classList.add('hidden');
+      this.syncSystemPause();
+      this.lastTroopBarKey = '';
+      this.lastFormationPopKey = '';
+      sound.playClick();
+      if (showSavedToast) {
+        this.game.showToast('✅ 分兵种快捷指挥与热键配置已保存并生效！', 2.2);
+      }
+    };
+    this.elCloseTroopConfig.addEventListener('click', () => closeTroopCfg(false));
+    this.elBtnTroopCfgSave.addEventListener('click', () => closeTroopCfg(true));
+    this.elModalTroopConfig.addEventListener('click', (ev) => {
+      if (ev.target === this.elModalTroopConfig) closeTroopCfg(false);
+    });
+    this.elBtnTroopCfgReset.addEventListener('click', () => {
+      sound.unlock();
+      this.game.resetTroopClassConfigs();
+      this.renderTroopConfigModal();
+      this.lastTroopBarKey = '';
+      this.lastFormationPopKey = '';
       sound.playClick();
     });
     this.elBtnSpyJump.addEventListener('click', () => {
@@ -2787,6 +2967,7 @@ export class HudManager {
           <li><b>框选编队 (F1~F3)</b>：左键拖拽框选多名武将，统一切换固守/突击或齐放大招，<code>Shift+F1~F3</code> 存入编队！</li>
           <li><b>自由缩放与实景舆图</b>：鼠标滚轮缩放 <b>0.22x~4.00x</b>，右键拖拽或 <code>WASD</code> 滚屏，<code>M</code> 一键俯瞰全图，<code>Tab</code> 看实时 DPS！</li>
           <li><b>诸侯谍战与反间</b>：双营发展模式支持 <code>C</code> 轻骑斥候（快马绕犬、易中疑兵）、<code>I</code> 密探步兵（隐身识疑兵窃粮、畏敌犬）、<code>B</code> 营哨军犬（嗅探擒获敌细作）！</li>
+          <li><b>分兵种排兵布阵 (T/Y/O &amp; P)</b>：双营发展模式支持 <code>T / Y / O</code>（可在设置中自定义安全热键与快捷动作）分别号令 🐎骑兵 / 🛡步兵 / 🏹弓弩，按 <code>P</code> 一键循环切换四大经典三国阵型，并可点 🚩 在战场竖旗集结！</li>
           <li><b>四大玩法模式</b>：守塔战役、从0发展模式（AI/联机）、1v1 极速联机、神兵无双试炼！</li>
         </ul>
       </div>
@@ -3249,6 +3430,7 @@ export class HudManager {
     this.updateBattleLog();
     this.updateDpsOverlay(false);
     this.updateInspector();
+    this.updateTroopCommandBar();
     this.updatePlacementHintBar();
   }
 
@@ -3496,13 +3678,351 @@ export class HudManager {
     this.elStrategyPill.title = `${st.name}（${st.difficultyLabel} ×${st.stagePowerMult.toFixed(2)}）：${st.desc}｜破阵要诀：${st.counterTip}`;
   }
 
+  private updateTroopCommandBar(): void {
+    const show = !this.isTitleVisible() && this.game.isDualBaseMode();
+    if (!show) {
+      if (this.lastTroopBarKey !== 'hidden') {
+        this.lastTroopBarKey = 'hidden';
+        this.elTroopCmdBar.classList.add('hidden');
+        this.elTroopFormationPop.classList.add('hidden');
+        this.elBtnTroopFormation.classList.remove('active');
+        this.formationPopOpen = false;
+        this.elInspector.classList.remove('above-troop-bar');
+        this.elSquadBar.classList.remove('above-troop-bar');
+        this.elTutorialBar.classList.remove('above-troop-bar');
+        this.elVoiceSub.classList.remove('above-troop-bar');
+      }
+      return;
+    }
+
+    this.elInspector.classList.add('above-troop-bar');
+    this.elSquadBar.classList.add('above-troop-bar');
+    this.elTutorialBar.classList.add('above-troop-bar');
+    this.elVoiceSub.classList.add('above-troop-bar');
+
+    const summaries = this.game.getTroopClassSummaries();
+    const activeForm = this.game.activeFormation;
+    const arming = this.game.rallyPlacementClass ?? '';
+    const key = `${activeForm ?? 'custom'}|${arming}|${this.formationPopOpen ? 1 : 0}|${summaries
+      .map((s) => `${s.classId}:${s.order}:${s.hotkey}:${s.allyCount}:${s.heroCount}:${s.readySkills}:${s.rallyActive ? 1 : 0}`)
+      .join('|')}`;
+    if (key !== this.lastTroopBarKey) {
+      this.lastTroopBarKey = key;
+      this.elTroopCmdBar.classList.remove('hidden');
+
+      const shortTag: Record<TroopClassId, string> = {
+        cavalry: '骑',
+        infantry: '步',
+        ranged: '弓'
+      };
+      const btnMap: Record<TroopClassId, HTMLButtonElement> = {
+        cavalry: this.elBtnTroopCav,
+        infantry: this.elBtnTroopInf,
+        ranged: this.elBtnTroopRng
+      };
+      const rallyMap: Record<TroopClassId, HTMLButtonElement> = {
+        cavalry: this.elBtnRallyCav,
+        infantry: this.elBtnRallyInf,
+        ranged: this.elBtnRallyRng
+      };
+
+      for (const s of summaries) {
+        const meta = TROOP_CLASS_META[s.classId];
+        const ord = TROOP_ORDER_META[s.order];
+        const total = s.allyCount + s.heroCount;
+        const mainBtn = btnMap[s.classId];
+        mainBtn.textContent = `${meta.icon} ${shortTag[s.classId]}(${total})·${ord.shortLabel} [${s.hotkey}]`;
+        const isOffensive =
+          s.order === 'charge' ||
+          s.order === 'flank' ||
+          s.order === 'advance' ||
+          s.order === 'volley';
+        mainBtn.classList.toggle('active', isOffensive);
+        mainBtn.classList.toggle('has-ult', s.readySkills > 0);
+
+        const rBtn = rallyMap[s.classId];
+        rBtn.classList.toggle('arming', this.game.rallyPlacementClass === s.classId);
+        rBtn.classList.toggle('planted', s.rallyActive);
+      }
+
+      const formShort = activeForm
+        ? FORMATION_PRESETS[activeForm].name.replace(/(固守|突击|包抄|决战)/, '')
+        : '阵型';
+      this.elBtnTroopFormation.textContent = `⚔ ${formShort} [P]`;
+      this.elBtnTroopFormation.classList.toggle('active', this.formationPopOpen);
+    }
+
+    if (this.formationPopOpen) {
+      this.renderFormationPopover();
+    }
+  }
+
+  private renderFormationPopover(): void {
+    const summaries = this.game.getTroopClassSummaries();
+    const activeForm = this.game.activeFormation ?? 'custom';
+    const arming = this.game.rallyPlacementClass ?? '';
+    const popKey = `${activeForm}|${arming}|${summaries.map((s) => `${s.classId}:${s.order}:${s.rallyActive ? 1 : 0}`).join('|')}`;
+    if (popKey === this.lastFormationPopKey) return;
+    this.lastFormationPopKey = popKey;
+
+    this.elTroopFormationGrid.innerHTML = '';
+    for (const preset of FORMATION_PRESET_LIST) {
+      const btn = document.createElement('button');
+      btn.className = `formation-preset-btn${this.game.activeFormation === preset.id ? ' active' : ''}`;
+      btn.title = preset.desc;
+      btn.innerHTML = `
+        <span class="fp-title">${preset.icon} ${preset.name}</span>
+        <span class="fp-desc">${preset.desc}</span>
+      `;
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        sound.unlock();
+        this.game.applyFormationPreset(preset.id);
+        this.lastTroopBarKey = '';
+        this.lastFormationPopKey = '';
+      });
+      this.elTroopFormationGrid.appendChild(btn);
+    }
+
+    this.elTroopOrdersMatrix.innerHTML = '';
+    for (const s of summaries) {
+      const meta = TROOP_CLASS_META[s.classId];
+      const row = document.createElement('div');
+      row.className = `troop-order-row ${s.classId}`;
+
+      const lbl = document.createElement('span');
+      lbl.className = 'tor-label';
+      lbl.textContent = `${meta.icon} ${meta.shortLabel}`;
+      row.appendChild(lbl);
+
+      const chips = document.createElement('div');
+      chips.className = 'tor-chips';
+      for (const ordId of meta.orders) {
+        const om = TROOP_ORDER_META[ordId];
+        const chip = document.createElement('button');
+        chip.className = `troop-order-chip${s.order === ordId ? ' active' : ''}`;
+        chip.textContent = `${om.icon}${om.shortLabel}`;
+        chip.title = `${om.label}：${om.desc}`;
+        chip.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          sound.unlock();
+          this.game.setTroopClassOrder(s.classId, ordId);
+          this.lastTroopBarKey = '';
+          this.lastFormationPopKey = '';
+        });
+        chips.appendChild(chip);
+      }
+      row.appendChild(chips);
+
+      const flagBtn = document.createElement('button');
+      flagBtn.className = `troop-order-flag${this.game.rallyPlacementClass === s.classId ? ' arming' : ''}`;
+      flagBtn.textContent = '🚩设旗';
+      flagBtn.title = `点击战场任意格设立【${meta.shortLabel}】集结战旗`;
+      flagBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        sound.unlock();
+        this.formationPopOpen = false;
+        this.elTroopFormationPop.classList.add('hidden');
+        this.elBtnTroopFormation.classList.remove('active');
+        this.game.armRallyPlacement(s.classId);
+        this.lastTroopBarKey = '';
+        this.lastPlacementKey = '';
+        sound.playClick();
+      });
+      row.appendChild(flagBtn);
+
+      this.elTroopOrdersMatrix.appendChild(row);
+    }
+  }
+
+  private openTroopConfigModal(): void {
+    this.formationPopOpen = false;
+    this.elTroopFormationPop.classList.add('hidden');
+    this.elBtnTroopFormation.classList.remove('active');
+    this.renderTroopConfigModal();
+    this.elModalTroopConfig.classList.remove('hidden');
+    this.syncSystemPause();
+    sound.playClick();
+  }
+
+  private renderTroopConfigModal(): void {
+    const classes: TroopClassId[] = ['cavalry', 'infantry', 'ranged'];
+    const summaries = this.game.getTroopClassSummaries();
+    this.elTroopCfgCards.innerHTML = '';
+
+    for (const cls of classes) {
+      const meta = TROOP_CLASS_META[cls];
+      const cfg = this.game.getTroopClassConfig(cls);
+      const sum = summaries.find((x) => x.classId === cls);
+      const opts = TROOP_QUICK_ACTION_OPTIONS[cls];
+      const curOpt = opts.find((o) => o.kind === cfg.quickAction) ?? opts[0];
+
+      const card = document.createElement('div');
+      card.className = `troop-cfg-card ${cls}`;
+
+      const head = document.createElement('div');
+      head.className = 'tcc-head';
+      head.innerHTML = `
+        <span class="tcc-title">${meta.icon} ${meta.label}（${meta.shortLabel}）</span>
+        <span class="tcc-count">在阵 ${(sum?.allyCount ?? 0) + (sum?.heroCount ?? 0)}</span>
+      `;
+      card.appendChild(head);
+
+      // 1. Hotkey selector
+      const fKey = document.createElement('label');
+      fKey.className = 'tcc-field';
+      const fKeyLbl = document.createElement('span');
+      fKeyLbl.textContent = '⌨ 快捷按键（冲突自动对调）';
+      const keySel = document.createElement('select');
+      keySel.className = 'tcc-select';
+      for (const hk of TROOP_SAFE_HOTKEYS) {
+        const o = document.createElement('option');
+        o.value = hk;
+        o.textContent = hk;
+        if (cfg.hotkey === hk) o.selected = true;
+        keySel.appendChild(o);
+      }
+      keySel.addEventListener('change', () => {
+        this.game.updateTroopClassConfig(cls, { hotkey: keySel.value });
+        this.renderTroopConfigModal();
+        this.lastTroopBarKey = '';
+        sound.playClick();
+      });
+      fKey.appendChild(fKeyLbl);
+      fKey.appendChild(keySel);
+      card.appendChild(fKey);
+
+      // 2. Quick action selector + live description
+      const fAct = document.createElement('label');
+      fAct.className = 'tcc-field';
+      const fActLbl = document.createElement('span');
+      fActLbl.textContent = '⚡ 快捷键 / 按钮触发动作';
+      const actSel = document.createElement('select');
+      actSel.className = 'tcc-select';
+      for (const opt of opts) {
+        const o = document.createElement('option');
+        o.value = opt.kind;
+        o.textContent = opt.label;
+        if (cfg.quickAction === opt.kind) o.selected = true;
+        actSel.appendChild(o);
+      }
+      const actDesc = document.createElement('div');
+      actDesc.className = 'tcc-desc';
+      actDesc.textContent = curOpt.desc;
+      actSel.addEventListener('change', () => {
+        const nextKind = actSel.value as TroopQuickActionKind;
+        this.game.updateTroopClassConfig(cls, { quickAction: nextKind });
+        const matched = opts.find((o) => o.kind === nextKind);
+        actDesc.textContent = matched?.desc ?? '';
+        this.lastTroopBarKey = '';
+        sound.playClick();
+      });
+      fAct.appendChild(fActLbl);
+      fAct.appendChild(actSel);
+      card.appendChild(fAct);
+      card.appendChild(actDesc);
+
+      // 3. Default starting order selector
+      const fDef = document.createElement('label');
+      fDef.className = 'tcc-field';
+      const fDefLbl = document.createElement('span');
+      fDefLbl.textContent = '📜 开局默认军令';
+      const defSel = document.createElement('select');
+      defSel.className = 'tcc-select';
+      for (const ordId of meta.orders) {
+        const om = TROOP_ORDER_META[ordId];
+        const o = document.createElement('option');
+        o.value = ordId;
+        o.textContent = `${om.icon} ${om.label}`;
+        if (cfg.defaultOrder === ordId) o.selected = true;
+        defSel.appendChild(o);
+      }
+      defSel.addEventListener('change', () => {
+        this.game.updateTroopClassConfig(cls, { defaultOrder: defSel.value as TroopOrder });
+        this.lastTroopBarKey = '';
+        sound.playClick();
+      });
+      fDef.appendChild(fDefLbl);
+      fDef.appendChild(defSel);
+      card.appendChild(fDef);
+
+      // 4. Cavalry water-avoid toggle
+      if (cls === 'cavalry') {
+        const chkWrap = document.createElement('label');
+        chkWrap.className = 'tcc-check';
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = cfg.autoAvoidWater !== false;
+        chk.addEventListener('change', () => {
+          this.game.updateTroopClassConfig('cavalry', { autoAvoidWater: chk.checked });
+          sound.playClick();
+        });
+        const chkTxt = document.createElement('span');
+        chkTxt.textContent = '🌊 侧翼包抄自动绕开水域（避开骑兵浅滩减速）';
+        chkWrap.appendChild(chk);
+        chkWrap.appendChild(chkTxt);
+        card.appendChild(chkWrap);
+      }
+
+      // 5. Immediate live order pills + plant rally flag button
+      const liveWrap = document.createElement('div');
+      liveWrap.className = 'tcc-live';
+      const liveLbl = document.createElement('div');
+      liveLbl.className = 'tcc-live-lbl';
+      liveLbl.textContent = '当前立即切换军令：';
+      liveWrap.appendChild(liveLbl);
+
+      const pillRow = document.createElement('div');
+      pillRow.className = 'tcc-pills';
+      for (const ordId of meta.orders) {
+        const om = TROOP_ORDER_META[ordId];
+        const pBtn = document.createElement('button');
+        pBtn.type = 'button';
+        pBtn.className = `tcc-order-pill${sum?.order === ordId ? ' active' : ''}`;
+        pBtn.textContent = `${om.icon} ${om.shortLabel}`;
+        pBtn.title = `${om.label}：${om.desc}`;
+        pBtn.addEventListener('click', () => {
+          this.game.setTroopClassOrder(cls, ordId);
+          this.renderTroopConfigModal();
+          this.lastTroopBarKey = '';
+          this.lastFormationPopKey = '';
+        });
+        pillRow.appendChild(pBtn);
+      }
+      liveWrap.appendChild(pillRow);
+
+      const plantBtn = document.createElement('button');
+      plantBtn.type = 'button';
+      plantBtn.className = 'tcc-plant-btn';
+      plantBtn.textContent = `🚩 点图设【${meta.shortLabel}】集结旗`;
+      plantBtn.addEventListener('click', () => {
+        this.elModalTroopConfig.classList.add('hidden');
+        this.syncSystemPause();
+        this.game.armRallyPlacement(cls);
+        this.lastTroopBarKey = '';
+        this.lastPlacementKey = '';
+        sound.playClick();
+      });
+      liveWrap.appendChild(plantBtn);
+      card.appendChild(liveWrap);
+
+      this.elTroopCfgCards.appendChild(card);
+    }
+  }
+
   private updatePlacementHintBar(): void {
     const sel = !this.isTitleVisible() ? this.game.selection : null;
-    if (!sel) {
+    const rallyCls = !this.isTitleVisible() ? this.game.rallyPlacementClass : null;
+    if (!sel && !rallyCls) {
       if (this.lastPlacementKey !== 'hidden') {
         this.lastPlacementKey = 'hidden';
         this.elPlacementHintBar.classList.add('hidden');
-        this.elPlacementHintBar.classList.remove('above-squad', 'above-tutorial', 'avoid-inspector');
+        this.elPlacementHintBar.classList.remove(
+          'above-squad',
+          'above-tutorial',
+          'avoid-inspector',
+          'above-troop-bar'
+        );
       }
       return;
     }
@@ -3510,19 +4030,25 @@ export class HudManager {
     const squadVisible = !this.elSquadBar.classList.contains('hidden');
     const tutVisible = !this.elTutorialBar.classList.contains('hidden');
     const inspVisible = !this.elInspector.classList.contains('hidden');
-    const key = `${sel.kind}:${sel.id}|${squadVisible ? 1 : 0}|${tutVisible ? 1 : 0}|${inspVisible ? 1 : 0}`;
+    const troopVisible = !this.elTroopCmdBar.classList.contains('hidden');
+    const modeSig = rallyCls ? `rally:${rallyCls}` : `${sel!.kind}:${sel!.id}`;
+    const key = `${modeSig}|${squadVisible ? 1 : 0}|${tutVisible ? 1 : 0}|${inspVisible ? 1 : 0}|${troopVisible ? 1 : 0}`;
     if (key === this.lastPlacementKey) return;
     this.lastPlacementKey = key;
 
     this.elPlacementHintBar.classList.remove('hidden');
+    this.elPlacementHintBar.classList.toggle('above-troop-bar', troopVisible);
     this.elPlacementHintBar.classList.toggle('above-squad', squadVisible);
     this.elPlacementHintBar.classList.toggle('above-tutorial', !squadVisible && tutVisible);
     this.elPlacementHintBar.classList.toggle('avoid-inspector', !squadVisible && inspVisible);
-    if (sel.kind === 'building') {
-      const name = BUILDING_DEFS[sel.id].name;
+    if (rallyCls) {
+      const meta = TROOP_CLASS_META[rallyCls];
+      this.elPlacementHintText.textContent = `🚩 点击战场任意格设立【${meta.shortLabel}】集结阵位 · 右键/Esc 取消`;
+    } else if (sel!.kind === 'building') {
+      const name = BUILDING_DEFS[sel!.id].name;
       this.elPlacementHintText.textContent = `🔨 放置【${name}】 · 左键落子 · Shift 连建 · 右键/Esc 取消`;
     } else {
-      const name = HERO_DEFS[sel.id].name;
+      const name = HERO_DEFS[sel!.id].name;
       this.elPlacementHintText.textContent = `⚔ 部署【${name}】 · 左键落子 · 右键/Esc 取消`;
     }
   }
@@ -4117,7 +4643,9 @@ export class HudManager {
       }
 
       // Key strictly on discrete state & boolean affordability flags (ZERO per-frame DOM thrash at 2x/3x speed!)
-      const key = `b:${b.uid}:${b.level}:${info.isUpgrading ? 1 : 0}:${info.canUpgrade ? 1 : 0}:${info.needsArtisan ? 1 : 0}:${gOk ? 1 : 0}:${iOk ? 1 : 0}:${cOk ? 1 : 0}:${aOk ? 1 : 0}:${techOk ? 1 : 0}:${needsRepair ? 1 : 0}:${canRepair ? 1 : 0}:${hireInfo.canHire ? 1 : 0}:${hireInfo.affordable ? 1 : 0}`;
+      const trainPref = b.trainPref ?? 'auto';
+      const showBarracksPref = b.defId === 'barracks' && this.game.isDualBaseMode();
+      const key = `b:${b.uid}:${b.level}:${showBarracksPref ? trainPref : ''}:${info.isUpgrading ? 1 : 0}:${info.canUpgrade ? 1 : 0}:${info.needsArtisan ? 1 : 0}:${gOk ? 1 : 0}:${iOk ? 1 : 0}:${cOk ? 1 : 0}:${aOk ? 1 : 0}:${techOk ? 1 : 0}:${needsRepair ? 1 : 0}:${canRepair ? 1 : 0}:${hireInfo.canHire ? 1 : 0}:${hireInfo.affordable ? 1 : 0}`;
       if (key === this.lastInspKey) return;
       this.lastInspKey = key;
 
@@ -4157,6 +4685,35 @@ export class HudManager {
       }
 
       this.elInspActions.innerHTML = '';
+      if (showBarracksPref) {
+        const trainRow = document.createElement('div');
+        trainRow.className = 'insp-train-row';
+        const lbl = document.createElement('span');
+        lbl.className = 'insp-train-lbl';
+        lbl.textContent = '训练兵种';
+        trainRow.appendChild(lbl);
+
+        const prefs: Array<{ id: 'auto' | 'infantry' | 'cavalry'; text: string; tip: string }> = [
+          { id: 'auto', text: '自动', tip: '按兵营阶位自动训练对应兵种（1–2阶步兵，3–4阶铁骑）' },
+          { id: 'infantry', text: '🛡 步兵', tip: '专注训练步兵方阵（适配步兵固守/推进军令）' },
+          { id: 'cavalry', text: '🐎 骑兵', tip: '专注训练铁骑兵（1–2阶亦可立即出轻骑兵绕袭！）' }
+        ];
+        for (const p of prefs) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `insp-train-btn ${p.id}${trainPref === p.id ? ' active' : ''}`;
+          btn.textContent = p.text;
+          btn.title = p.tip;
+          btn.addEventListener('click', () => {
+            sound.unlock();
+            this.game.setBarracksTrainPref(b.uid, p.id);
+            this.lastInspKey = '';
+            sound.playClick();
+          });
+          trainRow.appendChild(btn);
+        }
+        this.elInspActions.appendChild(trainRow);
+      }
       if (c && info.nextSpec) {
         const upBtn = document.createElement('button');
         upBtn.className = 'insp-btn gold full';

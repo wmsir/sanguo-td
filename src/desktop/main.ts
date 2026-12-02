@@ -260,7 +260,10 @@ function syncCanvasCursor(): void {
     nextCursor = game.getHoverInteractHint(game.hoverWorldPos.x, game.hoverWorldPos.y).cursor;
   } else if (
     !hud.isTitleVisible() &&
-    (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null)
+    (game.selection ||
+      game.activeCommanderSkill ||
+      game.repositionHeroUid !== null ||
+      game.rallyPlacementClass !== null)
   ) {
     nextCursor = 'crosshair';
   }
@@ -276,7 +279,8 @@ function handleCanvasDoubleActivate(worldX: number, worldY: number): boolean {
     hud.isTitleVisible() ||
     game.selection ||
     game.activeCommanderSkill ||
-    game.repositionHeroUid !== null
+    game.repositionHeroUid !== null ||
+    game.rallyPlacementClass !== null
   ) {
     return false;
   }
@@ -336,11 +340,21 @@ canvas.addEventListener('pointerdown', (ev) => {
 
   if (ev.button !== 0) return;
 
-  // When placing a card, aiming a Commander Skill, or Repositioning a hero, left-click executes immediately!
+  // When placing a card, planting a rally banner, aiming a Commander Skill, or Repositioning a hero, left-click executes immediately!
   // Hold Shift while placing a building to keep the build tool selected for rapid chain building!
-  if (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null) {
+  if (
+    game.selection ||
+    game.activeCommanderSkill ||
+    game.repositionHeroUid !== null ||
+    game.rallyPlacementClass !== null
+  ) {
     hud.hideTooltip();
-    if (game.selection && !game.activeCommanderSkill && game.repositionHeroUid === null) {
+    if (
+      game.selection &&
+      !game.activeCommanderSkill &&
+      game.repositionHeroUid === null &&
+      game.rallyPlacementClass === null
+    ) {
       const cell = game.worldToCell(world.x, world.y);
       if (cell) {
         const tile = game.tiles[cell.row]?.[cell.col];
@@ -461,8 +475,13 @@ canvas.addEventListener('pointerup', (ev) => {
       // Ignore
     }
     if (!wasMoved && btn === 2) {
-      // Classic RTS Right-Click: cancel targeting, toggle hero stance, or clear selection on empty ground!
-      if (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null) {
+      // Classic RTS Right-Click: cancel targeting/rally placement, toggle hero stance, or clear selection on empty ground!
+      if (
+        game.selection ||
+        game.activeCommanderSkill ||
+        game.repositionHeroUid !== null ||
+        game.rallyPlacementClass !== null
+      ) {
         game.cancelTargeting();
         sound.playClick();
       } else {
@@ -639,6 +658,17 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
 
+  // Customizable Troop Hotkeys F4 / F5 / F6 in Development Mode
+  if (
+    game.isDualBaseMode() &&
+    (ev.code === 'F4' || ev.code === 'F5' || ev.code === 'F6') &&
+    Object.values(game.troopConfigs).some((c) => c.hotkey === ev.code)
+  ) {
+    ev.preventDefault();
+    game.executeTroopHotkey(ev.code);
+    return;
+  }
+
   // Tab toggles Live Combat DPS & Reaction Telemetry Overlay
   if (ev.key === 'Tab') {
     ev.preventDefault();
@@ -666,6 +696,7 @@ window.addEventListener('keydown', (ev) => {
       game.selection ||
         game.activeCommanderSkill ||
         game.repositionHeroUid !== null ||
+        game.rallyPlacementClass !== null ||
         game.inspect ||
         game.selectedHeroUids.size > 0
     );
@@ -719,6 +750,10 @@ window.addEventListener('keydown', (ev) => {
     if (game.isDualBaseMode()) {
       game.deployPlayerHound();
     }
+  } else if (ev.key === 'p' || ev.key === 'P') {
+    if (game.isDualBaseMode()) {
+      game.cycleFormationPreset();
+    }
   } else if (ev.key === 'n' || ev.key === 'N') {
     game.callNextWaveEarly();
   } else if (ev.key === 'v' || ev.key === 'V') {
@@ -754,6 +789,14 @@ window.addEventListener('keydown', (ev) => {
     sound.playClick();
   } else if (ev.key >= '1' && ev.key <= '9') {
     hud.selectSlotByIndex(Number(ev.key) - 1);
+  } else if (
+    !ev.ctrlKey &&
+    !ev.altKey &&
+    !ev.metaKey &&
+    ev.key.length === 1 &&
+    game.isDualBaseMode()
+  ) {
+    game.executeTroopHotkey(ev.key.toUpperCase());
   }
 });
 
@@ -820,10 +863,15 @@ function loop(ts: number): void {
       }
     }
 
-    // Smart semantic cursor reflecting pan/marquee/drag/placement/interact target
+    // Smart semantic cursor reflecting pan/marquee/drag/placement/rally/interact target
     canvas.classList.toggle(
       'placing',
-      Boolean(game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null)
+      Boolean(
+        game.selection ||
+          game.activeCommanderSkill ||
+          game.repositionHeroUid !== null ||
+          game.rallyPlacementClass !== null
+      )
     );
     syncCanvasCursor();
 

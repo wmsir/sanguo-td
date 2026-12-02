@@ -39,6 +39,7 @@ import {
   BuildingInstance,
   BuildingTier,
   CampaignDef,
+  CavalryOrder,
   ComboDef,
   ComboId,
   CommanderSkillId,
@@ -48,12 +49,14 @@ import {
   EnemyKind,
   EnemyStrategyId,
   FogLevel,
+  FormationPresetId,
   GameMode,
   GrainOrb,
   GuardHoundUnit,
   HeroHealInfo,
   HeroId,
   HeroInstance,
+  InfantryOrder,
   InspectSelection,
   MapTheme,
   MvpHeroSummary,
@@ -61,6 +64,7 @@ import {
   PlacementSelection,
   Projectile,
   RadarPing,
+  RangedOrder,
   ReactionKind,
   RivalBaseBuildingSnap,
   RivalBaseHeroSnap,
@@ -77,6 +81,12 @@ import {
   StratagemDef,
   SupplyCrate,
   TileState,
+  TroopClassId,
+  TroopClassQuickConfig,
+  TroopClassRuntimeState,
+  TroopClassSummary,
+  TroopOrder,
+  TroopQuickActionKind,
   TutorialHint,
   WaveDef
 } from '../types';
@@ -136,6 +146,347 @@ export const CELL_H = 100;
 export const ENEMY_FORTRESS_X = GRID_X + COLS * CELL_W + 26; // 1814
 export const ENEMY_SPAWN_X = GRID_X + COLS * CELL_W + 48; // 1836
 export const PLAYER_CITADEL_X = 208;
+
+// ==================== v2.9 Per-Unit-Class Quick Commands, Custom Hotkeys & Battle Formations ====================
+export const TROOP_SAFE_HOTKEYS = ['T', 'Y', 'O', 'L', 'F4', 'F5', 'F6'] as const;
+
+export const TROOP_CLASS_META: Record<
+  TroopClassId,
+  { label: string; shortLabel: string; icon: string; color: string; orders: TroopOrder[] }
+> = {
+  cavalry: {
+    label: '铁骑军',
+    shortLabel: '骑兵',
+    icon: '🐎',
+    color: '#ff8a4c',
+    orders: ['rally', 'flank', 'charge', 'retreat']
+  },
+  infantry: {
+    label: '重步营',
+    shortLabel: '步兵',
+    icon: '🛡',
+    color: '#4ee09c',
+    orders: ['hold', 'rally', 'advance', 'retreat']
+  },
+  ranged: {
+    label: '弓弩炮',
+    shortLabel: '远程',
+    icon: '🏹',
+    color: '#58d6ff',
+    orders: ['snipe_boss', 'volley', 'protect_flank']
+  }
+};
+
+export const TROOP_ORDER_META: Record<
+  TroopOrder,
+  { label: string; shortLabel: string; icon: string; desc: string }
+> = {
+  rally: {
+    label: '集结待命',
+    shortLabel: '集结',
+    icon: '🚩',
+    desc: '向集结旗聚拢成阵，原地整补回血并阻击近敌'
+  },
+  flank: {
+    label: '侧翼绕袭',
+    shortLabel: '绕袭',
+    icon: '🦅',
+    desc: '绕行敌军薄弱翼侧（自动避水），移速+22%，首击+18%突袭伤害'
+  },
+  charge: {
+    label: '铁骑冲锋',
+    shortLabel: '冲锋',
+    icon: '⚡',
+    desc: '全速压向敌营，移速+18%，对敌方建筑与主城伤害+15%'
+  },
+  retreat: {
+    label: '回防本营',
+    shortLabel: '回防',
+    icon: '↩',
+    desc: '高速回撤至我方粮仓主营一线护卫，阻截袭营敌兵'
+  },
+  hold: {
+    label: '列阵固守',
+    shortLabel: '固守',
+    icon: '🛡',
+    desc: '推进至集结阵线止步固守，承伤-28%且每秒回血+4'
+  },
+  advance: {
+    label: '推进强攻',
+    shortLabel: '推进',
+    icon: '⚔',
+    desc: '整营压境强攻敌阵，攻击力+12%'
+  },
+  snipe_boss: {
+    label: '点杀斩将',
+    shortLabel: '斩将',
+    icon: '🎯',
+    desc: '优先集火 Boss、冲车与敌将，对其伤害+15%'
+  },
+  volley: {
+    label: '齐射压制',
+    shortLabel: '齐射',
+    icon: '🔥',
+    desc: '远程名将、箭塔与抛石车全速齐射，攻击速度+18%'
+  },
+  protect_flank: {
+    label: '护翼阻敌',
+    shortLabel: '护翼',
+    icon: '🌊',
+    desc: '优先拦截最靠近我方城墙的敌军，并施加短暂减速牵制'
+  }
+};
+
+export interface TroopQuickActionOption {
+  kind: TroopQuickActionKind;
+  label: string;
+  shortLabel: string;
+  desc: string;
+}
+
+export const TROOP_QUICK_ACTION_OPTIONS: Record<TroopClassId, TroopQuickActionOption[]> = {
+  cavalry: [
+    {
+      kind: 'toggle_charge_rally',
+      label: '冲锋 / 集结切换',
+      shortLabel: '冲/集',
+      desc: '一键在【铁骑冲锋】与【集结待命】之间往返切换'
+    },
+    {
+      kind: 'flank_weak_lane',
+      label: '侧翼绕袭弱路',
+      shortLabel: '绕弱路',
+      desc: '立即令铁骑绕行敌方最薄弱战线并发动首击突袭'
+    },
+    {
+      kind: 'rally_at_flag',
+      label: '驰援集结旗',
+      shortLabel: '赴旗',
+      desc: '召集全部骑兵迅速靠拢至骑兵集结旗整补'
+    },
+    {
+      kind: 'retreat_defend',
+      label: '急撤回防本营',
+      shortLabel: '回防',
+      desc: '全速回撤至西营护卫粮仓与主城'
+    },
+    {
+      kind: 'select_and_focus',
+      label: '选中并聚焦骑将',
+      shortLabel: '选骑将',
+      desc: '一键选中己方骑战名将并将视角移至前锋位置'
+    },
+    {
+      kind: 'cast_class_skills',
+      label: '齐放骑将大招',
+      shortLabel: '骑大招',
+      desc: '立即释放所有已满怒骑战名将的专属必杀技'
+    }
+  ],
+  infantry: [
+    {
+      kind: 'toggle_hold_advance',
+      label: '固守 / 推进切换',
+      shortLabel: '守/推',
+      desc: '一键在【列阵固守】与【推进强攻】之间往返切换'
+    },
+    {
+      kind: 'rally_at_flag',
+      label: '聚兵至集结旗',
+      shortLabel: '赴旗',
+      desc: '调动全图步兵向步兵集结旗合拢组成方阵'
+    },
+    {
+      kind: 'retreat_defend',
+      label: '回撤护卫粮仓',
+      shortLabel: '护营',
+      desc: '步兵回撤至第 3 列防线严防敌军偷袭经济区'
+    },
+    {
+      kind: 'select_and_focus',
+      label: '选中并聚焦步将',
+      shortLabel: '选步将',
+      desc: '一键选中己方步战统帅并将视角移至阵线核心'
+    },
+    {
+      kind: 'cast_class_skills',
+      label: '齐放步将大招',
+      shortLabel: '步大招',
+      desc: '立即释放所有已满怒步战名将的专属必杀技'
+    }
+  ],
+  ranged: [
+    {
+      kind: 'toggle_snipe_volley',
+      label: '斩将 / 齐射切换',
+      shortLabel: '斩/射',
+      desc: '一键在【点杀斩将】与【齐射压制】之间切换火力策略'
+    },
+    {
+      kind: 'protect_flank',
+      label: '护翼阻截近敌',
+      shortLabel: '护翼',
+      desc: '令远程火力优先减速并点杀最逼近我城之敌'
+    },
+    {
+      kind: 'select_and_focus',
+      label: '选中并聚焦远程将',
+      shortLabel: '选远将',
+      desc: '一键选中己方谋士与弓将并将视角移至火力阵地'
+    },
+    {
+      kind: 'cast_class_skills',
+      label: '齐放远程名将大招',
+      shortLabel: '远大招',
+      desc: '立即释放所有已满怒远程名将与谋士大招'
+    },
+    {
+      kind: 'rally_at_flag',
+      label: '聚焦远程防线',
+      shortLabel: '看防线',
+      desc: '将视角移至远程防线旗位并高亮当前火力战线'
+    }
+  ]
+};
+
+export interface FormationPresetDef {
+  id: FormationPresetId;
+  name: string;
+  icon: string;
+  desc: string;
+  orders: {
+    cavalry: CavalryOrder;
+    infantry: InfantryOrder;
+    ranged: RangedOrder;
+  };
+  rallyCols: Record<TroopClassId, number>;
+  rallyRows: Record<TroopClassId, number>;
+}
+
+export const FORMATION_PRESETS: Record<FormationPresetId, FormationPresetDef> = {
+  yulin_guard: {
+    id: 'yulin_guard',
+    name: '鱼鳞固守阵',
+    icon: '🛡',
+    desc: '重步固守中线减伤、铁骑居中待机、弓炮点杀敌将',
+    orders: { infantry: 'hold', cavalry: 'rally', ranged: 'snipe_boss' },
+    rallyCols: { infantry: 7, cavalry: 5, ranged: 4 },
+    rallyRows: { infantry: 2, cavalry: 2, ranged: 2 }
+  },
+  fengshi_charge: {
+    id: 'fengshi_charge',
+    name: '锋矢突击阵',
+    icon: '🐎',
+    desc: '步骑双锋全力强攻敌营、弓炮齐射火力压制',
+    orders: { infantry: 'advance', cavalry: 'charge', ranged: 'volley' },
+    rallyCols: { infantry: 10, cavalry: 10, ranged: 5 },
+    rallyRows: { infantry: 2, cavalry: 2, ranged: 2 }
+  },
+  heyi_flank: {
+    id: 'heyi_flank',
+    name: '鹤翼包抄阵',
+    icon: '🦅',
+    desc: '重步稳住中路、铁骑侧翼绕袭敌营弱路、远程护翼减速',
+    orders: { infantry: 'hold', cavalry: 'flank', ranged: 'protect_flank' },
+    rallyCols: { infantry: 7, cavalry: 9, ranged: 4 },
+    rallyRows: { infantry: 2, cavalry: 0, ranged: 2 }
+  },
+  juzhong_rally: {
+    id: 'juzhong_rally',
+    name: '聚兵决战阵',
+    icon: '🔥',
+    desc: '步骑全军于前线集结回血积蓄兵力，弓炮点杀开路',
+    orders: { infantry: 'rally', cavalry: 'rally', ranged: 'snipe_boss' },
+    rallyCols: { infantry: 7, cavalry: 6, ranged: 4 },
+    rallyRows: { infantry: 2, cavalry: 2, ranged: 2 }
+  }
+};
+
+export const FORMATION_PRESET_LIST: FormationPresetDef[] = [
+  FORMATION_PRESETS.yulin_guard,
+  FORMATION_PRESETS.fengshi_charge,
+  FORMATION_PRESETS.heyi_flank,
+  FORMATION_PRESETS.juzhong_rally
+];
+
+const TROOP_CFG_STORAGE_KEY = 'sanguo_td_troop_quick_cfg_v1';
+
+function createDefaultTroopConfigs(): Record<TroopClassId, TroopClassQuickConfig> {
+  return {
+    cavalry: {
+      classId: 'cavalry',
+      hotkey: 'T',
+      quickAction: 'toggle_charge_rally',
+      defaultOrder: 'rally',
+      autoAvoidWater: true
+    },
+    infantry: {
+      classId: 'infantry',
+      hotkey: 'Y',
+      quickAction: 'toggle_hold_advance',
+      defaultOrder: 'hold'
+    },
+    ranged: {
+      classId: 'ranged',
+      hotkey: 'O',
+      quickAction: 'toggle_snipe_volley',
+      defaultOrder: 'snipe_boss'
+    }
+  };
+}
+
+function loadPersistedTroopConfigs(): Record<TroopClassId, TroopClassQuickConfig> {
+  const defaults = createDefaultTroopConfigs();
+  try {
+    if (typeof localStorage === 'undefined') return defaults;
+    const raw = localStorage.getItem(TROOP_CFG_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<Record<TroopClassId, Partial<TroopClassQuickConfig>>>;
+    for (const cls of ['cavalry', 'infantry', 'ranged'] as TroopClassId[]) {
+      const p = parsed?.[cls];
+      if (!p || typeof p !== 'object') continue;
+      if (typeof p.hotkey === 'string' && p.hotkey.trim().length > 0) {
+        const up = p.hotkey.trim().toUpperCase();
+        if ((TROOP_SAFE_HOTKEYS as readonly string[]).includes(up)) {
+          defaults[cls].hotkey = up;
+        }
+      }
+      if (
+        typeof p.quickAction === 'string' &&
+        TROOP_QUICK_ACTION_OPTIONS[cls].some((o) => o.kind === p.quickAction)
+      ) {
+        defaults[cls].quickAction = p.quickAction;
+      }
+      if (
+        typeof p.defaultOrder === 'string' &&
+        TROOP_CLASS_META[cls].orders.includes(p.defaultOrder as TroopOrder)
+      ) {
+        defaults[cls].defaultOrder = p.defaultOrder as TroopOrder;
+      }
+      if (cls === 'cavalry' && typeof p.autoAvoidWater === 'boolean') {
+        defaults[cls].autoAvoidWater = p.autoAvoidWater;
+      }
+    }
+  } catch {
+    // Ignore storage read errors in restricted environments
+  }
+  return defaults;
+}
+
+function persistTroopConfigs(cfgs: Record<TroopClassId, TroopClassQuickConfig>): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(TROOP_CFG_STORAGE_KEY, JSON.stringify(cfgs));
+  } catch {
+    // Ignore storage quota / privacy errors
+  }
+}
+
+function getHeroTroopClass(heroId: HeroId): TroopClassId {
+  if (CAVALRY_HERO_IDS.has(heroId)) return 'cavalry';
+  if (RANGED_HERO_IDS.has(heroId)) return 'ranged';
+  return 'infantry';
+}
 
 export interface BuildingUpgradeInfo {
   building: BuildingInstance;
@@ -281,6 +632,12 @@ export class GameEngine {
   private rivalSpyDispatchTimer = 28.0;
   private fogUpdateAccum = 0;
   private lastCitadelAlertSec = -10;
+
+  // v2.9 Development Mode Per-Class Quick Commands, Custom Hotkeys & Battle Formations
+  troopConfigs: Record<TroopClassId, TroopClassQuickConfig> = loadPersistedTroopConfigs();
+  troopStates: Record<TroopClassId, TroopClassRuntimeState> = this.createInitialTroopStates(false);
+  activeFormation: FormationPresetId | null = null;
+  rallyPlacementClass: TroopClassId | null = null;
 
   // PC Desktop RTS Box Selection, Squad Control Groups, Telemetry & War Chronicle
   selectedHeroUids = new Set<number>();
@@ -1069,10 +1426,30 @@ export class GameEngine {
     if (this.activeCommanderSkill) {
       return { cursor: 'crosshair', kind: 'skill' };
     }
+    const cell = this.worldToCell(worldX, worldY);
+    if (this.rallyPlacementClass !== null) {
+      const meta = TROOP_CLASS_META[this.rallyPlacementClass];
+      if (cell) {
+        const pos = this.cellCenter(cell.row, cell.col);
+        return {
+          cursor: 'crosshair',
+          kind: 'reposition',
+          x: pos.x,
+          y: pos.y,
+          label: `🚩 点击设定【${meta.shortLabel}】集结阵位 (第${cell.row + 1}路·第${cell.col + 1}列) · 右键取消`,
+          color: meta.color
+        };
+      }
+      return {
+        cursor: 'not-allowed',
+        kind: 'reposition',
+        label: `🚩 请点击战场格设定【${meta.shortLabel}】集结阵位 · 右键取消`,
+        color: meta.color
+      };
+    }
     if (this.repositionHeroUid !== null) {
       return { cursor: 'crosshair', kind: 'reposition' };
     }
-    const cell = this.worldToCell(worldX, worldY);
     if (this.selection) {
       const ok = cell ? this.canPlaceSelectionOnTile(cell.row, cell.col) : false;
       return { cursor: ok ? 'crosshair' : 'not-allowed', kind: ok ? 'place_ok' : 'place_bad' };
@@ -1185,6 +1562,7 @@ export class GameEngine {
     this.selection = null;
     this.repositionHeroUid = null;
     this.activeCommanderSkill = null;
+    this.rallyPlacementClass = null;
   }
 
   private bumpStreak(amount = 1): void {
@@ -1241,6 +1619,520 @@ export class GameEngine {
     this.fogGrid = Array.from({ length: ROWS }, () =>
       Array.from({ length: cols }, (_, c) => (cols >= DEV_DUAL_BASE_COLS && c >= 10 ? 0 : 2) as FogLevel)
     );
+    const isDual = cols >= DEV_DUAL_BASE_COLS;
+    this.troopStates = this.createInitialTroopStates(isDual);
+    this.activeFormation = isDual ? this.detectMatchingFormation() : null;
+    this.rallyPlacementClass = null;
+  }
+
+  // ==================== v2.9 Per-Class Quick Commands, Custom Hotkeys & Battle Formations ====================
+
+  private createInitialTroopStates(rallyActive: boolean): Record<TroopClassId, TroopClassRuntimeState> {
+    const cfgs = this.troopConfigs ?? loadPersistedTroopConfigs();
+    return {
+      cavalry: {
+        classId: 'cavalry',
+        order: cfgs.cavalry.defaultOrder,
+        rallyRow: 2,
+        rallyCol: 5,
+        rallyActive,
+        pulseTimer: 0,
+        lastExecutedNote: ''
+      },
+      infantry: {
+        classId: 'infantry',
+        order: cfgs.infantry.defaultOrder,
+        rallyRow: 2,
+        rallyCol: 7,
+        rallyActive,
+        pulseTimer: 0,
+        lastExecutedNote: ''
+      },
+      ranged: {
+        classId: 'ranged',
+        order: cfgs.ranged.defaultOrder,
+        rallyRow: 2,
+        rallyCol: 4,
+        rallyActive,
+        pulseTimer: 0,
+        lastExecutedNote: ''
+      }
+    };
+  }
+
+  private detectMatchingFormation(): FormationPresetId | null {
+    for (const preset of FORMATION_PRESET_LIST) {
+      if (
+        this.troopStates.cavalry.order === preset.orders.cavalry &&
+        this.troopStates.infantry.order === preset.orders.infantry &&
+        this.troopStates.ranged.order === preset.orders.ranged
+      ) {
+        return preset.id;
+      }
+    }
+    return null;
+  }
+
+  resolveBestFlankRow(): number {
+    if (
+      this.spyIntel &&
+      this.spyIntel.reliability === 'verified' &&
+      this.spyIntel.expiresAtSec > this.elapsedTotal &&
+      this.spyIntel.weakestRow >= 0 &&
+      this.spyIntel.weakestRow < ROWS
+    ) {
+      return this.spyIntel.weakestRow;
+    }
+    const scoreFlankRow = (r: number): number => {
+      let score = 0;
+      const maxCol = Math.min(this.gridCols - 1, 20);
+      for (let c = 5; c <= maxCol; c++) {
+        if (this.tiles[r]?.[c]?.terrain === 'water') score += 3;
+      }
+      for (const rb of this.rivalBuildings) {
+        if (rb.hp > 0 && rb.row === r) score += 2;
+      }
+      for (const rh of this.rivalHeroes) {
+        if (rh.hp > 0 && rh.row === r) score += 4;
+      }
+      return score;
+    };
+    return scoreFlankRow(0) <= scoreFlankRow(4) ? 0 : 4;
+  }
+
+  getTroopClassSummaries(): TroopClassSummary[] {
+    const classes: TroopClassId[] = ['cavalry', 'infantry', 'ranged'];
+    return classes.map((cls) => {
+      const meta = TROOP_CLASS_META[cls];
+      const cfg = this.troopConfigs[cls];
+      const st = this.troopStates[cls];
+      const ordMeta = TROOP_ORDER_META[st.order];
+      const actOpt = TROOP_QUICK_ACTION_OPTIONS[cls].find((o) => o.kind === cfg.quickAction);
+
+      const allyCount =
+        cls === 'cavalry'
+          ? this.allies.filter((a) => a.hp > 0 && a.kind === 'cavalry').length
+          : cls === 'infantry'
+          ? this.allies.filter((a) => a.hp > 0 && a.kind !== 'cavalry').length
+          : this.buildings.filter(
+              (b) => b.hp > 0 && (b.defId === 'arrow_tower' || b.defId === 'trebuchet')
+            ).length;
+
+      let heroCount = 0;
+      let readySkills = 0;
+      for (const h of this.heroes) {
+        if (h.hp <= 0) continue;
+        if (getHeroTroopClass(h.defId) === cls) {
+          heroCount++;
+          if (h.rage >= 100) readySkills++;
+        }
+      }
+
+      return {
+        classId: cls,
+        label: meta.label,
+        icon: meta.icon,
+        order: st.order,
+        orderLabel: ordMeta.shortLabel,
+        hotkey: cfg.hotkey,
+        quickAction: cfg.quickAction,
+        quickActionLabel: actOpt?.shortLabel ?? ordMeta.shortLabel,
+        allyCount,
+        heroCount,
+        readySkills,
+        rallyRow: st.rallyRow,
+        rallyCol: st.rallyCol,
+        rallyActive: st.rallyActive
+      };
+    });
+  }
+
+  getTroopClassConfig(classId: TroopClassId): TroopClassQuickConfig {
+    return { ...this.troopConfigs[classId] };
+  }
+
+  updateTroopClassConfig(
+    classId: TroopClassId,
+    patch: Partial<Omit<TroopClassQuickConfig, 'classId'>>
+  ): void {
+    const target = this.troopConfigs[classId];
+    if (!target) return;
+
+    if (typeof patch.hotkey === 'string') {
+      const nextKey = patch.hotkey.trim().toUpperCase();
+      if ((TROOP_SAFE_HOTKEYS as readonly string[]).includes(nextKey) && nextKey !== target.hotkey) {
+        for (const otherCls of ['cavalry', 'infantry', 'ranged'] as TroopClassId[]) {
+          if (otherCls !== classId && this.troopConfigs[otherCls].hotkey === nextKey) {
+            this.troopConfigs[otherCls].hotkey = target.hotkey;
+            break;
+          }
+        }
+        target.hotkey = nextKey;
+      }
+    }
+
+    if (
+      patch.quickAction &&
+      TROOP_QUICK_ACTION_OPTIONS[classId].some((o) => o.kind === patch.quickAction)
+    ) {
+      target.quickAction = patch.quickAction;
+    }
+
+    if (
+      patch.defaultOrder &&
+      TROOP_CLASS_META[classId].orders.includes(patch.defaultOrder)
+    ) {
+      target.defaultOrder = patch.defaultOrder;
+    }
+
+    if (classId === 'cavalry' && typeof patch.autoAvoidWater === 'boolean') {
+      target.autoAvoidWater = patch.autoAvoidWater;
+    }
+
+    persistTroopConfigs(this.troopConfigs);
+  }
+
+  resetTroopClassConfigs(): void {
+    this.troopConfigs = createDefaultTroopConfigs();
+    persistTroopConfigs(this.troopConfigs);
+    this.showToast('🔄 已恢复各兵种默认快捷键与快捷指令！', 2.2);
+    sound.playClick();
+  }
+
+  setTroopClassOrder(classId: TroopClassId, order: TroopOrder, silent = false): void {
+    const meta = TROOP_CLASS_META[classId];
+    if (!meta.orders.includes(order)) return;
+
+    const st = this.troopStates[classId];
+    st.order = order;
+    st.pulseTimer = 1.2;
+    const ordMeta = TROOP_ORDER_META[order];
+    st.lastExecutedNote = ordMeta.label;
+
+    if (classId === 'cavalry') {
+      if (order === 'flank') {
+        st.rallyRow = this.resolveBestFlankRow();
+        st.rallyActive = true;
+        for (const a of this.allies) {
+          if (a.hp > 0 && a.kind === 'cavalry') {
+            a.flankBurstReady = true;
+            a.targetRow = st.rallyRow;
+          }
+        }
+      } else if (order === 'rally') {
+        st.rallyActive = true;
+      }
+      const nextStance = order === 'charge' || order === 'flank' ? 'assault' : 'guard';
+      for (const h of this.heroes) {
+        if (h.hp > 0 && getHeroTroopClass(h.defId) === 'cavalry') {
+          h.stance = nextStance;
+        }
+      }
+    } else if (classId === 'infantry') {
+      if (order === 'hold' || order === 'rally') {
+        st.rallyActive = true;
+      }
+      const nextStance = order === 'advance' ? 'assault' : 'guard';
+      for (const h of this.heroes) {
+        if (h.hp > 0 && getHeroTroopClass(h.defId) === 'infantry') {
+          h.stance = nextStance;
+        }
+      }
+    } else if (classId === 'ranged') {
+      const nextStance = order === 'volley' ? 'assault' : 'guard';
+      for (const h of this.heroes) {
+        if (h.hp > 0 && getHeroTroopClass(h.defId) === 'ranged') {
+          h.stance = nextStance;
+        }
+      }
+    }
+
+    this.activeFormation = this.detectMatchingFormation();
+
+    // Emit crisp visual command ripples on matching troops & rally point
+    const rallyPos = this.cellCenter(st.rallyRow, st.rallyCol);
+    this.vfx.addWave(rallyPos.x, rallyPos.y, 64, meta.color, 0.42);
+    for (const h of this.heroes) {
+      if (h.hp > 0 && getHeroTroopClass(h.defId) === classId) {
+        this.vfx.addWave(h.x, h.y, 52, meta.color, 0.36);
+      }
+    }
+    let allyWaves = 0;
+    for (const a of this.allies) {
+      if (a.hp <= 0 || allyWaves >= 6) continue;
+      const match = classId === 'cavalry' ? a.kind === 'cavalry' : classId === 'infantry' ? a.kind !== 'cavalry' : false;
+      if (match) {
+        this.vfx.addWave(a.x, a.y, 38, meta.color, 0.3);
+        allyWaves++;
+      }
+    }
+
+    if (!silent) {
+      const note = `${meta.icon} ${meta.label} → 【${ordMeta.icon} ${ordMeta.label}】`;
+      this.showToast(note, 2.2);
+      this.logEvent('info', note);
+      sound.playFormationHorn();
+    }
+  }
+
+  executeTroopQuickAction(classId: TroopClassId): string {
+    if (!this.isDualBaseMode() || this.outcome !== 'playing') return '';
+    const cfg = this.troopConfigs[classId];
+    const st = this.troopStates[classId];
+    const meta = TROOP_CLASS_META[classId];
+    let feedback = '';
+
+    switch (cfg.quickAction) {
+      case 'toggle_charge_rally': {
+        const next: CavalryOrder = st.order === 'charge' ? 'rally' : 'charge';
+        this.setTroopClassOrder('cavalry', next);
+        feedback = `${meta.icon} ${meta.label}切换为【${TROOP_ORDER_META[next].label}】`;
+        break;
+      }
+      case 'flank_weak_lane': {
+        this.setTroopClassOrder('cavalry', 'flank');
+        feedback = `🦅 铁骑军侧翼绕袭第 ${this.troopStates.cavalry.rallyRow + 1} 路！`;
+        break;
+      }
+      case 'toggle_hold_advance': {
+        const next: InfantryOrder = st.order === 'advance' ? 'hold' : 'advance';
+        this.setTroopClassOrder('infantry', next);
+        feedback = `${meta.icon} ${meta.label}切换为【${TROOP_ORDER_META[next].label}】`;
+        break;
+      }
+      case 'rally_at_flag': {
+        if (classId === 'ranged') {
+          st.rallyActive = true;
+          st.pulseTimer = 1.4;
+          const pos = this.cellCenter(st.rallyRow, st.rallyCol);
+          this.centerCameraOnWorldPos(pos.x, pos.y, false);
+          this.vfx.addWave(pos.x, pos.y, 76, meta.color, 0.45);
+          sound.playFlagPlant();
+          feedback = `🏹 视角聚焦弓弩防线（第 ${st.rallyRow + 1} 路）`;
+          this.showToast(feedback, 1.8);
+        } else {
+          this.setTroopClassOrder(classId, 'rally');
+          feedback = `${meta.icon} ${meta.label}急驰集结旗（第 ${st.rallyRow + 1} 路·第 ${st.rallyCol + 1} 列）`;
+        }
+        break;
+      }
+      case 'retreat_defend': {
+        const next: TroopOrder = classId === 'ranged' ? 'protect_flank' : 'retreat';
+        this.setTroopClassOrder(classId, next);
+        feedback = `${meta.icon} ${meta.label}执行【${TROOP_ORDER_META[next].label}】`;
+        break;
+      }
+      case 'toggle_snipe_volley': {
+        const next: RangedOrder = st.order === 'volley' ? 'snipe_boss' : 'volley';
+        this.setTroopClassOrder('ranged', next);
+        feedback = `${meta.icon} ${meta.label}切换为【${TROOP_ORDER_META[next].label}】`;
+        break;
+      }
+      case 'protect_flank': {
+        this.setTroopClassOrder('ranged', 'protect_flank');
+        feedback = `🌊 弓弩炮转入【护翼阻敌】优先拦截近城敌军`;
+        break;
+      }
+      case 'select_and_focus': {
+        const matchedHeroes = this.heroes.filter((h) => h.hp > 0 && getHeroTroopClass(h.defId) === classId);
+        this.selectedHeroUids.clear();
+        for (const h of matchedHeroes) {
+          this.selectedHeroUids.add(h.uid);
+        }
+        st.pulseTimer = 1.2;
+        if (matchedHeroes.length > 0) {
+          const lead = matchedHeroes[0];
+          this.inspect = { kind: 'hero', uid: lead.uid };
+          this.centerCameraOnWorldPos(lead.x, lead.y, false);
+          this.vfx.addWave(lead.x, lead.y, 64, meta.color, 0.42);
+          feedback = `${meta.icon} 已选中 ${matchedHeroes.length} 位${meta.shortLabel}名将并聚焦视角`;
+        } else {
+          const leadAlly =
+            classId === 'cavalry'
+              ? this.allies.find((a) => a.hp > 0 && a.kind === 'cavalry')
+              : classId === 'infantry'
+              ? this.allies.find((a) => a.hp > 0 && a.kind !== 'cavalry')
+              : undefined;
+          const leadBld =
+            classId === 'ranged'
+              ? this.buildings.find((b) => b.hp > 0 && (b.defId === 'arrow_tower' || b.defId === 'trebuchet'))
+              : undefined;
+          const focusPos = leadAlly
+            ? { x: leadAlly.x, y: leadAlly.y }
+            : leadBld
+            ? { x: leadBld.x, y: leadBld.y }
+            : this.cellCenter(st.rallyRow, st.rallyCol);
+          this.centerCameraOnWorldPos(focusPos.x, focusPos.y, false);
+          this.vfx.addWave(focusPos.x, focusPos.y, 64, meta.color, 0.42);
+          feedback = `${meta.icon} 视角移至${meta.label}阵位`;
+        }
+        this.showToast(feedback, 1.9);
+        sound.playClick();
+        break;
+      }
+      case 'cast_class_skills': {
+        let castCount = 0;
+        for (const h of this.heroes) {
+          if (h.hp > 0 && getHeroTroopClass(h.defId) === classId && h.rage >= 100) {
+            if (this.triggerHeroSkill(h.uid)) {
+              castCount++;
+            }
+          }
+        }
+        st.pulseTimer = 1.2;
+        if (castCount > 0) {
+          feedback = `${meta.icon} 齐放 ${castCount} 记${meta.shortLabel}名将大招！`;
+          this.showToast(feedback, 2.2);
+          this.logEvent('info', feedback);
+        } else {
+          feedback = `${meta.icon} 当前暂无满怒${meta.shortLabel}名将`;
+          this.showToast(feedback, 1.7);
+          sound.playClick();
+        }
+        break;
+      }
+    }
+
+    st.lastExecutedNote = feedback;
+    return feedback;
+  }
+
+  executeTroopHotkey(keyUpper: string): boolean {
+    if (!this.isDualBaseMode() || this.outcome !== 'playing') return false;
+    const norm = keyUpper.trim().toUpperCase();
+    if (!norm) return false;
+    for (const cls of ['cavalry', 'infantry', 'ranged'] as TroopClassId[]) {
+      if (this.troopConfigs[cls].hotkey.toUpperCase() === norm) {
+        this.executeTroopQuickAction(cls);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  applyFormationPreset(presetId: FormationPresetId): void {
+    if (!this.isDualBaseMode() || this.outcome !== 'playing') return;
+    const preset = FORMATION_PRESETS[presetId];
+    if (!preset) return;
+
+    const classes: TroopClassId[] = ['cavalry', 'infantry', 'ranged'];
+    for (const cls of classes) {
+      const st = this.troopStates[cls];
+      st.rallyCol = Math.max(1, Math.min(this.gridCols - 2, preset.rallyCols[cls]));
+      st.rallyRow =
+        presetId === 'heyi_flank' && cls === 'cavalry'
+          ? this.resolveBestFlankRow()
+          : Math.max(0, Math.min(ROWS - 1, preset.rallyRows[cls]));
+      st.rallyActive = true;
+      st.pulseTimer = 1.4;
+    }
+
+    this.setTroopClassOrder('infantry', preset.orders.infantry, true);
+    this.setTroopClassOrder('cavalry', preset.orders.cavalry, true);
+    this.setTroopClassOrder('ranged', preset.orders.ranged, true);
+    this.activeFormation = presetId;
+
+    const msg = `${preset.icon} 全军变阵【${preset.name}】：${preset.desc}`;
+    this.showToast(msg, 2.8);
+    this.logEvent('info', msg);
+    sound.playFormationHorn();
+  }
+
+  cycleFormationPreset(): FormationPresetId {
+    const order: FormationPresetId[] = [
+      'yulin_guard',
+      'fengshi_charge',
+      'heyi_flank',
+      'juzhong_rally'
+    ];
+    const idx = this.activeFormation ? order.indexOf(this.activeFormation) : -1;
+    const next = order[(idx + 1) % order.length];
+    this.applyFormationPreset(next);
+    return next;
+  }
+
+  armRallyPlacement(classId: TroopClassId): void {
+    if (!this.isDualBaseMode() || this.outcome !== 'playing') return;
+    this.selection = null;
+    this.repositionHeroUid = null;
+    this.activeCommanderSkill = null;
+    this.rallyPlacementClass = classId;
+    const meta = TROOP_CLASS_META[classId];
+    this.showToast(`🚩 请点击战场格设定【${meta.label}】集结阵位（右键取消）！`, 2.8);
+    sound.playClick();
+  }
+
+  placeRallyAtCell(row: number, col: number): boolean {
+    const cls = this.rallyPlacementClass;
+    if (!cls || !this.isDualBaseMode()) return false;
+    if (row < 0 || row >= ROWS || col < 0 || col >= this.gridCols) return false;
+
+    const st = this.troopStates[cls];
+    const meta = TROOP_CLASS_META[cls];
+    st.rallyRow = row;
+    st.rallyCol = col;
+    st.rallyActive = true;
+    st.pulseTimer = 1.5;
+    this.rallyPlacementClass = null;
+
+    if (cls === 'cavalry' || cls === 'infantry') {
+      this.setTroopClassOrder(cls, 'rally', true);
+    } else {
+      st.lastExecutedNote = `第${row + 1}路·第${col + 1}列防线`;
+    }
+
+    const pos = this.cellCenter(row, col);
+    this.vfx.addClickRipple(pos.x, pos.y, meta.color, 54);
+    this.vfx.addWave(pos.x, pos.y, 78, meta.color, 0.48);
+    this.vfx.addText(pos.x, pos.y - 28, `🚩 ${meta.shortLabel}集结阵位!`, meta.color, 15);
+    sound.playFlagPlant();
+    const note = `🚩 已设立【${meta.label}】集结阵位于第 ${row + 1} 路·第 ${col + 1} 列！`;
+    this.showToast(note, 2.3);
+    this.logEvent('info', note);
+    return true;
+  }
+
+  setBarracksTrainPref(buildingUid: number, pref: 'auto' | 'infantry' | 'cavalry'): boolean {
+    const b = this.buildings.find((x) => x.uid === buildingUid && x.defId === 'barracks');
+    if (!b) return false;
+    b.trainPref = pref;
+    const label =
+      pref === 'cavalry' ? '🐎 专练轻骑' : pref === 'infantry' ? '🛡 专练步卒' : '⚙ 自动进阶';
+    this.vfx.addText(b.x, b.y - 28, label, '#ffe08a', 13);
+    this.showToast(`兵营已切换为【${label}】训练队列！`, 2.0);
+    sound.playClick();
+    return true;
+  }
+
+  private damageAllyUnit(a: AllyUnit, rawDmg: number): void {
+    const mult = a.holdingLine ? 0.72 : 1;
+    const finalDmg = Math.max(1, Math.round(rawDmg * mult));
+    a.hp -= finalDmg;
+    a.hitFlash = 0.14;
+  }
+
+  private findRangedOrderEnemy(
+    x: number,
+    y: number,
+    maxRange: number,
+    order: RangedOrder
+  ): EnemyInstance | null {
+    if (order === 'snipe_boss') {
+      return this.findPrioritySniperTarget(x, y, maxRange);
+    }
+    if (order === 'protect_flank') {
+      let leftmost: EnemyInstance | null = null;
+      let minX = Infinity;
+      for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
+        if (Math.hypot(e.x - x, e.y - y) <= maxRange && e.x < minX) {
+          minX = e.x;
+          leftmost = e;
+        }
+      }
+      return leftmost;
+    }
+    return this.findNearestEnemy(x, y, maxRange, ROWS);
   }
 
   // ==================== v2.7 Stage Enemy Strategies, Dual-Base, Fog of War, Spy Recon & Radar Pings ====================
@@ -2041,8 +2933,7 @@ export class GameEngine {
       } else {
         if (target.kind === 'hero') this.damageHero(target.hero, rh.atk);
         else if (target.kind === 'ally') {
-          target.ally.hp -= rh.atk;
-          target.ally.hitFlash = 0.14;
+          this.damageAllyUnit(target.ally, rh.atk);
         } else if (target.kind === 'spy') {
           target.spy.hp -= rh.atk;
         }
@@ -3319,6 +4210,7 @@ export class GameEngine {
     this.inspect = null;
     this.repositionHeroUid = null;
     this.activeCommanderSkill = null;
+    this.rallyPlacementClass = null;
     this.selectedHeroUids.clear();
     this.marqueeRect = null;
     this.toastTimer = 0;
@@ -5100,6 +5992,9 @@ export class GameEngine {
   }
 
   placeOnTile(row: number, col: number, keepSelection = false): boolean {
+    if (this.rallyPlacementClass !== null) {
+      return this.placeRallyAtCell(row, col);
+    }
     const tile = this.tiles[row]?.[col];
     if (!tile || !this.selection) return false;
     if (tile.occupantKind !== 'none') {
@@ -5640,7 +6535,12 @@ export class GameEngine {
       return false;
     }
 
-    // 1c. Active Hero Reposition / Swap click!
+    // 1c. Active Rally Banner Placement click!
+    if (this.rallyPlacementClass !== null) {
+      return this.placeRallyAtCell(cell.row, cell.col);
+    }
+
+    // 1d. Active Hero Reposition / Swap click!
     if (this.repositionHeroUid !== null) {
       return this.executeReposition(cell.row, cell.col);
     }
@@ -6923,13 +7823,24 @@ export class GameEngine {
     const resolvedTier: BuildingTier =
       tier ?? (kind === 'cavalry' ? 3 : kind === 'elite' ? 2 : 1);
     const cfg =
-      resolvedTier >= 4
-        ? { hp: 460, atk: 52, speed: 104, interval: 0.78, color: '#ffd166', armorPierce: 0.3, cleaveRadius: 76 }
-        : kind === 'cavalry'
-        ? { hp: 330, atk: 36, speed: 94, interval: 0.84, color: '#a84cff', armorPierce: 0.15, cleaveRadius: 0 }
-        : kind === 'elite'
+      kind === 'cavalry'
+        ? resolvedTier >= 4
+          ? { hp: 460, atk: 52, speed: 104, interval: 0.78, color: '#ffd166', armorPierce: 0.3, cleaveRadius: 76 }
+          : resolvedTier === 3
+          ? { hp: 330, atk: 36, speed: 96, interval: 0.84, color: '#a84cff', armorPierce: 0.15, cleaveRadius: 0 }
+          : resolvedTier === 2
+          ? { hp: 255, atk: 27, speed: 94, interval: 0.85, color: '#b26bff', armorPierce: 0.12, cleaveRadius: 0 }
+          : { hp: 175, atk: 19, speed: 90, interval: 0.88, color: '#c084fc', armorPierce: 0.08, cleaveRadius: 0 }
+        : resolvedTier >= 4
+        ? { hp: 440, atk: 44, speed: 68, interval: 0.82, color: '#4ee09c', armorPierce: 0.25, cleaveRadius: 58 }
+        : resolvedTier === 3
+        ? { hp: 325, atk: 34, speed: 66, interval: 0.85, color: '#3bc47d', armorPierce: 0.22, cleaveRadius: 0 }
+        : kind === 'elite' || resolvedTier === 2
         ? { hp: 245, atk: 26, speed: 64, interval: 0.88, color: '#3bc47d', armorPierce: 0.2, cleaveRadius: 0 }
         : { hp: 155, atk: 17, speed: 55, interval: 0.94, color: '#5fa8d3', armorPierce: 0, cleaveRadius: 0 };
+
+    const cavFlankReady =
+      kind === 'cavalry' && this.isDualBaseMode() && this.troopStates.cavalry.order === 'flank';
 
     this.allies.push({
       uid: this.nextUid++,
@@ -6948,7 +7859,10 @@ export class GameEngine {
       color: cfg.color,
       attackAnim: 0,
       armorPierce: cfg.armorPierce,
-      cleaveRadius: cfg.cleaveRadius
+      cleaveRadius: cfg.cleaveRadius,
+      flankBurstReady: cavFlankReady ? true : undefined,
+      holdingLine: false,
+      targetRow: cavFlankReady ? this.troopStates.cavalry.rallyRow : undefined
     });
   }
 
@@ -7187,6 +8101,11 @@ export class GameEngine {
       }
     }
     this.updateRadarPings(rawDt);
+    for (const cls of ['cavalry', 'infantry', 'ranged'] as TroopClassId[]) {
+      if (this.troopStates[cls].pulseTimer > 0) {
+        this.troopStates[cls].pulseTimer = Math.max(0, this.troopStates[cls].pulseTimer - rawDt);
+      }
+    }
     this.vfx.update(rawDt);
 
     const onlineLive = isOnlinePvpMode(this.pvpMode);
@@ -7897,34 +8816,58 @@ export class GameEngine {
         case 'barracks': {
           const baseTrainSec = b.level >= 4 ? 7.8 : 9.0;
           b.actionTimer = baseTrainSec / barracksStratSpd;
-          const kind = spec.allyKind ?? (b.level === 1 ? 'footman' : b.level === 2 ? 'elite' : 'cavalry');
+          const kind: 'footman' | 'elite' | 'cavalry' =
+            b.trainPref === 'cavalry'
+              ? 'cavalry'
+              : b.trainPref === 'infantry'
+              ? b.level >= 2
+                ? 'elite'
+                : 'footman'
+              : spec.allyKind ?? (b.level === 1 ? 'footman' : b.level === 2 ? 'elite' : 'cavalry');
           this.spawnAllyUnit(kind, b.row, b.x + 26, spec.allyTier ?? b.level);
           break;
         }
         case 'arrow_tower': {
           const rangePx = (4.2 + (spec.rangeBonusTiles ?? 0)) * CELL_W + highlandRange;
-          const target = this.findNearestEnemy(b.x, b.y, rangePx, ROWS);
-          if (!target) {
+          const dual = this.isDualBaseMode();
+          const rangedOrder = dual ? (this.troopStates.ranged.order as RangedOrder) : null;
+          const target = rangedOrder
+            ? this.findRangedOrderEnemy(b.x, b.y, rangePx, rangedOrder)
+            : this.findNearestEnemy(b.x, b.y, rangePx, ROWS);
+          const rivalHeroTarget =
+            dual && (!target || (rangedOrder === 'snipe_boss' && !target.isBoss && target.kind !== 'ram'))
+              ? this.rivalHeroes.find((rh) => rh.hp > 0 && Math.hypot(rh.x - b.x, rh.y - b.y) <= rangePx)
+              : undefined;
+          const useRivalHero = Boolean(rivalHeroTarget && (!target || rangedOrder === 'snipe_boss'));
+          const aimX = useRivalHero ? rivalHeroTarget!.x : target?.x ?? 0;
+          const aimY = useRivalHero ? rivalHeroTarget!.y : target?.y ?? 0;
+          if (!target && !useRivalHero) {
             b.actionTimer = 0.2;
             break;
           }
           const liubeiSpd = this.getLiubeiSpeedMult(b.x, b.y);
-          b.actionTimer = 0.85 / (towerStratSpd * liubeiSpd);
+          const volleyMult = rangedOrder === 'volley' ? 1.18 : 1;
+          b.actionTimer = 0.85 / (towerStratSpd * liubeiSpd * volleyMult);
           const count = (this.arrowShotCounter.get(b.uid) ?? 0) + 1;
           this.arrowShotCounter.set(b.uid, count);
 
           const baseDmg = [24, 22, 26, 30][b.level - 1];
           const isCrit = foundryBuff.critBonus > 0 && Math.random() < foundryBuff.critBonus;
+          const snipeBonus =
+            rangedOrder === 'snipe_boss' && (useRivalHero || target?.isBoss) ? 1.15 : 1;
           const dmg = Math.round(
-            baseDmg * highlandDmg * foundryAtk * towerStratDmg * techAtkMult * (isCrit ? 1.45 : 1)
+            baseDmg * highlandDmg * foundryAtk * towerStratDmg * techAtkMult * snipeBonus * (isCrit ? 1.45 : 1)
           );
+          if (rangedOrder === 'protect_flank' && target) {
+            target.statuses.water = Math.max(target.statuses.water, 0.85);
+          }
           const shots = spec.shots ?? 1;
           const isLv4Lightning = b.level >= 4;
           const isLv3Fire = b.level === 3 && (count % 2 === 0 || shots >= 3);
 
           for (let s = 0; s < shots; s++) {
             const spread = shots === 1 ? 0 : (s - (shots - 1) / 2) * 0.07;
-            const ang = Math.atan2(target.y - b.y, target.x - b.x) + spread;
+            const ang = Math.atan2(aimY - b.y, aimX - b.x) + spread;
             const fireThis = isLv3Fire && (s === Math.floor(shots / 2) || count % 2 === 0);
             this.projectiles.push({
               uid: this.nextUid++,
@@ -7953,23 +8896,52 @@ export class GameEngine {
         }
         case 'trebuchet': {
           const rangePx = (6.5 + (spec.rangeBonusTiles ?? 0)) * CELL_W + highlandRange;
-          const target = this.findNearestEnemy(b.x, b.y, rangePx, ROWS);
+          const dual = this.isDualBaseMode();
+          const rangedOrder = dual ? (this.troopStates.ranged.order as RangedOrder) : null;
+          const target = rangedOrder
+            ? this.findRangedOrderEnemy(b.x, b.y, rangePx, rangedOrder)
+            : this.findNearestEnemy(b.x, b.y, rangePx, ROWS);
+          const rivalHeroTarget =
+            dual && (!target || (rangedOrder === 'snipe_boss' && !target.isBoss && target.kind !== 'ram'))
+              ? this.rivalHeroes.find((rh) => rh.hp > 0 && Math.hypot(rh.x - b.x, rh.y - b.y) <= rangePx)
+              : undefined;
+          const useRivalHero = Boolean(rivalHeroTarget && (!target || rangedOrder === 'snipe_boss'));
           const rivalTarget =
-            !target && this.isDualBaseMode()
+            !target && !useRivalHero && dual
               ? this.rivalBuildings.find((rb) => rb.hp > 0 && Math.hypot(rb.x - b.x, rb.y - b.y) <= rangePx)
               : undefined;
           const canHitFort = this.enemyFortressX - b.x <= rangePx;
-          if (!target && !rivalTarget && !canHitFort) {
+          if (!target && !useRivalHero && !rivalTarget && !canHitFort) {
             b.actionTimer = 0.3;
             break;
           }
           const liubeiSpd = this.getLiubeiSpeedMult(b.x, b.y);
-          b.actionTimer = 2.6 / (towerStratSpd * liubeiSpd);
+          const volleyMult = rangedOrder === 'volley' ? 1.18 : 1;
+          b.actionTimer = 2.6 / (towerStratSpd * liubeiSpd * volleyMult);
           b.attackAnim = 0.55;
-          const baseTx = target ? target.x : rivalTarget ? rivalTarget.x : this.enemyFortressX + 20;
-          const baseTy = target ? target.y : rivalTarget ? rivalTarget.y : b.y;
+          const baseTx = useRivalHero
+            ? rivalHeroTarget!.x
+            : target
+            ? target.x
+            : rivalTarget
+            ? rivalTarget.x
+            : this.enemyFortressX + 20;
+          const baseTy = useRivalHero
+            ? rivalHeroTarget!.y
+            : target
+            ? target.y
+            : rivalTarget
+            ? rivalTarget.y
+            : b.y;
           const baseDmg = [68, 94, 112, 145][b.level - 1];
-          const dmg = Math.round(baseDmg * highlandDmg * foundryAtk * towerStratDmg * techAtkMult);
+          const snipeBonus =
+            rangedOrder === 'snipe_boss' && (useRivalHero || target?.isBoss) ? 1.15 : 1;
+          const dmg = Math.round(
+            baseDmg * highlandDmg * foundryAtk * towerStratDmg * techAtkMult * snipeBonus
+          );
+          if (rangedOrder === 'protect_flank' && target) {
+            target.statuses.water = Math.max(target.statuses.water, 0.85);
+          }
           const shots = spec.shots ?? 1;
           const isFire = b.level >= 2;
           const isMeteor = b.level >= 4;
@@ -8260,6 +9232,13 @@ export class GameEngine {
       ) {
         atkSpeedMult *= 1.25;
       }
+      const dualRangedOrder =
+        this.isDualBaseMode() && RANGED_HERO_IDS.has(h.defId)
+          ? (this.troopStates.ranged.order as RangedOrder)
+          : null;
+      if (dualRangedOrder === 'volley') {
+        atkSpeedMult *= 1.18;
+      }
 
       if (h.attackTimer > 0) {
         const siegeHeroBoost = this.siegeAssaultBuffTimer > 0 ? 1.35 : 1;
@@ -8270,14 +9249,20 @@ export class GameEngine {
       const rawRangePx = def.rangeTiles * CELL_W;
       const rangePx =
         (def.rangeTiles <= 1.8 ? Math.max(rawRangePx, CELL_H * 1.42) : rawRangePx) + highlandRange;
-      const target =
-        h.defId === 'huangzhong' && h.stance === 'guard'
-          ? this.findPrioritySniperTarget(h.x, h.y, rangePx)
-          : this.findNearestEnemy(h.x, h.y, rangePx, ROWS);
+      const rawTarget = dualRangedOrder
+        ? this.findRangedOrderEnemy(h.x, h.y, rangePx, dualRangedOrder)
+        : h.defId === 'huangzhong' && h.stance === 'guard'
+        ? this.findPrioritySniperTarget(h.x, h.y, rangePx)
+        : this.findNearestEnemy(h.x, h.y, rangePx, ROWS);
       const rivalHeroInRange =
-        !target && this.isDualBaseMode()
+        this.isDualBaseMode() &&
+        (!rawTarget || (dualRangedOrder === 'snipe_boss' && !rawTarget.isBoss && rawTarget.kind !== 'ram'))
           ? this.rivalHeroes.find((rh) => rh.hp > 0 && Math.hypot(rh.x - h.x, rh.y - h.y) <= rangePx)
           : undefined;
+      const target =
+        dualRangedOrder === 'snipe_boss' && rivalHeroInRange && (!rawTarget || (!rawTarget.isBoss && rawTarget.kind !== 'ram'))
+          ? null
+          : rawTarget;
       const rivalBuildInRange =
         !target && !rivalHeroInRange && this.isDualBaseMode()
           ? this.rivalBuildings.find((rb) => rb.hp > 0 && Math.hypot(rb.x - h.x, rb.y - h.y) <= rangePx)
@@ -8315,7 +9300,10 @@ export class GameEngine {
         h.attackTimer = def.attackInterval;
         h.attackAnim = 0.4;
         h.rage = Math.min(100, h.rage + 10 * (1 + (h.gearRagePct ?? 0)));
-        const hitDmg = Math.round(h.atk * foundryAtk * foundryCritMult * (h.stance === 'assault' ? 1.2 : 1));
+        const snipeRivalBonus = dualRangedOrder === 'snipe_boss' && rivalHeroInRange ? 1.15 : 1;
+        const hitDmg = Math.round(
+          h.atk * foundryAtk * foundryCritMult * snipeRivalBonus * (h.stance === 'assault' ? 1.2 : 1)
+        );
         if (rivalHeroInRange) {
           this.damageRivalHero(rivalHeroInRange, hitDmg, h.uid);
           this.vfx.addSlash(rivalHeroInRange.x, rivalHeroInRange.y, 46, 0, def.accentColor, 0.24);
@@ -8369,6 +9357,12 @@ export class GameEngine {
         }
       }
 
+      const snipeBossHeroMult =
+        dualRangedOrder === 'snipe_boss' && target?.isBoss ? 1.15 : 1;
+      if (dualRangedOrder === 'protect_flank' && target) {
+        target.statuses.water = Math.max(target.statuses.water, 0.85);
+      }
+
       const baseDmg =
         h.atk *
         foundryAtk *
@@ -8377,6 +9371,7 @@ export class GameEngine {
         comboAtkMult *
         coopMult *
         cavDmgMult *
+        snipeBossHeroMult *
         (h.stance === 'assault' ? assaultStratDmg : 1);
 
       this.executeHeroAttack(h, target, baseDmg, canHitFort);
@@ -8805,9 +9800,16 @@ export class GameEngine {
   }
 
   private updateAllies(dt: number): void {
+    const dual = this.isDualBaseMode();
+    const cavOrder = dual ? (this.troopStates.cavalry.order as CavalryOrder) : null;
+    const infOrder = dual ? (this.troopStates.infantry.order as InfantryOrder) : null;
+    const cavSt = this.troopStates.cavalry;
+    const infSt = this.troopStates.infantry;
+
     for (const a of this.allies) {
       if (a.hitFlash > 0) a.hitFlash = Math.max(0, a.hitFlash - dt);
       if (a.attackAnim && a.attackAnim > 0) a.attackAnim = Math.max(0, a.attackAnim - dt);
+      a.holdingLine = false;
 
       const aCell = this.worldToCell(a.x, a.y);
       const aTerrain = aCell ? this.tiles[aCell.row]?.[aCell.col]?.terrain ?? 'plain' : 'plain';
@@ -8827,6 +9829,40 @@ export class GameEngine {
         }
       }
 
+      // v2.9 Dual-Base Per-Class Formation Modifiers
+      let orderSpdMult = 1;
+      let orderAtkMult = 1;
+      let orderSiegeMult = 1;
+      let interceptRange = 0;
+
+      if (dual) {
+        if (a.kind === 'cavalry') {
+          if (cavOrder === 'flank') {
+            orderSpdMult = 1.22;
+          } else if (cavOrder === 'charge') {
+            orderSpdMult = 1.18;
+            orderSiegeMult = 1.15;
+          } else if (cavOrder === 'rally') {
+            interceptRange = 95;
+          } else if (cavOrder === 'retreat') {
+            orderSpdMult = 1.25;
+            interceptRange = 95;
+          }
+        } else {
+          if (infOrder === 'hold') {
+            a.holdingLine = true;
+            interceptRange = 75;
+          } else if (infOrder === 'rally') {
+            interceptRange = 75;
+          } else if (infOrder === 'advance') {
+            orderAtkMult = 1.12;
+          } else if (infOrder === 'retreat') {
+            orderSpdMult = 1.2;
+            interceptRange = 85;
+          }
+        }
+      }
+
       if (a.attackTimer > 0) {
         const assaultAtkMult = this.siegeAssaultBuffTimer > 0 ? 1.35 : 1;
         a.attackTimer = Math.max(
@@ -8835,21 +9871,38 @@ export class GameEngine {
         );
       }
 
-      const target = this.enemies.find((e) => e.hp > 0 && e.row === a.row && Math.abs(e.x - a.x) <= 38);
+      const target = this.enemies.find(
+        (e) =>
+          e.hp > 0 &&
+          ((e.row === a.row && Math.abs(e.x - a.x) <= 40) ||
+            (interceptRange > 0 && Math.hypot(e.x - a.x, e.y - a.y) <= 44))
+      );
       const rivalHeroTarget =
-        !target && this.isDualBaseMode()
-          ? this.rivalHeroes.find((rh) => rh.hp > 0 && rh.row === a.row && Math.abs(rh.x - a.x) <= 44)
+        !target && dual
+          ? this.rivalHeroes.find((rh) => rh.hp > 0 && rh.row === a.row && Math.abs(rh.x - a.x) <= 46)
           : undefined;
       const rivalBuildTarget =
-        !target && !rivalHeroTarget && this.isDualBaseMode()
-          ? this.rivalBuildings.find((rb) => rb.hp > 0 && rb.row === a.row && Math.abs(rb.x - a.x) <= 48)
+        !target && !rivalHeroTarget && dual
+          ? this.rivalBuildings.find((rb) => rb.hp > 0 && rb.row === a.row && Math.abs(rb.x - a.x) <= 50)
           : undefined;
+
+      const consumeFlankBurst = (tx: number, ty: number): number => {
+        if (dual && a.kind === 'cavalry' && cavOrder === 'flank' && a.flankBurstReady) {
+          a.flankBurstReady = false;
+          this.vfx.addText(tx, ty - 28, '🦅 侧翼突袭!', '#ffcf66', 13);
+          this.vfx.addWave(tx, ty, 44, '#ff9f43', 0.28);
+          return 1.18;
+        }
+        return 1;
+      };
+
       if (target) {
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
           const mwMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
-          const hitDmg = Math.round(a.atk * cavDmgMult * mwMult);
+          const flankMult = consumeFlankBurst(target.x, target.y);
+          const hitDmg = Math.round(a.atk * cavDmgMult * mwMult * orderAtkMult * flankMult);
           const ignoreArmor = Boolean(a.armorPierce && a.armorPierce > 0);
           if (a.cleaveRadius && a.cleaveRadius > 0) {
             this.vfx.addSlash(a.x + 22, a.y - 4, 46, -0.08, '#ffd166', 0.22);
@@ -8881,7 +9934,11 @@ export class GameEngine {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
           const mwMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
-          this.damageRivalHero(rivalHeroTarget, Math.round(a.atk * cavDmgMult * mwMult));
+          const flankMult = consumeFlankBurst(rivalHeroTarget.x, rivalHeroTarget.y);
+          this.damageRivalHero(
+            rivalHeroTarget,
+            Math.round(a.atk * cavDmgMult * mwMult * orderAtkMult * flankMult)
+          );
           this.vfx.burst(rivalHeroTarget.x - 10, rivalHeroTarget.y, '#ffd166', 4, 55, 2.6);
         }
       } else if (rivalBuildTarget) {
@@ -8889,24 +9946,159 @@ export class GameEngine {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
           const mwMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
-          const siegeBonus = a.kind === 'cavalry' ? 1.4 : 1.15;
-          this.damageRivalBuilding(rivalBuildTarget, Math.round(a.atk * cavDmgMult * mwMult * siegeBonus));
+          const flankMult = consumeFlankBurst(rivalBuildTarget.x, rivalBuildTarget.y);
+          const siegeBonus = (a.kind === 'cavalry' ? 1.4 : 1.15) * orderSiegeMult;
+          this.damageRivalBuilding(
+            rivalBuildTarget,
+            Math.round(a.atk * cavDmgMult * mwMult * orderAtkMult * flankMult * siegeBonus)
+          );
           this.vfx.burst(rivalBuildTarget.x - 10, rivalBuildTarget.y, '#ffaa55', 4, 55, 2.6);
         }
-      } else if (a.x >= this.enemyFortressX - 20) {
+      } else if (
+        a.x >= this.enemyFortressX - 20 &&
+        (!dual ||
+          (a.kind === 'cavalry'
+            ? cavOrder === 'charge' || cavOrder === 'flank'
+            : infOrder === 'advance'))
+      ) {
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
           const mwMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
           const fortDmg =
             (a.tier && a.tier >= 4 ? a.atk * 2.2 : a.kind === 'cavalry' ? a.atk * 1.8 : a.atk * 1.15) *
-            mwMult;
+            mwMult *
+            orderAtkMult *
+            orderSiegeMult;
           this.damageEnemyFortress(fortDmg);
         }
       } else {
         const assaultSpdMult = this.siegeAssaultBuffTimer > 0 ? 1.35 : 1;
-        const spd = a.speed * (this.frenzyTimer > 0 ? 1.3 : 1) * assaultSpdMult * cavSpdMult;
-        a.x += spd * dt;
+        const spd = a.speed * (this.frenzyTimer > 0 ? 1.3 : 1) * assaultSpdMult * cavSpdMult * orderSpdMult;
+
+        // If holding/rallying/retreating and a threat enters intercept range, step cleanly to intercept it!
+        const interceptEnemy =
+          interceptRange > 0
+            ? this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - a.x, e.y - a.y) <= interceptRange)
+            : undefined;
+
+        if (interceptEnemy) {
+          const dx = interceptEnemy.x - a.x;
+          const dy = interceptEnemy.y - a.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 4) {
+            const step = Math.min(dist, spd * dt);
+            a.x += (dx / dist) * step;
+            a.y += (dy / dist) * step;
+          }
+        } else if (dual && a.kind === 'cavalry' && cavOrder === 'rally') {
+          const rallyPos = this.cellCenter(cavSt.rallyRow, cavSt.rallyCol);
+          const slot = (a.uid % 5) - 2;
+          const tx = Math.max(GRID_X + 24, rallyPos.x - Math.abs(slot) * 11);
+          const ty = Math.max(
+            GRID_Y + 22,
+            Math.min(GRID_Y + ROWS * CELL_H - 22, rallyPos.y + slot * 16)
+          );
+          const dx = tx - a.x;
+          const dy = ty - a.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 14) {
+            const step = Math.min(dist, spd * dt);
+            a.x += (dx / dist) * step;
+            a.y += (dy / dist) * step;
+          } else if (a.hp < a.maxHp) {
+            a.hp = Math.min(a.maxHp, a.hp + 3 * dt);
+          }
+        } else if (dual && a.kind === 'cavalry' && cavOrder === 'retreat') {
+          const rallyPos = this.cellCenter(cavSt.rallyRow, 3);
+          const slot = (a.uid % 5) - 2;
+          const tx = GRID_X + 3 * CELL_W - Math.abs(slot) * 10;
+          const ty = Math.max(
+            GRID_Y + 22,
+            Math.min(GRID_Y + ROWS * CELL_H - 22, rallyPos.y + slot * 14)
+          );
+          const dx = tx - a.x;
+          const dy = ty - a.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 12) {
+            const step = Math.min(dist, spd * dt);
+            a.x += (dx / dist) * step;
+            a.y += (dy / dist) * step;
+          } else if (a.hp < a.maxHp) {
+            a.hp = Math.min(a.maxHp, a.hp + 3 * dt);
+          }
+        } else if (dual && a.kind === 'cavalry' && cavOrder === 'flank') {
+          let desiredRow = this.resolveBestFlankRow();
+          a.targetRow = desiredRow;
+          if (this.troopConfigs.cavalry.autoAvoidWater && this.isWaterAtWorld(a.row, a.x + CELL_W * 0.65)) {
+            const candidates = [a.row - 1, a.row + 1].filter(
+              (r) => r >= 0 && r < ROWS && !this.isWaterAtWorld(r, a.x + CELL_W * 0.65)
+            );
+            if (candidates.length > 0) {
+              candidates.sort((r1, r2) => Math.abs(r1 - desiredRow) - Math.abs(r2 - desiredRow));
+              desiredRow = candidates[0];
+            }
+          }
+          const desiredY = GRID_Y + desiredRow * CELL_H + CELL_H / 2 + ((a.uid % 3) - 1) * 10;
+          const dy = desiredY - a.y;
+          if (Math.abs(dy) > 3) {
+            a.y += Math.sign(dy) * Math.min(Math.abs(dy), spd * 0.85 * dt);
+          }
+          a.x = Math.min(this.enemyFortressX - 18, a.x + spd * dt);
+        } else if (dual && a.kind !== 'cavalry' && infOrder === 'hold') {
+          const rallyX = GRID_X + (infSt.rallyCol + 0.5) * CELL_W + ((a.uid % 3) - 1) * 10;
+          if (Math.abs(a.row - infSt.rallyRow) <= 1) {
+            const desiredY = GRID_Y + infSt.rallyRow * CELL_H + CELL_H / 2 + ((a.uid % 3) - 1) * 18;
+            const dy = desiredY - a.y;
+            if (Math.abs(dy) > 4) {
+              a.y += Math.sign(dy) * Math.min(Math.abs(dy), spd * 0.45 * dt);
+            }
+          }
+          if (a.x < rallyX - 10) {
+            a.x += Math.min(rallyX - a.x, spd * dt);
+          } else if (a.x > rallyX + 18) {
+            a.x -= Math.min(a.x - rallyX, spd * 0.75 * dt);
+          } else if (a.hp < a.maxHp) {
+            a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
+          }
+        } else if (dual && a.kind !== 'cavalry' && infOrder === 'rally') {
+          const rallyPos = this.cellCenter(infSt.rallyRow, infSt.rallyCol);
+          const colIdx = a.uid % 2;
+          const rowIdx = Math.floor((a.uid % 6) / 2) - 1;
+          const tx = Math.max(GRID_X + 24, rallyPos.x - colIdx * 20);
+          const ty = Math.max(
+            GRID_Y + 22,
+            Math.min(GRID_Y + ROWS * CELL_H - 22, rallyPos.y + rowIdx * 24)
+          );
+          const dx = tx - a.x;
+          const dy = ty - a.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 14) {
+            const step = Math.min(dist, spd * dt);
+            a.x += (dx / dist) * step;
+            a.y += (dy / dist) * step;
+          } else {
+            a.holdingLine = true;
+            if (a.hp < a.maxHp) {
+              a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
+            }
+          }
+        } else if (dual && a.kind !== 'cavalry' && infOrder === 'retreat') {
+          const tx = GRID_X + 3.2 * CELL_W + ((a.uid % 3) - 1) * 12;
+          if (a.x > tx + 10) {
+            a.x -= Math.min(a.x - tx, spd * dt);
+          } else if (a.x < tx - 14) {
+            a.x += Math.min(tx - a.x, spd * 0.7 * dt);
+          } else if (a.hp < a.maxHp) {
+            a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
+          }
+        } else {
+          a.x += spd * dt;
+        }
+
+        // Sync lane row cleanly after any 2D movement
+        a.y = Math.max(GRID_Y + 16, Math.min(GRID_Y + ROWS * CELL_H - 16, a.y));
+        a.row = Math.max(0, Math.min(ROWS - 1, Math.floor((a.y - GRID_Y) / CELL_H)));
       }
     }
   }
@@ -9231,8 +10423,7 @@ export class GameEngine {
     if (target.kind === 'hero') {
       this.damageHero(target.unit, dmg, e);
     } else if (target.kind === 'ally') {
-      target.unit.hp -= dmg;
-      target.unit.hitFlash = 0.14;
+      this.damageAllyUnit(target.unit, dmg);
     } else {
       target.unit.hp -= dmg;
       target.unit.hitFlash = 0.14;
@@ -9361,8 +10552,7 @@ export class GameEngine {
         if (!hit) {
           for (const a of this.allies) {
             if (Math.hypot(a.x - p.x, a.y - p.y) <= 22) {
-              a.hp -= p.dmg;
-              a.hitFlash = 0.12;
+              this.damageAllyUnit(a, p.dmg);
               hit = true;
               break;
             }

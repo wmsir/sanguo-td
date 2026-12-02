@@ -2,11 +2,14 @@ import { HERO_DEFS } from '../data/heroes';
 import {
   AllyUnit,
   BuildingInstance,
+  CavalryOrder,
   EnemyInstance,
   GrainOrb,
   GuardHoundUnit,
   HeroDef,
   HeroInstance,
+  InfantryOrder,
+  RangedOrder,
   RivalBaseBuildingSnap,
   RivalBaseHeroSnap,
   RivalBuildingInstance,
@@ -128,6 +131,15 @@ export interface BuildingRenderOptions {
   /** 0..1 active artisan upgrade construction progress */
   upgradeProgress?: number;
   upgradeTargetLevel?: number;
+  /** Active Ranged troop order in Dual-Base Development Mode (arrow_tower / trebuchet micro-emblem) */
+  rangedOrder?: RangedOrder | null;
+}
+
+export interface AllyRenderOptions {
+  /** Active Cavalry order in Dual-Base Development Mode */
+  cavalryOrder?: CavalryOrder | null;
+  /** Active Infantry order in Dual-Base Development Mode */
+  infantryOrder?: InfantryOrder | null;
 }
 
 export interface ResourceOrbRenderInput {
@@ -2807,6 +2819,162 @@ export function drawBuildingSprite(
     ctx.restore();
   }
 
+  // Subtle top-right Ranged Order micro-emblem on Arrow Towers & Trebuchets in Dual-Base Development Mode
+  const rangedOrder = options?.rangedOrder;
+  if (rangedOrder && (b.defId === 'arrow_tower' || b.defId === 'trebuchet')) {
+    const ex = b.x + renderedW * 0.34;
+    const ey = footY - renderedH * (canUpgrade ? 0.56 : 0.82);
+    const pulse = 0.72 + 0.28 * Math.sin(time * 5.2 + b.uid);
+    ctx.save();
+    if (rangedOrder === 'snipe_boss') {
+      // Golden precision target glint (狙杀主将)
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const sg = ctx.createRadialGradient(ex, ey, 1.5, ex, ey, 11.5);
+      sg.addColorStop(0, `rgba(255, 234, 138, ${0.46 * pulse})`);
+      sg.addColorStop(1, 'rgba(255, 186, 48, 0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 11.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.fillStyle = 'rgba(32, 22, 10, 0.84)';
+      ctx.strokeStyle = '#ffd666';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fff1b8';
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(ex - 4.6, ey);
+      ctx.lineTo(ex - 2.0, ey);
+      ctx.moveTo(ex + 2.0, ey);
+      ctx.lineTo(ex + 4.6, ey);
+      ctx.moveTo(ex, ey - 4.6);
+      ctx.lineTo(ex, ey - 2.0);
+      ctx.moveTo(ex, ey + 2.0);
+      ctx.lineTo(ex, ey + 4.6);
+      ctx.stroke();
+      ctx.fillStyle = '#ffd666';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (rangedOrder === 'volley') {
+      // Warm amber rapid-fire ring + twin haste chevrons (齐射压制)
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const vg = ctx.createRadialGradient(ex, ey, 1.5, ex, ey, 12);
+      vg.addColorStop(0, `rgba(255, 174, 68, ${0.48 * pulse})`);
+      vg.addColorStop(1, 'rgba(235, 108, 28, 0)');
+      ctx.fillStyle = vg;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.fillStyle = 'rgba(42, 20, 8, 0.86)';
+      ctx.strokeStyle = '#ff9f43';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 6.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Rotating dashed rapid-fire aura accent
+      ctx.strokeStyle = `rgba(255, 212, 118, ${0.75 * pulse})`;
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 8.8, time * 2.8, time * 2.8 + Math.PI * 0.85);
+      ctx.stroke();
+
+      // Twin rightward haste chevrons
+      ctx.strokeStyle = '#ffe5a8';
+      ctx.lineWidth = 1.35;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const ox of [-2.4, 1.1]) {
+        ctx.beginPath();
+        ctx.moveTo(ex + ox - 1.3, ey - 2.6);
+        ctx.lineTo(ex + ox + 1.5, ey);
+        ctx.lineTo(ex + ox - 1.3, ey + 2.6);
+        ctx.stroke();
+      }
+    } else {
+      // Cyan frost-guard rim & chill star (护翼缓敌)
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const fg = ctx.createRadialGradient(ex, ey, 1.5, ex, ey, 11.5);
+      fg.addColorStop(0, `rgba(128, 238, 255, ${0.45 * pulse})`);
+      fg.addColorStop(1, 'rgba(54, 178, 232, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 11.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.fillStyle = 'rgba(10, 34, 48, 0.86)';
+      ctx.strokeStyle = '#6ee7f7';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Crisp 6-ray frost guard crystal
+      ctx.strokeStyle = '#d6faff';
+      ctx.lineWidth = 1.1;
+      ctx.lineCap = 'round';
+      for (let k = 0; k < 3; k++) {
+        const a = (k * Math.PI) / 3 + 0.25;
+        ctx.beginPath();
+        ctx.moveTo(ex - Math.cos(a) * 3.8, ey - Math.sin(a) * 3.8);
+        ctx.lineTo(ex + Math.cos(a) * 3.8, ey + Math.sin(a) * 3.8);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Barracks Troop Training Preference Corner Seal (`骑` crimson / `步` jade)
+  if (b.defId === 'barracks' && b.trainPref && b.trainPref !== 'auto') {
+    const isCavPref = b.trainPref === 'cavalry';
+    const sx = b.x - renderedW * 0.31;
+    const sy = footY - renderedH * 0.77;
+    ctx.save();
+    // Tiny fluttering silk ribbon tail beneath seal
+    const tailSway = Math.sin(time * 5.8 + b.uid) * 1.4;
+    ctx.fillStyle = isCavPref ? 'rgba(184, 37, 42, 0.88)' : 'rgba(31, 122, 90, 0.88)';
+    ctx.beginPath();
+    ctx.moveTo(sx - 2.6, sy + 6.5);
+    ctx.lineTo(sx + 2.6, sy + 6.5);
+    ctx.lineTo(sx + 1.8 + tailSway, sy + 13.5);
+    ctx.lineTo(sx + tailSway * 0.5, sy + 11.2);
+    ctx.lineTo(sx - 1.8 + tailSway, sy + 13.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Carved dark-lacquer round badge with gilded rim
+    ctx.fillStyle = isCavPref ? 'rgba(128, 22, 28, 0.94)' : 'rgba(20, 88, 64, 0.94)';
+    ctx.strokeStyle = '#f2c66d';
+    ctx.lineWidth = 1.45;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 8.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.font = 'bold 9.5px "KaiTi", "STKaiti", "Microsoft YaHei", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = isCavPref ? '#fff2c2' : '#e6fff4';
+    ctx.fillText(isCavPref ? '骑' : '步', sx, sy + 0.5);
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+  }
+
   // Distinct 4-Tier Building Rank Badge (Lv.1 Bronze / Lv.2 Silver-Gold / Lv.3 Purple-Gold / Lv.4 Imperial Crown)
   ctx.save();
   const badgeStyle =
@@ -2876,15 +3044,71 @@ function drawAllyTierBadge(ctx: CanvasRenderingContext2D, x: number, y: number, 
   ctx.restore();
 }
 
-export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time: number): void {
+export function drawAllySprite(
+  ctx: CanvasRenderingContext2D,
+  a: AllyUnit,
+  time: number,
+  options?: AllyRenderOptions
+): void {
   const footY = a.y + 18;
   const rawTier = (a as { tier?: number }).tier ?? (a.kind === 'cavalry' ? 3 : a.kind === 'elite' ? 2 : 1);
   const tier = Math.max(1, Math.min(4, Math.round(rawTier))) as 1 | 2 | 3 | 4;
 
-  // Route Ally Cavalry (Tier 3 Tiger-Leopard Bronze Cavalry / Tier 4 Royal Obsidian-Gold Guard Cavalry)
-  if (a.kind === 'cavalry' || tier >= 3) {
+  // Route Ally Cavalry (Tier 1–4 Light/Armored/Tiger-Leopard/Royal Obsidian-Gold Cavalry)
+  if (a.kind === 'cavalry') {
     const isRoyal = tier >= 4;
-    drawGroundShadow(ctx, a.x, footY, isRoyal ? 32 : 28, isRoyal ? 10.5 : 9.2, isRoyal ? 0.46 : 0.38);
+    const cavOrder = options?.cavalryOrder ?? null;
+    const isFastAssault = cavOrder === 'flank' || cavOrder === 'charge';
+    const cavScale = tier >= 4 ? 1.18 : tier === 3 ? 1.07 : tier === 2 ? 1.0 : 0.94;
+    const shadowRx = isRoyal ? 32 : tier === 3 ? 28 : 25;
+    drawGroundShadow(ctx, a.x, footY, shadowRx, shadowRx * 0.33, isRoyal ? 0.46 : 0.38);
+
+    // Subtle wind-streak speed lines & warm golden-crimson hoof dust tint during `flank` / `charge`!
+    if (isFastAssault) {
+      ctx.save();
+      const isFlank = cavOrder === 'flank';
+      for (let s = 0; s < 3; s++) {
+        const sp = (time * 3.6 + s * 0.33 + a.uid * 0.17) % 1;
+        const lineY = footY - 14 - s * 13 + Math.sin(time * 6 + s + a.uid) * 1.4;
+        const startX = a.x - 14 - sp * 10;
+        const len = 18 + (s % 2) * 10;
+        const alpha = Math.sin(sp * Math.PI) * 0.56;
+        const streakGrad = ctx.createLinearGradient(startX, lineY, startX - len, lineY);
+        streakGrad.addColorStop(
+          0,
+          isFlank ? `rgba(255, 226, 138, ${alpha})` : `rgba(255, 142, 92, ${alpha})`
+        );
+        streakGrad.addColorStop(
+          0.55,
+          isFlank ? `rgba(244, 114, 72, ${alpha * 0.65})` : `rgba(220, 56, 48, ${alpha * 0.6})`
+        );
+        streakGrad.addColorStop(1, 'rgba(220, 80, 40, 0)');
+        ctx.strokeStyle = streakGrad;
+        ctx.lineWidth = s === 1 ? 1.85 : 1.3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(startX, lineY);
+        ctx.lineTo(startX - len, lineY + 1.5);
+        ctx.stroke();
+      }
+      // Golden-crimson tinted hoof dust cloud trailing hooves
+      for (let d = 0; d < 2; d++) {
+        const dp = (time * 2.8 + d * 0.5 + a.uid * 0.23) % 1;
+        const dx = a.x - 12 - dp * 24;
+        const dy = footY - 2 - dp * 7;
+        const dr = 4.2 + dp * 6.5;
+        const da = (1 - dp) * 0.34;
+        const dg = ctx.createRadialGradient(dx, dy, 1, dx, dy, dr);
+        dg.addColorStop(0, `rgba(242, 174, 96, ${da})`);
+        dg.addColorStop(0.65, `rgba(196, 84, 52, ${da * 0.58})`);
+        dg.addColorStop(1, 'rgba(160, 62, 38, 0)');
+        ctx.fillStyle = dg;
+        ctx.beginPath();
+        ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     // Tier-3 bronze-amethyst subtle tactical footing / Tier-4 Royal Guard dark-gold war ring
     if (isRoyal) {
@@ -2906,12 +3130,12 @@ export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time:
       ctx.ellipse(a.x, footY - 1.5, 34, 11.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
-    } else {
+    } else if (tier >= 2) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(218, 176, 112, 0.36)';
+      ctx.strokeStyle = tier === 3 ? 'rgba(218, 176, 112, 0.36)' : 'rgba(196, 214, 232, 0.30)';
       ctx.lineWidth = 1.15;
       ctx.beginPath();
-      ctx.ellipse(a.x, footY - 1.2, 26, 8.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(a.x, footY - 1.2, 25, 8.5, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -2929,11 +3153,39 @@ export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time:
       attackAnim: a.attackAnim,
       hitFlash: a.hitFlash,
       facing: 1,
-      scale: isRoyal ? 1.18 : 1.07
+      scale: cavScale
     });
 
-    const badgeY = footY - (isRoyal ? 90 : 81);
-    drawAllyTierBadge(ctx, a.x, badgeY, isRoyal ? 4 : 3);
+    // Primed First-Strike Flank Burst Gleam (`a.flankBurstReady`)
+    if (a.flankBurstReady) {
+      const gx = a.x + 21 * cavScale;
+      const gy = footY - 36 * cavScale + Math.sin(time * 9 + a.uid) * 1.6;
+      const gp = 0.72 + 0.28 * Math.sin(time * 8.5 + a.uid);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const gg = ctx.createRadialGradient(gx, gy, 1, gx, gy, 13);
+      gg.addColorStop(0, `rgba(255, 248, 198, ${0.88 * gp})`);
+      gg.addColorStop(0.45, `rgba(255, 152, 68, ${0.46 * gp})`);
+      gg.addColorStop(1, 'rgba(220, 48, 32, 0)');
+      ctx.fillStyle = gg;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 13, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 4-point star glint
+      ctx.strokeStyle = `rgba(255, 244, 186, ${0.9 * gp})`;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(gx - 6.5 * gp, gy);
+      ctx.lineTo(gx + 6.5 * gp, gy);
+      ctx.moveTo(gx, gy - 6.5 * gp);
+      ctx.lineTo(gx, gy + 6.5 * gp);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const badgeY = footY - (isRoyal ? 90 : tier === 3 ? 81 : tier === 2 ? 75 : 70);
+    drawAllyTierBadge(ctx, a.x, badgeY, tier);
 
     if (a.hp < a.maxHp) {
       const hpY = badgeY - 11;
@@ -2945,10 +3197,28 @@ export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time:
     return;
   }
 
-  // Tier-1 Light Footman (1.0x) & Tier-2 Heavy Silver-Armored Spearman (1.07x)
-  const isTier2 = tier === 2 || a.kind === 'elite';
-  drawGroundShadow(ctx, a.x, footY, isTier2 ? 17 : 15, 7, 0.42);
-  if (isTier2) {
+  // Footmen & Heavy Infantry (Tier 1 Light Footman .. Tier 4 Imperial Heavy Guard)
+  const isEliteVisual = tier >= 2 || a.kind === 'elite';
+  const isHoldingLine = Boolean(a.holdingLine) || options?.infantryOrder === 'hold';
+  drawGroundShadow(ctx, a.x, footY, tier >= 4 ? 20 : isEliteVisual ? 17 : 15, 7, 0.42);
+  if (tier >= 4) {
+    ctx.save();
+    const pulse = 0.78 + 0.22 * Math.sin(time * 5 + a.uid);
+    ctx.strokeStyle = `rgba(240, 196, 86, ${0.62 * pulse})`;
+    ctx.lineWidth = 1.55;
+    ctx.beginPath();
+    ctx.ellipse(a.x, footY - 1, 21, 7.6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  } else if (tier === 3) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(218, 176, 112, 0.46)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.ellipse(a.x, footY - 1, 19.5, 7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  } else if (isEliteVisual) {
     // Subtle silver-steel elite rank footing ring (clean contrast without visual clutter)
     ctx.save();
     ctx.strokeStyle = 'rgba(196, 218, 238, 0.42)';
@@ -2958,14 +3228,15 @@ export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time:
     ctx.stroke();
     ctx.restore();
   }
-  const h = isTier2 ? 64 : 56;
+
+  const h = tier >= 4 ? 70 : tier === 3 ? 67 : isEliteVisual ? 64 : 56;
   const res = drawArticulatedHumanoid(ctx, {
     x: a.x,
     y: a.y,
     footY,
     uid: a.uid,
     time,
-    assetKey: (isTier2 ? 'ally_elite' : 'ally_footman') as AssetKey,
+    assetKey: (isEliteVisual ? 'ally_elite' : 'ally_footman') as AssetKey,
     facing: 1,
     spriteH: h,
     maxW: h * 1.25,
@@ -2973,21 +3244,78 @@ export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time:
     attackInterval: a.attackInterval,
     attackAnim: a.attackAnim,
     hitFlash: a.hitFlash,
-    weaponKind: isTier2 ? 'spear' : 'saber',
-    accentColor: isTier2 ? '#dceeff' : '#ffe49e',
-    legPalette: isTier2 ? LEG_PALETTES.ally_elite : LEG_PALETTES.ally_footman,
-    torsoFadeStart: isTier2 ? 0.69 : 0.66,
-    torsoFadeEnd: isTier2 ? 0.77 : 0.74,
+    weaponKind: isEliteVisual ? 'spear' : 'saber',
+    accentColor: tier >= 4 ? '#ffe066' : isEliteVisual ? '#dceeff' : '#ffe49e',
+    legPalette: isEliteVisual ? LEG_PALETTES.ally_elite : LEG_PALETTES.ally_footman,
+    torsoFadeStart: isEliteVisual ? 0.69 : 0.66,
+    torsoFadeEnd: isEliteVisual ? 0.77 : 0.74,
     hipNormX: 0.45,
-    legThickness: isTier2 ? 1.12 : 0.96,
-    tier: isTier2 ? 2 : 1
+    legThickness: isEliteVisual ? 1.12 : 0.96,
+    tier: isEliteVisual ? 2 : 1
   });
 
   if (res.moveAmp > 0.15) {
-    drawFootDustPuffs(ctx, a.x, footY, res.stridePhase, 1, res.moveAmp, a.uid, isTier2 ? 0.92 : 0.82);
+    drawFootDustPuffs(ctx, a.x, footY, res.stridePhase, 1, res.moveAmp, a.uid, isEliteVisual ? 0.92 : 0.82);
   }
 
-  drawAllyTierBadge(ctx, a.x, footY + 5, isTier2 ? 2 : 1);
+  // Jade-Gold Shield Wall Barrier Arc in front of Infantry holding the defensive line (-28% dmg stance!)
+  if (isHoldingLine) {
+    const sx = a.x + 12;
+    const midY = footY - h * 0.44;
+    const shieldH = h * 0.34;
+    const pulse = 0.78 + 0.22 * Math.sin(time * 4.6 + a.uid);
+    ctx.save();
+
+    // Subtle grounded bronze-jade defensive footing arc at soldier's front edge
+    ctx.strokeStyle = `rgba(92, 232, 168, ${0.46 * pulse})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(a.x + 3, footY - 1, 18, 6.8, 0, -Math.PI * 0.42, Math.PI * 0.42);
+    ctx.stroke();
+
+    // Translucent curved jade-emerald energy shield barrier pane
+    const paneGrad = ctx.createLinearGradient(sx - 3, midY - shieldH, sx + 9, midY + shieldH);
+    paneGrad.addColorStop(0, `rgba(116, 248, 188, ${0.14 * pulse})`);
+    paneGrad.addColorStop(0.5, `rgba(42, 192, 134, ${0.34 * pulse})`);
+    paneGrad.addColorStop(1, `rgba(28, 128, 92, ${0.16 * pulse})`);
+    ctx.fillStyle = paneGrad;
+    ctx.beginPath();
+    ctx.moveTo(sx - 2, midY - shieldH);
+    ctx.quadraticCurveTo(sx + 10.5, midY, sx - 2, midY + shieldH);
+    ctx.quadraticCurveTo(sx + 4.5, midY, sx - 2, midY - shieldH);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp gilded-bronze outer barrier arc
+    ctx.strokeStyle = `rgba(236, 202, 110, ${0.88 * pulse})`;
+    ctx.lineWidth = 2.0;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sx - 1.5, midY - shieldH);
+    ctx.quadraticCurveTo(sx + 10.5, midY, sx - 1.5, midY + shieldH);
+    ctx.stroke();
+
+    // Inner luminous jade highlight ridge
+    ctx.strokeStyle = `rgba(148, 255, 206, ${0.72 * pulse})`;
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.moveTo(sx - 1, midY - shieldH * 0.76);
+    ctx.quadraticCurveTo(sx + 7.6, midY, sx - 1, midY + shieldH * 0.76);
+    ctx.stroke();
+
+    // Small embossed bronze shield boss diamond at center of arc
+    ctx.fillStyle = '#f5d47a';
+    ctx.beginPath();
+    ctx.moveTo(sx + 6.8, midY);
+    ctx.lineTo(sx + 3.6, midY - 3.2);
+    ctx.lineTo(sx + 1.4, midY);
+    ctx.lineTo(sx + 3.6, midY + 3.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  drawAllyTierBadge(ctx, a.x, footY + 5, tier);
 
   if (a.hp < a.maxHp) {
     ctx.fillStyle = 'rgba(0,0,0,0.78)';
