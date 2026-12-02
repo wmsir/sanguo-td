@@ -26,6 +26,8 @@ import {
   drawFocusTargetMarker,
   drawHeroSprite,
   drawResourceOrb,
+  drawSiegeTacticVfx,
+  drawSiegeWallEmbellishments,
   drawStrategicOutpost,
   drawSupplyCrate,
   drawWastelandPlot
@@ -216,6 +218,22 @@ export function renderGame(
   // 3. Citadel & Enemy Fortress Dynamic Overlays (Braziers, Tech Glow, Damage Smoke, Sculpted HP Badges)
   drawFortressOverlays(ctx, game, timeSec);
 
+  // 3a. Historical Siege City Gatehouse Plaque, Battlement Shields & Scenario Ambiance
+  if (game.gameMode === 'siege') {
+    const siegeInfo = game.getSiegeHudInfo();
+    const wallX = game.siegeRole === 'defender' ? PLAYER_CITADEL_X : ENEMY_FORTRESS_X;
+    drawSiegeWallEmbellishments(
+      ctx,
+      game.siegeScenarioId,
+      siegeInfo.scenario.cityBadge,
+      game.siegeFortifyLevel,
+      wallX,
+      STAGE_H,
+      timeSec,
+      game.siegeRole
+    );
+  }
+
   // 3b. Incoming Enemy Lane Warnings (2.4s tactical telegraph before spawns)
   drawIncomingWarnings(ctx, game, timeSec);
 
@@ -355,10 +373,22 @@ export function renderGame(
     ctx.restore();
   }
 
+  // 10c2. Historical Siege Signature Tactic Screen-Space VFX
+  if (game.gameMode === 'siege' && game.siegeTacticVfx && game.siegeTacticVfx.timer > 0) {
+    const progress =
+      1 - Math.max(0, Math.min(1, game.siegeTacticVfx.timer / Math.max(0.01, game.siegeTacticVfx.duration)));
+    const screenWallX = Math.max(
+      40,
+      Math.min(VIEW_W - 40, (PLAYER_CITADEL_X - game.cameraX) * game.cameraZoom)
+    );
+    drawSiegeTacticVfx(ctx, game.siegeTacticVfx.kind, progress, screenWallX, VIEW_W, STAGE_H, timeSec);
+  }
+
   // 10d. Epic Top-Center Boss War-Banner HUD Bar (👑)
   const activeBoss = game.outcome === 'playing' ? game.getActiveBoss() : null;
   if (activeBoss) {
-    const bossTopY = game.gameMode === 'development' ? 58 : 46;
+    const bossTopY =
+      game.gameMode === 'development' || game.gameMode === 'siege' ? 60 : 46;
     const bossSubtitle = game.campaign.isEndless
       ? `无尽第${game.endlessWaveNum}波`
       : game.gameMode === 'trial'

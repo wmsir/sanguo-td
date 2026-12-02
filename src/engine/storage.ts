@@ -14,7 +14,15 @@ import {
   rollForgeGear,
   scoreGearForHero
 } from '../data/equipment';
+import type { SiegeRole } from '../data/siegeScenarios';
 import type { HeroId } from '../types';
+
+export interface SiegeScenarioRecord {
+  defenderBestStars: number;
+  attackerBestStars: number;
+  defenderClears: number;
+  attackerClears: number;
+}
 
 export interface CampaignRecord {
   stars: 0 | 1 | 2 | 3;
@@ -57,6 +65,7 @@ export interface SaveData {
   equippedGear: EquippedGearMap;
   devWins: number;
   trialBestScore: number;
+  siegeRecords: Record<string, SiegeScenarioRecord>;
 }
 
 export interface ForgeGearResult {
@@ -152,7 +161,8 @@ function createDefaultSave(): SaveData {
     ownedGear: [...STARTER_GEAR_IDS],
     equippedGear: {},
     devWins: 0,
-    trialBestScore: 0
+    trialBestScore: 0,
+    siegeRecords: {}
   };
 }
 
@@ -222,6 +232,22 @@ function sanitizeRecords(raw: unknown): Record<string, CampaignRecord> {
   return out;
 }
 
+function sanitizeSiegeRecords(raw: unknown): Record<string, SiegeScenarioRecord> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, SiegeScenarioRecord> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object') continue;
+    const r = val as Record<string, unknown>;
+    out[key] = {
+      defenderBestStars: Math.max(0, Math.min(3, Math.floor(Number(r.defenderBestStars) || 0))),
+      attackerBestStars: Math.max(0, Math.min(3, Math.floor(Number(r.attackerBestStars) || 0))),
+      defenderClears: Math.max(0, Math.floor(Number(r.defenderClears) || 0)),
+      attackerClears: Math.max(0, Math.floor(Number(r.attackerClears) || 0))
+    };
+  }
+  return out;
+}
+
 function parseSaveJson(raw: string): SaveData | null {
   try {
     const parsed = JSON.parse(raw) as Partial<SaveData>;
@@ -276,7 +302,8 @@ function parseSaveJson(raw: string): SaveData | null {
       ownedGear,
       equippedGear,
       devWins: Math.max(0, Math.floor(Number(parsed.devWins) || 0)),
-      trialBestScore: Math.max(0, Math.floor(Number(parsed.trialBestScore) || 0))
+      trialBestScore: Math.max(0, Math.floor(Number(parsed.trialBestScore) || 0)),
+      siegeRecords: sanitizeSiegeRecords(parsed.siegeRecords)
     };
   } catch {
     return null;
@@ -336,6 +363,28 @@ function mergeSaveData(target: SaveData, incoming: SaveData): SaveData {
       ? Math.min(target.bestTrialTimeSec, incoming.bestTrialTimeSec)
       : target.bestTrialTimeSec ?? incoming.bestTrialTimeSec;
 
+  const mergedSiegeRecords: Record<string, SiegeScenarioRecord> = {};
+  const siegeKeys = new Set([
+    ...Object.keys(target.siegeRecords),
+    ...Object.keys(incoming.siegeRecords)
+  ]);
+  for (const k of siegeKeys) {
+    const a = target.siegeRecords[k];
+    const b = incoming.siegeRecords[k];
+    if (a && !b) {
+      mergedSiegeRecords[k] = { ...a };
+    } else if (!a && b) {
+      mergedSiegeRecords[k] = { ...b };
+    } else if (a && b) {
+      mergedSiegeRecords[k] = {
+        defenderBestStars: Math.max(a.defenderBestStars, b.defenderBestStars),
+        attackerBestStars: Math.max(a.attackerBestStars, b.attackerBestStars),
+        defenderClears: Math.max(a.defenderClears, b.defenderClears),
+        attackerClears: Math.max(a.attackerClears, b.attackerClears)
+      };
+    }
+  }
+
   return {
     version: 1,
     tutorialDone: target.tutorialDone || incoming.tutorialDone,
@@ -359,7 +408,8 @@ function mergeSaveData(target: SaveData, incoming: SaveData): SaveData {
     ownedGear,
     equippedGear,
     devWins: Math.max(target.devWins, incoming.devWins),
-    trialBestScore: Math.max(target.trialBestScore, incoming.trialBestScore)
+    trialBestScore: Math.max(target.trialBestScore, incoming.trialBestScore),
+    siegeRecords: mergedSiegeRecords
   };
 }
 
@@ -577,6 +627,38 @@ class SaveStore {
   recordDevWin(): void {
     this.data.devWins += 1;
     this.save();
+  }
+
+  getSiegeRecord(id: string): SiegeScenarioRecord {
+    return (
+      this.data.siegeRecords[id] ?? {
+        defenderBestStars: 0,
+        attackerBestStars: 0,
+        defenderClears: 0,
+        attackerClears: 0
+      }
+    );
+  }
+
+  recordSiegeWin(id: string, role: SiegeRole, stars: number): void {
+    const cleanStars = Math.max(1, Math.min(3, Math.floor(stars || 1)));
+    const prev = this.getSiegeRecord(id);
+    if (role === 'defender') {
+      this.data.siegeRecords[id] = {
+        ...prev,
+        defenderBestStars: Math.max(prev.defenderBestStars, cleanStars),
+        defenderClears: prev.defenderClears + 1
+      };
+    } else {
+      this.data.siegeRecords[id] = {
+        ...prev,
+        attackerBestStars: Math.max(prev.attackerBestStars, cleanStars),
+        attackerClears: prev.attackerClears + 1
+      };
+    }
+    this.data.totals.wins += 1;
+    this.save();
+    this.notifyListeners();
   }
 
   recordTrialScore(score: number): void {

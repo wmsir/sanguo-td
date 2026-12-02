@@ -22,6 +22,12 @@ import {
 } from '../data/equipment';
 import { HERO_DEFS, HERO_LIST } from '../data/heroes';
 import { HeroVoiceDef } from '../data/heroVoices';
+import {
+  getSiegeScenario,
+  SIEGE_SCENARIO_LIST,
+  SiegeRole,
+  SiegeScenarioId
+} from '../data/siegeScenarios';
 import { STRATAGEM_POOL } from '../data/stratagems';
 import { BGM_THEME_LABELS, BgmTheme, sound } from '../engine/audio';
 import { GameEngine } from '../engine/game';
@@ -81,7 +87,11 @@ export class HudManager {
   private lastTrialKey = '';
   private lastAutoUpKey = '';
   private lastRaidLaneKey = '';
-  private showcaseMode: 'defense' | 'development' | 'pvp' | 'trial' = 'defense';
+  private lastSiegeKey = '';
+  private siegeScenarioId: SiegeScenarioId = 'hefei_215';
+  private siegeRole: SiegeRole = 'defender';
+  private siegePlayKind: 'pvc' | 'pvp' = 'pvc';
+  private showcaseMode: 'defense' | 'siege' | 'development' | 'pvp' | 'trial' = 'defense';
   private lastZoomPct = -1;
   private lastDpsRenderMs = 0;
   private lastStreakShown = 0;
@@ -149,6 +159,12 @@ export class HudManager {
   private elModalMp = document.getElementById('modal-multiplayer')!;
   private elMpVarSkirmish = document.getElementById('mp-var-skirmish') as HTMLButtonElement;
   private elMpVarDev = document.getElementById('mp-var-dev') as HTMLButtonElement;
+  private elMpVarSiege = document.getElementById('mp-var-siege') as HTMLButtonElement;
+  private elMpSiegeBar = document.getElementById('mp-siege-bar')!;
+  private elMpSiegeSelector = document.getElementById('mp-siege-selector')!;
+  private elMpSiegeDef = document.getElementById('mp-siege-def') as HTMLButtonElement;
+  private elMpSiegeAtk = document.getElementById('mp-siege-atk') as HTMLButtonElement;
+  private elMpMapBarWrap = document.getElementById('mp-map-bar-wrap')!;
   private elMpMapSelector = document.getElementById('mp-map-selector')!;
   private elBtnStartPvpAi = document.getElementById('btn-start-pvp-ai') as HTMLButtonElement;
   private elMpTabAi = document.getElementById('mp-tab-ai') as HTMLButtonElement;
@@ -176,6 +192,20 @@ export class HudManager {
   private elDevEraRival = document.getElementById('dev-era-rival')!;
   private elBtnDevReclaim = document.getElementById('btn-dev-reclaim') as HTMLButtonElement;
   private elBtnDevAdvance = document.getElementById('btn-dev-advance') as HTMLButtonElement;
+
+  // Historical Siege Mode Banner & Lobby Controls
+  private elSiegeBanner = document.getElementById('siege-banner')!;
+  private elSiegeCityBadge = document.getElementById('siege-city-badge')!;
+  private elSiegeTimerTxt = document.getElementById('siege-timer-txt')!;
+  private elSiegeSuspicionPill = document.getElementById('siege-suspicion-pill')!;
+  private elBtnSiegeTactic = document.getElementById('btn-siege-tactic') as HTMLButtonElement;
+  private elBtnSiegeFortify = document.getElementById('btn-siege-fortify') as HTMLButtonElement;
+  private elSiegeShowcaseBar = document.getElementById('siege-showcase-bar')!;
+  private elBtnSiegePvc = document.getElementById('btn-siege-pvc') as HTMLButtonElement;
+  private elBtnSiegePvp = document.getElementById('btn-siege-pvp') as HTMLButtonElement;
+  private elBtnSiegeDef = document.getElementById('btn-siege-def') as HTMLButtonElement;
+  private elBtnSiegeAtk = document.getElementById('btn-siege-atk') as HTMLButtonElement;
+  private elBtnSiegeLaunch = document.getElementById('btn-siege-launch') as HTMLButtonElement;
   private elBtnAutoUpgrade = document.getElementById('btn-auto-upgrade') as HTMLButtonElement;
   private elPvpRaidBar = document.getElementById('pvp-raid-bar')!;
   private elRaidLaneBtns = document.getElementById('raid-lane-btns')!;
@@ -323,6 +353,7 @@ export class HudManager {
     this.bindAccountControls();
     this.bindMultiplayer();
     this.buildMpMapSelector();
+    this.buildMpSiegeSelector();
     this.buildRivalEmotes();
     this.buildTitleHeroStrip();
     this.buildCodex();
@@ -778,6 +809,40 @@ export class HudManager {
     this.syncTutorialBanner();
   }
 
+  private enterSiegeBattle(
+    scenarioId: SiegeScenarioId,
+    opts: {
+      rival: 'ai' | 'p2p_host' | 'p2p_guest';
+      role: SiegeRole;
+      difficulty?: 'normal' | 'hard';
+      rivalName?: string;
+    }
+  ): void {
+    sound.unlock();
+    sound.startBgm();
+    if (opts.rival === 'ai' && this.mp.status !== 'idle') {
+      this.mp.disconnect(true);
+      this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
+    }
+    this.hideAllOverlaysForBattle();
+    this.game.startSiegeMode(scenarioId, {
+      rival: opts.rival,
+      role: opts.role,
+      difficulty: opts.difficulty ?? this.mpDifficulty,
+      rivalName: opts.rivalName
+    });
+    this.lastSiegeKey = '';
+    this.syncPvpChrome();
+    // Attacker immediately opens the Send-Raid / Lane-Picker tab for crisp breaching!
+    if (opts.role === 'attacker') {
+      this.switchTab('raids');
+    } else {
+      this.switchTab('buildings');
+    }
+    this.syncSystemPause();
+    this.syncTutorialBanner();
+  }
+
   private syncPvpChrome(): void {
     const inPvp = isPvpMode(this.game.pvpMode);
     this.elTabRaids.classList.toggle('hidden', !inPvp);
@@ -872,10 +937,61 @@ export class HudManager {
   }
 
   private bindStaticControls(): void {
-    // Title Screen 4-Mode & Armory buttons
+    // Title Screen 5-Mode & Armory buttons
     document.getElementById('btn-title-start')!.addEventListener('click', () => {
       const campId = saveStore.data.lastCampaignId || 'hulao';
       this.enterBattle(campId);
+    });
+    document.getElementById('btn-title-siege')!.addEventListener('click', () => {
+      sound.unlock();
+      this.showcaseMode = 'siege';
+      this.renderTitleShowcase();
+      this.elSiegeShowcaseBar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      sound.sfxUiClick();
+    });
+    this.elBtnSiegePvc.addEventListener('click', () => {
+      this.siegePlayKind = 'pvc';
+      this.renderTitleShowcase();
+      sound.sfxUiClick();
+    });
+    this.elBtnSiegePvp.addEventListener('click', () => {
+      this.siegePlayKind = 'pvp';
+      this.renderTitleShowcase();
+      sound.sfxUiClick();
+    });
+    this.elBtnSiegeDef.addEventListener('click', () => {
+      this.siegeRole = 'defender';
+      this.syncSiegeRoleButtons();
+      this.renderTitleShowcase();
+      sound.sfxUiClick();
+    });
+    this.elBtnSiegeAtk.addEventListener('click', () => {
+      this.siegeRole = 'attacker';
+      this.syncSiegeRoleButtons();
+      this.renderTitleShowcase();
+      sound.sfxUiClick();
+    });
+    this.elBtnSiegeLaunch.addEventListener('click', () => {
+      sound.unlock();
+      if (this.siegePlayKind === 'pvp') {
+        this.openMultiplayerModal('online', 'siege');
+      } else {
+        this.enterSiegeBattle(this.siegeScenarioId, {
+          rival: 'ai',
+          role: this.siegeRole,
+          difficulty: this.mpDifficulty
+        });
+      }
+    });
+    this.elBtnSiegeTactic.addEventListener('click', () => {
+      sound.unlock();
+      this.game.castSiegeTactic();
+      this.lastSiegeKey = '';
+    });
+    this.elBtnSiegeFortify.addEventListener('click', () => {
+      sound.unlock();
+      this.game.fortifySiegeWall();
+      this.lastSiegeKey = '';
     });
     document.getElementById('btn-title-dev')!.addEventListener('click', () => {
       this.openMultiplayerModal('ai', 'development');
@@ -927,7 +1043,13 @@ export class HudManager {
       this.enterBattle('endless');
     });
     this.elBtnPvp.addEventListener('click', () => {
-      this.openMultiplayerModal(undefined, this.game.gameMode === 'development' ? 'development' : 'skirmish');
+      const variant =
+        this.game.gameMode === 'siege'
+          ? 'siege'
+          : this.game.gameMode === 'development'
+          ? 'development'
+          : 'skirmish';
+      this.openMultiplayerModal(undefined, variant);
     });
 
     // PC Zoom Reset & DPS Telemetry Overlay
@@ -1091,7 +1213,7 @@ export class HudManager {
     this.elShowcaseTabs.querySelectorAll<HTMLButtonElement>('.sc-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
         sound.unlock();
-        const sc = tab.dataset.sc as 'defense' | 'development' | 'pvp' | 'trial';
+        const sc = tab.dataset.sc as 'defense' | 'siege' | 'development' | 'pvp' | 'trial';
         if (sc) {
           this.showcaseMode = sc;
           this.renderTitleShowcase();
@@ -1101,7 +1223,7 @@ export class HudManager {
     });
     document.querySelectorAll<HTMLButtonElement>('.mode-card-btn').forEach((btn) => {
       btn.addEventListener('pointerenter', () => {
-        const sc = btn.dataset.showcase as 'defense' | 'development' | 'pvp' | 'trial' | undefined;
+        const sc = btn.dataset.showcase as 'defense' | 'siege' | 'development' | 'pvp' | 'trial' | undefined;
         if (sc && sc !== this.showcaseMode) {
           this.showcaseMode = sc;
           this.renderTitleShowcase();
@@ -1323,6 +1445,25 @@ export class HudManager {
     document.getElementById('btn-retry')!.addEventListener('click', () => {
       if (this.game.gameMode === 'trial') {
         this.enterTrialBattle(this.game.selectedMapTheme);
+      } else if (this.game.gameMode === 'siege') {
+        if (this.game.pvpMode === 'pvp_ai') {
+          this.enterSiegeBattle(this.game.siegeScenarioId, {
+            rival: 'ai',
+            role: this.game.siegeRole,
+            difficulty: this.game.pvpDifficulty
+          });
+        } else if (this.game.pvpMode === 'pvp_host' || this.game.pvpMode === 'pvp_guest') {
+          if (this.mp.isConnected) {
+            this.mp.sendCommand({ type: 'rematch', sentAt: Date.now() });
+            this.enterSiegeBattle(this.game.siegeScenarioId, {
+              rival: this.game.pvpMode === 'pvp_host' ? 'p2p_host' : 'p2p_guest',
+              role: this.game.siegeRole,
+              rivalName: this.game.rivalState.commanderName
+            });
+          } else {
+            this.openMultiplayerModal('online', 'siege');
+          }
+        }
       } else if (this.game.gameMode === 'development') {
         if (this.game.pvpMode === 'pvp_ai') {
           this.enterDevelopmentBattle('ai', {
@@ -1396,10 +1537,48 @@ export class HudManager {
     this.mpVariant = variant;
     this.elMpVarSkirmish.classList.toggle('active', variant === 'skirmish');
     this.elMpVarDev.classList.toggle('active', variant === 'development');
+    this.elMpVarSiege.classList.toggle('active', variant === 'siege');
+    this.elMpSiegeBar.classList.toggle('hidden', variant !== 'siege');
+    this.elMpMapBarWrap.classList.toggle('hidden', variant === 'siege');
+    this.syncSiegeRoleButtons();
+    const sc = getSiegeScenario(this.siegeScenarioId);
     this.elBtnStartPvpAi.textContent =
-      variant === 'development'
+      variant === 'siege'
+        ? `🏯 立即出征 · ${sc.shortName}（${this.siegeRole === 'defender' ? '我守城' : '我攻城'}）`
+        : variant === 'development'
         ? '🌾 立即开局 · 从0发展模式（vs 电脑）'
         : '⚔ 立即开战 · 1v1 人机对决';
+  }
+
+  private syncSiegeRoleButtons(): void {
+    this.elBtnSiegeDef.classList.toggle('active', this.siegeRole === 'defender');
+    this.elBtnSiegeAtk.classList.toggle('active', this.siegeRole === 'attacker');
+    this.elMpSiegeDef.classList.toggle('active', this.siegeRole === 'defender');
+    this.elMpSiegeAtk.classList.toggle('active', this.siegeRole === 'attacker');
+    if (this.mpVariant === 'siege') {
+      const sc = getSiegeScenario(this.siegeScenarioId);
+      this.elBtnStartPvpAi.textContent = `🏯 立即出征 · ${sc.shortName}（${this.siegeRole === 'defender' ? '我守城' : '我攻城'}）`;
+    }
+  }
+
+  private buildMpSiegeSelector(): void {
+    this.elMpSiegeSelector.innerHTML = '';
+    for (const sc of SIEGE_SCENARIO_LIST) {
+      const btn = document.createElement('button');
+      btn.className = `mp-map-btn${this.siegeScenarioId === sc.id ? ' active' : ''}`;
+      btn.title = `${sc.name} (${sc.yearLabel})：${sc.historicalSummary}`;
+      btn.textContent = `🏯 ${sc.cityBadge}`;
+      btn.addEventListener('click', () => {
+        this.siegeScenarioId = sc.id;
+        this.buildMpSiegeSelector();
+        this.setMpVariant(this.mpVariant);
+        if (this.showcaseMode === 'siege') {
+          this.renderTitleShowcase();
+        }
+        sound.playClick();
+      });
+      this.elMpSiegeSelector.appendChild(btn);
+    }
   }
 
   private buildMpMapSelector(): void {
@@ -1938,14 +2117,32 @@ export class HudManager {
       this.updateMpStatusUi('connected', `已直连房间 ${info.roomCode}，正在进入战场！`);
       const isHost = info.role === 'host';
       const rivalName = isHost ? '好友统帅 (客)' : '房主统帅 (主)';
+      const siegeSc = getSiegeScenario(this.siegeScenarioId);
       this.mp.sendCommand({
         type: 'ready',
         playerName: this.game.localCommanderName || (isHost ? '房主统帅' : '好友统帅'),
         modeVariant: this.mpVariant,
-        mapTheme: this.mpMapTheme,
+        mapTheme: this.mpVariant === 'siege' ? siegeSc.mapTheme : this.mpMapTheme,
+        ...(this.mpVariant === 'siege'
+          ? {
+              siegeScenarioId: this.siegeScenarioId,
+              siegeHostRole: this.siegeRole
+            }
+          : {}),
         sentAt: Date.now()
       });
-      if (this.mpVariant === 'development') {
+      if (this.mpVariant === 'siege') {
+        const myRole: SiegeRole = isHost
+          ? this.siegeRole
+          : this.siegeRole === 'defender'
+          ? 'attacker'
+          : 'defender';
+        this.enterSiegeBattle(this.siegeScenarioId, {
+          rival: isHost ? 'p2p_host' : 'p2p_guest',
+          role: myRole,
+          rivalName
+        });
+      } else if (this.mpVariant === 'development') {
         this.enterDevelopmentBattle(isHost ? 'p2p_host' : 'p2p_guest', {
           rivalName,
           mapTheme: this.mpMapTheme
@@ -2016,13 +2213,33 @@ export class HudManager {
       this.setMpVariant('development');
       sound.playClick();
     });
+    this.elMpVarSiege.addEventListener('click', () => {
+      this.setMpVariant('siege');
+      sound.playClick();
+    });
+    this.elMpSiegeDef.addEventListener('click', () => {
+      this.siegeRole = 'defender';
+      this.syncSiegeRoleButtons();
+      sound.playClick();
+    });
+    this.elMpSiegeAtk.addEventListener('click', () => {
+      this.siegeRole = 'attacker';
+      this.syncSiegeRoleButtons();
+      sound.playClick();
+    });
 
     this.elBtnStartPvpAi.addEventListener('click', () => {
       if (this.mp.status !== 'idle') {
         this.mp.disconnect(true);
         this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
       }
-      if (this.mpVariant === 'development') {
+      if (this.mpVariant === 'siege') {
+        this.enterSiegeBattle(this.siegeScenarioId, {
+          rival: 'ai',
+          role: this.siegeRole,
+          difficulty: this.mpDifficulty
+        });
+      } else if (this.mpVariant === 'development') {
         this.enterDevelopmentBattle('ai', {
           difficulty: this.mpDifficulty,
           mapTheme: this.mpMapTheme
@@ -2129,6 +2346,58 @@ export class HudManager {
     });
 
     this.elShowcaseGrid.innerHTML = '';
+    this.elSiegeShowcaseBar.classList.toggle('hidden', this.showcaseMode !== 'siege');
+
+    if (this.showcaseMode === 'siege') {
+      const selSc = getSiegeScenario(this.siegeScenarioId);
+      this.elBtnSiegePvc.classList.toggle('active', this.siegePlayKind === 'pvc');
+      this.elBtnSiegePvp.classList.toggle('active', this.siegePlayKind === 'pvp');
+      this.syncSiegeRoleButtons();
+      this.elBtnSiegeLaunch.textContent =
+        this.siegePlayKind === 'pvp'
+          ? `🌐 联机大厅 · ${selSc.shortName}（${this.siegeRole === 'defender' ? '守' : '攻'}）`
+          : `🏯 立即出征 · ${selSc.shortName}（${this.siegeRole === 'defender' ? '守城' : '攻城'}）`;
+      this.elShowcaseBgmHint.textContent = `🏯 真实史实攻守名战 · 选【守城/攻城】与【单人/联机】，点击名战卡即刻出征`;
+
+      for (const sc of SIEGE_SCENARIO_LIST) {
+        const rec = saveStore.getSiegeRecord(sc.id);
+        const starsVal = this.siegeRole === 'defender' ? rec.defenderBestStars : rec.attackerBestStars;
+        const stars = starsVal > 0 ? '★'.repeat(starsVal) + '☆'.repeat(3 - starsVal) : '☆☆☆';
+        const tacticBadge =
+          this.siegeRole === 'defender'
+            ? `${sc.tactic.icon} ${sc.tactic.name}`
+            : `${sc.attackerTactic.icon} ${sc.attackerTactic.name}`;
+        const card = document.createElement('button');
+        card.className = `sc-map-card sc-siege-card${this.siegeScenarioId === sc.id ? ' selected' : ''}`;
+        card.title = `${sc.name} (${sc.yearLabel})：${sc.historicalSummary}`;
+        card.innerHTML = `
+          <div class="sc-thumb-wrap">
+            <img src="${base}assets/map/${mapFile(sc.mapTheme)}" alt="${sc.name}" loading="lazy" />
+            <span class="sc-badge">${sc.yearLabel.split('·')[1]?.trim() || sc.cityBadge}</span>
+            <span class="sc-stars">${stars}</span>
+          </div>
+          <div class="sc-body">
+            <div class="sc-title">🏯 ${sc.shortName}</div>
+            <div class="sc-bgm">${tacticBadge} · ${sc.quote.replace(/[“”]/g, '')}</div>
+          </div>
+        `;
+        card.addEventListener('click', () => {
+          this.siegeScenarioId = sc.id;
+          this.buildMpSiegeSelector();
+          if (this.siegePlayKind === 'pvp') {
+            this.openMultiplayerModal('online', 'siege');
+          } else {
+            this.enterSiegeBattle(sc.id, {
+              rival: 'ai',
+              role: this.siegeRole,
+              difficulty: this.mpDifficulty
+            });
+          }
+        });
+        this.elShowcaseGrid.appendChild(card);
+      }
+      return;
+    }
 
     if (this.showcaseMode === 'defense') {
       this.elShowcaseBgmHint.textContent = '🎵 四大名战均配专属五声配乐与环境氛围，点击即刻出征';
@@ -2358,12 +2627,16 @@ export class HudManager {
     if (this.game.outcome !== 'playing') {
       const won = this.game.outcome === 'won';
       const inPvp = isPvpMode(this.game.pvpMode);
+      const isSiege = this.game.gameMode === 'siege';
       const isDev = this.game.gameMode === 'development';
       const isTrial = this.game.gameMode === 'trial';
       const isEndless = Boolean(this.game.campaign.isEndless);
-      this.elResultStars.textContent =
-        won && !inPvp && !isEndless ? '★'.repeat(this.game.lastStars) + '☆'.repeat(3 - this.game.lastStars) : '';
-      this.elResultStars.classList.toggle('hidden', !won || inPvp || isEndless);
+      const siegeSc = isSiege ? getSiegeScenario(this.game.siegeScenarioId) : null;
+      const showStars = won && !isEndless && (!inPvp || isSiege);
+      this.elResultStars.textContent = showStars
+        ? '★'.repeat(this.game.lastStars) + '☆'.repeat(3 - this.game.lastStars)
+        : '';
+      this.elResultStars.classList.toggle('hidden', !showStars);
 
       if (this.game.isNewRecord) {
         this.elResultRecordBadge.classList.remove('hidden');
@@ -2376,39 +2649,65 @@ export class HudManager {
         this.elResultRecordBadge.classList.add('hidden');
       }
 
-      this.elResultTitle.textContent = isDev
-        ? won
-          ? '🌾 发展征伐大获全胜！'
-          : '🌾 发展征伐惜败'
-        : isTrial
-        ? won
-          ? '🔥 神兵无双试炼通关！'
-          : '🔥 无双试炼惜败'
-        : inPvp
-        ? won
-          ? '1v1 对决大获全胜！'
-          : '1v1 对决惜败'
-        : isEndless
-        ? `无尽烽火 · 止步第 ${this.game.endlessWaveNum} 波`
-        : won
-        ? '大获全胜！'
-        : '主城失守';
-      this.elResultDesc.textContent = inPvp
-        ? this.game.pvpOutcomeReason ||
-          (won
-            ? `历时 ${Math.round(this.game.getElapsedSec())} 秒压制对手，累计奇袭 ${this.game.raidsSent} 次！`
-            : `历时 ${Math.round(this.game.getElapsedSec())} 秒防线被破，调整发育与固守节奏再战！`)
-        : isTrial
-        ? won
-          ? `用时 ${formatMinSec(this.game.trialElapsedSec)} 连破四大名将 Boss！已自动结算高阶神兵宝藏！`
-          : `虽未通关但已自动清扫全部战利品，前往【⚔ 军库神兵】强化名将后再战！`
-        : isEndless
-        ? `成功坚守至第 ${this.game.endlessWaveNum} 波（历史最高纪录：第 ${saveStore.getBestEndlessWave()} 波），历时 ${Math.round(this.game.getElapsedSec())} 秒！`
-        : won
-        ? `成功平定【${this.game.campaign.name}】，耗时 ${Math.round(this.game.getElapsedSec())} 秒，获得 ${this.game.lastStars} 星评价！`
-        : `防线已被击溃，建议前置拒马与张飞阻挡敌骑、利用河山地形克制并引爆元素反应！`;
+      this.elResultTitle.textContent =
+        isSiege && siegeSc
+          ? won
+            ? this.game.siegeRole === 'defender'
+              ? `🏯 【${siegeSc.cityBadge}】守城大捷！`
+              : `🔥 【${siegeSc.cityBadge}】攻城拔寨大捷！`
+            : this.game.siegeRole === 'defender'
+            ? `🏯 【${siegeSc.cityBadge}】城破惜败`
+            : `🔥 【${siegeSc.cityBadge}】攻城未克`
+          : isDev
+          ? won
+            ? '🌾 发展征伐大获全胜！'
+            : '🌾 发展征伐惜败'
+          : isTrial
+          ? won
+            ? '🔥 神兵无双试炼通关！'
+            : '🔥 无双试炼惜败'
+          : inPvp
+          ? won
+            ? '1v1 对决大获全胜！'
+            : '1v1 对决惜败'
+          : isEndless
+          ? `无尽烽火 · 止步第 ${this.game.endlessWaveNum} 波`
+          : won
+          ? '大获全胜！'
+          : '主城失守';
+      this.elResultDesc.textContent =
+        isSiege && siegeSc
+          ? this.game.pvpOutcomeReason || `${siegeSc.yearLabel} · ${siegeSc.quote}`
+          : inPvp
+          ? this.game.pvpOutcomeReason ||
+            (won
+              ? `历时 ${Math.round(this.game.getElapsedSec())} 秒压制对手，累计奇袭 ${this.game.raidsSent} 次！`
+              : `历时 ${Math.round(this.game.getElapsedSec())} 秒防线被破，调整发育与固守节奏再战！`)
+          : isTrial
+          ? won
+            ? `用时 ${formatMinSec(this.game.trialElapsedSec)} 连破四大名将 Boss！已自动结算高阶神兵宝藏！`
+            : `虽未通关但已自动清扫全部战利品，前往【⚔ 军库神兵】强化名将后再战！`
+          : isEndless
+          ? `成功坚守至第 ${this.game.endlessWaveNum} 波（历史最高纪录：第 ${saveStore.getBestEndlessWave()} 波），历时 ${Math.round(this.game.getElapsedSec())} 秒！`
+          : won
+          ? `成功平定【${this.game.campaign.name}】，耗时 ${Math.round(this.game.getElapsedSec())} 秒，获得 ${this.game.lastStars} 星评价！`
+          : `防线已被击溃，建议前置拒马与张飞阻挡敌骑、利用河山地形克制并引爆元素反应！`;
       const bestTrialRec = saveStore.getBestTrialTimeSec();
-      this.elResultStats.innerHTML = isDev
+      this.elResultStats.innerHTML =
+        isSiege && siegeSc
+          ? `
+        <span>史实战役：<b>${siegeSc.shortName}</b></span>
+        <span>扮演阵营：<b>${this.game.siegeRole === 'defender' ? '🛡 守城方' : '🔥 攻城方'}</b></span>
+        <span>${
+          siegeSc.hasSuspicionWin && this.game.siegeRole === 'defender'
+            ? `司马懿疑虑：<b>${Math.round(this.game.siegeSuspicion)}%</b>`
+            : this.game.siegeRole === 'defender'
+            ? `城防加固：<b>Lv.${this.game.siegeFortifyLevel}/3</b>`
+            : `剩余时限：<b>${formatMinSec(this.game.siegeTimeRemaining)}</b>`
+        }</span>
+        <span>歼敌：<b>${this.game.totalKills}</b></span>
+      `
+          : isDev
         ? `
         <span>发展阶段：<b>阶段 ${this.game.developmentEra}/3</b></span>
         <span>开垦沃土：<b>${this.game.reclaimedCount} 块</b></span>
@@ -2585,7 +2884,10 @@ export class HudManager {
 
     this.elCampName.textContent = this.game.campaign.name;
     const remEnemies = this.game.getRemainingWaveEnemies();
-    if (isPvpMode(this.game.pvpMode)) {
+    if (this.game.gameMode === 'siege') {
+      const sc = getSiegeScenario(this.game.siegeScenarioId);
+      this.elWave.textContent = `${sc.cityBadge}·${this.game.siegeRole === 'defender' ? '守' : '攻'} ${formatMinSec(this.game.siegeTimeRemaining)}`;
+    } else if (isPvpMode(this.game.pvpMode)) {
       this.elWave.textContent = `第${this.game.pvpWaveNumber}波·袭${this.game.raidsSent}`;
     } else if (this.game.campaign.isEndless) {
       this.elWave.textContent = `无尽${this.game.endlessWaveNum}波·剩${remEnemies}`;
@@ -2731,6 +3033,7 @@ export class HudManager {
     this.elComboFill.style.width = `${pct}%`;
 
     this.updateDevelopmentBanner();
+    this.updateSiegeBanner();
     this.syncTutorialBanner();
     this.updateQuickHeal();
     this.updateQuickSkills();
@@ -2771,6 +3074,62 @@ export class HudManager {
       this.elBtnDevReclaim.textContent = `🌱 一键开荒 (${remWaste})`;
     }
     this.elBtnDevAdvance.classList.toggle('hidden', !info.canAdvance);
+  }
+
+  private updateSiegeBanner(): void {
+    const show = !this.isTitleVisible() && this.game.gameMode === 'siege';
+    if (!show) {
+      if (this.lastSiegeKey !== 'hidden') {
+        this.lastSiegeKey = 'hidden';
+        this.elSiegeBanner.classList.add('hidden');
+      }
+      return;
+    }
+    const info = this.game.getSiegeHudInfo();
+    const secInt = Math.ceil(info.timeRemaining);
+    const cdInt = Math.ceil(info.tacticCooldown);
+    const key = `${info.scenario.id}|${info.role}|${secInt}|${cdInt}|${info.tacticReady}|${info.fortifyLevel}|${info.canFortify}|${info.suspicion}`;
+    if (key === this.lastSiegeKey) return;
+    this.lastSiegeKey = key;
+
+    this.elSiegeBanner.classList.remove('hidden');
+    this.elSiegeBanner.classList.toggle('role-attacker', info.role === 'attacker');
+    this.elSiegeCityBadge.textContent = `🏯 ${info.scenario.cityBadge} · ${
+      info.role === 'defender' ? '守城' : '攻城'
+    }`;
+    this.elSiegeTimerTxt.textContent = `⏳ ${formatMinSec(secInt)}`;
+    this.elSiegeTimerTxt.classList.toggle('urgent', secInt <= 30);
+
+    this.elSiegeSuspicionPill.classList.toggle('hidden', !info.hasSuspicionWin);
+    if (info.hasSuspicionWin) {
+      this.elSiegeSuspicionPill.textContent = `🎵 疑虑 ${info.suspicion}%`;
+    }
+
+    this.elBtnSiegeTactic.disabled = !info.tacticReady;
+    this.elBtnSiegeTactic.classList.toggle('ready', info.tacticReady);
+    this.elBtnSiegeTactic.textContent = info.tacticReady
+      ? `${info.tacticIcon} ${info.tacticName} [V]`
+      : `${info.tacticIcon} ${info.tacticName} (${cdInt}s)`;
+    this.elBtnSiegeTactic.title =
+      info.role === 'defender'
+        ? `${info.scenario.tactic.name} (快捷键 V)：${info.scenario.tactic.desc}`
+        : `${info.scenario.attackerTactic.name} (快捷键 V)：${info.scenario.attackerTactic.desc}`;
+
+    const showFortify = info.role === 'defender';
+    this.elBtnSiegeFortify.classList.toggle('hidden', !showFortify);
+    if (showFortify) {
+      if (info.fortifyLevel >= 3) {
+        this.elBtnSiegeFortify.disabled = true;
+        this.elBtnSiegeFortify.classList.remove('ready');
+        this.elBtnSiegeFortify.textContent = '🔨 满级 3/3';
+        this.elBtnSiegeFortify.title = '城防加固已达最高等级（Lv.3 永久减伤 32%）';
+      } else {
+        this.elBtnSiegeFortify.disabled = !info.canFortify;
+        this.elBtnSiegeFortify.classList.toggle('ready', info.canFortify);
+        this.elBtnSiegeFortify.textContent = `🔨 固城 ${info.fortifyLevel}/3`;
+        this.elBtnSiegeFortify.title = `消耗 ${info.fortifyGrain}粮/${info.fortifyIron}铁 + 1空闲工匠，城墙回血+18%并永久提升城墙护甲！`;
+      }
+    }
   }
 
   private updateSquadUi(): void {

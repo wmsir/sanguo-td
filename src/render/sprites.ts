@@ -4800,3 +4800,836 @@ export function drawBossHudBar(
   ctx.textBaseline = 'alphabetic';
   ctx.restore();
 }
+
+// ---------------------------------------------------------------------------
+// v2.5.0 Historical Siege Wall Embellishments & Five Signature Siege Tactic VFX
+// ---------------------------------------------------------------------------
+
+export type SiegeScenarioVisualId =
+  | 'hefei_215'
+  | 'chencang_228'
+  | 'fancheng_219'
+  | 'xicheng_228';
+
+export type SiegeTacticVfxKind =
+  | 'xiaoyao_charge'
+  | 'chencang_boulders'
+  | 'fancheng_dike'
+  | 'xicheng_guqin'
+  | 'siege_assault_order';
+
+/**
+ * Renders historical Three Kingdoms fortress embellishments along the besieged city wall:
+ * crimson-gold calligraphic gatehouse plaque (`【合肥】`/`【陈仓】`/`【樊城】`/`【西城】`),
+ * fluttering faction pennants, flickering wall braziers, scenario-specific ambiance
+ * (Han-River flood waves at Fancheng, sandalwood incense & golden guqin notes at Xicheng,
+ * flaming boulder racks at Chencang, iron gate lances at Hefei), and bronze fortification
+ * shield armor plating when `fortifyLevel > 0` (`1..3`).
+ */
+export function drawSiegeWallEmbellishments(
+  ctx: CanvasRenderingContext2D,
+  scenarioId: SiegeScenarioVisualId,
+  cityBadge: string,
+  fortifyLevel: number,
+  wallX: number,
+  stageH: number,
+  time: number,
+  role: 'defender' | 'attacker'
+): void {
+  const isLeftWall = role === 'defender';
+  // Direction pointing from the wall OUT onto the battlefield (+1 right for left citadel, -1 left for right city)
+  const faceDir: 1 | -1 = isLeftWall ? 1 : -1;
+  const wallCenterX = isLeftWall ? wallX - 78 : wallX + 78;
+  const parapetX = wallX - faceDir * 8;
+  const fLv = Math.max(0, Math.min(3, Math.floor(fortifyLevel)));
+
+  ctx.save();
+
+  // 1. Scenario-Specific Environmental Wall Base Details
+  if (scenarioId === 'fancheng_219') {
+    // Surging Han-River white-crested flood waves lapping continuously against the fortress foundation
+    ctx.save();
+    const waveLeft = isLeftWall ? wallX - 30 : wallX - 18;
+    const waveRight = isLeftWall ? wallX + 26 : wallX + 34;
+    const waterGrad = ctx.createLinearGradient(waveLeft, 0, waveRight, 0);
+    waterGrad.addColorStop(0, 'rgba(26, 98, 138, 0.08)');
+    waterGrad.addColorStop(0.5, 'rgba(54, 152, 198, 0.34)');
+    waterGrad.addColorStop(1, 'rgba(30, 108, 146, 0.04)');
+    ctx.fillStyle = waterGrad;
+    ctx.fillRect(waveLeft, 44, waveRight - waveLeft, stageH - 122);
+
+    // Animated white-foam river ripples surging toward the masonry base
+    for (let i = 0; i < 9; i++) {
+      const p = (time * 0.72 + i * 0.111) % 1;
+      const wy = 62 + i * ((stageH - 156) / 8) + Math.sin(time * 2.4 + i * 1.4) * 5;
+      const surge = Math.sin(p * Math.PI) * 14;
+      const wx = wallX + faceDir * (18 - surge);
+      const alpha = Math.sin(p * Math.PI) * 0.68;
+
+      ctx.strokeStyle = `rgba(210, 246, 255, ${alpha})`;
+      ctx.lineWidth = 2.0 - p * 0.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(wx, wy - 14);
+      ctx.quadraticCurveTo(wx - faceDir * 6, wy, wx, wy + 14);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(128, 214, 248, ${alpha * 0.55})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(wx + faceDir * 6, wy - 10);
+      ctx.quadraticCurveTo(wx + faceDir * 2, wy, wx + faceDir * 6, wy + 10);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (scenarioId === 'chencang_228') {
+    // Stacked iron-bound timber boulder racks & glowing pitch braziers poised along upper rampart
+    ctx.save();
+    for (const ry of [162, 344]) {
+      const rx = parapetX - faceDir * 16;
+      ctx.fillStyle = '#4a321e';
+      ctx.fillRect(rx - 10, ry - 9, 20, 18);
+      ctx.strokeStyle = '#8c6538';
+      ctx.lineWidth = 1.1;
+      ctx.strokeRect(rx - 10, ry - 9, 20, 18);
+      // Stacked granite/molten siege stones
+      for (let b = 0; b < 3; b++) {
+        const bx = rx - 5 + b * 5;
+        const by = ry + (b === 1 ? -4 : 2);
+        const bg = ctx.createRadialGradient(bx - 1, by - 1, 0.5, bx, by, 4.2);
+        bg.addColorStop(0, '#c8beb0');
+        bg.addColorStop(0.65, '#6b6258');
+        bg.addColorStop(1, '#2a2622');
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.arc(bx, by, 4.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  } else if (scenarioId === 'hefei_215') {
+    // Gleaming cavalry spear-tips & crimson vanguard streamers poised at the central Sally Gate
+    ctx.save();
+    const gateY = stageH * 0.49;
+    for (let s = -2; s <= 2; s++) {
+      const sy = gateY + s * 11;
+      const thrust = Math.sin(time * 4.2 + s * 1.1) * 1.8;
+      const sx = parapetX + faceDir * (4 + thrust);
+      ctx.strokeStyle = '#5e3b1e';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(sx - faceDir * 16, sy);
+      ctx.lineTo(sx + faceDir * 6, sy);
+      ctx.stroke();
+
+      ctx.fillStyle = '#e8f1fa';
+      ctx.beginPath();
+      ctx.moveTo(sx + faceDir * 14, sy);
+      ctx.lineTo(sx + faceDir * 5, sy - 2.3);
+      ctx.lineTo(sx + faceDir * 5, sy + 2.3);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 2. Bronze-Iron Fortification Armor Shield Plating (`fortifyLevel > 0`, Lv.1..3)
+  if (fLv > 0) {
+    ctx.save();
+    // Vertical protective golden-bronze fortification shimmer curtain along the wall face
+    const auraPulse = 0.55 + 0.45 * Math.sin(time * (3.4 + fLv * 0.8));
+    const curtainW = 14 + fLv * 6;
+    const cx0 = wallX - curtainW * 0.5;
+    const veilGrad = ctx.createLinearGradient(cx0, 0, cx0 + curtainW, 0);
+    veilGrad.addColorStop(0, 'rgba(255, 206, 92, 0)');
+    veilGrad.addColorStop(0.5, `rgba(255, 214, 106, ${(0.08 + fLv * 0.055) * auraPulse})`);
+    veilGrad.addColorStop(1, 'rgba(255, 206, 92, 0)');
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = veilGrad;
+    ctx.fillRect(cx0, 42, curtainW, stageH - 118);
+
+    // Rising protective bronze-gold motes at Lv.2+
+    if (fLv >= 2) {
+      const moteCount = fLv === 3 ? 9 : 5;
+      for (let m = 0; m < moteCount; m++) {
+        const mp = (time * 0.65 + m / moteCount) % 1;
+        const mx = wallX + Math.sin(time * 2.8 + m * 2.3) * 6;
+        const my = stageH - 84 - mp * (stageH - 134);
+        const ma = Math.sin(mp * Math.PI) * (fLv === 3 ? 0.82 : 0.55);
+        ctx.fillStyle = m % 2 === 0 ? `rgba(255, 236, 152, ${ma})` : `rgba(255, 188, 66, ${ma})`;
+        ctx.beginPath();
+        ctx.arc(mx, my, fLv === 3 ? 1.85 : 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // 5 sculpted bronze-iron lamellar battlement shields anchored across the 5 battlefield lanes
+    const shieldYs = [98, 186, 274, 362, 446];
+    for (let idx = 0; idx < shieldYs.length; idx++) {
+      const sy = shieldYs[idx];
+      const sx = parapetX + faceDir * 2;
+      ctx.save();
+      ctx.translate(sx, sy);
+
+      // Shield body (tapered Han hexagonal heavy bronze buckler)
+      const sw = 10 + fLv * 1.4;
+      const sh = 24 + fLv * 2.2;
+      const sGrad = ctx.createLinearGradient(-sw, -sh * 0.5, sw, sh * 0.5);
+      if (fLv >= 3) {
+        sGrad.addColorStop(0, '#ffe896');
+        sGrad.addColorStop(0.45, '#c89234');
+        sGrad.addColorStop(1, '#5c3a12');
+      } else if (fLv === 2) {
+        sGrad.addColorStop(0, '#d8b26a');
+        sGrad.addColorStop(0.5, '#876532');
+        sGrad.addColorStop(1, '#3b2912');
+      } else {
+        sGrad.addColorStop(0, '#a68c64');
+        sGrad.addColorStop(0.5, '#5f4f3c');
+        sGrad.addColorStop(1, '#2a2219');
+      }
+      ctx.fillStyle = sGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, -sh * 0.52);
+      ctx.lineTo(sw * 0.58, -sh * 0.34);
+      ctx.lineTo(sw * 0.52, sh * 0.34);
+      ctx.lineTo(0, sh * 0.52);
+      ctx.lineTo(-sw * 0.52, sh * 0.34);
+      ctx.lineTo(-sw * 0.58, -sh * 0.34);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = fLv >= 3 ? '#fff2b0' : fLv === 2 ? '#ffd166' : '#c9a66b';
+      ctx.lineWidth = fLv >= 3 ? 1.55 : 1.15;
+      ctx.stroke();
+
+      // Central embossed bronze shield boss + rivets
+      ctx.fillStyle = fLv >= 2 ? '#ffe68a' : '#ccb07c';
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.4 + fLv * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // 3. Fluttering Historical War Pennants Along the Ramparts
+  const flagPal =
+    scenarioId === 'xicheng_228'
+      ? { dark: '#13422e', lit: '#2d8c60', trim: '#ffe488' }
+      : scenarioId === 'fancheng_219'
+      ? { dark: '#1a2c44', lit: '#3f6a9c', trim: '#ffd670' }
+      : scenarioId === 'chencang_228'
+      ? { dark: '#361a1c', lit: '#8c2828', trim: '#f2ca68' }
+      : { dark: '#541216', lit: '#b82428', trim: '#ffe078' };
+
+  const flagAnchors = [68, 224, 386];
+  for (let f = 0; f < flagAnchors.length; f++) {
+    const poleX = parapetX - faceDir * 22;
+    const poleY = flagAnchors[f];
+    // Timber flagpole with bronze spear finial
+    ctx.fillStyle = '#4c321c';
+    ctx.fillRect(poleX - 1.2, poleY, 2.4, 32);
+    ctx.fillStyle = '#ffd978';
+    ctx.beginPath();
+    ctx.arc(poleX, poleY - 1, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawFlutteringPennant(
+      ctx,
+      poleX + faceDir * 1.2,
+      poleY + 1,
+      26,
+      13,
+      faceDir,
+      time,
+      f * 2.1 + (isLeftWall ? 0.5 : 3.2),
+      flagPal.dark,
+      flagPal.lit,
+      flagPal.trim
+    );
+  }
+
+  // 4. Flickering Wall Braziers & Rising Hearth Embers
+  const brazierYs = [138, 276, 414];
+  for (let b = 0; b < brazierYs.length; b++) {
+    const bx = parapetX - faceDir * 6;
+    const by = brazierYs[b];
+    const flick = 0.72 + 0.28 * Math.sin(time * 14 + b * 2.7);
+
+    // Iron fire-bowl silhouette
+    ctx.fillStyle = '#25262c';
+    ctx.beginPath();
+    ctx.ellipse(bx, by + 2, 7, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffbf52';
+    ctx.beginPath();
+    ctx.ellipse(bx, by + 0.5, 4.8, 2.0, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const bg = ctx.createRadialGradient(bx, by - 2, 1.5, bx, by - 2, 22);
+    bg.addColorStop(0, `rgba(255, 228, 140, ${0.52 * flick})`);
+    bg.addColorStop(0.5, `rgba(255, 122, 36, ${0.32 * flick})`);
+    bg.addColorStop(1, 'rgba(220, 52, 12, 0)');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(bx, by - 2, 22, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2 drifting hearth embers per brazier
+    for (let e = 0; e < 2; e++) {
+      const ep = (time * 1.15 + b * 0.31 + e * 0.5) % 1;
+      const ex = bx + faceDir * (ep * 10) + Math.sin(time * 5 + e + b) * 3;
+      const ey = by - 3 - ep * 24;
+      ctx.fillStyle = `rgba(255, 212, 108, ${Math.sin(ep * Math.PI) * 0.85})`;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 1.35 * (1 - ep * 0.4), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 5. Xicheng Empty-Fortress Signature: Curling Sandalwood Incense Smoke + Golden Floating Guqin Notes
+  if (scenarioId === 'xicheng_228') {
+    ctx.save();
+    // Twin serene cyan-silver incense wisps rising gently above the gatehouse tower
+    for (let c = 0; c < 2; c++) {
+      const cx = wallCenterX + (c === 0 ? -34 : 34);
+      const cy = 124;
+      for (let pIdx = 0; pIdx < 4; pIdx++) {
+        const p = (time * 0.36 + pIdx * 0.25 + c * 0.14) % 1;
+        const sx = cx + Math.sin(time * 1.8 + p * 6 + c * 2) * (4 + p * 9);
+        const sy = cy - p * 54;
+        const sr = 3.2 + p * 8.5;
+        const sa = Math.sin(p * Math.PI) * 0.28;
+        const sg = ctx.createRadialGradient(sx, sy, 1, sx, sy, sr);
+        sg.addColorStop(0, `rgba(186, 232, 228, ${sa})`);
+        sg.addColorStop(0.6, `rgba(128, 186, 188, ${sa * 0.5})`);
+        sg.addColorStop(1, 'rgba(100, 150, 160, 0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 5 floating golden guqin musical notes drifting serenely out from the city tower (safe Unicode U+266A/U+266B)
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.font = 'bold 14px "Segoe UI Symbol", "Microsoft YaHei", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let n = 0; n < 5; n++) {
+      const np = (time * 0.42 + n * 0.2) % 1;
+      const nx = wallCenterX + faceDir * (np * 62) + Math.sin(time * 2.5 + n * 1.9) * 8;
+      const ny = 152 - np * 68 + Math.cos(time * 2.2 + n * 1.4) * 5;
+      const na = Math.sin(np * Math.PI) * 0.88;
+      ctx.fillStyle = n % 2 === 0 ? `rgba(255, 236, 152, ${na})` : `rgba(186, 255, 226, ${na})`;
+      ctx.fillText(n % 2 === 0 ? '♪' : '♫', nx, ny);
+    }
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+  }
+
+  // 6. Sculpted Crimson-Lacquer & Gilded-Bronze Ancient City Gate Plaque (`【合肥】`/`【陈仓】`/`【樊城】`/`【西城】`)
+  ctx.save();
+  const px = wallCenterX;
+  const py = 96;
+  const pw = 104;
+  const ph = 38;
+
+  // Soft shadow behind hanging gatehouse plaque
+  ctx.fillStyle = 'rgba(8, 4, 2, 0.48)';
+  ctx.beginPath();
+  ctx.roundRect(px - pw * 0.5 + 2, py - ph * 0.5 + 3, pw, ph, 5);
+  ctx.fill();
+
+  // Traditional upturned Han wooden eave canopy crowning the plaque
+  const roofGrad = ctx.createLinearGradient(px, py - ph * 0.5 - 12, px, py - ph * 0.5);
+  roofGrad.addColorStop(0, '#6e4e2a');
+  roofGrad.addColorStop(0.6, '#3c2714');
+  roofGrad.addColorStop(1, '#24160a');
+  ctx.fillStyle = roofGrad;
+  ctx.beginPath();
+  ctx.moveTo(px - pw * 0.6, py - ph * 0.5 + 1);
+  ctx.quadraticCurveTo(px - pw * 0.45, py - ph * 0.5 - 9, px, py - ph * 0.5 - 11);
+  ctx.quadraticCurveTo(px + pw * 0.45, py - ph * 0.5 - 9, px + pw * 0.6, py - ph * 0.5 + 1);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#d8aa54';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Deep cinnabar crimson-lacquer plaque tablet
+  const plaqueGrad = ctx.createLinearGradient(px, py - ph * 0.5, px, py + ph * 0.5);
+  plaqueGrad.addColorStop(0, '#9a1c1e');
+  plaqueGrad.addColorStop(0.5, '#681012');
+  plaqueGrad.addColorStop(1, '#3c080a');
+  ctx.fillStyle = plaqueGrad;
+  ctx.beginPath();
+  ctx.roundRect(px - pw * 0.5, py - ph * 0.5, pw, ph, 4);
+  ctx.fill();
+
+  // Gilded double bronze-gold frame + corner cloud-stud bosses
+  ctx.strokeStyle = fLv >= 2 ? '#ffe888' : '#e2b658';
+  ctx.lineWidth = 2.0;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255, 236, 168, 0.48)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.roundRect(px - pw * 0.5 + 3.5, py - ph * 0.5 + 3.5, pw - 7, ph - 7, 2.5);
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffe280';
+  for (const [cx, cy] of [
+    [px - pw * 0.5 + 5, py - ph * 0.5 + 5],
+    [px + pw * 0.5 - 5, py - ph * 0.5 + 5],
+    [px - pw * 0.5 + 5, py + ph * 0.5 - 5],
+    [px + pw * 0.5 - 5, py + ph * 0.5 - 5]
+  ]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Gilded classic calligraphic city name (`【合肥】`, `【陈仓】`, `【樊城】`, `【西城】`)
+  const badgeTitle = `【${cityBadge}】`;
+  ctx.font = 'bold 17px "STKaiti", "KaiTi", "FangSong", "SimSun", "Microsoft YaHei", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(24, 6, 4, 0.72)';
+  ctx.fillText(badgeTitle, px + 1, py + 1.5);
+  ctx.fillStyle = '#ffeb9e';
+  ctx.fillText(badgeTitle, px, py + 0.5);
+
+  // Subtle swaying golden silk tassels dangling from plaque corners
+  for (const side of [-1, 1]) {
+    const tx = px + side * (pw * 0.42);
+    const ty = py + ph * 0.5;
+    const sway = Math.sin(time * 4.2 + side * 1.3) * 2.4;
+    ctx.strokeStyle = '#e8ba54';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.quadraticCurveTo(tx + sway * 0.5, ty + 7, tx + sway, ty + 14);
+    ctx.stroke();
+  }
+
+  // Optional compact Fortification Rank sub-ribbon directly beneath plaque (`🛡 固城 Lv.X`)
+  if (fLv > 0) {
+    const fLabel = `🛡 固城 Lv.${fLv}`;
+    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+    const fw = ctx.measureText(fLabel).width + 12;
+    const fy = py + ph * 0.5 + 10;
+    ctx.fillStyle = 'rgba(28, 18, 8, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(px - fw * 0.5, fy - 7, fw, 14, 4);
+    ctx.fill();
+    ctx.strokeStyle = fLv >= 3 ? '#ffe878' : '#d8aa54';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.fillStyle = '#fff0b2';
+    ctx.fillText(fLabel, px, fy + 0.4);
+  }
+
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+
+  ctx.restore();
+}
+
+/**
+ * Renders full-battlefield / localized signature VFX for all 4 Historical Siege Defender
+ * Tactics plus the Attacker's All-Out Assault Order (`0..1` playback progress, zero `ctx.filter`).
+ */
+export function drawSiegeTacticVfx(
+  ctx: CanvasRenderingContext2D,
+  tacticKind: SiegeTacticVfxKind,
+  progress: number,
+  originX: number,
+  viewW: number,
+  stageH: number,
+  time: number
+): void {
+  const p = Math.max(0, Math.min(1, progress));
+  if (p <= 0 || p >= 1) return;
+
+  const env = Math.min(1, p / 0.12) * Math.min(1, (1 - p) / 0.22);
+  if (env <= 0.01) return;
+
+  const dir: 1 | -1 = originX > viewW * 0.5 ? -1 : 1;
+  const span = Math.max(760, viewW * 0.94);
+
+  ctx.save();
+
+  if (tacticKind === 'xiaoyao_charge') {
+    // ⚡ 八百破十万 (Hefei Xiaoyao Ford): Golden-crimson cavalry gale surge + razor spear slashes across all lanes
+    const easeOut = 1 - Math.pow(1 - p, 2.2);
+    const frontX = originX + dir * easeOut * span * 0.88;
+
+    ctx.globalCompositeOperation = 'lighter';
+
+    // 1. Sweeping golden gale-front crescent light wall
+    const wallGrad = ctx.createLinearGradient(frontX - dir * 180, 0, frontX + dir * 24, 0);
+    wallGrad.addColorStop(0, 'rgba(255, 168, 48, 0)');
+    wallGrad.addColorStop(0.65, `rgba(255, 198, 72, ${0.26 * env})`);
+    wallGrad.addColorStop(0.92, `rgba(255, 246, 192, ${0.56 * env})`);
+    wallGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(
+      Math.min(frontX - dir * 180, frontX + dir * 24),
+      26,
+      204,
+      stageH - 52
+    );
+
+    // 2. Razor-sharp crimson-gold cavalry lance slashes tearing across the 5 lanes
+    for (let i = 0; i < 8; i++) {
+      const laneY = 72 + i * ((stageH - 144) / 7);
+      const localP = Math.max(0, Math.min(1, (p - i * 0.03) / 0.72));
+      if (localP <= 0 || localP >= 1) continue;
+      const lx = originX + dir * (Math.pow(localP, 0.72) * span * 0.9);
+      const len = 135 + (i % 3) * 38;
+      const a = Math.sin(localP * Math.PI) * env;
+
+      const sGrad = ctx.createLinearGradient(lx - dir * len, laneY, lx, laneY);
+      sGrad.addColorStop(0, 'rgba(220, 48, 28, 0)');
+      sGrad.addColorStop(0.45, `rgba(255, 92, 42, ${0.62 * a})`);
+      sGrad.addColorStop(0.85, `rgba(255, 224, 118, ${0.9 * a})`);
+      sGrad.addColorStop(1, `rgba(255, 255, 232, ${a})`);
+      ctx.fillStyle = sGrad;
+      ctx.beginPath();
+      ctx.moveTo(lx + dir * 14, laneY);
+      ctx.lineTo(lx - dir * len, laneY - 5.2);
+      ctx.lineTo(lx - dir * (len * 0.88), laneY);
+      ctx.lineTo(lx - dir * len, laneY + 5.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Spearhead golden starburst flare
+      const flare = ctx.createRadialGradient(lx + dir * 6, laneY, 1, lx + dir * 6, laneY, 18);
+      flare.addColorStop(0, `rgba(255, 252, 210, ${0.85 * a})`);
+      flare.addColorStop(1, 'rgba(255, 160, 42, 0)');
+      ctx.fillStyle = flare;
+      ctx.beginPath();
+      ctx.arc(lx + dir * 6, laneY, 18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. Swirling golden storm wind-ribbons & embers
+    ctx.strokeStyle = `rgba(255, 228, 134, ${0.42 * env})`;
+    ctx.lineWidth = 2.0;
+    for (let w = 0; w < 5; w++) {
+      const wy = 95 + w * 92;
+      const waveOff = Math.sin(time * 12 + w * 1.7) * 18;
+      ctx.beginPath();
+      ctx.moveTo(frontX - dir * 210, wy + waveOff);
+      ctx.quadraticCurveTo(frontX - dir * 90, wy - waveOff * 1.4, frontX + dir * 18, wy + waveOff * 0.4);
+      ctx.stroke();
+    }
+  } else if (tacticKind === 'chencang_boulders') {
+    // 🔥 火箭滚石 (Chencang Ironwall): Parabolic flaming arrow volleys + tumbling fiery siege boulders + impact craters
+    // 1. Volley of 14 blazing fire arrows arcing down from the ramparts across the front 5 columns
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let aIdx = 0; aIdx < 14; aIdx++) {
+      const startT = (aIdx % 5) * 0.06;
+      const ap = (p - startT) / 0.56;
+      if (ap <= 0 || ap >= 1) continue;
+
+      const targetDist = 140 + ((aIdx * 79) % 440);
+      const startY = 58 + ((aIdx * 37) % (stageH - 130));
+      const endY = Math.min(stageH - 58, Math.max(58, startY + ((aIdx % 3) - 1) * 44));
+      const arcH = 95 + (aIdx % 4) * 26;
+
+      const curX = originX + dir * targetDist * ap;
+      const curY = startY + (endY - startY) * ap - Math.sin(ap * Math.PI) * arcH;
+      const prevAp = Math.max(0, ap - 0.08);
+      const prevX = originX + dir * targetDist * prevAp;
+      const prevY = startY + (endY - startY) * prevAp - Math.sin(prevAp * Math.PI) * arcH;
+
+      const ag = ctx.createLinearGradient(prevX, prevY, curX, curY);
+      ag.addColorStop(0, 'rgba(255, 92, 24, 0)');
+      ag.addColorStop(0.65, `rgba(255, 168, 48, ${0.8 * env})`);
+      ag.addColorStop(1, `rgba(255, 248, 196, ${0.95 * env})`);
+      ctx.strokeStyle = ag;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(prevX, prevY);
+      ctx.lineTo(curX, curY);
+      ctx.stroke();
+
+      // Blazing arrowhead spark
+      ctx.fillStyle = `rgba(255, 242, 175, ${0.92 * env})`;
+      ctx.beginPath();
+      ctx.arc(curX, curY, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 2. 6 Rolling Flaming Granite Siege Boulders (`礌石`) smashing across the front siege zone
+    const boulderSpecs = [
+      { dist: 190, laneY: 112, t0: 0.14 },
+      { dist: 310, laneY: 205, t0: 0.22 },
+      { dist: 430, laneY: 300, t0: 0.30 },
+      { dist: 250, laneY: 392, t0: 0.36 },
+      { dist: 495, laneY: 162, t0: 0.42 },
+      { dist: 375, laneY: 454, t0: 0.48 }
+    ];
+
+    for (let b = 0; b < boulderSpecs.length; b++) {
+      const spec = boulderSpecs[b];
+      const bp = (p - spec.t0) / 0.44;
+      if (bp <= 0 || bp >= 1) continue;
+
+      const impactX = originX + dir * spec.dist;
+      const impactY = spec.laneY;
+
+      if (bp < 0.52) {
+        // Tumbling flaming boulder plunging from upper ramparts
+        const fallU = bp / 0.52;
+        const bx = originX + dir * spec.dist * (0.25 + 0.75 * fallU);
+        const by = impactY - (1 - fallU * fallU) * 165;
+        const rad = 11 + fallU * 4;
+
+        // Ground shadow growing as boulder plummets
+        ctx.fillStyle = `rgba(14, 8, 4, ${0.15 + fallU * 0.42})`;
+        ctx.beginPath();
+        ctx.ellipse(impactX, impactY + 8, 8 + fallU * 14, 3 + fallU * 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Flaming comet trail
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const tg = ctx.createRadialGradient(bx, by, 2, bx, by, rad * 2.2);
+        tg.addColorStop(0, 'rgba(255, 232, 130, 0.86)');
+        tg.addColorStop(0.55, 'rgba(255, 96, 26, 0.52)');
+        tg.addColorStop(1, 'rgba(200, 32, 10, 0)');
+        ctx.fillStyle = tg;
+        ctx.beginPath();
+        ctx.arc(bx, by, rad * 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Rotating craggy granite boulder body
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(time * 12 + b * 1.7);
+        const rockGrad = ctx.createRadialGradient(-3, -3, 1, 0, 0, rad);
+        rockGrad.addColorStop(0, '#c29e74');
+        rockGrad.addColorStop(0.55, '#684e38');
+        rockGrad.addColorStop(1, '#2a1d14');
+        ctx.fillStyle = rockGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ff9838';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        // Fiery explosive impact shockwave ring + radial molten embers!
+        const exU = (bp - 0.52) / 0.48;
+        const fade = Math.pow(1 - exU, 1.35) * env;
+        const ringR = 14 + exU * 54;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const eg = ctx.createRadialGradient(impactX, impactY, 2, impactX, impactY, ringR);
+        eg.addColorStop(0, `rgba(255, 245, 185, ${0.72 * fade})`);
+        eg.addColorStop(0.48, `rgba(255, 118, 32, ${0.52 * fade})`);
+        eg.addColorStop(1, 'rgba(210, 28, 12, 0)');
+        ctx.fillStyle = eg;
+        ctx.beginPath();
+        ctx.ellipse(impactX, impactY, ringR, ringR * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(255, 214, 102, ${0.88 * fade})`;
+        ctx.lineWidth = 2.6 * (1 - exU * 0.5);
+        ctx.beginPath();
+        ctx.ellipse(impactX, impactY, ringR, ringR * 0.48, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  } else if (tacticKind === 'fancheng_dike') {
+    // 🛡 沉马固堤 (Fancheng Flood Defense): Jade-gold Bagua fortress barrier + surging receding flood-tide wall
+    ctx.globalCompositeOperation = 'lighter';
+
+    // 1. Towering Jade-Gold Bagua Protective Fortress Light Curtain along `originX`
+    const barrierGrad = ctx.createLinearGradient(originX - 42, 0, originX + 42, 0);
+    barrierGrad.addColorStop(0, 'rgba(64, 232, 162, 0)');
+    barrierGrad.addColorStop(0.5, `rgba(116, 255, 196, ${0.46 * env})`);
+    barrierGrad.addColorStop(1, 'rgba(255, 224, 122, 0)');
+    ctx.fillStyle = barrierGrad;
+    ctx.fillRect(originX - 42, 24, 84, stageH - 48);
+
+    // Rotating octagonal Bagua protective emblem centered on the city gate
+    ctx.save();
+    ctx.translate(originX + dir * 12, stageH * 0.5);
+    ctx.rotate(time * 1.15);
+    const baguaR = 54 + Math.sin(p * Math.PI) * 16;
+    ctx.strokeStyle = `rgba(132, 255, 198, ${0.82 * env})`;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI * 2) / 8;
+      const vx = Math.cos(a) * baguaR;
+      const vy = Math.sin(a) * baguaR;
+      if (k === 0) ctx.moveTo(vx, vy);
+      else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(255, 228, 132, ${0.68 * env})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, baguaR * 0.72, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Sweeping Turquoise-White Receding Flood-Tide Wave Wall pushing enemies backward
+    const waveFront = originX + dir * (Math.pow(p, 0.78) * span * 0.78);
+    const surfGrad = ctx.createLinearGradient(waveFront - dir * 165, 0, waveFront + dir * 24, 0);
+    surfGrad.addColorStop(0, 'rgba(32, 146, 206, 0)');
+    surfGrad.addColorStop(0.55, `rgba(68, 196, 238, ${0.38 * env})`);
+    surfGrad.addColorStop(0.88, `rgba(218, 250, 255, ${0.68 * env})`);
+    surfGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = surfGrad;
+    ctx.fillRect(
+      Math.min(waveFront - dir * 165, waveFront + dir * 24),
+      32,
+      189,
+      stageH - 64
+    );
+
+    // Sculpted curling white-foam wave crest line spanning vertically across all 5 lanes
+    ctx.strokeStyle = `rgba(232, 252, 255, ${0.88 * env})`;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    for (let y = 36; y <= stageH - 36; y += 16) {
+      const curl = Math.sin(y * 0.055 - time * 10) * 10;
+      const wx = waveFront + dir * curl;
+      if (y === 36) ctx.moveTo(wx, y);
+      else ctx.lineTo(wx, y);
+    }
+    ctx.stroke();
+  } else if (tacticKind === 'xicheng_guqin') {
+    // 🎵 城楼抚琴 (Xicheng Empty Fortress): 5 graceful concentric golden guqin acoustic shockwaves + Bagua clouds + notes
+    const cy = stageH * 0.48;
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Subtle warm parchment-gold acoustic aura blooming at the city tower
+    const towerAura = ctx.createRadialGradient(originX, cy, 8, originX, cy, 150);
+    towerAura.addColorStop(0, `rgba(255, 244, 184, ${0.52 * env})`);
+    towerAura.addColorStop(0.55, `rgba(176, 236, 214, ${0.24 * env})`);
+    towerAura.addColorStop(1, 'rgba(140, 210, 190, 0)');
+    ctx.fillStyle = towerAura;
+    ctx.beginPath();
+    ctx.arc(originX, cy, 150, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5 majestic staggered golden guqin soundwave rings radiating across the entire map
+    for (let rIdx = 0; rIdx < 5; rIdx++) {
+      const rp = Math.max(0, Math.min(1, (p - rIdx * 0.095) / 0.62));
+      if (rp <= 0 || rp >= 1) continue;
+      const rad = 36 + rp * span * 1.08;
+      const ringAlpha = Math.sin(rp * Math.PI) * env;
+
+      // Primary golden soundwave arc
+      ctx.strokeStyle =
+        rIdx % 2 === 0
+          ? `rgba(255, 232, 138, ${0.78 * ringAlpha})`
+          : `rgba(178, 250, 224, ${0.68 * ringAlpha})`;
+      ctx.lineWidth = 3.2 - rp * 1.4;
+      ctx.beginPath();
+      ctx.arc(originX, cy, rad, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Delicate harmonic secondary dashed cloud-scroll ring (`八卦云纹`)
+      ctx.strokeStyle = `rgba(255, 246, 198, ${0.42 * ringAlpha})`;
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([12, 10]);
+      ctx.lineDashOffset = -time * 42 + rIdx * 18;
+      ctx.beginPath();
+      ctx.arc(originX, cy, rad - 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Floating golden guqin musical notes & cloud emblems riding the wave crest
+      ctx.font = 'bold 16px "Segoe UI Symbol", "Microsoft YaHei", serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let n = 0; n < 4; n++) {
+        const ang = (dir === 1 ? -0.62 : Math.PI - 0.62) + n * 0.42 + Math.sin(time * 2 + rIdx) * 0.06;
+        const nx = originX + Math.cos(ang) * rad;
+        const ny = cy + Math.sin(ang) * rad * 0.56;
+        ctx.fillStyle = `rgba(255, 242, 174, ${0.88 * ringAlpha})`;
+        ctx.fillText(n % 2 === 0 ? '♪' : '♫', nx, ny);
+      }
+    }
+
+    // 7 shimmering horizontal guqin strings vibrating subtly near the tower
+    for (let s = 0; s < 7; s++) {
+      const sy = cy - 42 + s * 14;
+      const vib = Math.sin(time * 38 + s * 1.7) * 3.5 * env;
+      ctx.strokeStyle = `rgba(255, 238, 168, ${0.45 * env})`;
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(originX - 24, sy);
+      ctx.quadraticCurveTo(originX + dir * 48, sy + vib, originX + dir * 120, sy);
+      ctx.stroke();
+    }
+    ctx.textBaseline = 'alphabetic';
+  } else {
+    // 🔥 全军总攻号令 (`siege_assault_order`): Thunderous crimson-gold war-drum shockwaves + flaming rally aura
+    const cy = stageH * 0.5;
+    ctx.globalCompositeOperation = 'lighter';
+
+    // 1. Three rhythmic war-drum concentric crimson-gold shockwave rings booming from camp
+    for (let d = 0; d < 3; d++) {
+      const dp = Math.max(0, Math.min(1, (p - d * 0.14) / 0.72));
+      if (dp <= 0 || dp >= 1) continue;
+      const rad = 28 + dp * span * 0.92;
+      const da = Math.sin(dp * Math.PI) * env;
+
+      ctx.strokeStyle = d === 1 ? `rgba(255, 224, 118, ${0.84 * da})` : `rgba(255, 86, 48, ${0.82 * da})`;
+      ctx.lineWidth = 4.2 - dp * 2.2;
+      ctx.beginPath();
+      ctx.arc(originX, cy, rad, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 2. Fiery scarlet-gold rally banner wash sweeping across the entire assault field
+    const rallyGrad = ctx.createLinearGradient(originX, 0, originX + dir * span * 0.85, 0);
+    rallyGrad.addColorStop(0, `rgba(255, 92, 36, ${0.38 * env})`);
+    rallyGrad.addColorStop(0.45, `rgba(255, 176, 56, ${0.22 * env})`);
+    rallyGrad.addColorStop(1, 'rgba(255, 72, 24, 0)');
+    ctx.fillStyle = rallyGrad;
+    ctx.fillRect(
+      Math.min(originX, originX + dir * span * 0.85),
+      20,
+      span * 0.85,
+      stageH - 40
+    );
+
+    // 3. Rising blazing battle-spirit embers & golden war-banner spears across the lanes
+    for (let e = 0; e < 18; e++) {
+      const ep = (p * 1.4 + e * 0.08) % 1;
+      const ex = originX + dir * ((e * 67 + ep * 190) % (span * 0.82));
+      const ey = stageH - 36 - ep * (stageH - 72);
+      const ea = Math.sin(ep * Math.PI) * env * 0.9;
+      ctx.fillStyle = e % 2 === 0 ? `rgba(255, 234, 140, ${ea})` : `rgba(255, 98, 42, ${ea})`;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 2.4 * (1 - ep * 0.35), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}

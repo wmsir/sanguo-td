@@ -138,6 +138,15 @@
             <button id="btn-dev-advance" class="dev-era-btn hidden" title="达成里程碑，点击立即晋升下一发展阶段！">⬆ 晋升阶段</button>
           </div>
 
+          <!-- Historical Siege Mode Banner (Top-Center of Stage) -->
+          <div id="siege-banner" class="siege-banner hidden">
+            <span id="siege-city-badge" class="siege-city-badge">🏯 合肥 · 守城</span>
+            <span id="siege-timer-txt" class="siege-timer-txt">⏳ 03:00</span>
+            <span id="siege-suspicion-pill" class="siege-suspicion-pill hidden">🎵 疑虑 0%</span>
+            <button id="btn-siege-tactic" class="siege-tactic-btn" title="释放当前史实战役专属秘计 (快捷键 V)">⚡ 八百破十万 [V]</button>
+            <button id="btn-siege-fortify" class="siege-fortify-btn hidden" title="消耗粮铁与空闲工匠加固城墙（回血+18%并永久提升护甲减伤）">🔨 固城 0/3</button>
+          </div>
+
           <!-- 1-Tap Critical Hero Emergency Heal + Ready Hero Ultimate Skill Pills -->
           <div id="quick-left-stack" class="quick-skills">
             <button id="btn-quick-heal" class="quick-heal-btn hidden" title="一键派军医急救当前最危急的名将">
@@ -386,7 +395,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Armory, Codex & Music Toggle -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v2.4</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v2.5</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill active" data-diff="easy">🌿 简单上手 <small>推荐</small></button>
                 <button class="diff-pill" data-diff="normal">⚔ 标准征战</button>
@@ -423,36 +432,54 @@
             <span id="title-load-txt" class="load-txt">正在加载写实战场资源...</span>
           </div>
 
-          <!-- 4 Prominent Core Game Mode Entry Cards -->
+          <!-- 5 Prominent Core Game Mode Entry Cards -->
           <div class="title-modes-grid">
             <button id="btn-title-start" class="btn-title-primary mode-card-btn active" data-showcase="defense">
-              <span class="mc-title">🛡 经典守塔战役</span>
-              <span class="mc-sub">4大历史名战 · 专属配乐与地形</span>
+              <span class="mc-title">🛡 经典守塔</span>
+              <span class="mc-sub">4大历史名战 · 专属配乐</span>
+            </button>
+            <button id="btn-title-siege" class="btn-title-siege mode-card-btn" data-showcase="siege">
+              <span class="mc-title">🏯 史实守城</span>
+              <span class="mc-sub">合肥·陈仓·樊城·西城</span>
             </button>
             <button id="btn-title-dev" class="btn-title-dev mode-card-btn" data-showcase="development">
-              <span class="mc-title">🌾 发展争霸模式</span>
-              <span class="mc-sub">从0拓荒→4阶设施→破盾攻城</span>
+              <span class="mc-title">🌾 发展争霸</span>
+              <span class="mc-sub">0拓荒→4阶→破盾攻城</span>
             </button>
             <button id="btn-title-pvp" class="btn-title-pvp mode-card-btn" data-showcase="pvp">
-              <span class="mc-title">⚔ 极速 1v1 对战</span>
-              <span class="mc-sub">红警派兵奇袭 · AI/跨端P2P</span>
+              <span class="mc-title">⚔ 1v1 对战</span>
+              <span class="mc-sub">红警派兵奇袭 · AI/P2P</span>
             </button>
             <button id="btn-title-trial" class="btn-title-trial mode-card-btn" data-showcase="trial">
-              <span class="mc-title">🔥 神兵无双试炼</span>
-              <span class="mc-sub">全12将四Boss速通 · 双倍神兵</span>
+              <span class="mc-title">🔥 无双试炼</span>
+              <span class="mc-sub">四Boss速通 · 双倍神兵</span>
             </button>
           </div>
 
-          <!-- Interactive 4-Map / 4-Campaign Visual Preview Strip (1-Click Launch!) -->
+          <!-- Interactive 5-Mode Visual Preview Strip (1-Click Launch!) -->
           <div class="title-showcase-box">
             <div class="showcase-head">
               <div id="showcase-tabs" class="showcase-tabs">
-                <button class="sc-tab active" data-sc="defense">🛡 经典4大战役</button>
-                <button class="sc-tab" data-sc="development">🌾 发展模式地图</button>
-                <button class="sc-tab" data-sc="pvp">⚔ 1v1 对决战场</button>
-                <button class="sc-tab" data-sc="trial">🔥 无双试炼战场</button>
+                <button class="sc-tab active" data-sc="defense">🛡 经典战役</button>
+                <button class="sc-tab" data-sc="siege">🏯 史实守城</button>
+                <button class="sc-tab" data-sc="development">🌾 发展地图</button>
+                <button class="sc-tab" data-sc="pvp">⚔ 1v1战场</button>
+                <button class="sc-tab" data-sc="trial">🔥 无双试炼</button>
               </div>
               <span id="showcase-bgm-hint" class="showcase-bgm-hint">🎵 厅堂曲目：《风云大厅·古筝雅乐》</span>
+            </div>
+            <div id="siege-showcase-bar" class="siege-showcase-bar hidden">
+              <div class="siege-opt-group">
+                <span class="siege-opt-lbl">模式</span>
+                <button id="btn-siege-pvc" class="siege-opt-pill active">🤖 PvC 单人</button>
+                <button id="btn-siege-pvp" class="siege-opt-pill">🌐 PvP 联机</button>
+              </div>
+              <div class="siege-opt-group">
+                <span class="siege-opt-lbl">阵营</span>
+                <button id="btn-siege-def" class="siege-opt-pill active">🛡 我守城</button>
+                <button id="btn-siege-atk" class="siege-opt-pill">🔥 我攻城</button>
+              </div>
+              <button id="btn-siege-launch" class="siege-launch-btn">🏯 立即出征 · 合肥逍遥津</button>
             </div>
             <div id="title-showcase-grid" class="title-showcase-grid"></div>
           </div>
@@ -625,11 +652,21 @@
           </p>
 
           <div class="mp-variant-bar">
-            <button id="mp-var-skirmish" class="mp-var-btn active">⚔ 1v1 极速对战（开局直接对推）</button>
-            <button id="mp-var-dev" class="mp-var-btn">🌾 发展模式（从0拓荒→招兵→攻城）</button>
+            <button id="mp-var-skirmish" class="mp-var-btn active">⚔ 1v1 极速对战</button>
+            <button id="mp-var-dev" class="mp-var-btn">🌾 发展争霸模式</button>
+            <button id="mp-var-siege" class="mp-var-btn">🏯 史实守城攻防</button>
           </div>
 
-          <div class="mp-map-bar">
+          <div id="mp-siege-bar" class="mp-map-bar hidden">
+            <span class="mp-map-label">🏯 史实名战：</span>
+            <div id="mp-siege-selector" class="mp-map-selector"></div>
+            <div class="mp-siege-role-group">
+              <button id="mp-siege-def" class="mp-role-btn active">🛡 我守城</button>
+              <button id="mp-siege-atk" class="mp-role-btn">🔥 我攻城</button>
+            </div>
+          </div>
+
+          <div id="mp-map-bar-wrap" class="mp-map-bar">
             <span class="mp-map-label">🗺 选择河山战场：</span>
             <div id="mp-map-selector" class="mp-map-selector"></div>
           </div>
@@ -761,7 +798,7 @@
               <div><b>PC RTS 键鼠操作：</b></div>
               <div>· <code>左键点敌军</code> 切换🎯全军集火 · <code>左键拖拽</code> 框选多名武将 · <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 滚屏 · <code>右键空地</code> 取消建造/选中</div>
               <div>· <code>鼠标滚轮</code> 视野缩放 (0.82x~1.25x) · <code>0</code> 重置缩放 · <code>Shift+滚轮</code> 横向滚屏</div>
-              <div>· <code>N</code> 提前迎战领赏 · <code>U</code> 智能快捷升阶 · <code>F1~F3</code> 召唤编队 · <code>Shift+F1~F3</code> 或 <code>Ctrl+1~3</code> 存编队 · <code>Tab</code> 实时DPS战报</div>
+              <div>· <code>N</code> 提前迎战领赏 · <code>U</code> 智能快捷升阶 · <code>V</code> 史实守城秘计 · <code>F1~F3</code> 召唤编队 · <code>Shift+F1~F3</code> 或 <code>Ctrl+1~3</code> 存编队 · <code>Tab</code> 实时DPS战报</div>
               <div>· <code>H / J / K</code> 跳主城 / 智能前线 / 敌营 · <code>G / X</code> 固守 / 突击 · <code>E / R</code> 炮火 / 急援 · <code>M</code> 移位 · <code>Q</code> 切页 · <code>1-9</code> 选卡 · <code>F</code> 倍速 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
             </div>
             <div class="setting-footer">

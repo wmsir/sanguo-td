@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v2.4 — FWPT OneID 2.0 通行证账号体系与存档备份码、提前迎战赏金、快捷升阶、一键开荒与 1v1 奇袭精准选路。"
+      content="烽火三国：阵防奇谋 手游触控版 v2.5 — 史实守城模式（合肥/陈仓/樊城/西城，支持PvC与非对称PvP攻守）、FWPT通行证、提前迎战赏金与1v1奇袭选路。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -112,6 +112,25 @@
           <button id="btn-dev-advance" class="dev-advance-btn hidden" type="button">
             ⬆ 晋升
           </button>
+        </div>
+
+        <!-- Historical Siege Mode Compact Top-Center Tactical Bar (Zero Overlap with Rival Bar & Top-Right Radar) -->
+        <div id="siege-bar" class="siege-bar hidden" role="status" aria-label="史实守城态势">
+          <div class="siege-bar-info">
+            <div class="siege-bar-top">
+              <span id="siege-city-badge" class="siege-city-badge">合肥</span>
+              <span id="siege-role-badge" class="siege-role-badge defender">🛡守</span>
+              <span id="siege-timer" class="siege-timer">⏳03:00</span>
+            </div>
+            <div class="siege-bar-sub">
+              <span id="siege-sub-text" class="siege-sub-text">合肥逍遥津</span>
+              <span id="siege-suspicion-pill" class="siege-suspicion-pill hidden">🎭疑虑0%</span>
+            </div>
+          </div>
+          <div class="siege-bar-actions">
+            <button id="btn-siege-tactic" class="siege-tactic-btn" type="button">⚡秘计</button>
+            <button id="btn-siege-fortify" class="siege-fortify-btn hidden" type="button">🔨固城</button>
+          </div>
         </div>
 
         <!-- Stage Top-Left Stack: Early Wave Call + Next Wave Brief, Reaction Streak & Active Stratagems -->
@@ -286,7 +305,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Armory + Codex + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v2.4</span>
+              <span class="mobile-badge">📱 手游 v2.5</span>
               <h1 class="title-logo">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -310,23 +329,27 @@
             </div>
           </div>
 
-          <!-- 4 Interactive Mode Selector Cards -->
-          <div class="title-modes-grid" role="tablist" aria-label="四大玩法模式">
+          <!-- 5 Interactive Flagship Mode Selector Cards -->
+          <div class="title-modes-grid" role="tablist" aria-label="五大玩法模式">
             <button id="btn-lobby-mode-defense" class="btn-title-primary mode-btn active" type="button" role="tab">
-              <span>🛡 经典守塔战役</span>
-              <small>4大史诗关 · 专属地图配乐</small>
+              <span>🛡 守塔战役</span>
+              <small>4大史诗关 · 配乐</small>
             </button>
             <button id="btn-lobby-mode-dev" class="btn-title-dev mode-btn" type="button" role="tab">
-              <span>🌾 发展争霸模式</span>
-              <small>开荒→招兵→攻城 / 联机</small>
+              <span>🌾 发展争霸</span>
+              <small>开荒攻城 / 联机</small>
             </button>
             <button id="btn-lobby-mode-pvp" class="btn-title-pvp mode-btn" type="button" role="tab">
-              <span>⚔ 极速 1v1 对战</span>
-              <small>人机 / 跨端好友联机</small>
+              <span>⚔ 1v1对战</span>
+              <small>人机 / 跨端联机</small>
             </button>
             <button id="btn-lobby-mode-trial" class="btn-title-trial mode-btn" type="button" role="tab">
-              <span>🔥 神兵无双试炼</span>
-              <small>全12将连斩Boss爆神兵</small>
+              <span>🔥 无双试炼</span>
+              <small>连斩Boss爆神兵</small>
+            </button>
+            <button id="btn-title-siege" class="btn-title-siege mode-btn" type="button" role="tab">
+              <span>🏯 史实守城</span>
+              <small>4大名战 · 攻守</small>
             </button>
           </div>
 
@@ -350,6 +373,25 @@
               <button id="btn-title-dev" class="btn-title-dev lobby-cta hidden" type="button">🌾 开启发展争霸 (AI / 联机)</button>
               <button id="btn-title-pvp" class="btn-title-pvp lobby-cta hidden" type="button">⚔ 进入 1v1 对战大厅 (AI / 联机)</button>
               <button id="btn-title-trial" class="btn-title-trial lobby-cta hidden" type="button">🔥 立即开启神兵无双试炼</button>
+            </div>
+          </div>
+
+          <!-- 5th Mode Showcase Panel: Historical Siege Battles (Hefei / Chencang / Fancheng / Xicheng) -->
+          <div id="lobby-panel-siege" class="lobby-panel hidden">
+            <div id="title-siege-cards" class="lobby-siege-grid" role="radiogroup" aria-label="史实守城战役"></div>
+            <div id="title-siege-detail" class="terrain-counter-tip siege-detail-line"></div>
+            <div id="siege-showcase-bar" class="siege-controls-row">
+              <div class="siege-seg-group" role="group" aria-label="对战模式">
+                <button id="btn-siege-pvc" class="siege-seg-btn active" type="button">🤖 PvC</button>
+                <button id="btn-siege-pvp" class="siege-seg-btn" type="button">🌐 PvP联机</button>
+              </div>
+              <div class="siege-seg-group" role="group" aria-label="攻守阵营">
+                <button id="btn-siege-def" class="siege-seg-btn def active" type="button">🛡 我守城</button>
+                <button id="btn-siege-atk" class="siege-seg-btn atk" type="button">🔥 我攻城</button>
+              </div>
+              <button id="btn-siege-launch" class="btn-title-siege lobby-cta siege-launch-btn" type="button">
+                🏯 守卫合肥 · 开战
+              </button>
             </div>
           </div>
 
@@ -422,14 +464,30 @@
             <button id="close-multiplayer" class="btn-close-modal" type="button">✕</button>
           </div>
 
-          <!-- Mode Variant Switcher: Development vs Skirmish 1v1 -->
+          <!-- Mode Variant Switcher: Development vs Skirmish 1v1 vs Historical Siege -->
           <div class="mp-variant-bar" role="group" aria-label="玩法模式">
             <button id="mp-var-dev" class="mp-var-btn" type="button">
-              🌾 发展模式 <small>从0拓荒 → 招兵买马 → 攻城略地</small>
+              🌾 发展模式 <small>拓荒 → 招兵 → 攻城</small>
             </button>
             <button id="mp-var-skirmish" class="mp-var-btn active" type="button">
-              ⚔ 极速 1v1 <small>开局奇袭对推 · 速战决胜</small>
+              ⚔ 极速 1v1 <small>奇袭对推 · 速战决胜</small>
             </button>
+            <button id="mp-var-siege" class="mp-var-btn siege" type="button">
+              🏯 史实守城 <small>4大名战 · 攻守非对称</small>
+            </button>
+          </div>
+
+          <!-- Historical Siege Scenario & Asymmetric Role Selector inside Multiplayer Lobby -->
+          <div id="mp-siege-bar" class="mp-siege-bar hidden">
+            <div class="mp-siege-head">
+              <span>🏯 史实守城名战（房主定战役与攻守阵营，好友自动执对立面）</span>
+              <div class="mp-siege-role-group" role="group" aria-label="房主攻守角色">
+                <button id="mp-siege-def" class="siege-seg-btn def active" type="button">🛡 我守城</button>
+                <button id="mp-siege-atk" class="siege-seg-btn atk" type="button">🔥 我攻城</button>
+              </div>
+            </div>
+            <div id="mp-siege-scenarios" class="mp-siege-grid"></div>
+            <div id="mp-siege-tip" class="terrain-counter-tip"></div>
           </div>
 
           <!-- v2.2 Difficulty Picker inside Lobby -->
@@ -439,7 +497,7 @@
           </div>
 
           <!-- 4 Map Theme Selector inside Lobby (Synced Host -> Guest via WebRTC!) -->
-          <div class="mp-map-box">
+          <div id="mp-map-box" class="mp-map-box">
             <div class="mp-map-head">
               <span>🗺 战局河山地图（房主选定后自动同步给好友）</span>
             </div>

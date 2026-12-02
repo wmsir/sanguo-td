@@ -19,6 +19,14 @@ import {
 } from '../data/campaigns';
 import { COMBO_DEFS } from '../data/combos';
 import { HERO_DEFS } from '../data/heroes';
+import {
+  getSiegeScenario,
+  isSiegeRole,
+  isSiegeScenarioId,
+  SiegeRole,
+  SiegeScenarioId,
+  SiegeTacticKind
+} from '../data/siegeScenarios';
 import { STRATAGEM_POOL } from '../data/stratagems';
 import {
   AllyUnit,
@@ -47,6 +55,7 @@ import {
   PlacementSelection,
   Projectile,
   ReactionKind,
+  SiegeHudInfo,
   StatusEffect,
   StrategicOutpost,
   StratagemDef,
@@ -266,6 +275,27 @@ export class GameEngine {
   activeEmoteBanner: EmoteBannerState | null = null;
   private heroBattleStats = new Map<HeroId, { damageDealt: number; kills: number }>();
   private pendingAiEmote: { emoteId: PvpEmoteId; timer: number } | null = null;
+
+  // v2.5 Historical Siege Mode (PvC + Asymmetric PvP, Defender & Attacker)
+  siegeScenarioId: SiegeScenarioId = 'hefei_215';
+  siegeRole: SiegeRole = 'defender';
+  siegeTimeRemaining = 0;
+  siegeDurationTotal = 180;
+  siegeTacticCooldown = 0;
+  siegeTacticMaxCooldown = 35;
+  siegeTacticVfx: {
+    kind: SiegeTacticKind | 'siege_assault_order';
+    timer: number;
+    duration: number;
+  } | null = null;
+  siegeFortifyLevel = 0;
+  siegeSuspicion = 0;
+  siegeReliefTriggered = false;
+  private siegeDikeBuffTimer = 0;
+  private siegeGuqinSlowTimer = 0;
+  private siegeAssaultBuffTimer = 0;
+  private siegeWaveIdx = 0;
+  private siegeNextWaveTimer = 0;
 
   private pvpAi: PvpAiCommander | null = null;
   private pvpAmbientTimer = 6.0;
@@ -1294,6 +1324,7 @@ export class GameEngine {
     this.focusEnemyUid = null;
     this.focusTimer = 0;
     this.heroBattleStats.clear();
+    this.resetSiegeState();
     this.rivalState = createDefaultRivalState();
 
     this.campaign = camp;
@@ -1414,6 +1445,7 @@ export class GameEngine {
     this.pendingAiEmote = null;
     this.focusEnemyUid = null;
     this.focusTimer = 0;
+    this.siegeTacticVfx = null;
     sound.stopHeroVoice();
     sound.setBossIntensity(false);
     sound.setBgmTheme('title');
@@ -1424,6 +1456,21 @@ export class GameEngine {
   restartCurrentMatch(): void {
     if (this.gameMode === 'trial') {
       this.startTrialMode(this.selectedMapTheme);
+      return;
+    }
+    if (this.gameMode === 'siege') {
+      const rival =
+        this.pvpMode === 'pvp_host'
+          ? 'p2p_host'
+          : this.pvpMode === 'pvp_guest'
+          ? 'p2p_guest'
+          : 'ai';
+      this.startSiegeMode(this.siegeScenarioId, {
+        rival,
+        role: this.siegeRole,
+        difficulty: this.pvpDifficulty,
+        rivalName: this.rivalState.commanderName
+      });
       return;
     }
     if (this.gameMode === 'development') {
@@ -1555,6 +1602,446 @@ export class GameEngine {
     }
   }
 
+  private resetSiegeState(): void {
+    this.siegeTimeRemaining = 0;
+    this.siegeDurationTotal = 180;
+    this.siegeTacticCooldown = 0;
+    this.siegeTacticMaxCooldown = 35;
+    this.siegeTacticVfx = null;
+    this.siegeFortifyLevel = 0;
+    this.siegeSuspicion = 0;
+    this.siegeReliefTriggered = false;
+    this.siegeDikeBuffTimer = 0;
+    this.siegeGuqinSlowTimer = 0;
+    this.siegeAssaultBuffTimer = 0;
+    this.siegeWaveIdx = 0;
+    this.siegeNextWaveTimer = 0;
+  }
+
+  startSiegeMode(
+    scenarioId: SiegeScenarioId,
+    opts: {
+      rival: 'ai' | 'p2p_host' | 'p2p_guest';
+      role: SiegeRole;
+      difficulty?: 'normal' | 'hard';
+      rivalName?: string;
+    }
+  ): void {
+    const sc = getSiegeScenario(scenarioId);
+    const role: SiegeRole = opts.role === 'attacker' ? 'attacker' : 'defender';
+    const mode: 'pvp_ai' | 'pvp_host' | 'pvp_guest' =
+      opts.rival === 'ai' ? 'pvp_ai' : opts.rival === 'p2p_host' ? 'pvp_host' : 'pvp_guest';
+    const aiDiff = opts.difficulty ?? 'normal';
+
+    this.startPvpMatch(mode, {
+      difficulty: aiDiff,
+      rivalName: opts.rivalName,
+      mapTheme: sc.mapTheme
+    });
+
+    this.gameMode = 'siege';
+    this.selectedMapTheme = sc.mapTheme;
+    this.siegeScenarioId = sc.id;
+    this.siegeRole = role;
+    this.siegeDurationTotal = sc.surviveDurationSec;
+    this.siegeTimeRemaining = sc.surviveDurationSec;
+    this.siegeFortifyLevel = 0;
+    this.siegeSuspicion = 0;
+    this.siegeReliefTriggered = false;
+    this.siegeDikeBuffTimer = 0;
+    this.siegeGuqinSlowTimer = 0;
+    this.siegeAssaultBuffTimer = 0;
+    this.siegeTacticVfx = null;
+    this.siegeTacticMaxCooldown =
+      role === 'defender' ? sc.tactic.cooldownSec : sc.attackerTactic.cooldownSec;
+    this.siegeTacticCooldown = 5;
+
+    // Apply exact 5x15 historical terrain preset
+    this.tiles = Array.from({ length: ROWS }, (_, r) =>
+      Array.from({ length: COLS }, (_, c) => ({
+        row: r,
+        col: c,
+        terrain: sc.terrainPreset[r]?.[c] ?? 'plain',
+        burningTimer: 0,
+        burnTickAccum: 0,
+        occupantKind: 'none',
+        occupantId: null
+      }))
+    );
+    this.initOutposts();
+
+    const diffCfg = getDifficultyConfig(this.difficulty);
+    if (role === 'defender') {
+      this.ownMaxHp = sc.citadelHp;
+      this.ownHp = sc.citadelHp;
+      this.enemyFortressMaxHp = sc.enemyFortressHp;
+      this.enemyFortressHp = sc.enemyFortressHp;
+      this.grain = Math.round(sc.startGrain * diffCfg.startResourceMult);
+      this.iron = Math.round(sc.startIron * diffCfg.startResourceMult);
+      this.techLevel = 1;
+      this.comboEnergy = 30;
+    } else {
+      // Attacker launches from left siege camp to breach the reinforced historical city on the right!
+      this.ownMaxHp = Math.round(sc.enemyFortressHp * 0.72);
+      this.ownHp = this.ownMaxHp;
+      this.enemyFortressMaxHp = Math.round(sc.citadelHp * 1.35);
+      this.enemyFortressHp = this.enemyFortressMaxHp;
+      this.grain = Math.round((sc.startGrain + 140) * diffCfg.startResourceMult);
+      this.iron = Math.round((sc.startIron + 60) * diffCfg.startResourceMult);
+      this.techLevel = 2;
+      this.comboEnergy = 45;
+    }
+
+    this.campaign = {
+      ...this.campaign,
+      id: `siege_${sc.id}`,
+      name: `${sc.shortName} · ${role === 'defender' ? '守城' : '攻城'}`,
+      subtitle: `${sc.yearLabel} · ${sc.quote}`,
+      mapTheme: sc.mapTheme,
+      terrainPreset: sc.terrainPreset,
+      waves: sc.waves,
+      availableHeroes: ALL_HERO_IDS
+    };
+
+    // Historical siege wave cadence (replaces generic PvP opening wave)
+    this.pendingSpawns = [];
+    this.siegeWaveIdx = 0;
+    this.queueSiegeScenarioWave(0);
+    this.siegeNextWaveTimer = 30;
+    this.pvpAmbientTimer = 26;
+
+    const aiRole: SiegeRole = role === 'defender' ? 'attacker' : 'defender';
+    const defaultRivalName =
+      aiRole === 'attacker' ? `${sc.attackerCommander} · 攻城` : `${sc.defenderCommander} · 守城`;
+    const hostRole: SiegeRole =
+      mode === 'pvp_host' ? role : role === 'defender' ? 'attacker' : 'defender';
+
+    if (mode === 'pvp_ai') {
+      this.pvpAi = new PvpAiCommander({
+        difficulty: aiDiff,
+        commanderName: opts.rivalName ?? defaultRivalName,
+        rows: ROWS,
+        citadelMaxHp: role === 'attacker' ? this.enemyFortressMaxHp : sc.enemyFortressHp,
+        enemyFortressMaxHp: this.ownMaxHp,
+        modeVariant: 'siege',
+        mapTheme: sc.mapTheme,
+        siegeScenarioId: sc.id,
+        siegeAiRole: aiRole
+      });
+      this.rivalState = this.pvpAi.getState();
+    } else {
+      this.rivalState = createDefaultRivalState(
+        opts.rivalName ?? defaultRivalName,
+        'siege',
+        sc.mapTheme,
+        { siegeScenarioId: sc.id, siegeHostRole: hostRole }
+      );
+    }
+
+    sound.setBgmTheme(sc.bgmTheme);
+    sound.playDrum();
+    const roleBanner =
+      role === 'defender'
+        ? `坚守【${sc.cityBadge}】${sc.surviveDurationSec}秒 · 秘计【${sc.tactic.name}】[V]`
+        : `限时 ${sc.surviveDurationSec}秒 攻破【${sc.cityBadge}】城防 · 选路派奇袭强攻！`;
+    this.vfx.showBanner(`🏯 ${sc.name}`, roleBanner, '#ffd166', 3.0);
+    this.showToast(`🏯 ${sc.yearLabel} · ${sc.quote}`, 3.2);
+    this.logEvent(
+      'info',
+      `🏯 【${sc.name}】开战（${role === 'defender' ? '守城方' : '攻城方'}）· ${sc.specialRuleBadge}`
+    );
+    this.onModalStateChange?.();
+    if (isOnlinePvpMode(mode)) {
+      this.onSyncPvpState?.(this.getLocalPeerState());
+    }
+  }
+
+  private queueSiegeScenarioWave(waveIdx: number): void {
+    const sc = getSiegeScenario(this.siegeScenarioId);
+    const wave = sc.waves[waveIdx];
+    if (!wave) return;
+    const baseShift = waveIdx === 0 ? 3.5 : 1.5;
+    for (const sp of wave.spawns) {
+      // Attacker faces lighter garrison counter-sorties so assaulting the city feels brisk & fun
+      const count =
+        this.siegeRole === 'attacker'
+          ? Math.max(1, Math.ceil(sp.count * 0.65))
+          : sp.count;
+      for (let i = 0; i < count; i++) {
+        this.pendingSpawns.push({
+          triggerTime: this.waveElapsed + baseShift + sp.delay * 0.55 + i * sp.spacing,
+          row: sp.row,
+          kind: sp.kind
+        });
+      }
+    }
+    this.pendingSpawns.sort((a, b) => a.triggerTime - b.triggerTime);
+    if (wave.bossAnnouncement && waveIdx > 0) {
+      this.vfx.showBanner(wave.name, wave.bossAnnouncement, '#ff6b6b', 2.2);
+      this.logEvent('boss', `🚩 ${wave.bossAnnouncement}`);
+      sound.playDrum();
+    }
+  }
+
+  getSiegeWallArmorMult(): number {
+    if (this.gameMode !== 'siege' || this.siegeRole !== 'defender') return 1;
+    const fortifyMults = [1.0, 0.88, 0.78, 0.68];
+    const base = fortifyMults[Math.max(0, Math.min(3, this.siegeFortifyLevel))] ?? 1.0;
+    return this.siegeDikeBuffTimer > 0 ? base * 0.4 : base;
+  }
+
+  getSiegeHudInfo(): SiegeHudInfo {
+    const sc = getSiegeScenario(this.siegeScenarioId);
+    const isDef = this.siegeRole === 'defender';
+    const fortifyGrainTable = [80, 120, 160];
+    const fortifyIronTable = [30, 50, 75];
+    const nextLvl = this.siegeFortifyLevel;
+    const fortifyGrain = nextLvl < 3 ? fortifyGrainTable[nextLvl] : 0;
+    const fortifyIron = nextLvl < 3 ? fortifyIronTable[nextLvl] : 0;
+    const hasIdleArtisan = this.artisans.some((a) => a.state === 'idle' || a.state === 'returning');
+    const canFortify =
+      this.gameMode === 'siege' &&
+      this.outcome === 'playing' &&
+      isDef &&
+      nextLvl < 3 &&
+      this.grain >= fortifyGrain &&
+      this.iron >= fortifyIron &&
+      hasIdleArtisan;
+
+    return {
+      active: this.gameMode === 'siege',
+      scenario: sc,
+      role: this.siegeRole,
+      timeRemaining: this.siegeTimeRemaining,
+      durationTotal: this.siegeDurationTotal,
+      tacticName: isDef ? sc.tactic.name : sc.attackerTactic.name,
+      tacticIcon: isDef ? sc.tactic.icon : sc.attackerTactic.icon,
+      tacticCooldown: this.siegeTacticCooldown,
+      tacticReady:
+        this.gameMode === 'siege' && this.outcome === 'playing' && this.siegeTacticCooldown <= 0.05,
+      fortifyLevel: this.siegeFortifyLevel,
+      canFortify,
+      fortifyGrain,
+      fortifyIron,
+      suspicion: Math.round(this.siegeSuspicion),
+      hasSuspicionWin: Boolean(sc.hasSuspicionWin && isDef),
+      reliefTriggered: this.siegeReliefTriggered
+    };
+  }
+
+  castSiegeTactic(): boolean {
+    if (this.gameMode !== 'siege' || this.outcome !== 'playing') return false;
+    if (this.siegeTacticCooldown > 0.05) {
+      this.showToast(`⏳ 秘计蓄力中，还需 ${Math.ceil(this.siegeTacticCooldown)} 秒！`, 1.8);
+      return false;
+    }
+
+    const sc = getSiegeScenario(this.siegeScenarioId);
+    this.siegeTacticCooldown = this.siegeTacticMaxCooldown;
+
+    if (this.siegeRole === 'attacker') {
+      this.siegeAssaultBuffTimer = 6.0;
+      this.siegeTacticVfx = { kind: 'siege_assault_order', timer: 2.2, duration: 2.2 };
+      for (const r of [1, 2, 3]) {
+        this.spawnAllyUnit('cavalry', r, PLAYER_CITADEL_X + 34, 3);
+      }
+      this.damageEnemyFortress(120);
+      this.vfx.triggerShake(5.5, 0.28);
+      this.vfx.triggerFlash('#ff8844', 0.22);
+      this.vfx.showBanner(
+        `🔥 ${sc.attackerTactic.name}！`,
+        '全军移速/攻速 +35%（6秒）· 铁骑三路冲锋 · 震损敌城 -120 耐久！',
+        '#ff9c54',
+        2.4
+      );
+      this.showToast(`🔥 吹响【${sc.attackerTactic.name}】！全军疾攻破城！`, 2.6);
+      this.logEvent('pvp', `🔥 释放攻城秘计【${sc.attackerTactic.name}】！`);
+      sound.sfxHorn();
+      sound.playDrum();
+      if (this.pvpMode === 'pvp_ai' && this.pvpAi) {
+        const react = this.pvpAi.reactToPlayerAction('raid_received');
+        if (react) this.scheduleAiEmote(react, 1.1);
+      }
+      return true;
+    }
+
+    // Defender historical signature tactics
+    switch (sc.tactic.kind) {
+      case 'xiaoyao_charge': {
+        this.siegeTacticVfx = { kind: 'xiaoyao_charge', timer: 2.0, duration: 2.0 };
+        for (const r of [0, 1, 2, 2, 3, 4]) {
+          this.spawnAllyUnit('cavalry', r, PLAYER_CITADEL_X + 34, 4);
+        }
+        for (const e of this.enemies) {
+          if (e.hp > 0) {
+            e.stunTimer = Math.max(e.stunTimer, 2.2);
+            if (e.x <= PLAYER_CITADEL_X + 820) {
+              this.damageEnemy(e, 95, true, '逍遥奇袭!', '#ffd166');
+            }
+          }
+        }
+        this.siegeTimeRemaining = Math.max(1, this.siegeTimeRemaining - 10);
+        this.vfx.triggerShake(6, 0.28);
+        this.vfx.triggerFlash('#ffd166', 0.24);
+        this.vfx.showBanner(
+          '⚡ 八百破十万！',
+          '张辽募死士 6 骑突阵眩晕敌军，重挫敌胆 · 守城倒计时 -10 秒！',
+          '#ffd166',
+          2.5
+        );
+        this.showToast('⚡ 【八百破十万】出击！6 支精骑冲阵并缩减守城倒计时 -10s！', 2.8);
+        this.logEvent('combo', '⚡ 释放史实秘计【八百破十万】：6精骑突阵 + 守城倒计时 -10s！');
+        sound.sfxHorn();
+        sound.playCombo();
+        break;
+      }
+      case 'chencang_boulders': {
+        this.siegeTacticVfx = { kind: 'chencang_boulders', timer: 2.2, duration: 2.2 };
+        const zoneMaxX = GRID_X + 5.5 * CELL_W;
+        for (const e of this.enemies) {
+          if (e.hp > 0 && e.x <= zoneMaxX) {
+            const dmg = e.kind === 'ram' ? 555 : 185;
+            this.damageEnemy(
+              e,
+              dmg,
+              true,
+              e.kind === 'ram' ? '火焚冲车!' : '礌石重击!',
+              '#ff8844',
+              undefined,
+              'fire'
+            );
+            this.applyStatus(e, 'fire', 4.5);
+          }
+        }
+        const repair = Math.round(this.ownMaxHp * 0.18);
+        this.ownHp = Math.min(this.ownMaxHp, this.ownHp + repair);
+        this.vfx.triggerShake(6.5, 0.3);
+        this.vfx.triggerFlash('#ff7b29', 0.25);
+        this.vfx.showBanner(
+          '🔥 火箭滚石！',
+          `城头火箭礌石齐下（冲车 300% 重创），兼抢修陈仓城墙 +${repair} 耐久！`,
+          '#ff9c54',
+          2.5
+        );
+        this.showToast(`🔥 【火箭滚石】焚毁攻城器械并抢修城防 +${repair} 耐久！`, 2.8);
+        this.logEvent('combo', `🔥 释放史实秘计【火箭滚石】：前5格火石齐发 + 城墙修复 +${repair}！`);
+        sound.playExplosion();
+        sound.sfxWallFortify();
+        break;
+      }
+      case 'fancheng_dike': {
+        this.siegeTacticVfx = { kind: 'fancheng_dike', timer: 2.2, duration: 2.2 };
+        this.siegeDikeBuffTimer = 5.0;
+        for (const h of this.heroes) {
+          if (h.hp > 0) h.hp = Math.min(h.maxHp, h.hp + Math.round(h.maxHp * 0.3));
+        }
+        for (const b of this.buildings) {
+          if (b.hp > 0) b.hp = Math.min(b.maxHp, b.hp + Math.round(b.maxHp * 0.3));
+        }
+        for (const e of this.enemies) {
+          if (e.hp > 0) {
+            e.x = Math.min(ENEMY_FORTRESS_X - 18, e.x + 165);
+            this.applyStatus(e, 'water', 4.5);
+            this.damageEnemy(e, 85, true, '退潮震退!', '#6bd6ff', undefined, 'water');
+          }
+        }
+        this.vfx.triggerShake(5, 0.24);
+        this.vfx.triggerFlash('#6bd6ff', 0.22);
+        this.vfx.showBanner(
+          '🛡 沉马固堤！',
+          '5秒城防减伤 60% · 全将/城防回血 30% · 汉水退潮击退敌军！',
+          '#7ef2a6',
+          2.5
+        );
+        this.showToast('🛡 【沉马固堤】生效！5秒城防坚不可摧并回血 30%！', 2.8);
+        this.logEvent('combo', '🛡 释放史实秘计【沉马固堤】：5s城防-60%伤 + 全军回血30% + 击退敌军！');
+        sound.playCombo();
+        sound.sfxHeal();
+        break;
+      }
+      case 'xicheng_guqin': {
+        this.siegeTacticVfx = { kind: 'xicheng_guqin', timer: 2.6, duration: 2.6 };
+        this.siegeGuqinSlowTimer = 5.5;
+        this.siegeSuspicion = Math.min(100, this.siegeSuspicion + 22);
+        for (const e of this.enemies) {
+          if (e.hp > 0) {
+            e.x = Math.min(ENEMY_FORTRESS_X - 18, e.x + 2 * CELL_W);
+            e.stunTimer = Math.max(e.stunTimer, 1.0);
+          }
+        }
+        for (const h of this.heroes) {
+          if (h.hp > 0) h.rage = Math.min(100, h.rage + 35);
+        }
+        this.vfx.triggerFlash('#ffe08a', 0.2);
+        this.vfx.showBanner(
+          '🎵 城楼抚琴 · 空城疑阵！',
+          `敌军闻琴心疑倒退 2 格减速 55% · 司马懿疑虑度 ${Math.round(this.siegeSuspicion)}/100 · 全将 +35 怒！`,
+          '#ffe08a',
+          2.6
+        );
+        this.showToast(`🎵 【城楼抚琴】琴音退敌！司马懿疑虑度升至 ${Math.round(this.siegeSuspicion)}%！`, 2.8);
+        this.logEvent('combo', `🎵 释放史实秘计【城楼抚琴】：敌军倒退2格减速55%，疑虑度 ${Math.round(this.siegeSuspicion)}%！`);
+        sound.sfxGuqin();
+        if (this.siegeSuspicion >= 100) {
+          this.winGame('琴音慑敌！司马懿疑有重兵伏击，鸣金退兵，西城大捷！');
+        }
+        break;
+      }
+    }
+
+    if (this.pvpMode === 'pvp_ai' && this.pvpAi && this.outcome === 'playing') {
+      const react = this.pvpAi.reactToPlayerAction('raid_received');
+      if (react) this.scheduleAiEmote(react, 1.1);
+    }
+    return true;
+  }
+
+  fortifySiegeWall(): boolean {
+    if (this.gameMode !== 'siege' || this.siegeRole !== 'defender' || this.outcome !== 'playing') {
+      return false;
+    }
+    if (this.siegeFortifyLevel >= 3) {
+      this.showToast('城防加固已达最高等级（Lv.3 铜墙铁壁）！', 2.0);
+      return false;
+    }
+    const info = this.getSiegeHudInfo();
+    if (this.grain < info.fortifyGrain || this.iron < info.fortifyIron) {
+      this.showToast(`固城需 ${info.fortifyGrain} 粮草 / ${info.fortifyIron} 铁矿！`, 2.2);
+      return false;
+    }
+    const art = this.artisans.find((a) => a.state === 'idle' || a.state === 'returning');
+    if (!art) {
+      this.showToast('👷 当前无空闲工匠赴城墙加固！', 2.2);
+      return false;
+    }
+
+    this.grain -= info.fortifyGrain;
+    this.iron -= info.fortifyIron;
+    this.siegeFortifyLevel = Math.min(3, this.siegeFortifyLevel + 1);
+    const healAmt = Math.round(this.ownMaxHp * 0.18);
+    this.ownHp = Math.min(this.ownMaxHp, this.ownHp + healAmt);
+    // Visually march the idle artisan near the citadel wall to reinforce
+    art.x = PLAYER_CITADEL_X - 10;
+    art.y = STAGE_H / 2 + (Math.random() - 0.5) * 90;
+    art.state = 'returning';
+
+    const armorPcts = [0, 12, 22, 32];
+    const pct = armorPcts[this.siegeFortifyLevel] ?? 32;
+    this.vfx.addWave(PLAYER_CITADEL_X + 8, STAGE_H / 2, 115, '#ffd166', 0.45);
+    this.vfx.burst(PLAYER_CITADEL_X + 8, STAGE_H / 2, '#ffe08a', 18, 120, 4);
+    this.vfx.addText(
+      PLAYER_CITADEL_X + 46,
+      STAGE_H / 2 - 42,
+      `🔨 固城 Lv.${this.siegeFortifyLevel} (+${healAmt}血 / 减伤${pct}%)`,
+      '#ffe08a',
+      15
+    );
+    this.showToast(`🔨 工匠加固城墙至 Lv.${this.siegeFortifyLevel}！修复 +${healAmt} 耐久，永久减伤 +${pct}%！`, 2.8);
+    this.logEvent('info', `🔨 固城成功（Lv.${this.siegeFortifyLevel}）：城防回血 +${healAmt}，永久护甲减伤 ${pct}%！`);
+    sound.sfxWallFortify();
+    return true;
+  }
+
   startPvpMatch(
     mode: 'pvp_ai' | 'pvp_host' | 'pvp_guest',
     opts?: {
@@ -1643,6 +2130,7 @@ export class GameEngine {
     this.focusEnemyUid = null;
     this.focusTimer = 0;
     this.heroBattleStats.clear();
+    this.resetSiegeState();
     this.raidSeq = 1;
 
     this.buildings = [];
@@ -1779,10 +2267,26 @@ export class GameEngine {
       commanderName:
         this.localCommanderName ||
         (this.pvpMode === 'pvp_host' ? '房主统帅' : this.pvpMode === 'pvp_guest' ? '挑战统帅' : '汉军统帅'),
-      modeVariant: this.gameMode === 'development' ? 'development' : 'skirmish',
+      modeVariant:
+        this.gameMode === 'siege'
+          ? 'siege'
+          : this.gameMode === 'development'
+          ? 'development'
+          : 'skirmish',
       developmentEra: this.developmentEra,
       mapTheme: this.selectedMapTheme,
-      maxBuildingTier: this.buildings.reduce((m, b) => Math.max(m, b.level), 1)
+      maxBuildingTier: this.buildings.reduce((m, b) => Math.max(m, b.level), 1),
+      ...(this.gameMode === 'siege'
+        ? {
+            siegeScenarioId: this.siegeScenarioId,
+            siegeHostRole:
+              this.pvpMode === 'pvp_host'
+                ? this.siegeRole
+                : this.siegeRole === 'defender'
+                ? 'attacker'
+                : 'defender'
+          }
+        : {})
     };
   }
 
@@ -1937,7 +2441,7 @@ export class GameEngine {
       }
       case 'siege_shockwave': {
         if (this.outcome !== 'playing') return;
-        const dmg = Math.max(1, Math.round(cmd.damage));
+        const dmg = Math.max(1, Math.round(cmd.damage * this.getSiegeWallArmorMult()));
         this.ownHp = Math.max(0, this.ownHp - dmg);
         this.vfx.triggerShake(cmd.commanderStrike ? 7 : 5.5, 0.3);
         this.vfx.addText(
@@ -2003,7 +2507,14 @@ export class GameEngine {
       }
       case 'rematch': {
         if (this.pvpMode === 'pvp_host' || this.pvpMode === 'pvp_guest') {
-          if (this.gameMode === 'development') {
+          if (this.gameMode === 'siege') {
+            this.startSiegeMode(this.siegeScenarioId, {
+              rival: this.pvpMode === 'pvp_host' ? 'p2p_host' : 'p2p_guest',
+              role: this.siegeRole,
+              difficulty: this.pvpDifficulty,
+              rivalName: this.rivalState.commanderName
+            });
+          } else if (this.gameMode === 'development') {
             this.startDevelopmentMode(this.pvpMode === 'pvp_host' ? 'p2p_host' : 'p2p_guest', 'normal', {
               rivalName: this.rivalState.commanderName,
               mapTheme: this.selectedMapTheme
@@ -2024,10 +2535,32 @@ export class GameEngine {
         // Guest adopts Host's selected mapTheme and modeVariant seamlessly on handshake!
         if (this.pvpMode === 'pvp_guest') {
           const hostTheme = isMapTheme(cmd.mapTheme) ? cmd.mapTheme : undefined;
+          if (cmd.modeVariant === 'siege') {
+            const scId: SiegeScenarioId = isSiegeScenarioId(cmd.siegeScenarioId)
+              ? cmd.siegeScenarioId
+              : 'hefei_215';
+            const hostRole: SiegeRole = isSiegeRole(cmd.siegeHostRole)
+              ? cmd.siegeHostRole
+              : 'defender';
+            const guestRole: SiegeRole = hostRole === 'defender' ? 'attacker' : 'defender';
+            if (
+              this.gameMode !== 'siege' ||
+              this.siegeScenarioId !== scId ||
+              this.siegeRole !== guestRole
+            ) {
+              this.startSiegeMode(scId, {
+                rival: 'p2p_guest',
+                role: guestRole,
+                rivalName: cmd.playerName ?? this.rivalState.commanderName
+              });
+            }
+            break;
+          }
           const wantDev = cmd.modeVariant === 'development';
           const needsReload =
             (hostTheme && hostTheme !== this.selectedMapTheme) ||
-            (wantDev && this.gameMode !== 'development');
+            (wantDev && this.gameMode !== 'development') ||
+            this.gameMode === 'siege';
           if (needsReload) {
             if (wantDev) {
               this.startDevelopmentMode('p2p_guest', 'normal', {
@@ -4252,6 +4785,8 @@ export class GameEngine {
     const difficultyTier =
       this.gameMode === 'trial'
         ? 4
+        : this.gameMode === 'siege'
+        ? 3
         : this.campaign.isEndless
         ? Math.min(4, 1 + Math.floor(this.endlessWaveNum / 2))
         : this.gameMode === 'development'
@@ -4301,6 +4836,11 @@ export class GameEngine {
     if (this.gameMode === 'trial') {
       if (saveStore.recordTrialClear(this.trialElapsedSec)) {
         this.isNewRecord = true;
+      }
+    } else if (this.gameMode === 'siege') {
+      saveStore.recordSiegeWin(this.siegeScenarioId, this.siegeRole, stars);
+      if (isOnlinePvpMode(this.pvpMode)) {
+        this.onSyncPvpState?.(this.getLocalPeerState());
       }
     } else if (!isPvpMode(this.pvpMode) && this.gameMode === 'defense') {
       saveStore.recordVictory(
@@ -4483,6 +5023,12 @@ export class GameEngine {
         this.activeEmoteBanner = null;
       }
     }
+    if (this.siegeTacticVfx) {
+      this.siegeTacticVfx.timer -= rawDt;
+      if (this.siegeTacticVfx.timer <= 0) {
+        this.siegeTacticVfx = null;
+      }
+    }
     if (this.pendingAiEmote && this.outcome === 'playing' && !this.paused && !this.systemPaused) {
       this.pendingAiEmote.timer -= rawDt;
       if (this.pendingAiEmote.timer <= 0) {
@@ -4507,6 +5053,74 @@ export class GameEngine {
     this.waveElapsed += dt;
     if (this.gameMode === 'trial') {
       this.trialElapsedSec += dt;
+    }
+    if (this.siegeTacticCooldown > 0) {
+      this.siegeTacticCooldown = Math.max(0, this.siegeTacticCooldown - dt);
+    }
+    if (this.siegeDikeBuffTimer > 0) {
+      this.siegeDikeBuffTimer = Math.max(0, this.siegeDikeBuffTimer - dt);
+    }
+    if (this.siegeGuqinSlowTimer > 0) {
+      this.siegeGuqinSlowTimer = Math.max(0, this.siegeGuqinSlowTimer - dt);
+    }
+    if (this.siegeAssaultBuffTimer > 0) {
+      this.siegeAssaultBuffTimer = Math.max(0, this.siegeAssaultBuffTimer - dt);
+    }
+    if (this.gameMode === 'siege') {
+      const sc = getSiegeScenario(this.siegeScenarioId);
+      this.siegeTimeRemaining = Math.max(0, this.siegeTimeRemaining - dt);
+
+      // Fancheng Relief: Xu Huang cavalry charges out with 45s remaining!
+      if (
+        this.siegeRole === 'defender' &&
+        !this.siegeReliefTriggered &&
+        sc.reliefAtSecLeft &&
+        this.siegeTimeRemaining <= sc.reliefAtSecLeft
+      ) {
+        this.siegeReliefTriggered = true;
+        for (let r = 0; r < ROWS; r++) {
+          this.spawnAllyUnit('cavalry', r, PLAYER_CITADEL_X + 28, 4);
+        }
+        this.vfx.triggerFlash('#ffd166', 0.25);
+        this.vfx.showBanner(
+          '🐎 徐晃大军驰援解围！',
+          `五路无双铁骑冲阵破围，坚守最后 ${Math.ceil(this.siegeTimeRemaining)} 秒即获守城大捷！`,
+          '#ffd166',
+          2.8
+        );
+        this.showToast('🐎 徐晃大军驰援樊城！五路精骑全线反攻！', 3.0);
+        this.logEvent('boss', '🐎 【徐晃驰援】五路无双铁骑出城解围！');
+        sound.sfxHorn();
+        sound.playCombo();
+      }
+
+      // Xicheng Empty Fort Strategy: steady calm defense builds Sima Yi suspicion!
+      if (this.siegeRole === 'defender' && sc.hasSuspicionWin && this.ownHp >= this.ownMaxHp * 0.72) {
+        this.siegeSuspicion = Math.min(100, this.siegeSuspicion + 0.55 * dt);
+        if (this.siegeSuspicion >= 100) {
+          this.winGame('空城退敌！司马懿疑虑丛生撤军北返，西城大捷！');
+          return;
+        }
+      }
+
+      // Advance historical siege scenario waves smoothly
+      this.siegeNextWaveTimer -= dt;
+      if (this.siegeNextWaveTimer <= 0 && this.siegeWaveIdx + 1 < sc.waves.length) {
+        this.siegeWaveIdx++;
+        this.pvpWaveNumber = this.siegeWaveIdx + 1;
+        this.queueSiegeScenarioWave(this.siegeWaveIdx);
+        this.siegeNextWaveTimer = 34;
+      }
+
+      // Siege countdown reached 0: Defender wins by holding out, Attacker loses!
+      if (this.siegeTimeRemaining <= 0) {
+        if (this.siegeRole === 'defender') {
+          this.winGame(`坚守【${sc.name}】期满！敌军粮尽退兵，守城大捷！`);
+        } else {
+          this.loseGame(`时限届满未能攻破【${sc.cityBadge}】城防，守军坚守成功！`);
+        }
+        return;
+      }
     }
     if (this.focusEnemyUid !== null) {
       this.focusTimer = Math.max(0, this.focusTimer - dt);
@@ -4579,23 +5193,25 @@ export class GameEngine {
 
     // PvP ambient skirmish waves, AI Rival Commander tick & online P2P state sync
     if (isPvpMode(this.pvpMode)) {
-      this.pvpAmbientTimer -= dt;
-      if (this.pvpAmbientTimer <= 0) {
-        this.pvpWaveNumber++;
-        if (this.gameMode === 'development' && this.developmentEra === 1) {
-          // Era 1 keeps pressure light (scout bandits only!) so players can reclaim & develop cleanly
-          this.pvpAmbientTimer = 18.0;
-          const r1 = Math.floor(Math.random() * ROWS);
-          const r2 = (r1 + 2) % ROWS;
-          this.pendingSpawns.push(
-            { triggerTime: this.waveElapsed + 0.6, row: r1, kind: 'infantry' },
-            { triggerTime: this.waveElapsed + 2.4, row: r1, kind: 'infantry' },
-            { triggerTime: this.waveElapsed + 4.0, row: r2, kind: 'archer' }
-          );
-          this.pendingSpawns.sort((a, b) => a.triggerTime - b.triggerTime);
-        } else {
-          this.pvpAmbientTimer = PVP_ARENA_CONFIG.ambientWaveIntervalSec;
-          this.queuePvpAmbientWave(this.pvpWaveNumber, 0.6);
+      if (this.gameMode !== 'siege') {
+        this.pvpAmbientTimer -= dt;
+        if (this.pvpAmbientTimer <= 0) {
+          this.pvpWaveNumber++;
+          if (this.gameMode === 'development' && this.developmentEra === 1) {
+            // Era 1 keeps pressure light (scout bandits only!) so players can reclaim & develop cleanly
+            this.pvpAmbientTimer = 18.0;
+            const r1 = Math.floor(Math.random() * ROWS);
+            const r2 = (r1 + 2) % ROWS;
+            this.pendingSpawns.push(
+              { triggerTime: this.waveElapsed + 0.6, row: r1, kind: 'infantry' },
+              { triggerTime: this.waveElapsed + 2.4, row: r1, kind: 'infantry' },
+              { triggerTime: this.waveElapsed + 4.0, row: r2, kind: 'archer' }
+            );
+            this.pendingSpawns.sort((a, b) => a.triggerTime - b.triggerTime);
+          } else {
+            this.pvpAmbientTimer = PVP_ARENA_CONFIG.ambientWaveIntervalSec;
+            this.queuePvpAmbientWave(this.pvpWaveNumber, 0.6);
+          }
         }
       }
 
@@ -5476,7 +6092,8 @@ export class GameEngine {
       }
 
       if (h.attackTimer > 0) {
-        h.attackTimer = Math.max(0, h.attackTimer - dt * atkSpeedMult);
+        const siegeHeroBoost = this.siegeAssaultBuffTimer > 0 ? 1.35 : 1;
+        h.attackTimer = Math.max(0, h.attackTimer - dt * atkSpeedMult * siegeHeroBoost);
       }
 
       // Full 2D circular target acquisition (matching the drawn range ring; melee guaranteed >= 1.42*CELL_H for adjacent-lane co-op!)
@@ -6006,7 +6623,11 @@ export class GameEngine {
       }
 
       if (a.attackTimer > 0) {
-        a.attackTimer = Math.max(0, a.attackTimer - dt * (this.frenzyTimer > 0 ? 1.35 : 1) * cavAtkSpdMult);
+        const assaultAtkMult = this.siegeAssaultBuffTimer > 0 ? 1.35 : 1;
+        a.attackTimer = Math.max(
+          0,
+          a.attackTimer - dt * (this.frenzyTimer > 0 ? 1.35 : 1) * assaultAtkMult * cavAtkSpdMult
+        );
       }
 
       const target = this.enemies.find((e) => e.hp > 0 && e.row === a.row && Math.abs(e.x - a.x) <= 38);
@@ -6053,7 +6674,8 @@ export class GameEngine {
           this.damageEnemyFortress(fortDmg);
         }
       } else {
-        const spd = a.speed * (this.frenzyTimer > 0 ? 1.3 : 1) * cavSpdMult;
+        const assaultSpdMult = this.siegeAssaultBuffTimer > 0 ? 1.35 : 1;
+        const spd = a.speed * (this.frenzyTimer > 0 ? 1.3 : 1) * assaultSpdMult * cavSpdMult;
         a.x += spd * dt;
       }
     }
@@ -6145,6 +6767,7 @@ export class GameEngine {
         e.blockedByUid = null;
         // March left with real Terrain x Unit speed modifiers
         let speedMult = 1;
+        if (this.siegeGuqinSlowTimer > 0) speedMult *= 0.45;
         if (e.statuses.water > 0) speedMult *= shuiyanActive ? 0.55 : 0.72;
         if (e.statuses.wind > 0) speedMult *= 0.85;
         if (e.statuses.charm > 0) speedMult *= 0.25;
@@ -6210,9 +6833,10 @@ export class GameEngine {
 
         // Reached Player Citadel
         if (e.x <= PLAYER_CITADEL_X) {
-          this.ownHp = Math.max(0, this.ownHp - e.fortressDmg);
+          const wallDmg = Math.max(1, Math.round(e.fortressDmg * this.getSiegeWallArmorMult()));
+          this.ownHp = Math.max(0, this.ownHp - wallDmg);
           this.vfx.triggerShake(6, 0.28);
-          this.vfx.addText(PLAYER_CITADEL_X + 20, e.y - 20, `主城 -${e.fortressDmg}!`, '#ff4d4d', 16);
+          this.vfx.addText(PLAYER_CITADEL_X + 20, e.y - 20, `主城 -${wallDmg}!`, '#ff4d4d', 16);
           sound.playExplosion();
           e.hp = 0; // Consumed on breach
           if (this.ownHp <= 0) {

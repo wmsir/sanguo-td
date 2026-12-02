@@ -583,6 +583,8 @@ window.addEventListener('keydown', (ev) => {
     }
   } else if (ev.key === 'n' || ev.key === 'N') {
     game.callNextWaveEarly();
+  } else if (ev.key === 'v' || ev.key === 'V') {
+    game.castSiegeTactic();
   } else if (ev.key === 'u' || ev.key === 'U') {
     if (game.inspect?.kind === 'building') {
       game.upgradeBuilding(game.inspect.uid);

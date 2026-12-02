@@ -107,6 +107,18 @@ const sharedV21Hooks = [
   'btn-armory-forge',
   'btn-title-dev',
   'btn-title-trial',
+  'btn-title-siege',
+  'siege-showcase-bar',
+  'btn-siege-pvc',
+  'btn-siege-pvp',
+  'btn-siege-def',
+  'btn-siege-atk',
+  'btn-siege-launch',
+  'mp-var-siege',
+  'mp-siege-bar',
+  'btn-siege-tactic',
+  'btn-siege-fortify',
+  'siege-suspicion-pill',
   'dev-era-badge',
   'result-loot',
   'result-mvp',
@@ -155,6 +167,7 @@ const desktopOnlyHooks = [
   'trial-timer-pill',
   'raid-lane-btns',
   'raid-emote-btns',
+  'siege-banner',
   'mobile.html'
 ];
 for (const hook of desktopOnlyHooks) {
@@ -177,6 +190,7 @@ const mobileOnlyHooks = [
   'next-wave-brief',
   'btn-quick-upgrade',
   'raid-emote-strip',
+  'siege-bar',
   'index.html'
 ];
 for (const hook of mobileOnlyHooks) {
@@ -202,7 +216,8 @@ for (const hook of [
   'title-difficulty-bar',
   'trial-timer-pill',
   'raid-lane-btns',
-  'raid-emote-btns'
+  'raid-emote-btns',
+  'siege-banner'
 ]) {
   assert(desktopHtml.includes(hook), `dist-desktop/index.html missing hook: ${hook}`);
 }
@@ -233,7 +248,8 @@ for (const hook of [
   'title-diff-strip',
   'next-wave-brief',
   'btn-quick-upgrade',
-  'raid-emote-strip'
+  'raid-emote-strip',
+  'siege-bar'
 ]) {
   assert(mobileHtml.includes(hook), `dist-mobile/index.html missing hook: ${hook}`);
 }
@@ -306,5 +322,5 @@ assert(
 );
 
 console.log(
-  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files incl. config.json & 12 hero voices + dist-desktop/ + dist-mobile/ + v2.4 auth/v2.3 hooks + Tauri v2 & Capacitor configs verified)!`
+  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files incl. config.json & 12 hero voices + dist-desktop/ + dist-mobile/ + v2.5 siege/v2.4 auth hooks + Tauri v2 & Capacitor configs verified)!`
 );

@@ -1,4 +1,12 @@
+import {
+  SiegeRole,
+  SiegeScenarioId,
+  isSiegeRole,
+  isSiegeScenarioId
+} from '../data/siegeScenarios';
 import type { EnemyKind } from '../types';
+
+export type { SiegeRole, SiegeScenarioId };
 
 /**
  * Battle mode selector:
@@ -349,6 +357,8 @@ export type ClientCommand =
       seed?: number;
       mapTheme?: MapTheme;
       modeVariant?: PvpModeVariant;
+      siegeScenarioId?: SiegeScenarioId;
+      siegeHostRole?: SiegeRole;
       sentAt?: number;
     }
   | {
@@ -418,7 +428,7 @@ export function createCommanderStrikeCommand(
   });
 }
 
-export type PvpModeVariant = 'skirmish' | 'development';
+export type PvpModeVariant = 'skirmish' | 'development' | 'siege';
 export type DevelopmentEra = 1 | 2 | 3;
 export type MapTheme =
   | 'loess_pass'
@@ -429,7 +439,8 @@ export type MapTheme =
 /**
  * Compact ~5Hz state synchronization packet so both players see real-time
  * opponent Citadel HP, Fortress HP, Wave/Score, active Heroes, Tech Tier, and Raids.
- * Optional `modeVariant`, `developmentEra`, and `mapTheme` enable Development Mode & Map Theme P2P sync.
+ * Optional `modeVariant`, `developmentEra`, `mapTheme`, `siegeScenarioId`, and `siegeHostRole`
+ * enable Development Mode & Historical Siege Asymmetric P2P sync.
  */
 export interface PeerStateSync {
   citadelHp: number;
@@ -449,7 +460,7 @@ export interface PeerStateSync {
   outcome: 'playing' | 'won' | 'lost';
   elapsedSec: number;
   commanderName: string;
-  /** Optional PvP mode variant ('skirmish' | 'development') */
+  /** Optional PvP mode variant ('skirmish' | 'development' | 'siege') */
   modeVariant?: PvpModeVariant;
   /** Optional Development Era (1: 拓荒开垦, 2: 招兵买马, 3: 攻城略地) */
   developmentEra?: DevelopmentEra;
@@ -457,6 +468,10 @@ export interface PeerStateSync {
   mapTheme?: MapTheme;
   /** Optional highest upgraded building tier (1..4) for v2.2 showcase */
   maxBuildingTier?: number;
+  /** Optional Historical Siege scenario identifier */
+  siegeScenarioId?: SiegeScenarioId;
+  /** Optional Historical Siege role chosen by the room host */
+  siegeHostRole?: SiegeRole;
 }
 
 export const PVP_ARENA_CONFIG = {
@@ -475,7 +490,8 @@ export const PVP_ARENA_CONFIG = {
 export function createDefaultRivalState(
   commanderName = '对手统帅',
   modeVariant: PvpModeVariant = 'skirmish',
-  mapTheme?: MapTheme
+  mapTheme?: MapTheme,
+  siegeOpts?: { siegeScenarioId?: SiegeScenarioId; siegeHostRole?: SiegeRole }
 ): PeerStateSync {
   return {
     citadelHp: PVP_ARENA_CONFIG.citadelMaxHp,
@@ -497,7 +513,9 @@ export function createDefaultRivalState(
     modeVariant,
     developmentEra: modeVariant === 'development' ? 1 : undefined,
     mapTheme,
-    maxBuildingTier: 1
+    maxBuildingTier: 1,
+    siegeScenarioId: siegeOpts?.siegeScenarioId,
+    siegeHostRole: siegeOpts?.siegeHostRole
   };
 }
 
@@ -640,7 +658,10 @@ export function isClientCommand(val: unknown): val is ClientCommand {
         (obj.mapTheme === undefined || isMapTheme(obj.mapTheme)) &&
         (obj.modeVariant === undefined ||
           obj.modeVariant === 'skirmish' ||
-          obj.modeVariant === 'development')
+          obj.modeVariant === 'development' ||
+          obj.modeVariant === 'siege') &&
+        (obj.siegeScenarioId === undefined || isSiegeScenarioId(obj.siegeScenarioId)) &&
+        (obj.siegeHostRole === undefined || isSiegeRole(obj.siegeHostRole))
       );
     case 'rematch':
     case 'surrender':
@@ -658,7 +679,8 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
   const validVariant =
     obj.modeVariant === undefined ||
     obj.modeVariant === 'skirmish' ||
-    obj.modeVariant === 'development';
+    obj.modeVariant === 'development' ||
+    obj.modeVariant === 'siege';
   const validEra =
     obj.developmentEra === undefined ||
     obj.developmentEra === 1 ||
@@ -671,6 +693,9 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
       Number.isFinite(obj.maxBuildingTier) &&
       obj.maxBuildingTier >= 1 &&
       obj.maxBuildingTier <= 4);
+  const validSiegeScenario =
+    obj.siegeScenarioId === undefined || isSiegeScenarioId(obj.siegeScenarioId);
+  const validSiegeRole = obj.siegeHostRole === undefined || isSiegeRole(obj.siegeHostRole);
   return (
     typeof obj.citadelHp === 'number' &&
     typeof obj.citadelMaxHp === 'number' &&
@@ -684,7 +709,9 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     validVariant &&
     validEra &&
     validMapTheme &&
-    validMaxTier
+    validMaxTier &&
+    validSiegeScenario &&
+    validSiegeRole
   );
 }
 
@@ -696,6 +723,8 @@ export interface PvpAiOptions {
   enemyFortressMaxHp?: number;
   modeVariant?: PvpModeVariant;
   mapTheme?: MapTheme;
+  siegeScenarioId?: SiegeScenarioId;
+  siegeAiRole?: SiegeRole;
 }
 
 export interface PvpAiTickResult {
@@ -720,6 +749,8 @@ export class PvpAiCommander {
   readonly commanderName: string;
   readonly modeVariant: PvpModeVariant;
   readonly mapTheme?: MapTheme;
+  readonly siegeScenarioId?: SiegeScenarioId;
+  readonly siegeAiRole?: SiegeRole;
   private readonly rows: number;
   private readonly citadelMaxHp: number;
   private readonly enemyFortressMaxHp: number;
@@ -758,54 +789,99 @@ export class PvpAiCommander {
     this.difficulty = options?.difficulty ?? 'normal';
     this.modeVariant = options?.modeVariant ?? 'skirmish';
     this.mapTheme = options?.mapTheme;
+    this.siegeScenarioId = options?.siegeScenarioId;
+    this.siegeAiRole =
+      this.modeVariant === 'siege' ? options?.siegeAiRole ?? 'attacker' : options?.siegeAiRole;
     this.commanderName =
       options?.commanderName ??
-      (this.modeVariant === 'development'
-        ? this.difficulty === 'hard'
-          ? '霸主割据 · AI'
-          : '诸侯领主 · AI'
-        : this.difficulty === 'hard'
-        ? '霸主曹操 · AI'
-        : '魏武都督 · AI');
+      this.resolveDefaultCommanderName();
     this.rows = Math.max(1, options?.rows ?? PVP_ARENA_CONFIG.rows);
     this.citadelMaxHp = options?.citadelMaxHp ?? PVP_ARENA_CONFIG.citadelMaxHp;
     this.enemyFortressMaxHp = options?.enemyFortressMaxHp ?? PVP_ARENA_CONFIG.enemyFortressMaxHp;
     this.citadelHp = this.citadelMaxHp;
     this.enemyFortressHp = this.enemyFortressMaxHp;
+    this.applyModeInitialState();
+  }
+
+  private resolveDefaultCommanderName(): string {
+    if (this.modeVariant === 'siege') {
+      const scenario = this.siegeScenarioId ?? 'hefei_215';
+      if (this.siegeAiRole === 'defender') {
+        switch (scenario) {
+          case 'hefei_215':
+            return '合肥守将张辽 · AI';
+          case 'chencang_228':
+            return '陈仓铁壁郝昭 · AI';
+          case 'fancheng_219':
+            return '樊城守将曹仁 · AI';
+          case 'xicheng_228':
+            return '西城卧龙诸葛亮 · AI';
+        }
+      } else {
+        switch (scenario) {
+          case 'hefei_215':
+            return '东吴攻城主帅孙权 · AI';
+          case 'chencang_228':
+            return '蜀汉攻城丞相诸葛亮 · AI';
+          case 'fancheng_219':
+            return '威震华夏关羽 · AI';
+          case 'xicheng_228':
+            return '魏军大都督司马懿 · AI';
+        }
+      }
+    }
+    if (this.modeVariant === 'development') {
+      return this.difficulty === 'hard' ? '霸主割据 · AI' : '诸侯领主 · AI';
+    }
+    return this.difficulty === 'hard' ? '霸主曹操 · AI' : '魏武都督 · AI';
+  }
+
+  private applyModeInitialState(): void {
     if (this.modeVariant === 'development') {
       this.grain = 120;
       this.iron = 20;
       this.heroCount = 0;
       this.buildingCount = 1;
-      this.raidDecisionTimer = 26;
+      this.raidDecisionTimer = this.difficulty === 'hard' ? 22 : 28;
+      return;
     }
+    if (this.modeVariant === 'siege') {
+      if (this.siegeAiRole === 'attacker') {
+        this.grain = 340;
+        this.iron = 155;
+        this.heroCount = 2;
+        this.buildingCount = 3;
+        this.raidDecisionTimer = this.difficulty === 'hard' ? 6.5 : 9.0;
+      } else {
+        // AI as historical city defender: fortified garrison with periodic counter-sorties
+        this.grain = 260;
+        this.iron = 120;
+        this.heroCount = 3;
+        this.buildingCount = 5;
+        this.raidDecisionTimer = this.difficulty === 'hard' ? 10.0 : 13.5;
+      }
+      return;
+    }
+    this.grain = PVP_ARENA_CONFIG.startGrain;
+    this.iron = PVP_ARENA_CONFIG.startIron;
+    this.heroCount = 1;
+    this.buildingCount = 2;
+    this.raidDecisionTimer = this.difficulty === 'hard' ? 7.5 : 10.0;
   }
 
   reset(): void {
     this.elapsedSec = 0;
-    const isDev = this.modeVariant === 'development';
-    this.grain = isDev ? 120 : PVP_ARENA_CONFIG.startGrain;
-    this.iron = isDev ? 20 : PVP_ARENA_CONFIG.startIron;
     this.raidIncomeGrain = 0;
     this.raidIncomeIron = 0;
     this.techLevel = 1;
     this.developmentEra = 1;
     this.citadelHp = this.citadelMaxHp;
     this.enemyFortressHp = this.enemyFortressMaxHp;
-    this.heroCount = isDev ? 0 : 1;
-    this.buildingCount = isDev ? 1 : 2;
     this.kills = 0;
     this.score = 0;
     this.raidsSent = 0;
     this.activeEnemies = 0;
     this.outcome = 'playing';
-    this.raidDecisionTimer = isDev
-      ? this.difficulty === 'hard'
-        ? 22
-        : 28
-      : this.difficulty === 'hard'
-      ? 7.5
-      : 10.0;
     this.emoteCooldown = 5.0;
     this.lastReactAtMs = 0;
     this.reactCycle = 0;
@@ -816,6 +892,7 @@ export class PvpAiCommander {
     this.raidCooldowns = {};
     this.incomingPressures = [];
     this.queuedCommands = [];
+    this.applyModeInitialState();
   }
 
   isDefeated(): boolean {
@@ -836,11 +913,17 @@ export class PvpAiCommander {
 
     switch (kind) {
       case 'raid_received':
+        if (this.modeVariant === 'siege' && this.siegeAiRole === 'defender') {
+          return 'defend';
+        }
         return step % 2 === 0 ? 'defend' : 'challenge';
       case 'era_up':
         return step % 2 === 0 ? 'respect' : 'raid';
       case 'emote': {
-        const pool: PvpEmoteId[] = ['respect', 'challenge', 'raid', 'defend'];
+        const pool: PvpEmoteId[] =
+          this.modeVariant === 'siege' && this.siegeAiRole === 'defender'
+            ? ['defend', 'respect', 'challenge', 'raid']
+            : ['respect', 'challenge', 'raid', 'defend'];
         return pool[step % pool.length];
       }
     }
@@ -848,6 +931,12 @@ export class PvpAiCommander {
 
   getState(): PeerStateSync {
     const wave = Math.max(1, 1 + Math.floor(this.elapsedSec / PVP_ARENA_CONFIG.ambientWaveIntervalSec));
+    const hostRole: SiegeRole | undefined =
+      this.modeVariant === 'siege'
+        ? this.siegeAiRole === 'attacker'
+          ? 'defender'
+          : 'attacker'
+        : undefined;
     return {
       citadelHp: Math.max(0, Math.round(this.citadelHp)),
       citadelMaxHp: this.citadelMaxHp,
@@ -868,7 +957,9 @@ export class PvpAiCommander {
       modeVariant: this.modeVariant,
       developmentEra: this.modeVariant === 'development' ? this.developmentEra : undefined,
       mapTheme: this.mapTheme,
-      maxBuildingTier: Math.min(4, this.techLevel + (this.elapsedSec >= 115 ? 1 : 0))
+      maxBuildingTier: Math.min(4, this.techLevel + (this.elapsedSec >= 115 ? 1 : 0)),
+      siegeScenarioId: this.siegeScenarioId,
+      siegeHostRole: hostRole
     };
   }
 
@@ -1133,7 +1224,13 @@ export class PvpAiCommander {
         ) {
           this.emoteCooldown = 16;
           const pingId: EmoteId =
-            chosen === 'raid_caoren'
+            this.modeVariant === 'siege'
+              ? this.siegeAiRole === 'defender'
+                ? 'defend'
+                : chosen === 'raid_boss' || chosen === 'raid_caoren'
+                ? 'challenge'
+                : 'raid'
+              : chosen === 'raid_caoren'
               ? 'lubu_charge'
               : chosen === 'raid_boss'
               ? 'combo_taunt'
@@ -1141,7 +1238,18 @@ export class PvpAiCommander {
           out.push(createEmoteCommand(pingId));
         }
 
-        const baseWait = this.difficulty === 'hard' ? 8.5 : 11.5;
+        const baseWait =
+          this.modeVariant === 'siege'
+            ? this.siegeAiRole === 'attacker'
+              ? this.difficulty === 'hard'
+                ? 7.5
+                : 10.0
+              : this.difficulty === 'hard'
+              ? 10.5
+              : 14.0
+            : this.difficulty === 'hard'
+            ? 8.5
+            : 11.5;
         const lateSpeedup = Math.min(3.5, this.elapsedSec / 45);
         this.raidDecisionTimer = Math.max(5.5, baseWait - lateSpeedup + Math.random() * 3.0);
       } else {
@@ -1167,9 +1275,53 @@ export class PvpAiCommander {
   }
 
   private pickBestRaid(): RaidUnitId | null {
-    // Escalate pool smoothly based on match time & tech level
+    // Escalate pool smoothly based on match time, tech level, and Historical Siege flavor
     const candidates: RaidUnitId[] = [];
-    if (this.elapsedSec >= 105 && this.techLevel >= 3) {
+    if (this.modeVariant === 'siege') {
+      const scenario = this.siegeScenarioId ?? 'hefei_215';
+      if (this.siegeAiRole === 'defender') {
+        // City defender launches crisp counter-sorties
+        if (scenario === 'hefei_215') {
+          candidates.push('raid_cavalry', 'raid_infantry', 'raid_archer');
+        } else if (this.elapsedSec >= 65 && this.techLevel >= 2) {
+          candidates.push('raid_cavalry', 'raid_archer', 'raid_infantry');
+        } else {
+          candidates.push('raid_archer', 'raid_infantry');
+        }
+      } else {
+        // Historical attacker favors authentic siege composition per battle
+        if (scenario === 'chencang_228') {
+          if (this.elapsedSec >= 90 && this.techLevel >= 3) {
+            candidates.push('raid_caoren', 'raid_ram', 'raid_boss', 'raid_archer');
+          } else if (this.elapsedSec >= 32 && this.techLevel >= 2) {
+            candidates.push('raid_ram', 'raid_archer', 'raid_infantry');
+          } else {
+            candidates.push('raid_archer', 'raid_infantry');
+          }
+        } else if (scenario === 'hefei_215') {
+          if (this.elapsedSec >= 85 && this.techLevel >= 2) {
+            candidates.push('raid_boss', 'raid_cavalry', 'raid_ram', 'raid_archer');
+          } else {
+            candidates.push('raid_cavalry', 'raid_archer', 'raid_infantry');
+          }
+        } else if (scenario === 'fancheng_219') {
+          if (this.elapsedSec >= 95 && this.techLevel >= 3) {
+            candidates.push('raid_caoren', 'raid_boss', 'raid_ram', 'raid_infantry');
+          } else if (this.elapsedSec >= 35 && this.techLevel >= 2) {
+            candidates.push('raid_ram', 'raid_infantry', 'raid_archer');
+          } else {
+            candidates.push('raid_infantry', 'raid_archer');
+          }
+        } else {
+          // xicheng_228: Sima Yi probing cavalry & disciplined infantry
+          if (this.elapsedSec >= 80 && this.techLevel >= 2) {
+            candidates.push('raid_boss', 'raid_cavalry', 'raid_ram', 'raid_infantry');
+          } else {
+            candidates.push('raid_cavalry', 'raid_infantry', 'raid_archer');
+          }
+        }
+      }
+    } else if (this.elapsedSec >= 105 && this.techLevel >= 3) {
       candidates.push('raid_caoren', 'raid_boss', 'raid_ram', 'raid_cavalry');
     } else if (this.elapsedSec >= 75 && this.techLevel >= 2) {
       candidates.push('raid_boss', 'raid_ram', 'raid_cavalry');

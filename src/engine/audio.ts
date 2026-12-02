@@ -557,6 +557,32 @@ class SoundEngine {
     this.playFocusLock();
   }
 
+  /** Serene pentatonic guqin harmonics for Xicheng Empty Fort Strategy (西城抚琴) */
+  playGuqin(): void {
+    const notes = [293.66, 329.63, 440.0, 587.33, 659.25, 880.0];
+    notes.forEach((freq, i) => {
+      const delay = i * 0.11;
+      this.tone(freq, freq * 0.996, 0.52, 'triangle', 0.085, delay);
+      this.tone(freq * 2, freq * 1.995, 0.36, 'sine', 0.042, delay + 0.015);
+    });
+  }
+
+  sfxGuqin(): void {
+    this.playGuqin();
+  }
+
+  /** Heavy timber & masonry wall reinforcement thud + bronze lock ring (工匠固城) */
+  playWallFortify(): void {
+    this.tone(135, 58, 0.22, 'sine', 0.19, 0);
+    this.tone(240, 145, 0.14, 'triangle', 0.12, 0.05);
+    this.tone(160, 74, 0.24, 'sine', 0.16, 0.14);
+    this.tone(523.25, 659.25, 0.22, 'triangle', 0.085, 0.2);
+  }
+
+  sfxWallFortify(): void {
+    this.playWallFortify();
+  }
+
   getSpeakingHeroId(): HeroId | null {
     return this.speakingHeroId;
   }

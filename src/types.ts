@@ -1,3 +1,19 @@
+import type {
+  SiegeBgmTheme,
+  SiegeRole,
+  SiegeScenarioDef,
+  SiegeScenarioId,
+  SiegeTacticKind
+} from './data/siegeScenarios';
+
+export type {
+  SiegeBgmTheme,
+  SiegeRole,
+  SiegeScenarioDef,
+  SiegeScenarioId,
+  SiegeTacticKind
+};
+
 export type ElementType = 'wind' | 'fire' | 'water' | 'lightning' | 'physical' | 'support';
 
 export type StatusEffect = 'wind' | 'fire' | 'water' | 'lightning' | 'armorBreak' | 'charm';
@@ -8,7 +24,7 @@ export type MapTheme = 'loess_pass' | 'mountain_valley' | 'yangtze_river' | 'fro
 
 export type HeroStance = 'guard' | 'assault';
 
-export type GameMode = 'defense' | 'development' | 'pvp' | 'trial';
+export type GameMode = 'defense' | 'development' | 'pvp' | 'trial' | 'siege';
 
 export type DifficultyMode = 'easy' | 'normal' | 'hard';
 
@@ -448,6 +464,25 @@ export interface EmoteBannerState {
   color: string;
   timer: number;
   maxTimer: number;
+}
+
+export interface SiegeHudInfo {
+  active: boolean;
+  scenario: SiegeScenarioDef;
+  role: SiegeRole;
+  timeRemaining: number;
+  durationTotal: number;
+  tacticName: string;
+  tacticIcon: string;
+  tacticCooldown: number;
+  tacticReady: boolean;
+  fortifyLevel: number;
+  canFortify: boolean;
+  fortifyGrain: number;
+  fortifyIron: number;
+  suspicion: number;
+  hasSuspicionWin: boolean;
+  reliefTriggered: boolean;
 }
 
 export interface FloatingText {
