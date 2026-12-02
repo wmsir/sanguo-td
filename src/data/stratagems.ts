@@ -25,7 +25,7 @@ export const STRATAGEM_POOL: StratagemDef[] = [
   {
     id: 'double_barracks',
     name: '兵贵神速',
-    tag: '红警爆兵',
+    tag: '募兵神速',
     desc: '所有行军兵营产兵周期缩短 30%，士卒攻防 +20%。',
     color: '#52c47a'
   },

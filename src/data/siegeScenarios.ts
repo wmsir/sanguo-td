@@ -42,7 +42,7 @@ export interface SiegeScenarioDef {
   quote: string;
   mapTheme: MapTheme;
   bgmTheme: SiegeBgmTheme;
-  /** Strictly 5 rows x 15 cols matching the Red-Alert battlefield grid */
+  /** Strictly 5 rows x 15 cols matching the Three Kingdoms battlefield grid */
   terrainPreset: TerrainType[][];
   surviveDurationSec: number;
   citadelHp: number;

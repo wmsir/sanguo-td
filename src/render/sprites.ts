@@ -4,11 +4,13 @@ import {
   BuildingInstance,
   EnemyInstance,
   GrainOrb,
+  GuardHoundUnit,
   HeroDef,
   HeroInstance,
   RivalBaseBuildingSnap,
   RivalBaseHeroSnap,
   RivalBuildingInstance,
+  RivalDecoyInstance,
   RivalHeroInstance,
   SpyUnit,
   StatusEffect,
@@ -1057,7 +1059,71 @@ function drawFoundryChimneyAndSparks(
 }
 
 /**
- * Draws flickering flames & embers on the Trebuchet's hanging fireball sling.
+ * Draws a real faceted grey granite boulder cradled inside the Lv.1 Trebuchet's resting leather sling.
+ */
+function drawTrebuchetStoneSling(
+  ctx: CanvasRenderingContext2D,
+  slingX: number,
+  slingY: number,
+  tension: number
+): void {
+  ctx.save();
+  ctx.translate(slingX, slingY + tension * 1.8);
+
+  // Subtle dark contact shadow inside pouch
+  ctx.fillStyle = 'rgba(18, 14, 10, 0.55)';
+  ctx.beginPath();
+  ctx.ellipse(0, 2.8, 7.6, 4.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Natural faceted 8-sided grey granite stone
+  const rockGrad = ctx.createLinearGradient(-7, -6, 7, 6);
+  rockGrad.addColorStop(0, '#c6bdb0');
+  rockGrad.addColorStop(0.48, '#7e756a');
+  rockGrad.addColorStop(1, '#322d27');
+  ctx.fillStyle = rockGrad;
+  ctx.beginPath();
+  ctx.moveTo(-6.8, -1.6);
+  ctx.lineTo(-4.0, -5.8);
+  ctx.lineTo(1.8, -6.2);
+  ctx.lineTo(6.6, -2.2);
+  ctx.lineTo(6.2, 3.2);
+  ctx.lineTo(1.6, 5.8);
+  ctx.lineTo(-4.4, 4.8);
+  ctx.lineTo(-7.0, 1.4);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sunlit top-left granite bevel plane
+  ctx.fillStyle = 'rgba(226, 219, 206, 0.52)';
+  ctx.beginPath();
+  ctx.moveTo(-5.8, -1.4);
+  ctx.lineTo(-3.4, -5.0);
+  ctx.lineTo(1.2, -5.2);
+  ctx.lineTo(-0.4, -0.8);
+  ctx.closePath();
+  ctx.fill();
+
+  // Weathering fissure crack + woven leather sling harness straps
+  ctx.strokeStyle = 'rgba(34, 28, 22, 0.72)';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  ctx.moveTo(-1.2, -3.4);
+  ctx.lineTo(1.5, 0.4);
+  ctx.lineTo(3.8, 2.8);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#6c4928';
+  ctx.lineWidth = 1.45;
+  ctx.beginPath();
+  ctx.moveTo(-6.2, -1.5);
+  ctx.quadraticCurveTo(0, 5.8, 6.2, -1.0);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draws flickering flames & embers on the Trebuchet's hanging fireball sling (Lv.2+ fire/meteor tiers).
  */
 function drawTrebuchetFireSling(
   ctx: CanvasRenderingContext2D,
@@ -2643,13 +2709,17 @@ export function drawBuildingSprite(
       const hearth = pt(0.35, 0.56);
       drawFoundryChimneyAndSparks(ctx, chimney.x, chimney.y, hearth.x, hearth.y, time, b.uid, b.level);
     } else if (b.defId === 'trebuchet' && trebState) {
-      // Live rotating spoked recoil wheels + overhead whipping throwing lever arm!
-      drawTrebuchetMechanicalOverlay(ctx, leftX, topY, drawW, drawH, trebState, time, b.uid);
-      // Flickering flame & rising sparks on the hanging fireball sling
+      // Live rotating spoked recoil wheels + overhead whipping throwing lever arm (tier-aware Lv.1 stone vs Lv.2+ fire!)
+      drawTrebuchetMechanicalOverlay(ctx, leftX, topY, drawW, drawH, trebState, time, b.uid, b.level);
+      // Resting sling payload: Lv.1 holds a real faceted granite boulder; Lv.2+ holds a blazing incendiary boulder!
       if (trebState.armLaunchProgress < 0) {
         const sling = pt(0.088, 0.345);
         const tiltDy = -tilt * drawW * 0.38;
-        drawTrebuchetFireSling(ctx, sling.x, sling.y + tiltDy, time, b.uid, trebState.tension);
+        if (b.level >= 2) {
+          drawTrebuchetFireSling(ctx, sling.x, sling.y + tiltDy, time, b.uid, trebState.tension);
+        } else {
+          drawTrebuchetStoneSling(ctx, sling.x, sling.y + tiltDy, trebState.tension);
+        }
       }
     } else if (b.defId === 'granary') {
       // Shimmering sunlit golden grain glow & drifting harvest motes over open grain sacks
@@ -6079,7 +6149,7 @@ export function drawLandFlameWave(
 }
 
 // ---------------------------------------------------------------------------
-// v2.7.0 Red-Alert Dual-Base: Rival Buildings, Rival Heroes & Stealth Spies
+// v2.8.0 诸侯双营争霸: 敌方真实发展基地、情报斥候、密探步兵、营哨军犬与疑兵假营
 // ---------------------------------------------------------------------------
 
 export type RivalBuildingRenderInput =
@@ -6508,15 +6578,276 @@ export function drawRivalHeroSprite(
 }
 
 /**
- * Renders a stealthy Three Kingdoms night-infiltrator Spy (`暗青夜行斗笠潜行细作`)
- * with semi-transparent cloaking, cyan qinggong footstep sonar ripples, and an amber
- * circular detection warning arc (`👁 警戒`) when spotted near enemy watchtowers.
+ * Renders Three Kingdoms reconnaissance scouts & stealth spies:
+ * - `scout_cavalry` (`🐎 轻骑斥候`): nimble 4-beat galloping bay warhorse + hoof dust + crimson-plumed
+ *   scout rider + fluttering cyan-gold reconnaissance pennant + wide vision ring + HP bar.
+ * - `scout_infantry` (`🗡 密探步兵`): dark-teal bamboo-hat stealth infiltrator with cyan qinggong ripples
+ *   (or dark-crimson `⚠ 敌细作` when `faction === 'enemy'` and revealed via `!stealth || detectionProgress > 0.2`).
  */
 export function drawSpySprite(
   ctx: CanvasRenderingContext2D,
   spy: SpyUnit,
   time: number
 ): void {
+  const isEnemy = spy.faction === 'enemy';
+  const facing: 1 | -1 = isEnemy ? -1 : 1;
+
+  // Enemy stealth infantry spies remain completely unseen until spotted by player hounds/watchtowers!
+  if (isEnemy && spy.kind === 'scout_infantry' && spy.stealth && spy.detectionProgress <= 0.2) {
+    return;
+  }
+
+  if (spy.kind === 'scout_cavalry') {
+    const footY = spy.y + 18;
+    const gallop = spy.phase * 1.9 + time * 13.5;
+    const bobY = -Math.sin(gallop + 0.3) * 2.8;
+    const pitch = Math.cos(gallop + 0.2) * 0.085;
+
+    ctx.save();
+
+    // 1. Wide reconnaissance vision ground halo (subtle dashed cyan-gold perimeter)
+    ctx.save();
+    const visR = Math.min(115, Math.max(46, (spy.visionTiles || 3) * 24));
+    ctx.strokeStyle = isEnemy ? 'rgba(255, 112, 118, 0.26)' : 'rgba(96, 238, 224, 0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([6, 6]);
+    ctx.lineDashOffset = -time * 24;
+    ctx.beginPath();
+    ctx.ellipse(spy.x, footY - 1, visR, visR * 0.36, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Ground shadow + galloping hoof dust clouds
+    drawGroundShadow(ctx, spy.x, footY, 24, 8.2, 0.42);
+    drawFootDustPuffs(ctx, spy.x, footY, gallop, facing, 1.0, spy.uid, 1.05);
+
+    // 2. Nimble 4-beat galloping Three Kingdoms Light Recon Horse + Crimson-Plumed Scout Rider
+    ctx.save();
+    ctx.translate(spy.x, footY);
+    ctx.scale(facing, 1);
+
+    const drawScoutLeg = (
+      hipX: number,
+      hipY: number,
+      phaseOff: number,
+      isHind: boolean,
+      isFar: boolean
+    ) => {
+      const a = gallop + phaseOff;
+      const swing = Math.sin(a);
+      const lift = Math.max(0, Math.cos(a)) * 7.5;
+      const kneeX = hipX + swing * (isHind ? 8.5 : 10.5) + (isHind ? -2 : 2);
+      const kneeY = hipY + 9.5 - lift * 0.55;
+      const hoofX = hipX + swing * (isHind ? 12.5 : 14.5) + (isHind ? -3 : 4);
+      const hoofY = Math.min(0, hipY + 19.5 - lift);
+
+      ctx.strokeStyle = isFar ? '#3d1c0c' : '#6c3418';
+      ctx.lineWidth = isFar ? 3.2 : 3.7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(kneeX, kneeY);
+      ctx.stroke();
+
+      ctx.strokeStyle = isFar ? '#241108' : '#4a2310';
+      ctx.lineWidth = isFar ? 2.3 : 2.7;
+      ctx.beginPath();
+      ctx.moveTo(kneeX, kneeY);
+      ctx.lineTo(hoofX, hoofY);
+      ctx.stroke();
+
+      // Iron horseshoe hoof
+      ctx.fillStyle = '#1b1714';
+      ctx.beginPath();
+      ctx.ellipse(hoofX + 0.8, hoofY, 2.4, 1.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    const torsoY = -22 + bobY;
+    // Far leg pair (behind barrel)
+    drawScoutLeg(-11, torsoY + 3, 0.0, true, true);
+    drawScoutLeg(10, torsoY + 3, 3.0, false, true);
+
+    // Streaming wind-swept horse tail
+    const tailWave = Math.sin(gallop * 1.1) * 3.5;
+    ctx.strokeStyle = '#1d100a';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-16, torsoY - 2);
+    ctx.quadraticCurveTo(-24, torsoY + 2 + tailWave * 0.5, -29, torsoY + 6 + tailWave);
+    ctx.stroke();
+
+    // Muscular bay horse torso, arched neck & alert bridle head
+    ctx.save();
+    ctx.translate(0, torsoY);
+    ctx.rotate(pitch);
+
+    const coatGrad = ctx.createLinearGradient(-16, -9, 16, 8);
+    coatGrad.addColorStop(0, isEnemy ? '#4e2620' : '#a85428');
+    coatGrad.addColorStop(0.55, isEnemy ? '#2c1412' : '#743416');
+    coatGrad.addColorStop(1, '#261008');
+    ctx.fillStyle = coatGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 17.5, 7.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Light scouting saddlecloth (cyan-gold for player, crimson-charcoal for enemy)
+    ctx.fillStyle = isEnemy ? '#7a1c24' : '#1b5b64';
+    ctx.beginPath();
+    ctx.moveTo(-8, -7);
+    ctx.lineTo(6, -7);
+    ctx.lineTo(8, 3);
+    ctx.lineTo(-9, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ffe078';
+    ctx.lineWidth = 1.05;
+    ctx.stroke();
+
+    // Arched galloping neck + head + flying mane
+    ctx.fillStyle = coatGrad;
+    ctx.beginPath();
+    ctx.moveTo(11, -3);
+    ctx.quadraticCurveTo(18, -11, 20, -18);
+    ctx.lineTo(27, -14);
+    ctx.lineTo(25, -10);
+    ctx.quadraticCurveTo(20, -4, 15, 3);
+    ctx.closePath();
+    ctx.fill();
+
+    // Flowing dark mane along neck crest
+    ctx.strokeStyle = '#1f1008';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(11, -5);
+    ctx.quadraticCurveTo(15, -12, 18.5, -17.5);
+    ctx.stroke();
+
+    // Brass bridle + crimson chest tassel
+    ctx.strokeStyle = '#e5be62';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(24, -12);
+    ctx.lineTo(13, -7);
+    ctx.stroke();
+    ctx.restore();
+
+    // Near leg pair (in front of barrel)
+    drawScoutLeg(-9, torsoY + 4, 1.05, true, false);
+    drawScoutLeg(12, torsoY + 4, 4.05, false, false);
+
+    // Light Scout Rider crouching forward on saddle + Crimson Plumed Helmet + Tall Cyan-Gold Recon Pennant!
+    const riderY = torsoY - 7 + Math.sin(gallop + 0.8) * 1.4;
+    ctx.save();
+    ctx.translate(-1, riderY);
+    ctx.rotate(0.18 + pitch * 0.6);
+
+    // Tall bamboo pennant pole mounted behind rider's back with fluttering cyan-gold recon swallowtail!
+    ctx.strokeStyle = '#5c3c1e';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-4, 2);
+    ctx.lineTo(-10, -28);
+    ctx.stroke();
+    drawFlutteringPennant(
+      ctx,
+      -10,
+      -27,
+      20,
+      9.5,
+      -1,
+      time,
+      spy.uid * 1.7,
+      isEnemy ? '#5c141a' : '#14525c',
+      isEnemy ? '#d6303c' : '#3ee0d8',
+      '#ffe484'
+    );
+
+    // Agile leather-lamellar scout tunic + streaming scarf
+    const tunicGrad = ctx.createLinearGradient(-5, -13, 6, 2);
+    tunicGrad.addColorStop(0, isEnemy ? '#8a2028' : '#266b74');
+    tunicGrad.addColorStop(1, isEnemy ? '#3a0d12' : '#11343a');
+    ctx.fillStyle = tunicGrad;
+    ctx.beginPath();
+    ctx.roundRect(-5, -13, 10, 14, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#e8c468';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    // Scout head + iron skullcap + vivid flowing crimson plume (`红缨斥候`)
+    ctx.fillStyle = '#e0aa80';
+    ctx.beginPath();
+    ctx.arc(1.5, -17.5, 4.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#5d6673';
+    ctx.beginPath();
+    ctx.arc(1.2, -18.5, 4.4, Math.PI * 0.95, Math.PI * 2.08);
+    ctx.closePath();
+    ctx.fill();
+
+    // Vivid fluttering crimson helmet plume
+    const plumeWave = Math.sin(time * 16 + spy.uid) * 2.6;
+    ctx.strokeStyle = '#e83034';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0.8, -22.5);
+    ctx.quadraticCurveTo(-5, -24 + plumeWave * 0.5, -11, -21 + plumeWave);
+    ctx.stroke();
+
+    // Rider gripping reins + scout spyglass/lance
+    ctx.strokeStyle = '#4e321a';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-2, -6);
+    ctx.lineTo(18, -9);
+    ctx.stroke();
+    ctx.fillStyle = '#e6f2ff';
+    ctx.beginPath();
+    ctx.moveTo(23, -9.8);
+    ctx.lineTo(17, -11.5);
+    ctx.lineTo(17, -7.2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore(); // rider
+    ctx.restore(); // horse world transform
+
+    // Overhead crisp badge + HP bar for Light Cavalry Scout
+    const tagY = footY - 62;
+    const tagText = isEnemy ? '⚠ 敌斥候' : spy.deceived ? '🐎 斥候·疑云' : '🐎 轻骑斥候';
+    ctx.font = 'bold 9px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(tagText).width + 10;
+    ctx.fillStyle = isEnemy ? 'rgba(64, 14, 18, 0.9)' : 'rgba(10, 34, 42, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(spy.x - tw * 0.5, tagY - 6.5, tw, 13, 4);
+    ctx.fill();
+    ctx.strokeStyle = isEnemy ? '#ff646c' : '#58f0e2';
+    ctx.lineWidth = 1.05;
+    ctx.stroke();
+    ctx.fillStyle = isEnemy ? '#ffd0d4' : '#ccfff9';
+    ctx.fillText(tagText, spy.x, tagY + 0.4);
+    ctx.textBaseline = 'alphabetic';
+
+    // HP Bar
+    const bw = 34;
+    const hpPct = Math.max(0, Math.min(1, spy.hp / Math.max(1, spy.maxHp)));
+    ctx.fillStyle = 'rgba(0,0,0,0.82)';
+    ctx.fillRect(spy.x - bw * 0.5, tagY + 8, bw, 4.5);
+    ctx.fillStyle = isEnemy ? '#ff525e' : '#56f0c8';
+    ctx.fillRect(spy.x - bw * 0.5 + 0.5, tagY + 8.5, (bw - 1) * hpPct, 3.5);
+
+    ctx.restore();
+    return;
+  }
+
+  // Branch B: `scout_infantry` (`🗡 密探步兵` / revealed `⚠ 敌细作`)
   const footY = spy.y + 15;
   const walkCycle = spy.phase * 1.45 + time * 8.5;
   const strideSin = Math.sin(walkCycle);
@@ -6524,15 +6855,17 @@ export function drawSpySprite(
 
   ctx.save();
 
-  // 1. Cyan Qinggong Light-Footwork Sonar Ripples (`青色轻功波纹`)
+  // 1. Qinggong Light-Footwork Sonar Ripples (Cyan for player, Crimson for revealed enemy spy!)
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (let i = 0; i < 2; i++) {
     const rp = (time * 1.35 + i * 0.5 + spy.uid * 0.13) % 1;
     const rx = 10 + rp * 20;
     const ry = 4 + rp * 7.5;
-    const ra = Math.sin(rp * Math.PI) * (spy.stealth ? 0.62 : 0.35);
-    ctx.strokeStyle = spy.infiltrated
+    const ra = Math.sin(rp * Math.PI) * (spy.stealth ? 0.62 : 0.42);
+    ctx.strokeStyle = isEnemy
+      ? `rgba(255, 86, 98, ${ra})`
+      : spy.infiltrated
       ? `rgba(128, 255, 206, ${ra})`
       : `rgba(76, 232, 245, ${ra})`;
     ctx.lineWidth = 1.45 * (1 - rp * 0.4);
@@ -6544,10 +6877,11 @@ export function drawSpySprite(
 
   // Subtle shadow & cloak transparency when stealthed
   drawGroundShadow(ctx, spy.x, footY, 12, 4.5, spy.stealth ? 0.24 : 0.42);
-  ctx.globalAlpha = spy.stealth ? 0.62 + 0.08 * Math.sin(time * 6 + spy.uid) : 0.96;
+  ctx.globalAlpha = spy.stealth && !isEnemy ? 0.62 + 0.08 * Math.sin(time * 6 + spy.uid) : 0.96;
 
   ctx.save();
   ctx.translate(spy.x, footY);
+  ctx.scale(facing, 1);
 
   // 2. Swift Striding Night-Garb Legs
   const drawSpyLeg = (hipX: number, swing: number, isFar: boolean) => {
@@ -6556,7 +6890,13 @@ export function drawSpySprite(
     const kneeY = -7.5 - Math.max(0, swing) * 2.4;
     const footX = hipX + swing * 9.2;
     const footPosY = Math.min(-0.8, -1.2 - Math.max(0, swing) * 3.8);
-    ctx.strokeStyle = isFar ? '#12222b' : '#1e3a47';
+    ctx.strokeStyle = isEnemy
+      ? isFar
+        ? '#2a1014'
+        : '#481a22'
+      : isFar
+      ? '#12222b'
+      : '#1e3a47';
     ctx.lineWidth = 3.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -6568,17 +6908,22 @@ export function drawSpySprite(
   drawSpyLeg(-1.5, -strideSin, true);
   drawSpyLeg(1.5, strideSin, false);
 
-  // 3. Crouched Agile Torso + Fluttering Dark-Teal Night Cloak (`夜行衣披风`)
+  // 3. Crouched Agile Torso + Fluttering Night Cloak (`暗青夜行衣` / `暗红敌细作夜行衣`)
   ctx.save();
   ctx.translate(0, -14 - crouchBob);
-  ctx.rotate(0.24); // agile forward stealth lean
+  ctx.rotate(0.24);
 
-  // Trailing wind-swept night cloak silhouette
   const cloakFlutter = Math.sin(time * 12 + spy.uid) * 3.0;
   const cloakGrad = ctx.createLinearGradient(-18, -12, 6, 4);
-  cloakGrad.addColorStop(0, '#0d1d26');
-  cloakGrad.addColorStop(0.55, '#193b4a');
-  cloakGrad.addColorStop(1, '#265c6e');
+  if (isEnemy) {
+    cloakGrad.addColorStop(0, '#22090d');
+    cloakGrad.addColorStop(0.55, '#54141e');
+    cloakGrad.addColorStop(1, '#84202e');
+  } else {
+    cloakGrad.addColorStop(0, '#0d1d26');
+    cloakGrad.addColorStop(0.55, '#193b4a');
+    cloakGrad.addColorStop(1, '#265c6e');
+  }
   ctx.fillStyle = cloakGrad;
   ctx.beginPath();
   ctx.moveTo(-2, -13);
@@ -6588,37 +6933,43 @@ export function drawSpySprite(
   ctx.closePath();
   ctx.fill();
 
-  // Fitted dark-indigo infiltrator tunic + cyan jade waist sash
-  ctx.fillStyle = '#183340';
+  // Fitted infiltrator tunic + luminous sash
+  ctx.fillStyle = isEnemy ? '#3e121a' : '#183340';
   ctx.beginPath();
   ctx.roundRect(-4.5, -14, 9.6, 14.5, 3);
   ctx.fill();
-  ctx.fillStyle = '#4de8f0';
+  ctx.fillStyle = isEnemy ? '#ff5864' : '#4de8f0';
   ctx.fillRect(-4.5, -5.2, 9.6, 1.8);
 
-  // Glinting cyan-steel spy dagger / intel bamboo tube held forward
-  ctx.strokeStyle = '#9cf8ff';
+  // Glinting spy dagger held forward
+  ctx.strokeStyle = isEnemy ? '#ffb4b8' : '#9cf8ff';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(4, -7.5);
   ctx.lineTo(13, -5.0);
   ctx.stroke();
 
-  // Masked face & keen glowing cyan-amber eyes beneath bamboo hat
-  ctx.fillStyle = '#142026';
+  // Masked face & keen glowing eyes beneath bamboo hat
+  ctx.fillStyle = isEnemy ? '#241014' : '#142026';
   ctx.beginPath();
   ctx.arc(1.2, -17.5, 4.2, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#8ef8ff';
+  ctx.fillStyle = isEnemy ? '#ff858d' : '#8ef8ff';
   ctx.beginPath();
   ctx.arc(3.4, -17.6, 0.9, 0, Math.PI * 2);
   ctx.fill();
 
-  // 4. Iconic Wide Dark-Teal Bamboo Conical Hat (`暗青斗笠`)
+  // 4. Iconic Wide Bamboo Conical Hat (`暗青斗笠` / `暗红斗笠`)
   const hatGrad = ctx.createLinearGradient(-13, -24, 13, -18);
-  hatGrad.addColorStop(0, '#2c5b69');
-  hatGrad.addColorStop(0.5, '#173642');
-  hatGrad.addColorStop(1, '#0b1c24');
+  if (isEnemy) {
+    hatGrad.addColorStop(0, '#6e202c');
+    hatGrad.addColorStop(0.5, '#42121a');
+    hatGrad.addColorStop(1, '#20080c');
+  } else {
+    hatGrad.addColorStop(0, '#2c5b69');
+    hatGrad.addColorStop(0.5, '#173642');
+    hatGrad.addColorStop(1, '#0b1c24');
+  }
   ctx.fillStyle = hatGrad;
   ctx.beginPath();
   ctx.moveTo(-13.5, -18.8);
@@ -6626,7 +6977,7 @@ export function drawSpySprite(
   ctx.quadraticCurveTo(0.8, -16.8, -13.5, -18.8);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(116, 236, 246, 0.65)';
+  ctx.strokeStyle = isEnemy ? 'rgba(255, 128, 138, 0.72)' : 'rgba(116, 236, 246, 0.65)';
   ctx.lineWidth = 0.95;
   ctx.stroke();
 
@@ -6634,8 +6985,25 @@ export function drawSpySprite(
   ctx.restore(); // local transform
   ctx.globalAlpha = 1;
 
-  // 5. Overhead Compact Spy Tag / Urgent Amber Detection Arc (`👁 警戒`) when spotted by towers!
-  if (spy.detectionProgress > 0.02) {
+  // 5. Overhead Compact Tag / Urgent Detection Arc (`👁 警戒` or `⚠ 敌细作`)
+  if (isEnemy) {
+    const tag = '⚠ 敌细作';
+    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(tag).width + 10;
+    const ty = footY - 42 + Math.sin(time * 9 + spy.uid) * 1.4;
+    ctx.fillStyle = 'rgba(116, 14, 22, 0.94)';
+    ctx.beginPath();
+    ctx.roundRect(spy.x - tw * 0.5, ty - 6.5, tw, 13, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#ffe2e5';
+    ctx.fillText(tag, spy.x, ty + 0.4);
+    ctx.textBaseline = 'alphabetic';
+  } else if (spy.detectionProgress > 0.02) {
     const det = Math.max(0, Math.min(1, spy.detectionProgress));
     const gy = footY - 46;
     const gr = 10.5;
@@ -6645,14 +7013,12 @@ export function drawSpySprite(
     ctx.arc(spy.x, gy, gr, 0, Math.PI * 2);
     ctx.fill();
 
-    // Background track
     ctx.strokeStyle = 'rgba(255, 168, 66, 0.25)';
     ctx.lineWidth = 2.6;
     ctx.beginPath();
     ctx.arc(spy.x, gy, gr - 1.5, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Amber-to-crimson filling警戒 progress arc
     ctx.strokeStyle = det > 0.7 ? '#ff4d4d' : '#ffad38';
     ctx.lineWidth = 2.6;
     ctx.lineCap = 'round';
@@ -6680,7 +7046,7 @@ export function drawSpySprite(
     ctx.fillText(warnLabel, spy.x, gy - 16.2);
     ctx.textBaseline = 'alphabetic';
   } else {
-    const tag = spy.infiltrated ? '细作·潜入' : '细作·潜行';
+    const tag = spy.infiltrated ? '🗡 密探·潜入' : '🗡 密探';
     ctx.font = 'bold 8.5px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -6703,9 +7069,423 @@ export function drawSpySprite(
     const bw = 28;
     ctx.fillStyle = 'rgba(0,0,0,0.82)';
     ctx.fillRect(spy.x - bw * 0.5, footY - 31, bw, 4);
-    ctx.fillStyle = '#56f0e8';
+    ctx.fillStyle = isEnemy ? '#ff5864' : '#56f0e8';
     ctx.fillRect(spy.x - bw * 0.5 + 0.5, footY - 30.5, (bw - 1) * Math.max(0, spy.hp / Math.max(1, spy.maxHp)), 3);
   }
+
+  ctx.restore();
+}
+
+/**
+ * Renders a realistic patrolling/chasing Three Kingdoms Guard Wolfhound (`🐕 巡逻军犬`)
+ * with brown-black fur, upright ears, wagging tail, animated 4-leg stride, subtle scent-detection
+ * perimeter ring, emerald (player) vs crimson-iron (enemy) collar, and `🐕 汪!` acoustic bark arcs!
+ */
+export function drawGuardHoundSprite(
+  ctx: CanvasRenderingContext2D,
+  hound: GuardHoundUnit,
+  time: number
+): void {
+  const footY = hound.y + 13;
+  const isPlayer = hound.faction === 'player';
+  const isAlert = hound.barkTimer > 0 || hound.chasingSpyUid !== null;
+  const gait = hound.phase * (isAlert ? 2.2 : 1.5) + time * (isAlert ? 13 : 8.2);
+  const bob = Math.abs(Math.sin(gait)) * (isAlert ? 2.8 : 1.5);
+
+  ctx.save();
+
+  // 1. Subtle Dashed Scent-Detection Patrol Ring (`嗅探范围虚线微圈`)
+  const sniffRx = Math.min(118, Math.max(46, hound.detectRadius * 0.62));
+  const sniffRy = sniffRx * 0.36;
+  ctx.save();
+  ctx.strokeStyle = isPlayer
+    ? isAlert
+      ? 'rgba(92, 245, 168, 0.52)'
+      : 'rgba(84, 224, 152, 0.22)'
+    : isAlert
+    ? 'rgba(255, 96, 98, 0.55)'
+    : 'rgba(240, 118, 86, 0.22)';
+  ctx.lineWidth = isAlert ? 1.45 : 1.05;
+  ctx.setLineDash([5, 5]);
+  ctx.lineDashOffset = -time * (isAlert ? 26 : 12);
+  ctx.beginPath();
+  ctx.ellipse(hound.x, footY - 1, sniffRx, sniffRy, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Contact shadow & tiny sprint dust when chasing an intruder
+  drawGroundShadow(ctx, hound.x, footY, 15, 5.2, 0.42);
+  if (isAlert) {
+    drawFootDustPuffs(ctx, hound.x, footY, gait, hound.facing, 0.85, hound.uid, 0.68);
+  }
+
+  // 2. Articulated 4-Legged Wolfhound Body
+  ctx.save();
+  ctx.translate(hound.x, footY);
+  ctx.scale(hound.facing, 1);
+
+  const drawPawLeg = (hipX: number, hipY: number, phaseOff: number, isFar: boolean) => {
+    const s = Math.sin(gait + phaseOff);
+    const lift = Math.max(0, Math.cos(gait + phaseOff)) * (isAlert ? 5.2 : 3.2);
+    const kneeX = hipX + s * (isAlert ? 6.5 : 4.2);
+    const kneeY = hipY + 5.0 - lift * 0.45;
+    const pawX = hipX + s * (isAlert ? 9.5 : 6.0);
+    const pawY = Math.min(0, hipY + 10.5 - lift);
+
+    ctx.strokeStyle = isFar ? '#26180f' : '#4a2f1c';
+    ctx.lineWidth = isFar ? 2.5 : 2.9;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(hipX, hipY);
+    ctx.lineTo(kneeX, kneeY);
+    ctx.lineTo(pawX, pawY);
+    ctx.stroke();
+
+    ctx.fillStyle = '#1b110b';
+    ctx.beginPath();
+    ctx.arc(pawX + 0.8, pawY, 1.45, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  const bodyY = -11.5 - bob;
+  // Far legs (behind torso)
+  drawPawLeg(-7.5, bodyY + 1.5, 0.0, true);
+  drawPawLeg(7.0, bodyY + 1.5, 3.1, true);
+
+  // Expressive wagging curved bushy tail
+  const wag = Math.sin(time * (isAlert ? 20 : 11) + hound.uid) * 4.2;
+  ctx.strokeStyle = '#382213';
+  ctx.lineWidth = 3.0;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-11, bodyY - 2);
+  ctx.quadraticCurveTo(-16, bodyY - 7 + wag * 0.5, -18.5, bodyY - 11 + wag);
+  ctx.stroke();
+
+  // Muscular shaded brown-black wolfhound body + dark saddle coat
+  const furGrad = ctx.createLinearGradient(-12, bodyY - 6, 12, bodyY + 5);
+  furGrad.addColorStop(0, '#855834');
+  furGrad.addColorStop(0.5, '#4e311c');
+  furGrad.addColorStop(1, '#1d120a');
+  ctx.fillStyle = furGrad;
+  ctx.beginPath();
+  ctx.ellipse(0, bodyY, 12.2, 5.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Dark wolfhound dorsal saddle markings along spine
+  ctx.fillStyle = 'rgba(20, 13, 9, 0.65)';
+  ctx.beginPath();
+  ctx.ellipse(-1.5, bodyY - 2.4, 8.2, 2.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Near legs (in front of torso)
+  drawPawLeg(-5.5, bodyY + 2.2, 0.85, false);
+  drawPawLeg(8.5, bodyY + 2.2, 3.95, false);
+
+  // Faction Collar around wolfhound's neck: Emerald Jade (Player) vs Crimson Spiked Iron (Enemy)
+  ctx.strokeStyle = isPlayer ? '#38eb94' : '#e8323e';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(8.0, bodyY - 4.8);
+  ctx.lineTo(10.8, bodyY + 2.6);
+  ctx.stroke();
+  ctx.fillStyle = isPlayer ? '#ffe478' : '#d2dae4';
+  ctx.beginPath();
+  ctx.arc(10.6, bodyY + 2.2, 1.65, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Alert Wolfhound Head, Upright Pointed Ears (`竖耳`) & Snout
+  const headX = 12.8;
+  const headY = bodyY - 5.2 + (isAlert ? -1.2 : 0);
+  ctx.fillStyle = '#5c3a21';
+  ctx.beginPath();
+  ctx.ellipse(headX, headY, 5.4, 4.1, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Snout + dark wet nose (+ open barking jaw when alert!)
+  ctx.fillStyle = '#3c2515';
+  ctx.beginPath();
+  ctx.moveTo(headX + 3.0, headY - 2.0);
+  ctx.lineTo(headX + 9.2, headY - 0.8);
+  ctx.lineTo(headX + 8.6, headY + (isAlert ? 2.8 : 1.8));
+  ctx.lineTo(headX + 2.6, headY + 2.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#140e0a';
+  ctx.beginPath();
+  ctx.arc(headX + 9.0, headY - 0.4, 1.25, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Two pointed upright wolfhound ears
+  ctx.fillStyle = '#2a180d';
+  ctx.beginPath();
+  ctx.moveTo(headX - 3.2, headY - 2.8);
+  ctx.lineTo(headX - 4.4, headY - 8.6);
+  ctx.lineTo(headX - 0.6, headY - 3.6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(headX - 0.4, headY - 3.0);
+  ctx.lineTo(headX + 0.8, headY - 9.0);
+  ctx.lineTo(headX + 2.6, headY - 3.2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Keen amber eye
+  ctx.fillStyle = isAlert ? '#ffe066' : '#f2b852';
+  ctx.beginPath();
+  ctx.arc(headX + 2.2, headY - 1.2, 0.95, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Barking acoustic soundwave arcs radiating out from snout!
+  if (isAlert) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let w = 0; w < 2; w++) {
+      const wp = (time * 3.8 + w * 0.5) % 1;
+      const r = 4 + wp * 13;
+      const wa = Math.sin(wp * Math.PI) * 0.88;
+      ctx.strokeStyle = isPlayer ? `rgba(142, 255, 198, ${wa})` : `rgba(255, 168, 92, ${wa})`;
+      ctx.lineWidth = 1.65;
+      ctx.beginPath();
+      ctx.arc(headX + 9, headY, r, -0.68, 0.68);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore(); // end local wolfhound transform
+
+  // 3. Floating `🐕 汪!` Callout Badge when barking/chasing an intruder!
+  if (isAlert) {
+    const by = footY - 34 + Math.sin(time * 16 + hound.uid) * 1.8;
+    const label = '🐕 汪!';
+    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(label).width + 10;
+    ctx.fillStyle = isPlayer ? 'rgba(12, 52, 34, 0.92)' : 'rgba(74, 16, 20, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(hound.x - tw * 0.5, by - 7, tw, 14, 4);
+    ctx.fill();
+    ctx.strokeStyle = isPlayer ? '#58f2a2' : '#ff6b6b';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#fff5d4';
+    ctx.fillText(label, hound.x, by + 0.4);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  // HP bar if hound took damage
+  if (hound.hp < hound.maxHp) {
+    const bw = 26;
+    ctx.fillStyle = 'rgba(0,0,0,0.8)';
+    ctx.fillRect(hound.x - bw * 0.5, footY - 26, bw, 4);
+    ctx.fillStyle = isPlayer ? '#56e89a' : '#ff5864';
+    ctx.fillRect(hound.x - bw * 0.5 + 0.5, footY - 25.5, (bw - 1) * Math.max(0, hound.hp / Math.max(1, hound.maxHp)), 3);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Renders an Enemy Straw-Scarecrow Decoy Dummy Camp (`🏮 疑兵草人假营`):
+ * - While unexposed (`!decoy.exposed`): masquerades virtually identically as a genuine enemy
+ *   `arrow_tower` / `barracks` / `granary` (with only a tiny loose straw tell tucked behind the
+ *   rear corner visible at 200%+ zoom!).
+ * - Once exposed (`decoy.exposed === true`): reveals a lopsided lashed timber-and-straw scarecrow
+ *   frame shedding straw wisps with a translucent `🎭 疑兵假营` tag!
+ */
+export function drawRivalDecoySprite(
+  ctx: CanvasRenderingContext2D,
+  decoy: RivalDecoyInstance,
+  time: number,
+  isGhost = false
+): void {
+  const footY = decoy.y + 30;
+
+  if (!decoy.exposed) {
+    // Virtually indistinguishable disguise matching genuine Rival Building (live or fog-memory ghost!)
+    drawRivalBuildingSprite(
+      ctx,
+      {
+        uid: decoy.uid,
+        defId: decoy.disguiseAs,
+        row: decoy.row,
+        col: decoy.col,
+        x: decoy.x,
+        y: decoy.y,
+        level: 2,
+        hp: 460,
+        maxHp: 460,
+        hitFlash: decoy.lifeFlash > 0 ? 0.15 : 0,
+        disabledTimer: 0
+      },
+      time,
+      isGhost
+    );
+
+    // Subtle 200%+ close-inspection tell: a single tiny golden straw wisp peeking behind the rear corner!
+    if (!isGhost) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(214, 178, 92, 0.72)';
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(decoy.x + 25, footY - 5);
+      ctx.lineTo(decoy.x + 31, footY - 8);
+      ctx.moveTo(decoy.x + 26, footY - 4);
+      ctx.lineTo(decoy.x + 32, footY - 3);
+      ctx.stroke();
+      ctx.restore();
+    }
+    return;
+  }
+
+  // Exposed Straw-Scarecrow Dummy Frame (`绑扎稻草人木架` + drifting straw + `🎭 疑兵假营` tag!)
+  ctx.save();
+  if (isGhost) ctx.globalAlpha = 0.55;
+
+  drawGroundShadow(ctx, decoy.x, footY, 26, 9, 0.36);
+
+  // Brief golden-violet exposure pop ring right after a Stealth Spy exposes the decoy
+  if (decoy.lifeFlash > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const fa = Math.min(1, decoy.lifeFlash);
+    ctx.strokeStyle = `rgba(255, 214, 102, ${fa * 0.9})`;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(decoy.x, footY - 3, 34 + (1 - fa) * 16, 13 + (1 - fa) * 6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const sway = Math.sin(time * 2.6 + decoy.uid) * 0.04;
+  ctx.save();
+  ctx.translate(decoy.x, footY - 2);
+  ctx.rotate(-0.12 + sway); // comical lopsided lean!
+
+  // Lashed wooden timber cross-post frame
+  ctx.strokeStyle = '#6c4926';
+  ctx.lineWidth = 4.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, -56);
+  ctx.moveTo(-22, -36);
+  ctx.lineTo(22, -39);
+  ctx.stroke();
+
+  // Diagonal wooden brace prop at base
+  ctx.strokeStyle = '#52361b';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(0, -14);
+  ctx.lineTo(14, 0);
+  ctx.moveTo(0, -14);
+  ctx.lineTo(-12, 0);
+  ctx.stroke();
+
+  // Bundled golden-tan straw scarecrow torso tied with hemp rope
+  const strawGrad = ctx.createLinearGradient(-11, -44, 11, -16);
+  strawGrad.addColorStop(0, '#e2be68');
+  strawGrad.addColorStop(0.55, '#b88d3a');
+  strawGrad.addColorStop(1, '#7a581c');
+  ctx.fillStyle = strawGrad;
+  ctx.beginPath();
+  ctx.moveTo(-9, -40);
+  ctx.lineTo(9, -40);
+  ctx.lineTo(13, -15);
+  ctx.lineTo(-13, -15);
+  ctx.closePath();
+  ctx.fill();
+
+  // Straw tufts sticking out of sleeves & skirt
+  ctx.strokeStyle = '#d9b154';
+  ctx.lineWidth = 1.4;
+  for (let s = -2; s <= 2; s++) {
+    ctx.beginPath();
+    ctx.moveTo(s * 4.2, -16);
+    ctx.lineTo(s * 5.2, -9);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(-21, -36);
+  ctx.lineTo(-27, -33);
+  ctx.moveTo(-21, -36);
+  ctx.lineTo(-26, -39);
+  ctx.moveTo(21, -39);
+  ctx.lineTo(27, -36);
+  ctx.moveTo(21, -39);
+  ctx.lineTo(26, -42);
+  ctx.stroke();
+
+  // Hemp rope waist tie
+  ctx.strokeStyle = '#4e3418';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-10, -28);
+  ctx.lineTo(10, -28);
+  ctx.stroke();
+
+  // Scarecrow straw head + lopsided woven bamboo hat + torn red rag pennant
+  ctx.fillStyle = '#d8b460';
+  ctx.beginPath();
+  ctx.arc(0, -48, 7.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#7c5a26';
+  ctx.beginPath();
+  ctx.moveTo(-14, -52);
+  ctx.quadraticCurveTo(0, -61, 14, -52);
+  ctx.quadraticCurveTo(0, -49, -14, -52);
+  ctx.closePath();
+  ctx.fill();
+
+  // Tattered crimson fake battle rag hanging off crossbeam
+  const ragWave = Math.sin(time * 7 + decoy.uid) * 3;
+  ctx.fillStyle = 'rgba(182, 34, 42, 0.85)';
+  ctx.beginPath();
+  ctx.moveTo(12, -38);
+  ctx.lineTo(22, -39);
+  ctx.lineTo(20 + ragWave, -22);
+  ctx.lineTo(15 + ragWave * 0.5, -26);
+  ctx.lineTo(11 + ragWave * 0.4, -21);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  // Drifting loose golden straw wisps floating down around exposed decoy
+  for (let i = 0; i < 4; i++) {
+    const p = (time * 0.65 + i * 0.25 + decoy.uid * 0.13) % 1;
+    const sx = decoy.x + Math.sin(time * 2.5 + i * 2.1 + decoy.uid) * 20;
+    const sy = footY - 46 + p * 42;
+    const sa = Math.sin(p * Math.PI) * 0.82;
+    ctx.strokeStyle = `rgba(228, 194, 102, ${sa})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(sx - 3, sy);
+    ctx.lineTo(sx + 3, sy + 1.5);
+    ctx.stroke();
+  }
+
+  // Translucent `🎭 疑兵假营` Tag
+  const tag = '🎭 疑兵假营';
+  ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(tag).width + 12;
+  const ty = footY - 68;
+  ctx.fillStyle = 'rgba(42, 22, 48, 0.82)';
+  ctx.beginPath();
+  ctx.roundRect(decoy.x - tw * 0.5, ty - 7, tw, 14, 4.5);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(244, 188, 96, 0.85)';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.fillStyle = '#ffe6aa';
+  ctx.fillText(tag, decoy.x, ty + 0.4);
+  ctx.textBaseline = 'alphabetic';
 
   ctx.restore();
 }

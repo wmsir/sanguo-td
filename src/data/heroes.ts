@@ -143,7 +143,7 @@ export const HERO_DEFS: Record<HeroId, HeroDef> = {
     blockCount: 2,
     color: '#463366',
     accentColor: '#ffd452',
-    guardDesc: '【固守】红警督造光环！使相邻粮仓/工坊/兵营效率+45%，并挥剑波御敌。',
+    guardDesc: '【固守】魏武督造光环！使相邻粮仓/工坊/兵营效率+45%，并挥剑波御敌。',
     assaultDesc: '【突击】倚天剑气连斩，每3次攻击召唤1名青州锐士加入反推！',
     skillName: '挟天子令诸侯',
     skillDesc: '全军进入6秒狂热（攻速+40%、移速+30%），并从三路派兵强攻敌营！'

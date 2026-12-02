@@ -20,7 +20,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 
-const TOUCH_DRAG_OFFSET_Y = 54; // Lifts drag ghost & target tile 54px above fingertip!
+const TOUCH_DRAG_OFFSET_Y = 26; // Offsets drag sample & ghost cleanly above fingertip without losing Row-4 reach!
 const AUTO_FOLLOW_PAUSE_SEC = 5.0; // Pause auto-follow for 5s after manual pan/radar jump
 const SWIPE_SWEEP_RADIUS = 75; // Auto-sweep Grain Orbs & Supply Crates within 75px of touch path
 
@@ -197,7 +197,7 @@ window.addEventListener('pointermove', (ev) => {
       triggerHaptic(8);
     }
 
-    // Lift ghost & target cell 54px above fingertip so thumb NEVER obscures the tile!
+    // Lift ghost, target cell & range preview cleanly above fingertip so thumb NEVER obscures the tile!
     const targetClientX = ev.clientX;
     const targetClientY = ev.clientY - TOUCH_DRAG_OFFSET_Y;
 
@@ -214,11 +214,13 @@ window.addEventListener('pointermove', (ev) => {
           ? { kind: 'building', id: activeDrag.id as BuildingId }
           : { kind: 'hero', id: activeDrag.id as HeroId };
       const world = stageToWorld(pos);
+      game.hoverWorldPos = world;
       game.hoverCell = game.worldToCell(world.x, world.y);
       pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
     } else {
       activeDrag.lastStageX = null;
       activeDrag.lastStageY = null;
+      game.hoverWorldPos = null;
       game.hoverCell = null;
     }
   }
@@ -237,16 +239,19 @@ window.addEventListener('pointerup', (ev) => {
     if (pos) {
       const world = stageToWorld(pos);
       const cell = game.worldToCell(world.x, world.y);
-      if (cell) {
-        game.placeOnTile(cell.row, cell.col);
+      if (cell && game.placeOnTile(cell.row, cell.col)) {
+        triggerHaptic(12);
       }
     }
+    game.hoverWorldPos = null;
     game.hoverCell = null;
   }
 });
 
 window.addEventListener('pointercancel', () => {
   activeDrag = null;
+  game.hoverWorldPos = null;
+  game.hoverCell = null;
   elDragGhost.classList.add('hidden');
 });
 
@@ -482,19 +487,50 @@ canvas.addEventListener('pointerup', (ev) => {
   if (!pos) return;
   const world = stageToWorld(pos);
 
-  // Double-tap on hero instant stance toggle!
+  // Double-tap shortcuts: ready Hero -> cast ultimate (else toggle stance); Building -> quick upgrade!
   const now = performance.now();
   const isDoubleTap =
     !game.selection &&
+    !game.activeCommanderSkill &&
+    game.repositionHeroUid === null &&
     now - lastTapTime < 340 &&
     Math.hypot(world.x - lastTapX, world.y - lastTapY) < 42;
   lastTapTime = now;
   lastTapX = world.x;
   lastTapY = world.y;
 
-  if (isDoubleTap && game.toggleHeroStanceAtPoint(world.x, world.y)) {
-    lastTapTime = 0;
-    return;
+  if (isDoubleTap) {
+    let hitHero = null;
+    let bestHeroDist = 44;
+    for (const h of game.heroes) {
+      const d = Math.hypot(h.x - world.x, h.y - world.y);
+      if (d < bestHeroDist) {
+        bestHeroDist = d;
+        hitHero = h;
+      }
+    }
+    if (hitHero) {
+      lastTapTime = 0;
+      if (hitHero.rage >= 100 && game.triggerHeroSkill(hitHero.uid)) {
+        triggerHaptic(18);
+      } else if (game.toggleHeroStanceAtPoint(world.x, world.y)) {
+        triggerHaptic(10);
+      }
+      return;
+    }
+
+    const tapCell = game.worldToCell(world.x, world.y);
+    const hitBld = game.buildings.find(
+      (b) =>
+        (tapCell && b.row === tapCell.row && b.col === tapCell.col) ||
+        Math.hypot(b.x - world.x, b.y - world.y) <= 44
+    );
+    if (hitBld) {
+      lastTapTime = 0;
+      const upgraded = game.upgradeBuilding(hitBld.uid);
+      triggerHaptic(upgraded ? 14 : 6);
+      return;
+    }
   }
 
   const handled = game.handleCanvasClick(world.x, world.y);

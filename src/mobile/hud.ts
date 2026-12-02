@@ -115,6 +115,7 @@ export class MobileHudManager {
   private lastZoomUiKey = '';
   private lastStrategyKey = '__dirty__';
   private lastSpyIntelKey = '__dirty__';
+  private lastPlacementHintKey = '__dirty__';
   private spyIntelDismissedAt = -1;
   private lastAutoSiegeKey = '';
   private lastTutorialKey = '';
@@ -175,13 +176,16 @@ export class MobileHudManager {
   private elBtnZoomOverview = document.getElementById('btn-zoom-overview') as HTMLButtonElement;
   private elBtnJumpEnemy = document.getElementById('btn-jump-enemy') as HTMLButtonElement;
 
-  // Development Era Milestone HUD (+ Spy Recon Button)
+  // Development Era Milestone HUD (+ Dual-Scout & Guard Hound Espionage Strip)
   private elDevEraBar = document.getElementById('dev-era-bar')!;
   private elDevEraBadge = document.getElementById('dev-era-badge')!;
   private elDevEraMap = document.getElementById('dev-era-map')!;
   private elDevEraGoal = document.getElementById('dev-era-goal')!;
   private elBtnDevReclaim = document.getElementById('btn-dev-reclaim') as HTMLButtonElement;
+  private elDevEspionageRow = document.getElementById('dev-espionage-row')!;
+  private elBtnDevScoutCav = document.getElementById('btn-dev-scout-cav') as HTMLButtonElement;
   private elBtnDevSpy = document.getElementById('btn-dev-spy') as HTMLButtonElement;
+  private elBtnDevHound = document.getElementById('btn-dev-hound') as HTMLButtonElement;
   private elBtnDevAdvance = document.getElementById('btn-dev-advance') as HTMLButtonElement;
 
   // Historical Siege Compact Top-Center HUD (#siege-bar)
@@ -269,12 +273,17 @@ export class MobileHudManager {
   private elStrategyPill = document.getElementById('strategy-pill') as HTMLButtonElement;
   private elSpyIntelCard = document.getElementById('spy-intel-card')!;
   private elSpyIntelTitle = document.getElementById('spy-intel-title')!;
+  private elSpyIntelBadge = document.getElementById('spy-intel-badge')!;
   private elBtnSpyIntelClose = document.getElementById('btn-spy-intel-close') as HTMLButtonElement;
   private elSpyIntelBuildings = document.getElementById('spy-intel-buildings')!;
   private elSpyIntelWeak = document.getElementById('spy-intel-weak')!;
+  private elSpyIntelNote = document.getElementById('spy-intel-note')!;
   private elBtnSpyViewBase = document.getElementById('btn-spy-view-base') as HTMLButtonElement;
   private elBtnSpyRaidWeak = document.getElementById('btn-spy-raid-weak') as HTMLButtonElement;
   private elTutorialBar = document.getElementById('tutorial-bar')!;
+  private elPlacementHintBar = document.getElementById('placement-hint-bar')!;
+  private elPlacementHintText = document.getElementById('placement-hint-text')!;
+  private elBtnPlacementCancel = document.getElementById('btn-placement-cancel') as HTMLButtonElement;
   private elTutBadge = document.getElementById('tut-step-badge')!;
   private elTutDots = document.getElementById('tut-dots')!;
   private elTutText = document.getElementById('tut-text')!;
@@ -1513,6 +1522,7 @@ export class MobileHudManager {
       this.elDevEraBar,
       this.elSiegeBar,
       this.elTutorialBar,
+      this.elPlacementHintBar,
       this.elBtnQuickHeal,
       this.elPvpRaidBar,
       this.elStrategyPill,
@@ -1756,7 +1766,7 @@ export class MobileHudManager {
       sound.sfxUiClick();
     });
 
-    // Development Mode One-Tap Reclaim, Spy Recon & Era Advance Buttons
+    // Development Mode One-Tap Reclaim, Dual-Scout/Hound Espionage & Era Advance Buttons
     this.elBtnDevReclaim.addEventListener('click', () => {
       sound.unlock();
       if (this.game.reclaimNextWasteland()) {
@@ -1764,11 +1774,24 @@ export class MobileHudManager {
         this.lastInspKey = '';
       }
     });
-    this.elBtnDevSpy.addEventListener('click', () => {
+    this.elBtnDevScoutCav.addEventListener('click', () => {
       sound.unlock();
-      if (this.game.deploySpy()) {
+      if (this.game.deployScout('scout_cavalry')) {
         this.lastDevEraKey = '';
         this.spyIntelDismissedAt = -1;
+      }
+    });
+    this.elBtnDevSpy.addEventListener('click', () => {
+      sound.unlock();
+      if (this.game.deployScout('scout_infantry')) {
+        this.lastDevEraKey = '';
+        this.spyIntelDismissedAt = -1;
+      }
+    });
+    this.elBtnDevHound.addEventListener('click', () => {
+      sound.unlock();
+      if (this.game.deployPlayerHound()) {
+        this.lastDevEraKey = '';
       }
     });
     this.elBtnDevAdvance.addEventListener('click', () => {
@@ -1931,11 +1954,22 @@ export class MobileHudManager {
       sound.sfxUiClick();
     });
 
-    // Non-blocking 4-step Tutorial Skip
+    // Non-blocking 4-step Tutorial Skip & Placement Guide Cancel
     document.getElementById('tut-skip')!.addEventListener('click', () => {
       sound.unlock();
       this.game.skipTutorial();
       this.lastTutorialKey = '';
+      sound.sfxUiClick();
+    });
+    this.elBtnPlacementCancel.addEventListener('click', () => {
+      sound.unlock();
+      this.game.cancelTargeting();
+      this.lastPlacementHintKey = '__dirty__';
+      try {
+        navigator.vibrate?.(8);
+      } catch {
+        // Ignore on unsupported browsers
+      }
       sound.sfxUiClick();
     });
 
@@ -2516,7 +2550,7 @@ export class MobileHudManager {
 
     if (t.wins === 0 && t.kills === 0 && bestEndless === 0 && devWins === 0 && bestTrial === null) {
       this.elTitleRecord.textContent =
-        '首次出征 · 三阶难度自由切换 · 红警26格双基地迷雾间谍 · 12位名将中文配音 · 国库赠200铜钱！';
+        '首次出征 · 三阶难度自由切换 · 26格诸侯双营斥候谍战 · 12位名将中文配音 · 国库赠200铜钱！';
     } else {
       const devTag = devWins > 0 ? ` · <span>发展胜 ${devWins}</span>` : '';
       const endlessTag = bestEndless > 0 ? ` · <span>无尽 第${bestEndless}波</span>` : '';
@@ -2883,6 +2917,7 @@ export class MobileHudManager {
     this.updateStrategyPill();
     this.updateSpyIntelCard();
     this.updateTutorialHud();
+    this.updatePlacementHintBar();
     this.updateQuickHealPill();
 
     // v2.3 Early Wave Call Pill + Next Wave Intel Brief
@@ -3058,16 +3093,63 @@ export class MobileHudManager {
 
     if (!hint) {
       this.elTutorialBar.classList.add('hidden');
+      this.stageWrap.classList.remove('tutorial-active');
       return;
     }
 
     this.elTutorialBar.classList.remove('hidden');
+    this.stageWrap.classList.add('tutorial-active');
     this.elTutBadge.textContent = `💡 ${hint.badge}`;
     this.elTutText.textContent = hint.text;
     this.elTutDots.innerHTML = Array.from({ length: hint.total }, (_, idx) => {
       const cls = idx < hint.step ? 'done' : idx === hint.step ? 'active' : '';
       return `<span class="tut-dot ${cls}"></span>`;
     }).join('');
+  }
+
+  private updatePlacementHintBar(): void {
+    const active =
+      !this.isTitleVisible() &&
+      this.game.outcome === 'playing' &&
+      (this.game.selection !== null ||
+        this.game.activeCommanderSkill !== null ||
+        this.game.repositionHeroUid !== null);
+
+    if (!active) {
+      if (!this.elPlacementHintBar.classList.contains('hidden')) {
+        this.elPlacementHintBar.classList.add('hidden');
+        this.lastPlacementHintKey = '__dirty__';
+      }
+      return;
+    }
+
+    let text = '';
+    let key = '';
+    if (this.game.selection) {
+      const sel = this.game.selection;
+      if (sel.kind === 'building') {
+        const name = BUILDING_DEFS[sel.id]?.name ?? sel.id;
+        text = `🔨 点击发光格建造【${name}】`;
+      } else {
+        const name = HERO_DEFS[sel.id]?.name ?? sel.id;
+        text = `⚔ 点击发光格部署【${name}】`;
+      }
+      key = `sel:${sel.kind}:${sel.id}`;
+    } else if (this.game.activeCommanderSkill) {
+      const sk = this.game.activeCommanderSkill;
+      text = sk === 'artillery' ? '🔥 点击战场呼叫【连环火炮】' : '🥁 点击战场召唤【急援步卒】';
+      key = `cmd:${sk}`;
+    } else if (this.game.repositionHeroUid !== null) {
+      const hero = this.game.heroes.find((h) => h.uid === this.game.repositionHeroUid);
+      const name = hero ? HERO_DEFS[hero.defId]?.name ?? '名将' : '名将';
+      text = `📍 点击发光空地调遣【${name}】换位`;
+      key = `repo:${this.game.repositionHeroUid}`;
+    }
+
+    if (key === this.lastPlacementHintKey) return;
+    this.lastPlacementHintKey = key;
+    this.elPlacementHintText.textContent = text;
+    this.elPlacementHintBar.classList.remove('hidden');
   }
 
   private updateDevelopmentEraHud(): void {
@@ -3084,10 +3166,29 @@ export class MobileHudManager {
     const mapDef = MAP_THEME_DEFS[this.game.selectedMapTheme] ?? MAP_THEME_DEFS.frontier_bastion;
     const remWaste = this.game.getRemainingWastelandCount();
     const dualBase = this.game.isDualBaseMode();
-    const spyChk = dualBase ? this.game.canDeploySpy() : null;
+    const cavChk = dualBase ? this.game.canDeployScout('scout_cavalry') : null;
+    const spyChk = dualBase ? this.game.canDeployScout('scout_infantry') : null;
+    const houndChk = dualBase ? this.game.canDeployPlayerHound() : null;
+    const cavCd = Math.max(0, Math.ceil(this.game.scoutCavCooldown));
     const spyCd = Math.max(0, Math.ceil(this.game.spyCooldown));
+    const houndCd = Math.max(0, Math.ceil(this.game.houndCooldown));
     const spyRev = Math.max(0, Math.ceil(this.game.spyRevealTimer));
-    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${mapDef.id}|${remWaste}|${dualBase ? 1 : 0}|${spyChk?.ok ? 1 : 0}|${spyCd}|${spyRev}`;
+    const key = [
+      info.era,
+      info.goalText,
+      info.canAdvance ? 1 : 0,
+      mapDef.id,
+      remWaste,
+      dualBase ? 1 : 0,
+      cavChk?.ok ? 1 : 0,
+      cavCd,
+      spyChk?.ok ? 1 : 0,
+      spyCd,
+      spyRev,
+      houndChk?.ok ? 1 : 0,
+      houndChk?.activeCount ?? 0,
+      houndCd
+    ].join('|');
     if (key === this.lastDevEraKey) return;
     this.lastDevEraKey = key;
 
@@ -3097,25 +3198,56 @@ export class MobileHudManager {
     this.elDevEraGoal.textContent = info.goalText;
     this.elBtnDevReclaim.classList.toggle('hidden', remWaste <= 0);
     if (remWaste > 0) {
-      this.elBtnDevReclaim.textContent = `🌱 开荒(${remWaste})`;
+      this.elBtnDevReclaim.textContent = `🌱开荒(${remWaste})`;
     }
-    this.elBtnDevSpy.classList.toggle('hidden', !dualBase);
-    if (dualBase && spyChk) {
+    this.elDevEspionageRow.classList.toggle('hidden', !dualBase);
+    if (dualBase && cavChk && spyChk && houndChk) {
+      // 1. Light Scout Cavalry (🐎斥候)
+      if (cavCd > 0) {
+        this.elBtnDevScoutCav.disabled = true;
+        this.elBtnDevScoutCav.textContent = `🐎${cavCd}s`;
+        this.elBtnDevScoutCav.title = `轻骑斥候整备中 (${cavCd}s)`;
+      } else {
+        this.elBtnDevScoutCav.disabled = !cavChk.ok;
+        this.elBtnDevScoutCav.textContent = '🐎斥候';
+        this.elBtnDevScoutCav.title = cavChk.ok
+          ? `派出轻骑斥候：高速大视野绕军犬，易受疑兵欺骗 (${cavChk.grainCost}粮/${cavChk.ironCost}铁)`
+          : cavChk.reason ?? '资源不足';
+      }
+
+      // 2. Stealth Scout Infantry (🗡密探)
       this.elBtnDevSpy.classList.toggle('revealing', spyRev > 0);
       if (spyRev > 0) {
         this.elBtnDevSpy.disabled = !spyChk.ok;
-        this.elBtnDevSpy.textContent = `🛰 ${spyRev}s`;
-        this.elBtnDevSpy.title = `敌营明视中（剩余 ${spyRev}s），可再次派遣细作`;
+        this.elBtnDevSpy.textContent = `👁${spyRev}s`;
+        this.elBtnDevSpy.title = `敌营明视中（剩余 ${spyRev}s），可再派密探`;
       } else if (spyCd > 0) {
         this.elBtnDevSpy.disabled = true;
-        this.elBtnDevSpy.textContent = `🕵 ${spyCd}s`;
-        this.elBtnDevSpy.title = `细作整备冷却中 (${spyCd}s)`;
+        this.elBtnDevSpy.textContent = `🗡${spyCd}s`;
+        this.elBtnDevSpy.title = `密探步兵整备中 (${spyCd}s)`;
       } else {
         this.elBtnDevSpy.disabled = !spyChk.ok;
-        this.elBtnDevSpy.textContent = '🕵 间谍';
+        this.elBtnDevSpy.textContent = '🗡密探';
         this.elBtnDevSpy.title = spyChk.ok
-          ? `派出隐身间谍侦察敌营 (${spyChk.grainCost}粮/${spyChk.ironCost}铁)`
+          ? `派出密探步兵：潜行识破疑兵窃粮瘫塔，畏惧敌犬 (${spyChk.grainCost}粮/${spyChk.ironCost}铁)`
           : spyChk.reason ?? '资源不足';
+      }
+
+      // 3. Guard Hound (🐕军犬)
+      if (houndCd > 0) {
+        this.elBtnDevHound.disabled = true;
+        this.elBtnDevHound.textContent = `🐕${houndCd}s`;
+        this.elBtnDevHound.title = `营哨军犬整备中 (${houndCd}s)`;
+      } else if (houndChk.activeCount >= houndChk.maxCount) {
+        this.elBtnDevHound.disabled = true;
+        this.elBtnDevHound.textContent = `🐕${houndChk.activeCount}/${houndChk.maxCount}`;
+        this.elBtnDevHound.title = `营哨军犬已满编 (${houndChk.activeCount}/${houndChk.maxCount})`;
+      } else {
+        this.elBtnDevHound.disabled = !houndChk.ok;
+        this.elBtnDevHound.textContent = `🐕犬${houndChk.activeCount}/${houndChk.maxCount}`;
+        this.elBtnDevHound.title = houndChk.ok
+          ? `部署营哨军犬防敌细作窃粮 (${houndChk.grainCost}粮/${houndChk.ironCost}铁)`
+          : houndChk.reason ?? '资源不足';
       }
     }
     this.elBtnDevAdvance.classList.toggle('hidden', !info.canAdvance);
@@ -3179,18 +3311,62 @@ export class MobileHudManager {
       return;
     }
 
-    const key = `${intel.updatedAtSec}|${intel.rivalEra}|${intel.rivalTech}|${intel.granaries}|${intel.foundries}|${intel.barracks}|${intel.towers}|${intel.barricades}|${intel.weakestRow}|${intel.heroes.length}|${intel.sabotageText}`;
+    const key = [
+      intel.updatedAtSec,
+      intel.sourceKind,
+      intel.reliability,
+      intel.rivalEra,
+      intel.rivalTech,
+      intel.granaries,
+      intel.foundries,
+      intel.barracks,
+      intel.towers,
+      intel.barricades,
+      intel.houndCount,
+      intel.decoyCount,
+      intel.weakestRow,
+      intel.heroes.length,
+      intel.sabotageText,
+      intel.outcomeNote
+    ].join('|');
     if (key === this.lastSpyIntelKey) return;
     this.lastSpyIntelKey = key;
 
     this.elSpyIntelCard.classList.remove('hidden');
-    this.elSpyIntelTitle.textContent = `🕵 敌营密报 · 阶段${intel.rivalEra} T${intel.rivalTech}`;
-    const heroStr =
-      intel.heroes.length > 0
-        ? ` · 敌将:${intel.heroes.map((h) => h.name).slice(0, 3).join('/')}`
-        : '';
-    this.elSpyIntelBuildings.textContent = `🌾${intel.granaries} ⚒${intel.foundries} ⛺${intel.barracks} 🏹${intel.towers} 🛡${intel.barricades}${heroStr}`;
-    this.elSpyIntelWeak.textContent = `🎯 最薄弱：第${intel.weakestRow + 1}路${intel.sabotageText ? ` · ${intel.sabotageText}` : ''}`;
+    this.elSpyIntelCard.classList.toggle('forged', intel.reliability === 'forged');
+    this.elSpyIntelCard.classList.toggle('uncertain', intel.reliability === 'uncertain');
+    const srcIcon = intel.sourceKind === 'scout_cavalry' ? '🐎' : '🗡';
+    this.elSpyIntelTitle.textContent = `${srcIcon} 军情 · 阶段${intel.rivalEra} T${intel.rivalTech}`;
+
+    if (intel.reliability === 'verified') {
+      this.elSpyIntelBadge.textContent = '✅核实';
+      this.elSpyIntelBadge.className = 'sic-badge verified';
+    } else if (intel.reliability === 'uncertain') {
+      this.elSpyIntelBadge.textContent = '⚠恐有疑兵';
+      this.elSpyIntelBadge.className = 'sic-badge uncertain';
+    } else {
+      this.elSpyIntelBadge.textContent = '🎭疑似假报';
+      this.elSpyIntelBadge.className = 'sic-badge forged';
+    }
+
+    const extraParts: string[] = [];
+    if (intel.houndCount > 0) extraParts.push(`🐕犬${intel.houndCount}`);
+    if (intel.decoyCount > 0) extraParts.push(`🏮疑兵${intel.decoyCount}`);
+    if (intel.heroes.length > 0) {
+      extraParts.push(`将:${intel.heroes.map((h) => h.name).slice(0, 2).join('/')}`);
+    }
+    const extraStr = extraParts.length > 0 ? ` · ${extraParts.join(' ')}` : '';
+    this.elSpyIntelBuildings.textContent = `🌾${intel.granaries} ⚒${intel.foundries} ⛺${intel.barracks} 🏹${intel.towers} 🛡${intel.barricades}${extraStr}`;
+
+    const sabClean = intel.sabotageText ? intel.sabotageText.replace(/^⚡\s*/, '') : '';
+    this.elSpyIntelWeak.textContent = `🎯 弱路：第${intel.weakestRow + 1}路${sabClean ? ` · ⚡${sabClean}` : ''}`;
+
+    if (intel.outcomeNote) {
+      this.elSpyIntelNote.textContent = intel.outcomeNote;
+      this.elSpyIntelNote.classList.remove('hidden');
+    } else {
+      this.elSpyIntelNote.classList.add('hidden');
+    }
   }
 
   private updateSiegeHud(): void {

@@ -1590,7 +1590,8 @@ export function computeTrebuchetMotion(
 
 /**
  * Draws the Trebuchet's 3 visible rotating wooden iron-rimmed spoked wheels + dynamic
- * high-whipping throwing lever arm during boulder release!
+ * high-whipping throwing lever arm during boulder release (Lv.1 launches rough granite rock
+ * with pale aerodynamic dust arc; Lv.2+ launches blazing fire/meteor boulders with fiery sparks).
  */
 export function drawTrebuchetMechanicalOverlay(
   ctx: CanvasRenderingContext2D,
@@ -1600,8 +1601,10 @@ export function drawTrebuchetMechanicalOverlay(
   drawH: number,
   state: TrebuchetMotionState,
   time: number,
-  uid: number
+  uid: number,
+  level = 1
 ): void {
+  const isFireTier = level >= 2;
   // 1. Live wooden iron-rimmed spoked base wheels rolling backward on launch recoil & rolling back forward!
   const wheelBackLeft = { x: leftX + drawW * 0.195, y: topY + drawH * 0.645, r: drawW * 0.088 };
   const wheelNear = { x: leftX + drawW * 0.65, y: topY + drawH * 0.885, r: drawW * 0.095 };
@@ -1631,7 +1634,7 @@ export function drawTrebuchetMechanicalOverlay(
     ctx.restore();
   }
 
-  // 2. High-whipping overhead throwing lever arm + glowing launch arc on boulder firing!
+  // 2. High-whipping overhead throwing lever arm + sling stone & tier-appropriate release arc!
   if (state.armLaunchProgress >= 0) {
     const p = state.armLaunchProgress;
     const pivotX = leftX + drawW * 0.555;
@@ -1671,39 +1674,104 @@ export function drawTrebuchetMechanicalOverlay(
     ctx.fillRect(longArm * 0.52, -3.3, 3.2, 6.6);
     ctx.fillRect(longArm * 0.88, -3.3, 3.2, 6.6);
 
-    // Trailing sling leather rope + fiery boulder release flash at tip
+    // Trailing sling leather rope + mini angular granite stone seated in pouch during first 22% of whip!
     const tipX = longArm;
     ctx.strokeStyle = '#9e7c4c';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(tipX, 0);
-    ctx.quadraticCurveTo(tipX + 6, 8, tipX + 2, 14);
+    ctx.quadraticCurveTo(tipX + 6, 8, tipX + 2, 13.5);
     ctx.stroke();
+
+    if (p < 0.22) {
+      const sx = tipX + 2.2;
+      const sy = 14;
+      const rockGrad = ctx.createLinearGradient(sx - 5, sy - 5, sx + 5, sy + 5);
+      if (level >= 4) {
+        rockGrad.addColorStop(0, '#6a6270');
+        rockGrad.addColorStop(0.6, '#2e2934');
+        rockGrad.addColorStop(1, '#121016');
+      } else if (isFireTier) {
+        rockGrad.addColorStop(0, '#9c8f80');
+        rockGrad.addColorStop(0.55, '#5a5047');
+        rockGrad.addColorStop(1, '#26201c');
+      } else {
+        rockGrad.addColorStop(0, '#c2b8a8');
+        rockGrad.addColorStop(0.55, '#786f64');
+        rockGrad.addColorStop(1, '#322d27');
+      }
+      ctx.fillStyle = rockGrad;
+      ctx.beginPath();
+      ctx.moveTo(sx - 5.2, sy - 1.5);
+      ctx.lineTo(sx - 2.4, sy - 5.0);
+      ctx.lineTo(sx + 2.8, sy - 4.4);
+      ctx.lineTo(sx + 5.6, sy - 0.8);
+      ctx.lineTo(sx + 3.8, sy + 4.4);
+      ctx.lineTo(sx - 1.8, sy + 5.2);
+      ctx.lineTo(sx - 5.0, sy + 2.6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sunlit chisel facet on loaded stone
+      ctx.fillStyle = isFireTier ? 'rgba(255, 138, 42, 0.55)' : 'rgba(222, 214, 200, 0.52)';
+      ctx.beginPath();
+      ctx.moveTo(sx - 4.0, sy - 1.2);
+      ctx.lineTo(sx - 1.8, sy - 4.2);
+      ctx.lineTo(sx + 2.0, sy - 3.6);
+      ctx.lineTo(sx - 0.6, sy - 0.6);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
 
-    // Additive whipping release wind-arc & blazing embers at launch apex!
+    // Release apex arc: Lv.1 uses crisp pale dust-white wind whip; Lv.2+ uses blazing fire flash!
     if (p > 0.12 && p < 0.62) {
       const flash = Math.sin(((p - 0.12) / 0.5) * Math.PI);
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.strokeStyle = `rgba(255, 206, 108, ${flash * 0.72})`;
-      ctx.lineWidth = 3.2;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(pivotX, pivotY, longArm * 0.96, -2.5, Math.min(-0.4, armAng + 0.15));
-      ctx.stroke();
-
-      // Blazing spark shower at apex release
       const relX = pivotX + Math.cos(armAng) * longArm;
       const relY = pivotY + Math.sin(armAng) * longArm;
-      const rg = ctx.createRadialGradient(relX, relY, 1, relX, relY, 15);
-      rg.addColorStop(0, `rgba(255, 245, 192, ${flash * 0.88})`);
-      rg.addColorStop(0.5, `rgba(255, 134, 34, ${flash * 0.55})`);
-      rg.addColorStop(1, 'rgba(255, 60, 10, 0)');
-      ctx.fillStyle = rg;
-      ctx.beginPath();
-      ctx.arc(relX, relY, 15, 0, Math.PI * 2);
-      ctx.fill();
+
+      ctx.save();
+      if (isFireTier) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = `rgba(255, 206, 108, ${flash * 0.72})`;
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(pivotX, pivotY, longArm * 0.96, -2.5, Math.min(-0.4, armAng + 0.15));
+        ctx.stroke();
+
+        const rg = ctx.createRadialGradient(relX, relY, 1, relX, relY, 15);
+        rg.addColorStop(0, `rgba(255, 245, 192, ${flash * 0.88})`);
+        rg.addColorStop(0.5, `rgba(255, 134, 34, ${flash * 0.55})`);
+        rg.addColorStop(1, 'rgba(255, 60, 10, 0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(relX, relY, 15, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Lv.1 pure mechanical stone throw: pale dust-white wind-breaking whip arc + stone dust burst
+        ctx.strokeStyle = `rgba(235, 228, 215, ${flash * 0.62})`;
+        ctx.lineWidth = 2.8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(pivotX, pivotY, longArm * 0.96, -2.5, Math.min(-0.4, armAng + 0.15));
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(186, 174, 156, ${flash * 0.36})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(pivotX, pivotY, longArm * 0.86, -2.35, Math.min(-0.45, armAng + 0.08));
+        ctx.stroke();
+
+        const dg = ctx.createRadialGradient(relX, relY, 1, relX, relY, 13);
+        dg.addColorStop(0, `rgba(232, 224, 210, ${flash * 0.52})`);
+        dg.addColorStop(0.6, `rgba(166, 154, 138, ${flash * 0.28})`);
+        dg.addColorStop(1, 'rgba(130, 118, 102, 0)');
+        ctx.fillStyle = dg;
+        ctx.beginPath();
+        ctx.arc(relX, relY, 13, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
   } else {

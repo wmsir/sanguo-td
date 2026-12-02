@@ -37,7 +37,7 @@ const minimap = new MinimapController(minimapCanvas, game);
 (window as unknown as { __fwptAuth?: typeof fwptAuth }).__fwptAuth = fwptAuth;
 void hud.initAuth();
 
-// Quick camera jump & tactical buttons in Red-Alert Sidebar Radar
+// Quick camera jump & tactical buttons in Three Kingdoms Sandtable Map Sidebar
 document.getElementById('btn-cam-home')?.addEventListener('click', (ev) => {
   ev.stopPropagation();
   sound.unlock();
@@ -60,7 +60,7 @@ document.getElementById('btn-cam-extra')?.addEventListener('click', (ev) => {
   ev.stopPropagation();
   sound.unlock();
   if (game.isDualBaseMode()) {
-    game.deploySpy();
+    game.deployScout(ev.shiftKey ? 'scout_cavalry' : 'scout_infantry');
   } else {
     game.toggleOverviewZoom();
     sound.playClick();
@@ -198,11 +198,13 @@ window.addEventListener('pointerup', (ev) => {
       const world = stageToWorld(pos);
       const cell = game.worldToCell(world.x, world.y);
       if (cell) {
-        game.placeOnTile(cell.row, cell.col);
+        const keepSel = ev.shiftKey && drag.kind === 'building';
+        game.placeOnTile(cell.row, cell.col, keepSel);
       }
     }
     game.hoverCell = null;
   }
+  syncCanvasCursor();
 });
 
 window.addEventListener('pointercancel', () => {
@@ -238,6 +240,69 @@ let rightPan: {
 let lastTapTime = 0;
 let lastTapX = 0;
 let lastTapY = 0;
+let lastCanvasCursor = '';
+
+function syncCanvasCursor(): void {
+  let nextCursor = 'default';
+  if (rightPan?.moved || leftAction?.mode === 'touch_pan') {
+    nextCursor = 'grabbing';
+  } else if (leftAction?.mode === 'marquee') {
+    nextCursor = 'crosshair';
+  } else if (activeDrag?.dragging) {
+    if (game.hoverCell && game.selection) {
+      nextCursor = game.canPlaceSelectionOnTile(game.hoverCell.row, game.hoverCell.col)
+        ? 'crosshair'
+        : 'not-allowed';
+    } else {
+      nextCursor = 'grabbing';
+    }
+  } else if (!hud.isTitleVisible() && game.hoverWorldPos) {
+    nextCursor = game.getHoverInteractHint(game.hoverWorldPos.x, game.hoverWorldPos.y).cursor;
+  } else if (
+    !hud.isTitleVisible() &&
+    (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null)
+  ) {
+    nextCursor = 'crosshair';
+  }
+
+  if (nextCursor !== lastCanvasCursor) {
+    lastCanvasCursor = nextCursor;
+    canvas.style.cursor = nextCursor;
+  }
+}
+
+function handleCanvasDoubleActivate(worldX: number, worldY: number): boolean {
+  if (
+    hud.isTitleVisible() ||
+    game.selection ||
+    game.activeCommanderSkill ||
+    game.repositionHeroUid !== null
+  ) {
+    return false;
+  }
+  const ent = game.getHoverEntityAt(worldX, worldY);
+  if (ent?.kind === 'hero') {
+    if (ent.hero.rage >= 100 && game.triggerHeroSkill(ent.hero.uid)) {
+      return true;
+    }
+    return game.toggleHeroStanceAtPoint(worldX, worldY);
+  }
+  if (ent?.kind === 'building') {
+    game.inspect = { kind: 'building', uid: ent.building.uid };
+    game.upgradeBuilding(ent.building.uid);
+    return true;
+  }
+  const cell = game.worldToCell(worldX, worldY);
+  if (cell) {
+    const tile = game.tiles[cell.row]?.[cell.col];
+    if (tile?.occupantKind === 'building' && tile.occupantId !== null) {
+      game.inspect = { kind: 'building', uid: tile.occupantId };
+      game.upgradeBuilding(tile.occupantId);
+      return true;
+    }
+  }
+  return false;
+}
 
 canvas.addEventListener('pointerdown', (ev) => {
   sound.unlock();
@@ -247,7 +312,7 @@ canvas.addEventListener('pointerdown', (ev) => {
   game.hoverWorldPos = world;
   game.hoverCell = game.worldToCell(world.x, world.y);
 
-  // Right-click or Middle-click drag camera pan (Red-Alert / StarCraft style!)
+  // Right-click or Middle-click drag 2D camera pan
   if (ev.button === 2 || ev.button === 1) {
     ev.preventDefault();
     hud.hideTooltip();
@@ -265,15 +330,30 @@ canvas.addEventListener('pointerdown', (ev) => {
     } catch {
       // Ignore synthetic event
     }
+    syncCanvasCursor();
     return;
   }
 
   if (ev.button !== 0) return;
 
   // When placing a card, aiming a Commander Skill, or Repositioning a hero, left-click executes immediately!
+  // Hold Shift while placing a building to keep the build tool selected for rapid chain building!
   if (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null) {
     hud.hideTooltip();
+    if (game.selection && !game.activeCommanderSkill && game.repositionHeroUid === null) {
+      const cell = game.worldToCell(world.x, world.y);
+      if (cell) {
+        const tile = game.tiles[cell.row]?.[cell.col];
+        if (tile && tile.occupantKind === 'none') {
+          const keepSel = ev.shiftKey && game.selection.kind === 'building';
+          game.placeOnTile(cell.row, cell.col, keepSel);
+          syncCanvasCursor();
+          return;
+        }
+      }
+    }
     game.handleCanvasClick(world.x, world.y);
+    syncCanvasCursor();
     return;
   }
 
@@ -328,6 +408,7 @@ canvas.addEventListener('pointermove', (ev) => {
       game.targetCameraY = rightPan.startCameraY;
       game.panCamera(dxWorld, true, dyWorld);
     }
+    syncCanvasCursor();
     return;
   }
 
@@ -364,6 +445,7 @@ canvas.addEventListener('pointermove', (ev) => {
       game.panCamera(dxWorld, true, dyWorld);
     }
   }
+  syncCanvasCursor();
 });
 
 canvas.addEventListener('pointerup', (ev) => {
@@ -429,18 +511,21 @@ canvas.addEventListener('pointerup', (ev) => {
   if (!pos) return;
   const world = stageToWorld(pos);
 
-  const now = performance.now();
-  const isDoubleTap =
-    !game.selection &&
-    now - lastTapTime < 330 &&
-    Math.hypot(world.x - lastTapX, world.y - lastTapY) < 38;
-  lastTapTime = now;
-  lastTapX = world.x;
-  lastTapY = world.y;
+  if (ev.pointerType !== 'mouse') {
+    const now = performance.now();
+    const isDoubleTap =
+      !game.selection &&
+      now - lastTapTime < 330 &&
+      Math.hypot(world.x - lastTapX, world.y - lastTapY) < 38;
+    lastTapTime = now;
+    lastTapX = world.x;
+    lastTapY = world.y;
 
-  if (isDoubleTap && game.toggleHeroStanceAtPoint(world.x, world.y)) {
-    lastTapTime = 0;
-    return;
+    if (isDoubleTap && handleCanvasDoubleActivate(world.x, world.y)) {
+      lastTapTime = 0;
+      syncCanvasCursor();
+      return;
+    }
   }
 
   const handled = game.handleCanvasClick(world.x, world.y);
@@ -452,6 +537,20 @@ canvas.addEventListener('pointerup', (ev) => {
       game.panCamera(320);
       sound.playClick();
     }
+  }
+  syncCanvasCursor();
+});
+
+// Quick Double-Click on Canvas: Upgrade Building / Cast Full-Rage Hero Ultimate / Toggle Hero Stance
+canvas.addEventListener('dblclick', (ev) => {
+  if (ev.button !== 0) return;
+  sound.unlock();
+  const pos = clientToStage(ev.clientX, ev.clientY);
+  if (!pos) return;
+  const world = stageToWorld(pos);
+  if (handleCanvasDoubleActivate(world.x, world.y)) {
+    hud.hideTooltip('field');
+    syncCanvasCursor();
   }
 });
 
@@ -473,6 +572,7 @@ canvas.addEventListener('pointerleave', () => {
     game.hoverWorldPos = null;
     hud.hideTooltip('field');
   }
+  syncCanvasCursor();
 });
 
 // Suppress native browser context menu on canvas (right-click & right-drag handled above)
@@ -607,8 +707,18 @@ window.addEventListener('keydown', (ev) => {
       game.toggleOverviewZoom();
       sound.playClick();
     }
+  } else if (ev.key === 'c' || ev.key === 'C') {
+    if (game.isDualBaseMode()) {
+      game.deployScout('scout_cavalry');
+    }
   } else if (ev.key === 'i' || ev.key === 'I') {
-    game.deploySpy();
+    if (game.isDualBaseMode()) {
+      game.deployScout('scout_infantry');
+    }
+  } else if (ev.key === 'b' || ev.key === 'B') {
+    if (game.isDualBaseMode()) {
+      game.deployPlayerHound();
+    }
   } else if (ev.key === 'n' || ev.key === 'N') {
     game.callNextWaveEarly();
   } else if (ev.key === 'v' || ev.key === 'V') {
@@ -710,11 +820,12 @@ function loop(ts: number): void {
       }
     }
 
-    // Keep cursor crisp (crosshair while placing/aiming/repositioning)
+    // Smart semantic cursor reflecting pan/marquee/drag/placement/interact target
     canvas.classList.toggle(
       'placing',
       Boolean(game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null)
     );
+    syncCanvasCursor();
 
     game.update(dt);
 

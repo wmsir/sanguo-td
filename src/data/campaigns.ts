@@ -541,7 +541,7 @@ export const CAMPAIGNS: CampaignDef[] = [
 export const DEV_DUAL_BASE_COLS = 26;
 
 /**
- * Generates a symmetrical 5 x 26 Red-Alert Dual-Base Theater of War terrain grid
+ * Generates a symmetrical 5 x 26 Three Kingdoms Dual-Base Theater of War terrain grid
  * for Development Conquest Mode:
  * - Cols 0..8: Player Home Base (buildable plains + highland anchors)
  * - Cols 9..16: Contested Strategic Midfield (biome rivers / mountains / oil-grass + outposts)

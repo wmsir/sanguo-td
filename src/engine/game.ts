@@ -50,6 +50,7 @@ import {
   FogLevel,
   GameMode,
   GrainOrb,
+  GuardHoundUnit,
   HeroHealInfo,
   HeroId,
   HeroInstance,
@@ -65,9 +66,11 @@ import {
   RivalBaseHeroSnap,
   RivalBaseSnapshot,
   RivalBuildingInstance,
+  RivalDecoyInstance,
   RivalHeroInstance,
   SiegeHudInfo,
   SpyIntelReport,
+  SpyKind,
   SpyUnit,
   StatusEffect,
   StrategicOutpost,
@@ -220,8 +223,8 @@ export class GameEngine {
   private crateKillAccum = 0;
   private endlessWaveDef: WaveDef | null = null;
 
-  // Red-Alert scrollable & ultra-wide zoomable battlefield camera state (0.22x overview .. 4.00x close-up)
-  gridCols: number = COLS; // 15 for classic modes, 26 for Red-Alert Dual-Base Development Mode
+  // Scrollable & ultra-wide zoomable battlefield camera state (0.22x overview .. 4.00x close-up)
+  gridCols: number = COLS; // 15 for classic modes, 26 for Dual-Base Development Mode
   cameraX = 0;
   targetCameraX = 0;
   cameraY = 0;
@@ -247,7 +250,7 @@ export class GameEngine {
     return this.getMaxCameraX();
   }
 
-  // v2.7 Stage Enemy Tactics, Red-Alert Dual Rival Base, Fog of War, Spy Recon & Tactical Radar Pings
+  // v2.8 Stage Enemy Tactics, Dual-Base Conquest, War Fog, Scouts vs Hounds/Decoys & Map Pings
   enemyStrategyTimer = 11.0;
   activeStrategyAlert = '';
   activeStrategyAlertTimer = 0;
@@ -255,12 +258,18 @@ export class GameEngine {
 
   rivalBuildings: RivalBuildingInstance[] = [];
   rivalHeroes: RivalHeroInstance[] = [];
+  rivalDecoys: RivalDecoyInstance[] = [];
+  guardHounds: GuardHoundUnit[] = [];
   scoutedRivalBuildings: RivalBaseBuildingSnap[] = [];
   scoutedRivalHeroes: RivalBaseHeroSnap[] = [];
   fogGrid: FogLevel[][] = [];
   spies: SpyUnit[] = [];
   spyCooldown = 0;
-  readonly spyMaxCooldown = 12;
+  readonly spyMaxCooldown = 13;
+  scoutCavCooldown = 0;
+  readonly scoutCavMaxCooldown = 10;
+  houndCooldown = 0;
+  readonly houndMaxCooldown = 16;
   spyRevealTimer = 0;
   spyIntel: SpyIntelReport | null = null;
   radarPings: RadarPing[] = [];
@@ -269,6 +278,7 @@ export class GameEngine {
   private rivalIron = 35;
   private rivalBuildTimer = 3.5;
   private rivalHeroTimer = 16.0;
+  private rivalSpyDispatchTimer = 28.0;
   private fogUpdateAccum = 0;
   private lastCitadelAlertSec = -10;
 
@@ -1026,7 +1036,9 @@ export class GameEngine {
       }
     }
     for (const e of this.enemies) {
-      if (e.hp > 0 && Math.hypot(e.x - worldX, e.y - worldY) <= (e.isBoss ? 44 : 28)) {
+      if (e.hp <= 0) continue;
+      if (this.isFogActive() && this.getFogAtWorld(e.x, e.y) < 2) continue;
+      if (Math.hypot(e.x - worldX, e.y - worldY) <= (e.isBoss ? 44 : 28)) {
         return { kind: 'enemy', enemy: e };
       }
     }
@@ -1041,6 +1053,85 @@ export class GameEngine {
       }
     }
     return null;
+  }
+
+  getHoverInteractHint(
+    worldX: number,
+    worldY: number
+  ): {
+    cursor: 'default' | 'pointer' | 'crosshair' | 'not-allowed';
+    kind: 'none' | 'place_ok' | 'place_bad' | 'skill' | 'reposition' | 'crate' | 'wasteland' | 'hero' | 'building' | 'enemy';
+    x?: number;
+    y?: number;
+    label?: string;
+    color?: string;
+  } {
+    if (this.activeCommanderSkill) {
+      return { cursor: 'crosshair', kind: 'skill' };
+    }
+    if (this.repositionHeroUid !== null) {
+      return { cursor: 'crosshair', kind: 'reposition' };
+    }
+    const cell = this.worldToCell(worldX, worldY);
+    if (this.selection) {
+      const ok = cell ? this.canPlaceSelectionOnTile(cell.row, cell.col) : false;
+      return { cursor: ok ? 'crosshair' : 'not-allowed', kind: ok ? 'place_ok' : 'place_bad' };
+    }
+    for (const cr of this.crates) {
+      if (!cr.collected && Math.hypot(cr.x - worldX, cr.y - worldY) <= 44) {
+        return { cursor: 'pointer', kind: 'crate', x: cr.x, y: cr.y, label: '📦 点击拾取军需', color: '#ffe066' };
+      }
+    }
+    const ent = this.getHoverEntityAt(worldX, worldY);
+    if (ent) {
+      if (ent.kind === 'hero') {
+        const ready = ent.hero.rage >= 100;
+        return {
+          cursor: 'pointer',
+          kind: 'hero',
+          x: ent.hero.x,
+          y: ent.hero.y,
+          label: ready ? '⚡ 双击放大招' : undefined,
+          color: ready ? '#ffd166' : '#58f0ff'
+        };
+      }
+      if (ent.kind === 'building') {
+        const up = this.getBuildingUpgradeInfo(ent.building.uid);
+        return {
+          cursor: 'pointer',
+          kind: 'building',
+          x: ent.building.x,
+          y: ent.building.y,
+          label: up?.canUpgrade ? `⬆ 双击升Lv.${up.nextSpec?.level}` : undefined,
+          color: up?.canUpgrade ? '#7ef2a6' : '#ffd166'
+        };
+      }
+      if (ent.kind === 'enemy') {
+        return {
+          cursor: 'crosshair',
+          kind: 'enemy',
+          x: ent.enemy.x,
+          y: ent.enemy.y,
+          label: ent.enemy.isBoss ? '🎯 点击全军集火' : undefined,
+          color: '#ff6b6b'
+        };
+      }
+    }
+    if (cell) {
+      const tile = this.tiles[cell.row]?.[cell.col];
+      if (tile?.wasteland && tile.occupantKind === 'none') {
+        const pos = this.cellCenter(cell.row, cell.col);
+        return {
+          cursor: 'pointer',
+          kind: 'wasteland',
+          x: pos.x,
+          y: pos.y,
+          label: '🌱 点击开垦 +45粮/+15铁',
+          color: '#7ef2a6'
+        };
+      }
+    }
+    return { cursor: 'default', kind: 'none' };
   }
 
   getOutpostIncome(): { grainPerSec: number; ironPerSec: number; capturedCount: number } {
@@ -1129,10 +1220,14 @@ export class GameEngine {
     this.activeStrategyLane = -1;
     this.rivalBuildings = [];
     this.rivalHeroes = [];
+    this.rivalDecoys = [];
+    this.guardHounds = [];
     this.scoutedRivalBuildings = [];
     this.scoutedRivalHeroes = [];
     this.spies = [];
     this.spyCooldown = 0;
+    this.scoutCavCooldown = 0;
+    this.houndCooldown = 0;
     this.spyRevealTimer = 0;
     this.spyIntel = null;
     this.radarPings = [];
@@ -1140,6 +1235,7 @@ export class GameEngine {
     this.rivalIron = 35;
     this.rivalBuildTimer = 3.5;
     this.rivalHeroTimer = 16.0;
+    this.rivalSpyDispatchTimer = 28.0;
     this.fogUpdateAccum = 0;
     this.lastCitadelAlertSec = -10;
     this.fogGrid = Array.from({ length: ROWS }, () =>
@@ -1207,7 +1303,7 @@ export class GameEngine {
   }
 
   private getEffectiveStrategyId(): EnemyStrategyId {
-    if (this.gameMode === 'development') return 'red_alert_rival';
+    if (this.gameMode === 'development') return 'dual_base_rival';
     if (this.gameMode === 'siege') return 'siege_breach';
     if (this.campaign.isEndless) {
       const cycle: EnemyStrategyId[] = [
@@ -1256,10 +1352,10 @@ export class GameEngine {
         desc: '攻城重甲周期开启狂暴与护盾强推城防！',
         counterTip: '点击敌方 Boss 锁定全军集火并善用专属秘计！'
       },
-      red_alert_rival: {
-        name: '🏰 红警双基地争霸',
-        desc: '东侧敌方独立发展粮仓/兵营/箭塔与守将，迷雾掩护布防！',
-        counterTip: '派【🕵 间谍】潜入侦察薄弱路线并窃粮瘫痪敌方箭塔！'
+      dual_base_rival: {
+        name: '🏰 诸侯双营争霸',
+        desc: '东侧敌营独立建城并布有军犬与疑兵假营，迷雾掩护虚实难辨！',
+        counterTip: '派【🐎 轻骑斥候】快马探图避军犬，派【🗡 密探步兵】识破疑兵并窃粮瘫痪敌塔！'
       }
     };
     const m = meta[id];
@@ -1509,17 +1605,20 @@ export class GameEngine {
     }
   }
 
-  // ==================== Red-Alert Dual Rival Base Simulation (Cols 17..25) ====================
+  // ==================== Dual Rival Base Simulation (Cols 17..25) ====================
 
   private seedRivalStarterBase(aiDifficulty: 'normal' | 'hard'): void {
     this.rivalBuildings = [];
     this.rivalHeroes = [];
+    this.rivalDecoys = [];
+    this.guardHounds = [];
     this.rivalGrain = aiDifficulty === 'hard' ? 190 : 140;
     this.rivalIron = aiDifficulty === 'hard' ? 65 : 40;
     this.rivalBuildTimer = aiDifficulty === 'hard' ? 2.5 : 4.2;
     this.rivalHeroTimer = aiDifficulty === 'hard' ? 12.0 : 18.0;
+    this.rivalSpyDispatchTimer = aiDifficulty === 'hard' ? 24.0 : 32.0;
 
-    // Seed an authentic Red-Alert AI starting base on East Territory (Cols 20..24)
+    // Seed an authentic rival AI starting base on East Territory (Cols 18..24)
     this.placeRivalBuilding('granary', 1, 24, 1);
     this.placeRivalBuilding('foundry', 3, 24, 1);
     this.placeRivalBuilding('barricade', 2, 19, 1);
@@ -1528,6 +1627,76 @@ export class GameEngine {
       this.placeRivalBuilding('barracks', 2, 22, 1);
       this.spawnRivalHero('caocao', 2, 21);
     }
+
+    // Seed Rival Counter-Intelligence Patrol Hounds (反间巡逻军犬) guarding east camp
+    this.spawnGuardHound('enemy', 1, 21);
+    this.spawnGuardHound('enemy', 3, 20);
+    if (aiDifficulty === 'hard') {
+      this.spawnGuardHound('enemy', 2, 22);
+    }
+
+    // Seed Rival Decoy Scarecrow Fortifications (疑兵假营) to deceive fast cavalry scouts
+    this.seedRivalDecoy('arrow_tower', 3, 18);
+    this.seedRivalDecoy('barracks', 0, 20);
+  }
+
+  private spawnGuardHound(faction: 'player' | 'enemy', row: number, col: number): GuardHoundUnit {
+    const r = Math.max(0, Math.min(ROWS - 1, row));
+    const c = Math.max(0, Math.min(this.gridCols - 1, col));
+    const pos = this.cellCenter(r, c);
+    const isEnemy = faction === 'enemy';
+    const minC = isEnemy ? 17 : 1;
+    const maxC = isEnemy ? this.gridCols - 2 : 8;
+    const hound: GuardHoundUnit = {
+      uid: this.nextUid++,
+      faction,
+      row: r,
+      x: pos.x,
+      y: pos.y,
+      homeX: pos.x,
+      homeY: pos.y,
+      patrolMinX: GRID_X + minC * CELL_W + 24,
+      patrolMaxX: GRID_X + maxC * CELL_W + CELL_W - 24,
+      hp: 140,
+      maxHp: 140,
+      speed: 176,
+      detectRadius: 172,
+      barkTimer: 0,
+      chasingSpyUid: null,
+      facing: isEnemy ? -1 : 1,
+      phase: Math.random() * Math.PI * 2
+    };
+    this.guardHounds.push(hound);
+    return hound;
+  }
+
+  private seedRivalDecoy(disguiseAs: 'arrow_tower' | 'barracks' | 'granary', row: number, col: number): void {
+    if (this.rivalBuildings.some((b) => b.row === row && b.col === col)) return;
+    if (this.rivalDecoys.some((d) => d.row === row && d.col === col)) return;
+    const tile = this.tiles[row]?.[col];
+    if (!tile || tile.terrain === 'water' || tile.terrain === 'mountain') return;
+    const pos = this.cellCenter(row, col);
+    this.rivalDecoys.push({
+      uid: this.nextUid++,
+      disguiseAs,
+      row,
+      col,
+      x: pos.x,
+      y: pos.y,
+      exposed: false,
+      lifeFlash: 0
+    });
+  }
+
+  private exposeRivalDecoy(decoy: RivalDecoyInstance, reason = '识破敌方疑兵草人！'): void {
+    if (decoy.exposed) return;
+    decoy.exposed = true;
+    decoy.lifeFlash = 0.65;
+    this.vfx.burst(decoy.x, decoy.y, '#e8c474', 14, 115, 3.8);
+    this.vfx.addWave(decoy.x, decoy.y, 68, '#ffd166', 0.36);
+    this.vfx.addText(decoy.x, decoy.y - 30, `🎭 ${reason}`, '#ffe066', 14);
+    this.logEvent('spy', `🎭 第 ${decoy.row + 1} 路发现敌营疑兵草人假阵（伪装为${BUILDING_DEFS[decoy.disguiseAs].name}）！`);
+    sound.playAmbushTrap();
   }
 
   private placeRivalBuilding(defId: BuildingId, row: number, col: number, level: BuildingTier = 1): RivalBuildingInstance | null {
@@ -1803,22 +1972,30 @@ export class GameEngine {
         const ang = Math.atan2(target.y - rb.y, target.x - rb.x);
         const spd = rb.defId === 'trebuchet' ? 320 : 480;
         const dmg = Math.round((rb.defId === 'trebuchet' ? 42 : 20) * (1 + (rb.level - 1) * 0.25) * hardMult);
+        const isTreb = rb.defId === 'trebuchet';
         this.projectiles.push({
           uid: this.nextUid++,
           fromEnemy: true,
-          kind: rb.defId === 'trebuchet' ? 'boulder' : 'arrow',
+          kind: isTreb ? 'boulder' : 'arrow',
           row: target.row,
           x: rb.x - 12,
           y: rb.y - 12,
+          startX: isTreb ? rb.x - 12 : undefined,
+          startY: isTreb ? rb.y - 12 : undefined,
+          targetX: isTreb ? target.x : undefined,
+          targetY: isTreb ? target.y : undefined,
+          arcHeight: isTreb ? 82 : undefined,
+          boulderTier: isTreb ? rb.level : undefined,
+          applyStatus: isTreb && rb.level >= 2 ? 'fire' : undefined,
           vx: Math.cos(ang) * spd,
           vy: Math.sin(ang) * spd,
           dmg,
-          splashRadius: rb.defId === 'trebuchet' ? 58 : 0,
+          splashRadius: isTreb ? 58 : 0,
           pierce: 1,
           hitIds: new Set(),
           siegeMult: 1,
-          life: 1.5,
-          color: '#ff5d6c'
+          life: isTreb ? 2.4 : 1.5,
+          color: isTreb ? '#8b7e70' : '#ff5d6c'
         });
       } else {
         rb.actionTimer = 2.0;
@@ -1956,7 +2133,7 @@ export class GameEngine {
       }
     }
     for (const sp of this.spies) {
-      if (sp.hp <= 0 || sp.stealth) continue;
+      if (sp.faction !== 'player' || sp.hp <= 0 || sp.stealth) continue;
       const d = Math.hypot(sp.x - x, sp.y - y);
       if (d <= bestDist) {
         bestDist = d;
@@ -1966,16 +2143,26 @@ export class GameEngine {
     return best;
   }
 
-  // ==================== Fog of War & Red-Alert Spy Espionage ====================
+  // ==================== War Fog, Dual Scouts (Cavalry / Infantry) & Counter-Intel Hounds/Decoys ====================
 
-  canDeploySpy(): { ok: boolean; reason?: string; grainCost: number; ironCost: number; cooldown: number } {
-    const grainCost = 45;
-    const ironCost = 15;
+  canDeployScout(
+    kind: SpyKind = 'scout_infantry'
+  ): { ok: boolean; reason?: string; grainCost: number; ironCost: number; cooldown: number } {
+    const isCav = kind === 'scout_cavalry';
+    const grainCost = isCav ? 40 : 50;
+    const ironCost = isCav ? 10 : 20;
+    const cd = isCav ? this.scoutCavCooldown : this.spyCooldown;
     if (!this.isDualBaseMode()) {
-      return { ok: false, reason: '仅限发展争霸双基地模式', grainCost, ironCost, cooldown: 0 };
+      return { ok: false, reason: '仅限发展争霸双营模式', grainCost, ironCost, cooldown: 0 };
     }
-    if (this.spyCooldown > 0.05) {
-      return { ok: false, reason: `细作整备中 (${Math.ceil(this.spyCooldown)}s)`, grainCost, ironCost, cooldown: this.spyCooldown };
+    if (cd > 0.05) {
+      return {
+        ok: false,
+        reason: `${isCav ? '斥候备马中' : '密探整备中'} (${Math.ceil(cd)}s)`,
+        grainCost,
+        ironCost,
+        cooldown: cd
+      };
     }
     if (this.grain < grainCost || this.iron < ironCost) {
       return { ok: false, reason: `需 ${grainCost}粮/${ironCost}铁`, grainCost, ironCost, cooldown: 0 };
@@ -1983,15 +2170,74 @@ export class GameEngine {
     return { ok: true, grainCost, ironCost, cooldown: 0 };
   }
 
-  deploySpy(preferredRow?: number): boolean {
-    const chk = this.canDeploySpy();
+  canDeploySpy(): { ok: boolean; reason?: string; grainCost: number; ironCost: number; cooldown: number } {
+    return this.canDeployScout('scout_infantry');
+  }
+
+  canDeployPlayerHound(): {
+    ok: boolean;
+    reason?: string;
+    grainCost: number;
+    ironCost: number;
+    cooldown: number;
+    activeCount: number;
+    maxCount: number;
+  } {
+    const grainCost = 35;
+    const ironCost = 10;
+    const maxCount = 2;
+    const activeCount = this.guardHounds.filter((h) => h.faction === 'player' && h.hp > 0).length;
+    if (!this.isDualBaseMode()) {
+      return { ok: false, reason: '仅限发展争霸模式', grainCost, ironCost, cooldown: 0, activeCount, maxCount };
+    }
+    if (activeCount >= maxCount) {
+      return { ok: false, reason: `营哨军犬已满 (${activeCount}/${maxCount})`, grainCost, ironCost, cooldown: 0, activeCount, maxCount };
+    }
+    if (this.houndCooldown > 0.05) {
+      return { ok: false, reason: `军犬整备 (${Math.ceil(this.houndCooldown)}s)`, grainCost, ironCost, cooldown: this.houndCooldown, activeCount, maxCount };
+    }
+    if (this.grain < grainCost || this.iron < ironCost) {
+      return { ok: false, reason: `需 ${grainCost}粮/${ironCost}铁`, grainCost, ironCost, cooldown: 0, activeCount, maxCount };
+    }
+    return { ok: true, grainCost, ironCost, cooldown: 0, activeCount, maxCount };
+  }
+
+  deployPlayerHound(preferredRow?: number): boolean {
+    const chk = this.canDeployPlayerHound();
     if (!chk.ok) {
-      this.showToast(`🕵 无法派出间谍：${chk.reason}`, 2.2);
+      this.showToast(`🐕 无法部署军犬：${chk.reason}`, 2.2);
       return false;
     }
     this.grain -= chk.grainCost;
     this.iron -= chk.ironCost;
-    this.spyCooldown = this.spyMaxCooldown;
+    this.houndCooldown = this.houndMaxCooldown;
+
+    const existingRows = new Set(this.guardHounds.filter((h) => h.faction === 'player').map((h) => h.row));
+    let row = preferredRow !== undefined && preferredRow >= 0 && preferredRow < ROWS ? preferredRow : -1;
+    if (row < 0) {
+      row = [1, 3, 2, 0, 4].find((r) => !existingRows.has(r)) ?? 2;
+    }
+    const hound = this.spawnGuardHound('player', row, 4);
+    this.vfx.addWave(hound.x, hound.y, 58, '#ffd166', 0.36);
+    this.vfx.addClickRipple(hound.x, hound.y, '#ffd166', 50, 0.38);
+    this.vfx.addText(hound.x, hound.y - 24, `🐕 营哨军犬巡逻第 ${row + 1} 路！`, '#ffe066', 14);
+    this.showToast(`🐕 已部署巡逻军犬护卫我方营地！可嗅探识破并擒获敌方隐身细作！`, 2.8);
+    this.logEvent('spy', `🐕 第 ${row + 1} 路部署我方营哨军犬，严防敌方密探渗透！`);
+    sound.playDogBark();
+    return true;
+  }
+
+  deployScout(kind: SpyKind, preferredRow?: number): boolean {
+    const chk = this.canDeployScout(kind);
+    const isCav = kind === 'scout_cavalry';
+    if (!chk.ok) {
+      this.showToast(`${isCav ? '🐎' : '🗡'} 无法派出${isCav ? '轻骑斥候' : '密探步兵'}：${chk.reason}`, 2.2);
+      return false;
+    }
+    this.grain -= chk.grainCost;
+    this.iron -= chk.ironCost;
+    if (isCav) this.scoutCavCooldown = this.scoutCavMaxCooldown;
+    else this.spyCooldown = this.spyMaxCooldown;
 
     // Choose least-scouted lane when preferredRow not specified
     let row = preferredRow !== undefined && preferredRow >= 0 && preferredRow < ROWS ? preferredRow : -1;
@@ -2012,55 +2258,233 @@ export class GameEngine {
     }
 
     const startY = GRID_Y + row * CELL_H + CELL_H / 2;
-    const targetCol = Math.min(this.gridCols - 2, 22);
+    const targetCol = Math.min(this.gridCols - 2, isCav ? 20 : 22);
     const targetPos = this.cellCenter(row, targetCol);
     this.spies.push({
       uid: this.nextUid++,
+      kind,
+      faction: 'player',
       row,
       x: PLAYER_CITADEL_X + 26,
       y: startY,
       targetX: targetPos.x,
       targetY: targetPos.y,
-      hp: 150,
-      maxHp: 150,
-      speed: 165,
-      stealth: true,
+      hp: isCav ? 195 : 135,
+      maxHp: isCav ? 195 : 135,
+      speed: isCav ? 215 : 128,
+      visionTiles: isCav ? 4.4 : 3.4,
+      stealth: !isCav,
       detectionProgress: 0,
       infiltrated: false,
-      lifeTimer: 28,
+      deceived: false,
+      lifeTimer: isCav ? 22 : 30,
       phase: 0
     });
-    this.vfx.addWave(PLAYER_CITADEL_X + 26, startY, 62, '#38f2d8', 0.35);
-    this.vfx.addText(PLAYER_CITADEL_X + 40, startY - 24, `🕵 细作潜行第 ${row + 1} 路!`, '#5df7e0', 14);
-    this.showToast(`🕵 已沿第 ${row + 1} 路派出隐身间谍！潜入东侧敌营将驱散迷雾并传回布防密报！`, 3.0);
-    this.logEvent('spy', `🕵 派出隐身细作沿第 ${row + 1} 路潜入东侧敌营侦察布防！`);
-    this.addRadarPing(PLAYER_CITADEL_X + 60, startY, '#38f2d8', `第${row + 1}路间谍出动`, 3.0);
-    sound.playClick();
+    const tint = isCav ? '#ffd166' : '#38f2d8';
+    this.vfx.addWave(PLAYER_CITADEL_X + 26, startY, 62, tint, 0.35);
+    this.vfx.addClickRipple(PLAYER_CITADEL_X + 26, startY, tint, 54, 0.38);
+    this.vfx.addText(
+      PLAYER_CITADEL_X + 44,
+      startY - 24,
+      isCav ? `🐎 轻骑斥候疾驰第 ${row + 1} 路!` : `🗡 密探步兵潜行第 ${row + 1} 路!`,
+      isCav ? '#ffe066' : '#5df7e0',
+      14
+    );
+    this.showToast(
+      isCav
+        ? `🐎 已沿第 ${row + 1} 路派出轻骑斥候！移速快视野广、能甩开军犬，但易受疑兵假营欺骗！`
+        : `🗡 已沿第 ${row + 1} 路派出隐身密探！能识破敌方疑兵并窃粮破坏，但切忌撞上敌营巡逻军犬！`,
+      3.2
+    );
+    this.logEvent(
+      'spy',
+      isCav
+        ? `🐎 派出轻骑斥候沿第 ${row + 1} 路疾驰刺探东侧敌营！`
+        : `🗡 派出隐身密探步兵沿第 ${row + 1} 路潜入敌营核实真伪！`
+    );
+    this.addRadarPing(
+      PLAYER_CITADEL_X + 60,
+      startY,
+      tint,
+      isCav ? `第${row + 1}路轻骑斥候出动` : `第${row + 1}路密探潜行`,
+      3.0
+    );
+    if (isCav) sound.playScoutGallop();
+    else sound.playClick();
     return true;
+  }
+
+  deploySpy(preferredRow?: number): boolean {
+    return this.deployScout('scout_infantry', preferredRow);
+  }
+
+  private updateGuardHounds(dt: number): void {
+    if (this.houndCooldown > 0) this.houndCooldown = Math.max(0, this.houndCooldown - dt);
+    if (!this.isDualBaseMode()) return;
+
+    // Clean dead hounds
+    this.guardHounds = this.guardHounds.filter((h) => h.hp > 0);
+
+    for (const h of this.guardHounds) {
+      h.phase += dt * 11;
+      if (h.barkTimer > 0) h.barkTimer = Math.max(0, h.barkTimer - dt);
+
+      const oppFaction = h.faction === 'enemy' ? 'player' : 'enemy';
+      // Search for opposing spies/scouts within sniff radius (or keep chasing locked target)
+      let targetSpy: SpyUnit | null = null;
+      let bestDist = h.detectRadius * (h.chasingSpyUid ? 1.55 : 1.0);
+      for (const sp of this.spies) {
+        if (sp.faction !== oppFaction || sp.hp <= 0 || sp.infiltrated) continue;
+        const d = Math.hypot(sp.x - h.x, sp.y - h.y);
+        if (d <= bestDist) {
+          bestDist = d;
+          targetSpy = sp;
+        }
+      }
+
+      if (targetSpy) {
+        if (h.chasingSpyUid !== targetSpy.uid) {
+          h.chasingSpyUid = targetSpy.uid;
+          h.barkTimer = 1.6;
+          if (targetSpy.stealth) {
+            targetSpy.stealth = false;
+            targetSpy.detectionProgress = 1;
+            this.vfx.addText(h.x, h.y - 26, '🐕 汪！军犬嗅破伪装!', '#ff7b54', 13);
+            this.addRadarPing(h.x, h.y, '#ff7b54', h.faction === 'enemy' ? '敌犬发现我方密探' : '我犬发现敌军细作', 3.5);
+          } else {
+            this.vfx.addText(h.x, h.y - 24, '🐕 军犬狂吠追击!', '#ffb347', 12);
+          }
+          sound.playDogBark();
+        }
+        const dx = targetSpy.x - h.x;
+        const dy = targetSpy.y - h.y;
+        const dist = Math.hypot(dx, dy);
+        h.facing = dx >= 0 ? 1 : -1;
+        if (dist > 4) {
+          const step = Math.min(dist, h.speed * 1.15 * dt);
+          h.x += (dx / dist) * step;
+          h.y += (dy / dist) * step;
+          h.row = Math.max(0, Math.min(ROWS - 1, Math.floor((h.y - GRID_Y) / CELL_H)));
+        }
+
+        // Capture / Bite on close contact!
+        if (dist <= 30) {
+          if (targetSpy.kind === 'scout_infantry') {
+            // Guard hound immediately captures stealth footman spy!
+            targetSpy.hp = 0;
+            h.chasingSpyUid = null;
+            this.vfx.burst(targetSpy.x, targetSpy.y, '#ff595e', 16, 120, 3.8);
+            this.vfx.addWave(targetSpy.x, targetSpy.y, 70, '#ff595e', 0.4);
+            sound.playAmbushTrap();
+            if (targetSpy.faction === 'player') {
+              this.rivalGrain += 35;
+              this.vfx.addText(targetSpy.x, targetSpy.y - 32, '⛓ 密探被敌方军犬擒获!', '#ff595e', 15);
+              this.showToast('⛓ 密探步兵被敌营巡逻军犬识破擒获！建议先派【🐎 轻骑斥候】绕犬探路或推进清犬！', 3.4);
+              this.logEvent('spy', `⛓ 我方第 ${targetSpy.row + 1} 路密探步兵遭敌营军犬嗅破擒获，侦察失败！`);
+              this.addRadarPing(targetSpy.x, targetSpy.y, '#ff4757', '密探被敌犬擒获', 4.8);
+            } else {
+              this.grain += 65;
+              this.iron += 25;
+              this.coins += 20;
+              this.vfx.addText(targetSpy.x, targetSpy.y - 32, '🐕 擒获敌军细作! +65粮/+25铁', '#7ef2a6', 15);
+              this.showToast('🐕 我方营哨军犬成功擒获潜入的敌军细作！缴获 +65粮/+25铁/+20钱！', 3.0);
+              this.logEvent('spy', `🐕 我方军犬擒获潜入营地的敌军细作，缴获军饷 +65粮/+25铁！`);
+              this.addRadarPing(targetSpy.x, targetSpy.y, '#64f29b', '军犬擒获敌细作', 4.2);
+            }
+          } else {
+            // Scout cavalry takes a bite wound but can keep galloping past unless killed
+            targetSpy.hp -= 46 * dt * 2.2;
+            if (h.barkTimer <= 0) {
+              h.barkTimer = 1.2;
+              this.vfx.addText(targetSpy.x, targetSpy.y - 24, '🐕 追咬轻骑!', '#ffb347', 12);
+              sound.playDogBark();
+            }
+          }
+        }
+      } else {
+        // Calm base patrol loop between patrolMinX and patrolMaxX
+        h.chasingSpyUid = null;
+        const patrolSpeed = h.speed * 0.42;
+        h.x += h.facing * patrolSpeed * dt;
+        if (h.x <= h.patrolMinX) {
+          h.x = h.patrolMinX;
+          h.facing = 1;
+        } else if (h.x >= h.patrolMaxX) {
+          h.x = h.patrolMaxX;
+          h.facing = -1;
+        }
+        // Gently return toward home lane Y
+        const dy = h.homeY - h.y;
+        if (Math.abs(dy) > 3) {
+          h.y += Math.sign(dy) * Math.min(Math.abs(dy), patrolSpeed * dt);
+        }
+        h.row = Math.max(0, Math.min(ROWS - 1, Math.floor((h.y - GRID_Y) / CELL_H)));
+      }
+    }
   }
 
   private updateSpies(dt: number): void {
     if (this.spyCooldown > 0) this.spyCooldown = Math.max(0, this.spyCooldown - dt);
+    if (this.scoutCavCooldown > 0) this.scoutCavCooldown = Math.max(0, this.scoutCavCooldown - dt);
     if (this.spyRevealTimer > 0) this.spyRevealTimer = Math.max(0, this.spyRevealTimer - dt);
-    if (!this.isDualBaseMode() || this.spies.length === 0) return;
+    if (!this.isDualBaseMode()) return;
+
+    // Fade flash on exposed decoys
+    for (const d of this.rivalDecoys) {
+      if (d.lifeFlash > 0) d.lifeFlash = Math.max(0, d.lifeFlash - dt);
+    }
+
+    // Rival AI periodically dispatches an enemy stealth spy to raid player granaries in Era 2+!
+    if (this.pvpMode === 'pvp_ai' && this.elapsedTotal > 26) {
+      this.rivalSpyDispatchTimer -= dt;
+      if (this.rivalSpyDispatchTimer <= 0) {
+        this.rivalSpyDispatchTimer = this.pvpDifficulty === 'hard' ? 28.0 : 38.0;
+        const targetB =
+          this.buildings.find((b) => b.defId === 'granary' || b.defId === 'foundry') ?? this.buildings[0];
+        const row = targetB ? targetB.row : Math.floor(Math.random() * ROWS);
+        const startY = GRID_Y + row * CELL_H + CELL_H / 2;
+        this.spies.push({
+          uid: this.nextUid++,
+          kind: 'scout_infantry',
+          faction: 'enemy',
+          row,
+          x: this.enemyFortressX - 30,
+          y: startY,
+          targetX: targetB ? targetB.x : PLAYER_CITADEL_X + 60,
+          targetY: targetB ? targetB.y : startY,
+          hp: 115,
+          maxHp: 115,
+          speed: 112,
+          visionTiles: 2.5,
+          stealth: true,
+          detectionProgress: 0,
+          infiltrated: false,
+          lifeTimer: 32,
+          phase: 0
+        });
+      }
+    }
+
+    if (this.spies.length === 0) return;
 
     for (let i = this.spies.length - 1; i >= 0; i--) {
       const sp = this.spies[i];
       sp.lifeTimer -= dt;
-      sp.phase += dt * 9;
+      sp.phase += dt * (sp.kind === 'scout_cavalry' ? 13 : 9);
 
       if (sp.hp <= 0 || sp.lifeTimer <= 0) {
-        if (sp.hp <= 0) {
-          this.vfx.burst(sp.x, sp.y, '#38f2d8', 12, 95, 3.2);
-          this.vfx.addText(sp.x, sp.y - 22, '🕵 细作暴露牺牲 (已留存沿途情报)', '#ff8a8a', 13);
-          this.logEvent('spy', `⚠ 第 ${sp.row + 1} 路细作在敌营暴露牺牲，沿途情报已记入雷达！`);
-          this.addRadarPing(sp.x, sp.y, '#ff7878', '细作暴露', 3.5);
+        if (sp.hp <= 0 && sp.faction === 'player' && sp.lifeTimer > 0) {
+          this.vfx.burst(sp.x, sp.y, sp.kind === 'scout_cavalry' ? '#ffd166' : '#38f2d8', 12, 95, 3.2);
+          if (sp.kind === 'scout_cavalry') {
+            this.vfx.addText(sp.x, sp.y - 22, '🐎 轻骑斥候折损（沿途地形已绘入舆图）', '#ff9b54', 13);
+            this.logEvent('spy', `⚠ 第 ${sp.row + 1} 路轻骑斥候遭敌拦截折损，已探明区域留存沙盘！`);
+          }
         }
         this.spies.splice(i, 1);
         continue;
       }
 
-      // Advance east stealthily toward target inside enemy base
+      // Advance toward target
       const dx = sp.targetX - sp.x;
       const dy = sp.targetY - sp.y;
       const dist = Math.hypot(dx, dy);
@@ -2071,77 +2495,206 @@ export class GameEngine {
       }
       sp.row = Math.max(0, Math.min(ROWS - 1, Math.floor((sp.y - GRID_Y) / CELL_H)));
 
-      // Anti-stealth detection by nearby rival Arrow Towers, Rival Heroes & Rival Citadel
-      let detectedByTower = false;
-      for (const rb of this.rivalBuildings) {
-        if (rb.disabledTimer > 0) continue;
-        if ((rb.defId === 'arrow_tower' || rb.defId === 'trebuchet') && Math.hypot(rb.x - sp.x, rb.y - sp.y) <= 155) {
-          detectedByTower = true;
-          break;
+      // ==================== Enemy Spy sneaking into Player Base ====================
+      if (sp.faction === 'enemy') {
+        let detected = false;
+        for (const b of this.buildings) {
+          if ((b.defId === 'arrow_tower' || b.defId === 'trebuchet') && Math.hypot(b.x - sp.x, b.y - sp.y) <= 135) {
+            detected = true;
+            break;
+          }
+        }
+        if (!detected) {
+          for (const h of this.heroes) {
+            if (Math.hypot(h.x - sp.x, h.y - sp.y) <= 145) {
+              detected = true;
+              break;
+            }
+          }
+        }
+        if (detected) {
+          sp.detectionProgress = Math.min(1, sp.detectionProgress + dt * 0.55);
+          if (sp.detectionProgress >= 1 && sp.stealth) {
+            sp.stealth = false;
+            this.vfx.addText(sp.x, sp.y - 24, '⚠ 发现敌营细作!', '#ff6b6b', 13);
+            this.addRadarPing(sp.x, sp.y, '#ff595e', '我营发现敌方细作!', 4.0);
+          }
+        }
+        // Exposed enemy spy takes fire from player heroes/towers
+        if (!sp.stealth) {
+          for (const h of this.heroes) {
+            if (Math.hypot(h.x - sp.x, h.y - sp.y) <= 210) {
+              sp.hp -= 55 * dt;
+            }
+          }
+          for (const b of this.buildings) {
+            if (b.defId === 'arrow_tower' && Math.hypot(b.x - sp.x, b.y - sp.y) <= 280) {
+              sp.hp -= 45 * dt;
+            }
+          }
+        }
+        if (sp.x <= sp.targetX + 26 || sp.x <= PLAYER_CITADEL_X + 75) {
+          const stolenG = Math.min(this.grain, 70);
+          const stolenI = Math.min(this.iron, 25);
+          this.grain -= stolenG;
+          this.iron -= stolenI;
+          this.rivalGrain += stolenG;
+          this.vfx.addWave(sp.x, sp.y, 95, '#ff595e', 0.42);
+          this.vfx.addText(sp.x, sp.y - 30, `⚠ 敌细作窃粮 -${stolenG}粮/-${stolenI}铁!`, '#ff595e', 14);
+          this.showToast(`⚠ 敌方细作潜入我营窃走 ${stolenG}粮/${stolenI}铁！建议部署【🐕 营哨军犬】严防渗透！`, 3.4);
+          this.logEvent('spy', `⚠ 敌方细作渗透得手，窃走我方 ${stolenG} 粮草与 ${stolenI} 铁矿！`);
+          this.addRadarPing(sp.x, sp.y, '#ff4757', '我营遭敌细作窃粮', 4.5);
+          sound.playAmbushTrap();
+          this.spies.splice(i, 1);
+        }
+        continue;
+      }
+
+      // ==================== Player Scout Cavalry / Infiltrator Footman ====================
+      const isCav = sp.kind === 'scout_cavalry';
+
+      // Infiltrator Footman unmasks nearby Rival Decoys; Cavalry gets deceived by unexposed decoys!
+      for (const decoy of this.rivalDecoys) {
+        if (decoy.exposed) continue;
+        const d = Math.hypot(decoy.x - sp.x, decoy.y - sp.y);
+        if (!isCav && d <= 155) {
+          this.exposeRivalDecoy(decoy, '密探识破敌军疑兵草人！');
+        } else if (isCav && d <= 200) {
+          sp.deceived = true;
         }
       }
-      if (!detectedByTower) {
-        for (const rh of this.rivalHeroes) {
-          if (rh.disabledTimer <= 0 && Math.hypot(rh.x - sp.x, rh.y - sp.y) <= 165) {
+
+      // Anti-stealth detection by nearby rival Arrow Towers & Rival Heroes (for stealth footmen)
+      if (sp.stealth) {
+        let detectedByTower = false;
+        for (const rb of this.rivalBuildings) {
+          if (rb.disabledTimer > 0) continue;
+          if ((rb.defId === 'arrow_tower' || rb.defId === 'trebuchet') && Math.hypot(rb.x - sp.x, rb.y - sp.y) <= 155) {
             detectedByTower = true;
             break;
           }
         }
-      }
-      if (detectedByTower) {
-        sp.detectionProgress = Math.min(1, sp.detectionProgress + dt * 0.48);
-        if (sp.detectionProgress >= 1 && sp.stealth) {
-          sp.stealth = false;
-          this.vfx.addText(sp.x, sp.y - 26, '👁 警戒暴露!', '#ff9b54', 13);
-        }
-      } else {
-        sp.detectionProgress = Math.max(0, sp.detectionProgress - dt * 0.25);
-      }
-
-      // Check infiltration success! Reached col >= 18 near any rival building or deep base col >= 21
-      const nearRivalBuilding = this.rivalBuildings.find((rb) => Math.hypot(rb.x - sp.x, rb.y - sp.y) <= 68);
-      if (!sp.infiltrated && (nearRivalBuilding || sp.x >= GRID_X + 20.8 * CELL_W)) {
-        sp.infiltrated = true;
-        this.spyRevealTimer = 24.0;
-
-        let sabotageText = '敌方基地全图视野已点亮 24 秒！';
-        if (nearRivalBuilding && (nearRivalBuilding.defId === 'granary' || nearRivalBuilding.defId === 'foundry')) {
-          this.grain += 90;
-          this.iron += 35;
-          this.coins += 25;
-          this.rivalGrain = Math.max(0, this.rivalGrain - 90);
-          this.rivalIron = Math.max(0, this.rivalIron - 35);
-          sabotageText = '💰 潜入粮仓/工坊窃取 +90粮/+35铁/+25钱，并点亮敌营 24 秒！';
-        } else {
-          // EMP-style sabotage: cripple rival towers & barracks within 260px for 7.5s!
-          let disabled = 0;
-          for (const rb of this.rivalBuildings) {
-            if (Math.hypot(rb.x - sp.x, rb.y - sp.y) <= 270) {
-              rb.disabledTimer = Math.max(rb.disabledTimer, 7.5);
-              disabled++;
+        if (!detectedByTower) {
+          for (const rh of this.rivalHeroes) {
+            if (rh.disabledTimer <= 0 && Math.hypot(rh.x - sp.x, rh.y - sp.y) <= 165) {
+              detectedByTower = true;
+              break;
             }
           }
-          if (disabled > 0) {
-            sabotageText = `⚡ 破坏敌军军械！${disabled} 座敌方建筑瘫痪 7.5s，并点亮敌营 24s！`;
+        }
+        if (detectedByTower) {
+          sp.detectionProgress = Math.min(1, sp.detectionProgress + dt * 0.48);
+          if (sp.detectionProgress >= 1 && sp.stealth) {
+            sp.stealth = false;
+            this.vfx.addText(sp.x, sp.y - 26, '👁 哨塔警戒暴露!', '#ff9b54', 13);
+          }
+        } else {
+          sp.detectionProgress = Math.max(0, sp.detectionProgress - dt * 0.25);
+        }
+      }
+
+      // Check reconnaissance / infiltration completion!
+      const nearRivalBuilding = this.rivalBuildings.find((rb) => Math.hypot(rb.x - sp.x, rb.y - sp.y) <= 72);
+      const reachedDepthX = isCav ? GRID_X + 19.4 * CELL_W : GRID_X + 20.8 * CELL_W;
+      if (!sp.infiltrated && (nearRivalBuilding || sp.x >= reachedDepthX)) {
+        sp.infiltrated = true;
+        this.spyRevealTimer = isCav ? 16.0 : 24.0;
+
+        let reliability: SpyIntelReport['reliability'] = isCav ? 'uncertain' : 'verified';
+        let sabotageText = isCav
+          ? '🐎 轻骑斥候快马掠阵，点亮敌营视野 16 秒！'
+          : '🗡 密探步兵核实敌营真伪，点亮全图视野 24 秒！';
+        let outcomeNote = '';
+
+        const hasUnexposedDecoys = this.rivalDecoys.some((d) => !d.exposed);
+        if (isCav) {
+          if (hasUnexposedDecoys || sp.deceived) {
+            outcomeNote = '⚠ 轻骑疾掠未能抵近核实，敌营疑似藏有「疑兵草人」干扰判断！建议派【🗡 密探步兵】复核。';
+          } else {
+            reliability = 'verified';
+            outcomeNote = '✅ 敌营疑兵已除，轻骑传回准确布防图。';
+          }
+        } else {
+          // Footman spy: expose all decoys within 280px, check counter-intel forged-intel ambush (~22% when rival hound/tower guards the lane)
+          for (const decoy of this.rivalDecoys) {
+            if (!decoy.exposed && Math.hypot(decoy.x - sp.x, decoy.y - sp.y) <= 290) {
+              this.exposeRivalDecoy(decoy, '密探揭穿疑兵假营！');
+            }
+          }
+          const nearEnemyHound = this.guardHounds.some(
+            (h) => h.faction === 'enemy' && h.hp > 0 && Math.hypot(h.x - sp.x, h.y - sp.y) <= 230
+          );
+          const triggeredCounterIntel = nearEnemyHound && Math.random() < 0.28;
+
+          if (triggeredCounterIntel) {
+            reliability = 'forged';
+            sabotageText = '🎭 敌军设下反间诱饵！密探虽惊险脱身，但带回的薄弱战线情报恐已被敌篡改！';
+            outcomeNote = '⚠ 警告：敌营军犬与反间暗哨联动放风，建议再派斥候复核或小心佯攻陷阱！';
+            sound.playAmbushTrap();
+          } else if (nearRivalBuilding && (nearRivalBuilding.defId === 'granary' || nearRivalBuilding.defId === 'foundry')) {
+            this.grain += 90;
+            this.iron += 35;
+            this.coins += 25;
+            this.rivalGrain = Math.max(0, this.rivalGrain - 90);
+            this.rivalIron = Math.max(0, this.rivalIron - 35);
+            sabotageText = '💰 密探潜入粮仓/工坊窃取 +90粮/+35铁/+25钱，并核实敌营真伪 24s！';
+            outcomeNote = '✅ 密探近距核实：已辨明真假建筑并顺手窃得敌军粮饷。';
+            sound.playCombo();
+          } else {
+            let disabled = 0;
+            for (const rb of this.rivalBuildings) {
+              if (Math.hypot(rb.x - sp.x, rb.y - sp.y) <= 270) {
+                rb.disabledTimer = Math.max(rb.disabledTimer, 7.5);
+                disabled++;
+              }
+            }
+            if (disabled > 0) {
+              sabotageText = `⚡ 密探破坏军械！${disabled} 座敌防瘫痪 7.5s，并点亮敌营 24s！`;
+              outcomeNote = '✅ 密探核实真伪并成功破坏敌方军械防线。';
+            } else {
+              outcomeNote = '✅ 密探已成功核实东侧敌营真实布防。';
+            }
+            sound.playCombo();
           }
         }
 
         this.recomputeFogOfWar();
-        this.buildSpyIntelReport(sabotageText);
-        this.vfx.addWave(sp.x, sp.y, 185, '#38f2d8', 0.55);
-        this.vfx.burst(sp.x, sp.y, '#7ef7e6', 20, 140, 4.2);
-        this.vfx.addText(sp.x, sp.y - 34, '🕵 潜入成功 · 敌营布防曝光!', '#5df7e0', 16);
-        this.showToast(`🕵 细作潜入成功！${sabotageText}`, 3.8);
-        this.logEvent('spy', `🕵 细作成功潜入敌营！${sabotageText}`);
-        this.addRadarPing(GRID_X + 21.5 * CELL_W, sp.y, '#38f2d8', '细作情报：点击查看敌营', 6.5);
-        sound.playCombo();
-        // Spy extracts after delivering intel
+        this.buildSpyIntelReport(sp.kind, reliability, sabotageText, outcomeNote);
+        const fxCol = reliability === 'forged' ? '#ff9b54' : isCav ? '#ffd166' : '#38f2d8';
+        this.vfx.addWave(sp.x, sp.y, 185, fxCol, 0.55);
+        this.vfx.burst(sp.x, sp.y, fxCol, 20, 140, 4.2);
+        this.vfx.addText(
+          sp.x,
+          sp.y - 34,
+          reliability === 'forged'
+            ? '🎭 遭遇反间放风 · 情报存疑!'
+            : isCav
+            ? '🐎 轻骑传回敌情!'
+            : '🗡 密探核实敌营布防!',
+          fxCol,
+          16
+        );
+        this.showToast(sabotageText, 3.8);
+        this.logEvent('spy', `${sabotageText} ${outcomeNote}`);
+        this.addRadarPing(
+          GRID_X + 21.5 * CELL_W,
+          sp.y,
+          fxCol,
+          reliability === 'forged' ? '疑似反间假情报' : '军情密报：点击看敌营',
+          6.5
+        );
+        if (isCav) sound.playScoutGallop();
         this.spies.splice(i, 1);
       }
     }
   }
 
-  private buildSpyIntelReport(sabotageText: string): void {
+  private buildSpyIntelReport(
+    sourceKind: SpyKind,
+    reliability: SpyIntelReport['reliability'],
+    sabotageText: string,
+    outcomeNote: string
+  ): void {
     let granaries = 0;
     let foundries = 0;
     let barracks = 0;
@@ -2167,6 +2720,22 @@ export class GameEngine {
       lanePower[rh.row] += 3.5;
     }
 
+    // If Scout Cavalry was fooled by unexposed Rival Decoys, decoys inflate perceived enemy defenses!
+    if (sourceKind === 'scout_cavalry') {
+      for (const decoy of this.rivalDecoys) {
+        if (decoy.exposed) continue;
+        if (decoy.disguiseAs === 'arrow_tower') {
+          towers++;
+          lanePower[decoy.row] += 3.2;
+        } else if (decoy.disguiseAs === 'barracks') {
+          barracks++;
+          lanePower[decoy.row] += 2.2;
+        } else if (decoy.disguiseAs === 'granary') {
+          granaries++;
+        }
+      }
+    }
+
     let weakestRow = 0;
     let strongestRow = 0;
     for (let r = 1; r < ROWS; r++) {
@@ -2174,9 +2743,21 @@ export class GameEngine {
       if (lanePower[r] > lanePower[strongestRow]) strongestRow = r;
     }
 
+    // Counter-intelligence Forged Report deliberately swaps weakestRow to strongestRow to lure player!
+    if (reliability === 'forged') {
+      const realWeak = weakestRow;
+      weakestRow = strongestRow;
+      strongestRow = realWeak;
+    }
+
+    const decoyCount = this.rivalDecoys.filter((d) => d.exposed).length;
+    const houndCount = this.guardHounds.filter((h) => h.faction === 'enemy' && h.hp > 0).length;
+
     this.spyIntel = {
       updatedAtSec: this.elapsedTotal,
       expiresAtSec: this.elapsedTotal + this.spyRevealTimer,
+      sourceKind,
+      reliability,
       rivalEra: this.rivalState.developmentEra ?? 1,
       rivalTech: this.rivalState.techLevel,
       rivalCitadelHp: Math.round(this.enemyFortressHp),
@@ -2186,10 +2767,13 @@ export class GameEngine {
       barracks,
       towers,
       barricades,
+      decoyCount,
+      houndCount,
       heroes: this.rivalHeroes.map((h) => ({ defId: h.defId, name: h.name, row: h.row })),
       weakestRow,
       strongestRow,
       sabotageText,
+      outcomeNote,
       scoutedCount: (this.spyIntel?.scoutedCount ?? 0) + 1
     };
   }
@@ -2233,7 +2817,12 @@ export class GameEngine {
     for (const b of this.buildings) revealCircle(b.x, b.y, 3.3);
     for (const h of this.heroes) revealCircle(h.x, h.y, 3.8);
     for (const a of this.allies) revealCircle(a.x, a.y, 2.8);
-    for (const sp of this.spies) revealCircle(sp.x, sp.y, 3.6);
+    for (const sp of this.spies) {
+      if (sp.faction === 'player') revealCircle(sp.x, sp.y, sp.visionTiles);
+    }
+    for (const hd of this.guardHounds) {
+      if (hd.faction === 'player' && hd.hp > 0) revealCircle(hd.x, hd.y, 2.8);
+    }
     for (const op of this.outposts) {
       if (op.owner === 'player') revealCircle(op.x, op.y, 3.8);
     }
@@ -2506,6 +3095,7 @@ export class GameEngine {
     this.coins += 12;
     const pos = this.cellCenter(row, col);
     this.vfx.addWave(pos.x, pos.y, 70, '#7ef2a6', 0.35);
+    this.vfx.addClickRipple(pos.x, pos.y, '#7ef2a6', 58, 0.42);
     this.vfx.burst(pos.x, pos.y, '#ffe066', 14, 105, 3.8);
     this.vfx.addText(pos.x, pos.y - 24, '🌱 开垦沃土 +45粮/+15铁/+12钱', '#9effc8', 14);
     this.showToast(`🌱 成功开垦沃土良田（${this.reclaimedCount}/${this.reclaimTarget}）！粮仓/工坊建于此处产速 +35%！`, 2.5);
@@ -2740,6 +3330,8 @@ export class GameEngine {
     this.siegeTacticVfx = null;
     this.rivalBuildings = [];
     this.rivalHeroes = [];
+    this.rivalDecoys = [];
+    this.guardHounds = [];
     this.scoutedRivalBuildings = [];
     this.scoutedRivalHeroes = [];
     this.spies = [];
@@ -2873,14 +3465,14 @@ export class GameEngine {
         mode === 'pvp_ai'
           ? `发展争霸 · ${themeDef.shortName}`
           : `联机发展 · ${themeDef.shortName}`,
-      subtitle: '红警双基地争霸：开垦基地→派间谍侦察敌方布防→摧毁敌营建筑与主城决胜！',
+      subtitle: '诸侯双营争霸：开垦基地→派轻骑斥候与密探刺探敌情→防范军犬疑兵、摧毁敌营决胜！',
       mapTheme: theme,
       availableHeroes: ALL_HERO_IDS,
       terrainPreset: devTerrain,
-      enemyStrategy: 'red_alert_rival',
-      strategyName: '🏰 红警双基地博弈',
-      strategyDesc: '敌方在东侧独立建造粮仓、兵营、箭塔与守将！派【🕵 间谍】潜入侦察薄弱战线并窃粮瘫痪防线！',
-      counterTip: '对策：滚轮/按键自由缩放纵览26格大战场，善用雷达小地图与间谍直击敌方经济后排！'
+      enemyStrategy: 'dual_base_rival',
+      strategyName: '🏰 诸侯双营博弈',
+      strategyDesc: '敌营在东侧独立建造粮仓、兵营、箭塔与守将，并布有巡逻军犬与疑兵假营反侦察！',
+      counterTip: '对策：轻骑斥候疾驰绕犬探图，密探步兵隐身识破疑兵窃粮，我方亦可布军犬防敌细作！'
     };
 
     // Seed 8 reclaimable wasteland plots on cols 0..6 and keep opening Era 1 light (scouts only!)
@@ -2894,7 +3486,7 @@ export class GameEngine {
     if (mode === 'pvp_ai') {
       this.pvpAi = new PvpAiCommander({
         difficulty: aiDifficulty,
-        commanderName: opts?.rivalName ?? (aiDifficulty === 'hard' ? '霸主曹操 · 红警AI' : '魏武都督 · 红警AI'),
+        commanderName: opts?.rivalName ?? (aiDifficulty === 'hard' ? '霸主曹操 · 诸侯AI' : '魏武都督 · 诸侯AI'),
         rows: ROWS,
         citadelMaxHp: PVP_ARENA_CONFIG.citadelMaxHp,
         enemyFortressMaxHp: PVP_ARENA_CONFIG.enemyFortressMaxHp,
@@ -2913,13 +3505,13 @@ export class GameEngine {
     this.recomputeFogOfWar();
 
     this.vfx.showBanner(
-      '🏰 红警双基地发展争霸',
-      `西侧我营 · 东侧敌方真实基地笼罩迷雾！开荒建城并派出【🕵 间谍 [I]】潜入侦察敌军布防！`,
+      '🏰 诸侯双营发展争霸',
+      `东侧敌营暗藏军犬与疑兵！派【🐎 轻骑斥候】快探迷雾，派【🗡 密探步兵】识破假营窃粮！`,
       '#6df29c',
       3.4
     );
-    this.showToast('🏰 发展争霸开局！东侧有敌方独立发展基地，点击【🕵 派间谍】侦察布防，滚轮可自由缩放全图！', 3.8);
-    this.logEvent('dev', `🏰 红警双基地发展争霸（${themeDef.shortName} · 26格大战场）开局！`);
+    this.showToast('🏰 发展争霸开局！可派【🐎 情报骑兵】或【🗡 密探步兵】刺探东营，亦可布【🐕 营哨军犬】防敌渗透！', 3.8);
+    this.logEvent('dev', `🏰 诸侯双营发展争霸（${themeDef.shortName} · 26格实景大战场）开局！`);
     this.onModalStateChange?.();
     if (isOnlinePvpMode(mode)) {
       this.onSyncPvpState?.(this.getLocalPeerState());
@@ -3510,7 +4102,7 @@ export class GameEngine {
       }))
     );
     this.initOutposts();
-    this.logEvent('pvp', mode === 'pvp_ai' ? '⚔ 1v1 人机红警对决开始！' : '🌐 1v1 WebRTC 联机对战开始！');
+    this.logEvent('pvp', mode === 'pvp_ai' ? '⚔ 1v1 群雄人机对决开始！' : '🌐 1v1 WebRTC 联机对战开始！');
 
     if (mode === 'pvp_ai') {
       this.pvpAi = new PvpAiCommander({
@@ -4230,6 +4822,7 @@ export class GameEngine {
     this.focusTimer = 10.0;
     sound.sfxFocusLock();
     this.vfx.addWave(target.x, target.y, target.isBoss ? 58 : 40, '#ff4d4d', 0.36);
+    this.vfx.addClickRipple(target.x, target.y, '#ff595e', target.isBoss ? 64 : 44, 0.42);
     this.vfx.addText(target.x, target.y - 34, '🎯 全军集火！', '#ffe07a', 14);
     this.showToast(`🎯 全军优先集火【${target.name}】（10秒，再点取消）`, 2.2);
     this.logEvent('info', `🎯 下达集火令：全军优先锁敌【${target.name}】！`);
@@ -4506,7 +5099,7 @@ export class GameEngine {
     return true;
   }
 
-  placeOnTile(row: number, col: number): boolean {
+  placeOnTile(row: number, col: number, keepSelection = false): boolean {
     const tile = this.tiles[row]?.[col];
     if (!tile || !this.selection) return false;
     if (tile.occupantKind !== 'none') {
@@ -4580,8 +5173,11 @@ export class GameEngine {
       tile.occupantId = b.uid;
       this.inspect = { kind: 'building', uid: b.uid };
       this.vfx.burst(pos.x, pos.y, def.color, 10, 75, 4);
+      this.vfx.addClickRipple(pos.x, pos.y, '#7ef2a6', 54, 0.42);
       sound.playBuild();
-      this.selection = null;
+      if (!keepSelection || !this.canPlaceBuilding(def.id).ok) {
+        this.selection = null;
+      }
       this.advanceTutorial('build');
       if (def.id === 'barracks') {
         this.advanceTutorial('barracks');
@@ -4853,6 +5449,8 @@ export class GameEngine {
       const radius = 165;
       const dmg = Math.round(190 * powMult);
       this.vfx.addWave(x, y, radius, '#ff6d2e', 0.48);
+      this.vfx.addDecal(x, y + 6, 56, 'scorch', 9.0);
+      this.vfx.addClickRipple(x, y, '#ff6d2e', 70, 0.4);
       for (let k = 0; k < 6; k++) {
         const ox = x + (Math.cos((k / 6) * Math.PI * 2) * 58);
         const oy = y + (Math.sin((k / 6) * Math.PI * 2) * 44);
@@ -6802,6 +7400,7 @@ export class GameEngine {
     this.updateEnemies(dt);
     this.updateEnemyStrategy(dt);
     this.updateSpies(dt);
+    this.updateGuardHounds(dt);
     this.updateRivalBase(dt);
     this.updateFogOfWar(dt);
     this.updateProjectiles(dt);
@@ -7401,11 +8000,12 @@ export class GameEngine {
               applyStatus: isFire ? 'fire' : undefined,
               extraStatus: isMeteor ? 'water' : undefined,
               siegeMult: isMeteor ? 2.0 : 1.6,
+              boulderTier: b.level,
               life: 3.4,
-              color: isMeteor ? '#ff9d3b' : isFire ? '#ff6d2e' : '#a38d74'
+              color: isMeteor ? '#ff9d3b' : isFire ? '#ff6d2e' : '#8b8276'
             });
           }
-          sound.playExplosion();
+          sound.playBoulderThrow();
           break;
         }
         case 'barricade': {
@@ -8801,6 +9401,7 @@ export class GameEngine {
           const detonateRadius = 110;
           this.vfx.addWave(p.x, p.y, detonateRadius, '#ff7722', 0.42);
           this.vfx.burst(p.x, p.y, '#ff9438', 22, 145, 4.6);
+          this.vfx.addDecal(p.x, p.y + 8, 46, 'scorch', 8.5);
           this.vfx.triggerShake(5, 0.24);
           this.vfx.addText(p.x, p.y - 26, '💥 火船撞岸爆燃!', '#ffb347', 14);
           sound.playExplosion();
@@ -8866,6 +9467,28 @@ export class GameEngine {
             }
           }
         }
+        if (!hitRival) {
+          for (const hd of this.guardHounds) {
+            if (hd.faction === 'enemy' && hd.hp > 0 && Math.hypot(hd.x - p.x, hd.y - p.y) <= 24) {
+              hd.hp -= p.dmg;
+              this.vfx.burst(p.x, p.y, '#ffb347', 5, 65, 2.8);
+              if (hd.hp <= 0) {
+                this.vfx.addText(hd.x, hd.y - 22, '🐕 击退敌方巡逻军犬!', '#ffe066', 13);
+              }
+              hitRival = true;
+              break;
+            }
+          }
+        }
+        if (!hitRival) {
+          for (const decoy of this.rivalDecoys) {
+            if (!decoy.exposed && Math.hypot(decoy.x - p.x, decoy.y - p.y) <= 34) {
+              this.exposeRivalDecoy(decoy, '箭炮戳穿敌方疑兵草人！');
+              hitRival = true;
+              break;
+            }
+          }
+        }
         if (hitRival) {
           p.pierce--;
           if (p.pierce <= 0) {
@@ -8888,12 +9511,11 @@ export class GameEngine {
         if (p.targetX !== undefined && p.x >= p.targetX - 10) {
           const isFire = p.applyStatus === 'fire';
           const isMeteor = p.extraStatus === 'water';
-          this.vfx.addWave(p.x, p.y, p.splashRadius, isMeteor ? '#ff9d3b' : isFire ? '#ff7034' : '#d9b07e', 0.36);
-          this.vfx.burst(p.x, p.y, isFire ? '#ff7b29' : '#a38d74', isMeteor ? 18 : 12, 120, 4.2);
-          if (isMeteor) {
-            this.vfx.triggerShake(4, 0.2);
-          }
-          sound.playExplosion();
+          this.vfx.addWave(p.x, p.y, p.splashRadius, isMeteor ? '#ff9d3b' : isFire ? '#ff7034' : '#cfc2ae', 0.36);
+          this.vfx.rockBurst(p.x, p.y, isMeteor ? 16 : 12, isMeteor ? 175 : 140, isFire, isMeteor);
+          this.vfx.addDecal(p.x, p.y + 6, isMeteor ? 44 : 34, isFire || isMeteor ? 'scorch' : 'crater', 8.5);
+          this.vfx.triggerShake(isMeteor ? 5.2 : 2.8, isMeteor ? 0.24 : 0.16);
+          sound.playBoulderImpact(isFire || isMeteor);
           if (isFire) {
             const bc = this.worldToCell(p.x, p.y);
             if (bc) {

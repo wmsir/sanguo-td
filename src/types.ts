@@ -154,7 +154,7 @@ export type EnemyStrategyId =
   | 'naval_barrage'
   | 'adaptive_counter'
   | 'siege_breach'
-  | 'red_alert_rival';
+  | 'dual_base_rival';
 
 export interface ActiveStrategyInfo {
   id: EnemyStrategyId;
@@ -417,8 +417,12 @@ export interface RivalBaseSnapshot {
   heroes: RivalBaseHeroSnap[];
 }
 
+export type SpyKind = 'scout_cavalry' | 'scout_infantry';
+
 export interface SpyUnit {
   uid: number;
+  kind: SpyKind;
+  faction: 'player' | 'enemy';
   row: number;
   x: number;
   y: number;
@@ -427,16 +431,51 @@ export interface SpyUnit {
   hp: number;
   maxHp: number;
   speed: number;
+  visionTiles: number;
   stealth: boolean;
   detectionProgress: number; // 0..1
   infiltrated: boolean;
+  deceived?: boolean;
   lifeTimer: number;
   phase: number;
+}
+
+export interface GuardHoundUnit {
+  uid: number;
+  faction: 'player' | 'enemy';
+  row: number;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  patrolMinX: number;
+  patrolMaxX: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  detectRadius: number;
+  barkTimer: number;
+  chasingSpyUid: number | null;
+  facing: 1 | -1;
+  phase: number;
+}
+
+export interface RivalDecoyInstance {
+  uid: number;
+  disguiseAs: 'arrow_tower' | 'barracks' | 'granary';
+  row: number;
+  col: number;
+  x: number;
+  y: number;
+  exposed: boolean;
+  lifeFlash: number;
 }
 
 export interface SpyIntelReport {
   updatedAtSec: number;
   expiresAtSec: number;
+  sourceKind: SpyKind;
+  reliability: 'verified' | 'uncertain' | 'forged';
   rivalEra: 1 | 2 | 3;
   rivalTech: 1 | 2 | 3;
   rivalCitadelHp: number;
@@ -446,10 +485,13 @@ export interface SpyIntelReport {
   barracks: number;
   towers: number;
   barricades: number;
+  decoyCount: number;
+  houndCount: number;
   heroes: Array<{ defId: HeroId; name: string; row: number }>;
   weakestRow: number;
   strongestRow: number;
   sabotageText: string;
+  outcomeNote: string;
   scoutedCount: number;
 }
 
@@ -501,6 +543,7 @@ export interface Projectile {
   sourceHeroUid?: number;
   siegeMult: number;
   isAssaultCrit?: boolean;
+  boulderTier?: BuildingTier;
   life: number;
   color: string;
 }
@@ -648,6 +691,31 @@ export interface Particle {
   life: number;
   maxLife: number;
   gravity?: number;
+  shape?: 'circle' | 'rock' | 'spark' | 'smoke';
+  rot?: number;
+  vrot?: number;
+  drag?: number;
+}
+
+export interface GroundDecal {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  kind: 'crater' | 'scorch' | 'frost';
+  life: number;
+  maxLife: number;
+  seed: number;
+}
+
+export interface ClickRipple {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  color: string;
+  life: number;
+  maxLife: number;
 }
 
 export interface LightningArc {

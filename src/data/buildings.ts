@@ -129,7 +129,7 @@ export const BUILDING_DEFS: Record<BuildingId, BuildingDef> = {
     upgradeGrain: [60, 105],
     upgradeIron: [15, 35],
     roleTag: '产粮/钱',
-    desc: '红警矿场式经济核心：可4阶进阶至皇家太仓，逐级增产粮草、铜钱与自动磁吸！',
+    desc: '屯田产粮经济核心：可4阶进阶至皇家太仓，逐级增产粮草、铜钱与自动磁吸！',
     color: '#c89b3c'
   },
   foundry: {

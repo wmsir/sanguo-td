@@ -28,7 +28,7 @@ export function isOnlinePvpMode(mode: PvpMode): boolean {
 /**
  * Send-Raid units players purchase in 1v1 PvP.
  * Sending a Raid spawns real enemies on the opponent's battlefield AND permanently
- * boosts the sender's Grain/Iron income rate (Red Alert / Legion TD / Line Tower Wars loop).
+ * boosts the sender's Grain/Iron income rate (dual-base RTS / lane-push economy loop).
  */
 export type RaidUnitId =
   | 'raid_infantry'
@@ -472,7 +472,7 @@ export interface PeerStateSync {
   siegeScenarioId?: SiegeScenarioId;
   /** Optional Historical Siege role chosen by the room host */
   siegeHostRole?: SiegeRole;
-  /** Optional rival base layout snapshot for Development Mode Red-Alert Dual-Base P2P sync */
+  /** Optional rival base layout snapshot for Development Mode Dual-Base P2P sync */
   baseSnapshot?: RivalBaseSnapshot;
 }
 
@@ -750,7 +750,7 @@ interface PendingAiRaidPressure {
 
 /**
  * Offline 1v1 AI Rival Commander (`pvp_ai` mode).
- * Simulates a competitive Red-Alert opponent: builds economy, upgrades T1->T2->T3,
+ * Simulates a competitive rival warlord: builds economy, upgrades T1->T2->T3,
  * deploys heroes, sends timed raids across lanes, reacts with battle emotes, and
  * takes siege/raid damage from the human player using the exact same ClientCommand
  * and PeerStateSync contract as WebRTC P2P multiplayer!
@@ -1131,7 +1131,7 @@ export class PvpAiCommander {
       out.push(createEmoteCommand('attack_mid'));
     }
 
-    // Simulated Red Alert economy
+    // Simulated dual-base economy
     const baseGrainRate = (8.5 + this.buildingCount * 1.15) * paceMult + this.raidIncomeGrain;
     const baseIronRate = (2.8 + this.buildingCount * 0.42) * paceMult + this.raidIncomeIron;
     this.grain += baseGrainRate * dt;

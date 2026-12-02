@@ -553,6 +553,44 @@ class SoundEngine {
     this.tone(1318.5, 1760, 0.09, 'sine', 0.06, 0.045);
   }
 
+  /** Heavy wooden sling whip + taut rope release when trebuchet launches a boulder */
+  playBoulderThrow(): void {
+    this.noise(0.11, 520, 0.09);
+    this.tone(165, 92, 0.14, 'triangle', 0.11, 0);
+    this.tone(240, 120, 0.09, 'sine', 0.07, 0.03);
+  }
+
+  /** Ground-shaking granite boulder smash + shattering rock chips */
+  playBoulderImpact(isFire = false): void {
+    this.tone(105, 36, 0.28, 'sine', 0.2, 0);
+    this.noise(0.18, 340, 0.15);
+    this.noise(0.11, 1450, 0.085);
+    if (isFire) {
+      this.tone(220, 95, 0.22, 'sawtooth', 0.06, 0.03);
+    }
+  }
+
+  /** Sharp guard hound double-bark when sniffing out a stealth spy */
+  playDogBark(): void {
+    this.tone(360, 180, 0.09, 'sawtooth', 0.085, 0);
+    this.noise(0.06, 950, 0.075);
+    this.tone(410, 195, 0.1, 'sawtooth', 0.09, 0.12);
+  }
+
+  /** Fast cavalry hoof-beat cadence when deploying a Scout Cavalry rider */
+  playScoutGallop(): void {
+    this.noise(0.04, 620, 0.07);
+    this.tone(180, 110, 0.06, 'triangle', 0.07, 0);
+    this.tone(160, 95, 0.06, 'triangle', 0.07, 0.08);
+    this.tone(210, 125, 0.07, 'triangle', 0.075, 0.16);
+  }
+
+  /** Alert gong / snap when a spy is caught or counter-intelligence deception triggers */
+  playAmbushTrap(): void {
+    this.tone(310, 140, 0.22, 'sawtooth', 0.095, 0);
+    this.tone(220, 98, 0.28, 'triangle', 0.11, 0.11);
+  }
+
   sfxFocusLock(): void {
     this.playFocusLock();
   }

@@ -13,6 +13,7 @@ import {
   STAGE_H,
   VIEW_W
 } from '../engine/game';
+import { Projectile } from '../types';
 import { AssetKey, assets } from './assets';
 import {
   drawAllySprite,
@@ -20,10 +21,12 @@ import {
   drawBuildingSprite,
   drawEnemySprite,
   drawFocusTargetMarker,
+  drawGuardHoundSprite,
   drawHeroSprite,
   drawLandFlameWave,
   drawResourceOrb,
   drawRivalBuildingSprite,
+  drawRivalDecoySprite,
   drawRivalHeroSprite,
   drawSiegeTacticVfx,
   drawSiegeWallEmbellishments,
@@ -44,7 +47,7 @@ const AMBIENT_MOTES = Array.from({ length: 42 }, (_, i) => ({
 }));
 
 // Cached seamless stitched panoramas keyed per mapTheme+worldW+enemyFortressX+src:
-// Supports both 15-col Classic (2080x560) and 26-col Red-Alert Dual-Base (3224x560) with ZERO internal seams!
+// Supports both 15-col Classic (2080x560) and 26-col Three Kingdoms Dual-Base (3224x560) with ZERO internal seams!
 const cachedPanoramas = new Map<string, HTMLCanvasElement>();
 
 function getStitchedPanorama(
@@ -229,6 +232,9 @@ export function renderGame(
   // 2. Photorealistic Special Terrain Tiles (Water Shoals, Oil Grass, Stone Highlands) + Tactical Grid Markers
   drawGridAndTerrain(ctx, game, timeSec);
 
+  // 2a0. Persistent Ground Impact Decals (Sunken Stone Craters, Scorched Blast Marks, Frost Cracks)
+  drawGroundDecals(ctx, game, timeSec);
+
   // 2a. Col 0 City Wall Medical Camp Emerald Recovery Zone (visible when any deployed hero is wounded!)
   drawMedicalCampZone(ctx, game, timeSec);
 
@@ -267,9 +273,10 @@ export function renderGame(
   // 4b. Inspected Unit Live Range & Aura Overlay
   drawSelectedRangeOverlay(ctx, game);
 
-  // 5. Placement Hover Preview, Hero Reposition Preview, Commander Tactical Reticle & Guided Tutorial Highlight
+  // 5. Placement Hover Preview, Semantic Hover Feedback, Hero Reposition Preview, Commander Reticle & Tutorial
   drawTutorialHighlights(ctx, game, timeSec);
-  drawPlacementPreview(ctx, game);
+  drawPlacementPreview(ctx, game, timeSec);
+  drawHoverInteractFeedback(ctx, game, timeSec);
   drawRepositionPreview(ctx, game, timeSec);
   drawCommanderReticle(ctx, game, timeSec);
 
@@ -312,11 +319,30 @@ export function renderGame(
       });
     }
   }
+  // Eastern Rival Decoy Dummy Camps (`game.rivalDecoys`: disguised under live/memory fog, exposed as straw frames!)
+  for (const decoy of game.rivalDecoys) {
+    const decoyFog = fogActive ? game.getFogAtCell(decoy.row, decoy.col) : 2;
+    if (decoyFog === 0) continue;
+    const isGhost = fogActive && decoyFog === 1;
+    items.push({
+      y: decoy.y,
+      fn: () => drawRivalDecoySprite(ctx, decoy, timeSec, isGhost)
+    });
+  }
 
   for (const art of game.artisans) {
     items.push({
       y: art.y + 0.5,
       fn: () => drawArtisanSprite(ctx, art.x, art.y, art.state, art.facing, art.phase, timeSec)
+    });
+  }
+  // Friendly & Enemy Patrolling Guard Wolfhounds (`game.guardHounds`: player hounds always visible, enemy hounds veiled by fog!)
+  for (const hound of game.guardHounds) {
+    if (hound.hp <= 0) continue;
+    if (hound.faction === 'enemy' && fogActive && game.getFogAtWorld(hound.x, hound.y) < 2) continue;
+    items.push({
+      y: hound.y + 1.5,
+      fn: () => drawGuardHoundSprite(ctx, hound, timeSec)
     });
   }
   const speakingHeroId = sound.getSpeakingHeroId();
@@ -397,17 +423,20 @@ export function renderGame(
     drawFogOfWar(ctx, game, timeSec);
   }
 
-  // 8c. Stealth Spies (`game.spies`) rendered crisp above Fog of War so player tracks infiltration!
+  // 8c. Scouts & Stealth Spies (`game.spies`): player scouts always visible above fog; enemy spies visible only when detected & outside fog!
   for (const sp of game.spies) {
-    if (sp.hp > 0) {
-      drawSpySprite(ctx, sp, timeSec);
+    if (sp.hp <= 0) continue;
+    if (sp.faction === 'enemy') {
+      if (fogActive && game.getFogAtWorld(sp.x, sp.y) < 2) continue;
+      if (sp.kind === 'scout_infantry' && sp.stealth && sp.detectionProgress <= 0.2) continue;
     }
+    drawSpySprite(ctx, sp, timeSec);
   }
 
   // 9. Additive Combat VFX (Shockwaves, Multi-branch Lightning, Embers, Floating Damage)
   drawVfx(ctx, game);
 
-  // 9b. Red-Alert Left-Drag Marquee Box Selection Rectangle (World Space)
+  // 9b. Tactical Left-Drag Marquee Box Selection Rectangle (World Space)
   if (game.marqueeRect) {
     const rx = Math.min(game.marqueeRect.startX, game.marqueeRect.curX);
     const ry = Math.min(game.marqueeRect.startY, game.marqueeRect.curY);
@@ -428,7 +457,7 @@ export function renderGame(
   // 10. Map-Specific Atmospheric Sunbeams, Biome Ambiance Particles & Vignette
   drawAtmosphere(ctx, timeSec, game.cameraX, game.selectedMapTheme, Boolean(options?.lowPower));
 
-  // 10b. Red-Alert Scroll Edge Indicators & Offscreen Threat Arrows
+  // 10b. Battlefield Scroll Edge Indicators & Offscreen Threat Arrows
   drawEdgePanHints(ctx, game, timeSec);
 
   // 10c. Active Foundry Masterwork Army-Wide Buff Pill
@@ -671,7 +700,7 @@ function drawFogOfWar(ctx: CanvasRenderingContext2D, game: GameEngine, time: num
     const promptX = GRID_X + 21.5 * CELL_W;
     const promptY = GRID_Y + ROWS * CELL_H * 0.5;
     const pulse = 0.74 + 0.26 * Math.sin(time * 3.2);
-    const label = '☁ 未知敌营 · 派间谍 [I] 侦察';
+    const label = '☁ 未知敌营 · 派斥候 [C] / 密探 [I] 侦察';
     ctx.font = 'bold 14px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -739,8 +768,8 @@ function drawFogOfWar(ctx: CanvasRenderingContext2D, game: GameEngine, time: num
     ctx.lineTo(rx + rw, ry + rh - L);
     ctx.stroke();
 
-    // Glowing `🛰 间谍明视 · 剩余 Xs` Recon Pill centered at top of scanner frame
-    const reconLabel = `🛰 间谍全图明视 · 剩余 ${Math.ceil(game.spyRevealTimer)}s`;
+    // Glowing `👁 斥候明视 · 剩余 Xs` Recon Pill centered at top of scanner frame
+    const reconLabel = `👁 敌营全图明视 · 剩余 ${Math.ceil(game.spyRevealTimer)}s`;
     ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1434,7 +1463,7 @@ function drawSelectedRangeOverlay(ctx: CanvasRenderingContext2D, game: GameEngin
   ctx.restore();
 }
 
-function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine): void {
+function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
   if (!game.selection || !game.hoverCell) return;
   const { row, col } = game.hoverCell;
   const tile = game.tiles[row]?.[col];
@@ -1443,6 +1472,7 @@ function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine): 
   const x = GRID_X + col * CELL_W;
   const y = GRID_Y + row * CELL_H;
   const canPlace = game.canPlaceSelectionOnTile(row, col);
+  const center = game.cellCenter(row, col);
 
   ctx.save();
   ctx.fillStyle = canPlace ? 'rgba(92, 232, 136, 0.22)' : 'rgba(255, 76, 76, 0.28)';
@@ -1459,7 +1489,6 @@ function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine): 
   const img = assets.get(previewKey);
   if (img) {
     ctx.globalAlpha = canPlace ? 0.62 : 0.3;
-    const center = game.cellCenter(row, col);
     const aspect = img.naturalWidth / img.naturalHeight;
     const h = 84;
     const w = Math.min(92, h * aspect);
@@ -1467,17 +1496,357 @@ function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine): 
     ctx.globalAlpha = 1;
   }
 
+  const isMountain = tile.terrain === 'mountain';
+  const isHighland = tile.terrain === 'highland';
+  const elevBonus = isMountain ? 2.0 : isHighland ? 1.8 : 0;
+
   if (canPlace && game.selection.kind === 'hero') {
     const def = HERO_DEFS[game.selection.id];
-    const center = game.cellCenter(row, col);
-    const elevBonus = tile.terrain === 'mountain' ? 2.0 : tile.terrain === 'highland' ? 1.8 : 0;
-    const rangePx = (def.rangeTiles + elevBonus) * CELL_W;
+    const baseRange = def.rangeTiles * CELL_W;
+    const rangePx =
+      (def.rangeTiles <= 1.8 ? Math.max(baseRange, CELL_H * 1.42) : baseRange) + elevBonus * CELL_W;
     ctx.beginPath();
     ctx.arc(center.x, center.y, rangePx, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 214, 102, 0.52)';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([6, 6]);
+    ctx.fillStyle = 'rgba(255, 214, 102, 0.05)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 214, 102, 0.58)';
+    ctx.lineWidth = 1.65;
+    ctx.setLineDash([7, 5]);
+    ctx.lineDashOffset = -time * 22;
     ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (canPlace && game.selection.kind === 'building') {
+    const bId = game.selection.id;
+    const spec = getBuildingTierSpec(bId, 1);
+
+    if (bId === 'arrow_tower' || bId === 'trebuchet') {
+      // Exact tower / trebuchet firing range dashed circle (including Highland +1.8 / Mountain +2.0 bonus!)
+      const baseTiles = bId === 'arrow_tower' ? 4.2 : 6.5;
+      const rangePx = (baseTiles + (spec.rangeBonusTiles ?? 0) + elevBonus) * CELL_W;
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, rangePx, 0, Math.PI * 2);
+      ctx.fillStyle = bId === 'trebuchet' ? 'rgba(255, 178, 86, 0.055)' : 'rgba(255, 224, 118, 0.05)';
+      ctx.fill();
+      ctx.strokeStyle = bId === 'trebuchet' ? 'rgba(255, 188, 92, 0.65)' : 'rgba(255, 224, 118, 0.62)';
+      ctx.lineWidth = 1.7;
+      ctx.setLineDash([8, 6]);
+      ctx.lineDashOffset = -time * 22;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (bId === 'granary' || bId === 'foundry' || bId === 'barricade') {
+      // Support / defense aura radius circle + highlight all neighboring friendly heroes & buildings covered!
+      const auraTiles =
+        bId === 'foundry'
+          ? spec.auraRadiusTiles ?? 1.85
+          : bId === 'granary'
+          ? spec.magnetRadiusTiles ?? spec.auraRadiusTiles ?? 1.65
+          : spec.auraRadiusTiles ?? 1.55;
+      const auraPx = auraTiles * CELL_W;
+      const auraStroke =
+        bId === 'foundry'
+          ? 'rgba(255, 168, 72, 0.72)'
+          : bId === 'granary'
+          ? 'rgba(116, 240, 156, 0.7)'
+          : 'rgba(112, 214, 255, 0.72)';
+      const auraFill =
+        bId === 'foundry'
+          ? 'rgba(255, 162, 62, 0.08)'
+          : bId === 'granary'
+          ? 'rgba(104, 232, 146, 0.075)'
+          : 'rgba(104, 206, 255, 0.08)';
+
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, auraPx, 0, Math.PI * 2);
+      ctx.fillStyle = auraFill;
+      ctx.fill();
+      ctx.strokeStyle = auraStroke;
+      ctx.lineWidth = 1.75;
+      ctx.setLineDash([7, 5]);
+      ctx.lineDashOffset = -time * 20;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Gently illuminate friendly heroes & buildings inside aura coverage!
+      const pulse = 0.65 + 0.35 * Math.sin(time * 6.5);
+      for (const h of game.heroes) {
+        if (h.hp > 0 && Math.hypot(h.x - center.x, h.y - center.y) <= auraPx) {
+          ctx.strokeStyle = auraStroke;
+          ctx.globalAlpha = 0.75 * pulse;
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.ellipse(h.x, h.y + 28, 30, 11, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      for (const b of game.buildings) {
+        if (b.hp > 0 && Math.hypot(b.x - center.x, b.y - center.y) <= auraPx) {
+          ctx.strokeStyle = auraStroke;
+          ctx.globalAlpha = 0.68 * pulse;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.ellipse(b.x, b.y + 27, 40, 15, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // High-Ground / Mountain Peak Tactical Elevation Callout (`▲ 制高点 射程+X格 伤+20%`)
+  const getsElevation =
+    canPlace &&
+    elevBonus > 0 &&
+    (game.selection.kind === 'hero' ||
+      game.selection.id === 'arrow_tower' ||
+      game.selection.id === 'trebuchet');
+  if (getsElevation) {
+    const elevLabel = isMountain
+      ? '▲ 险峰制高点 射程+2.0格 伤+20%'
+      : '▲ 制高点 射程+1.8格 伤+20%';
+    const bob = Math.sin(time * 5.6) * 2.2;
+    const by = Math.max(18, y - 14 + bob);
+    ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(elevLabel).width + 14;
+    ctx.fillStyle = 'rgba(28, 18, 6, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(center.x - tw * 0.5, by - 9, tw, 18, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#ffd666';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.fillStyle = '#fff0a8';
+    ctx.fillText(elevLabel, center.x, by + 0.5);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Draws an understated breathing ground highlight ring & crisp Chinese action tooltip when
+ * hovering interactive battlefield objects (wasteland, supply crate, upgradable building,
+ * full-rage hero, or focusable enemy) outside placement/skill modes.
+ */
+function drawHoverInteractFeedback(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+  if (
+    !game.hoverWorldPos ||
+    game.selection !== null ||
+    game.activeCommanderSkill !== null ||
+    game.repositionHeroUid !== null
+  ) {
+    return;
+  }
+
+  const hint = game.getHoverInteractHint(game.hoverWorldPos.x, game.hoverWorldPos.y);
+  if (
+    hint.kind === 'none' ||
+    hint.kind === 'place_ok' ||
+    hint.kind === 'place_bad' ||
+    hint.kind === 'skill' ||
+    hint.kind === 'reposition' ||
+    hint.x === undefined ||
+    hint.y === undefined
+  ) {
+    return;
+  }
+
+  const pulse = 0.62 + 0.38 * Math.sin(time * 6.2);
+  const accent =
+    hint.color ??
+    (hint.kind === 'wasteland'
+      ? '#7ef2a6'
+      : hint.kind === 'crate'
+      ? '#ffd666'
+      : hint.kind === 'enemy'
+      ? '#ff6b6b'
+      : '#ffe082');
+
+  const isBuilding = hint.kind === 'building';
+  const isWasteland = hint.kind === 'wasteland';
+  const isEnemy = hint.kind === 'enemy';
+  const footY = isWasteland ? hint.y + 4 : isBuilding ? hint.y + 28 : isEnemy ? hint.y + 22 : hint.y + 28;
+  const rx = isBuilding ? 44 : isWasteland ? 40 : isEnemy ? 26 : 33;
+  const ry = rx * 0.37;
+
+  ctx.save();
+  // Subtle luminous breathing hover ring at entity's feet
+  ctx.strokeStyle = accent;
+  ctx.globalAlpha = 0.55 + 0.32 * pulse;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.ellipse(hint.x, footY, rx + pulse * 2.5, ry + pulse * 1.0, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.14 + 0.08 * pulse;
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.ellipse(hint.x, footY, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Compact dark-lacquer Chinese action pill floating neatly above hovered target
+  if (hint.label) {
+    const labelY = Math.max(
+      18,
+      hint.y - (isBuilding ? 66 : isWasteland ? 32 : isEnemy ? 50 : 72) + Math.sin(time * 5.2) * 1.6
+    );
+    ctx.globalAlpha = 0.96;
+    ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(hint.label).width + 14;
+    const ph = 17;
+    ctx.fillStyle = 'rgba(14, 10, 7, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(hint.x - tw * 0.5, labelY - ph * 0.5, tw, ph, 5);
+    ctx.fill();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+    ctx.fillStyle = '#fff5dc';
+    ctx.fillText(hint.label, hint.x, labelY + 0.4);
+    ctx.textBaseline = 'alphabetic';
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws persistent ground impact decals (`crater`, `scorch`, `frost`) flat on the battlefield floor
+ * beneath all buildings, heroes, and troops.
+ */
+function drawGroundDecals(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+  if (game.vfx.decals.length === 0) return;
+
+  ctx.save();
+  for (const d of game.vfx.decals) {
+    const lifeRatio = Math.max(0, Math.min(1, d.life / Math.max(0.01, d.maxLife)));
+    // Stay crisp for most of lifetime, fade smoothly in final 28%
+    const alpha = lifeRatio < 0.28 ? lifeRatio / 0.28 : 1;
+    const rx = d.radius;
+    const ry = d.radius * 0.43;
+
+    ctx.save();
+    ctx.translate(d.x, d.y);
+    ctx.globalAlpha = alpha;
+
+    if (d.kind === 'crater') {
+      // 1. Sunken dark-earth impact pit with sunlit bottom-right rim bevel
+      const pitGrad = ctx.createRadialGradient(-rx * 0.14, -ry * 0.16, rx * 0.12, 0, 0, rx);
+      pitGrad.addColorStop(0, 'rgba(14, 10, 7, 0.72)');
+      pitGrad.addColorStop(0.58, 'rgba(34, 24, 16, 0.54)');
+      pitGrad.addColorStop(0.84, 'rgba(98, 76, 52, 0.36)');
+      pitGrad.addColorStop(1, 'rgba(98, 76, 52, 0)');
+      ctx.fillStyle = pitGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sunlit displaced earth ridge lip along lower-right edge
+      ctx.strokeStyle = 'rgba(176, 146, 108, 0.42)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(0, 0.5, rx * 0.8, ry * 0.8, 0, 0.12, Math.PI * 0.88);
+      ctx.stroke();
+
+      // 5 deterministic radial ground-fracture cracks radiating out from impact pit
+      ctx.strokeStyle = 'rgba(18, 12, 8, 0.62)';
+      ctx.lineWidth = 1.25;
+      ctx.lineCap = 'round';
+      for (let k = 0; k < 5; k++) {
+        const a = d.seed * 0.7 + k * ((Math.PI * 2) / 5) + Math.sin(d.seed + k * 2.1) * 0.24;
+        const innerR = rx * 0.24;
+        const outerR = rx * (0.85 + ((k * 17 + Math.round(d.seed * 10)) % 4) * 0.08);
+        const midR = (innerR + outerR) * 0.54;
+        const bend = (k % 2 === 0 ? 1 : -1) * 0.18;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * innerR, Math.sin(a) * innerR * 0.44);
+        ctx.lineTo(Math.cos(a + bend) * midR, Math.sin(a + bend) * midR * 0.44);
+        ctx.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR * 0.44);
+        ctx.stroke();
+      }
+
+      // 6 scattered granite stone pebbles resting around crater rim
+      for (let s = 0; s < 6; s++) {
+        const a = d.seed * 1.3 + s * 1.04 + (s % 2) * 0.22;
+        const dist = rx * (0.68 + ((s * 7) % 4) * 0.11);
+        const px = Math.cos(a) * dist;
+        const py = Math.sin(a) * dist * 0.46;
+        const pr = 1.6 + (s % 3) * 0.75;
+        ctx.fillStyle = s % 2 === 0 ? '#7d7366' : '#a89e8e';
+        ctx.beginPath();
+        ctx.moveTo(px - pr, py);
+        ctx.lineTo(px - pr * 0.3, py - pr * 0.85);
+        ctx.lineTo(px + pr * 0.9, py - pr * 0.35);
+        ctx.lineTo(px + pr * 0.6, py + pr * 0.7);
+        ctx.lineTo(px - pr * 0.5, py + pr * 0.65);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (d.kind === 'scorch') {
+      // Charred soot-black blast scorch mark + fading crimson-orange glowing ember veins!
+      const sGrad = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx * 1.05);
+      sGrad.addColorStop(0, 'rgba(10, 6, 4, 0.82)');
+      sGrad.addColorStop(0.52, 'rgba(26, 15, 10, 0.62)');
+      sGrad.addColorStop(0.82, 'rgba(54, 28, 16, 0.28)');
+      sGrad.addColorStop(1, 'rgba(40, 20, 12, 0)');
+      ctx.fillStyle = sGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx * 1.05, ry * 1.05, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle glowing embers lingering in freshly scorched blast center
+      if (lifeRatio > 0.32) {
+        const emberStr = ((lifeRatio - 0.32) / 0.68) * (0.55 + 0.45 * Math.sin(time * 9 + d.seed));
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const eg = ctx.createRadialGradient(0, 0, 1, 0, 0, rx * 0.56);
+        eg.addColorStop(0, `rgba(255, 138, 42, ${0.42 * emberStr})`);
+        eg.addColorStop(0.6, `rgba(220, 52, 16, ${0.22 * emberStr})`);
+        eg.addColorStop(1, 'rgba(180, 24, 8, 0)');
+        ctx.fillStyle = eg;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx * 0.56, ry * 0.56, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Radial blast fissures
+      ctx.strokeStyle = 'rgba(12, 7, 5, 0.65)';
+      ctx.lineWidth = 1.2;
+      for (let k = 0; k < 5; k++) {
+        const a = d.seed + k * ((Math.PI * 2) / 5);
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * rx * 0.18, Math.sin(a) * ry * 0.18);
+        ctx.lineTo(Math.cos(a + 0.12) * rx * 0.82, Math.sin(a + 0.12) * ry * 0.82);
+        ctx.stroke();
+      }
+    } else {
+      // Crystalline pale-ice frost shatter decal
+      const fg = ctx.createRadialGradient(0, 0, 2, 0, 0, rx);
+      fg.addColorStop(0, 'rgba(196, 244, 255, 0.42)');
+      fg.addColorStop(0.65, 'rgba(102, 206, 248, 0.24)');
+      fg.addColorStop(1, 'rgba(80, 180, 235, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(218, 250, 255, 0.55)';
+      ctx.lineWidth = 1.1;
+      for (let k = 0; k < 6; k++) {
+        const a = d.seed + k * (Math.PI / 3);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * rx * 0.82, Math.sin(a) * ry * 0.82);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -1609,10 +1978,335 @@ function drawCommanderReticle(ctx: CanvasRenderingContext2D, game: GameEngine, t
   ctx.restore();
 }
 
+/**
+ * Builds deterministic 9–11-vertex irregular angular rock polygon vertices seeded by `uid`.
+ */
+function buildBoulderVertices(uid: number, baseR: number): Array<{ x: number; y: number }> {
+  const count = 9 + (Math.abs(uid) % 3); // 9, 10, or 11 natural rock facets
+  const verts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < count; i++) {
+    const baseA = (i * Math.PI * 2) / count;
+    const aJitter = Math.sin(uid * 3.17 + i * 2.41) * 0.14;
+    const rScale = 0.8 + 0.32 * (0.5 + 0.5 * Math.sin(uid * 1.93 + i * 3.73));
+    const ang = baseA + aJitter;
+    const rad = baseR * rScale;
+    verts.push({ x: Math.cos(ang) * rad, y: Math.sin(ang) * rad });
+  }
+  return verts;
+}
+
+/**
+ * Renders a photorealistic tumbling 3D faceted siege boulder (`boulder`) with tier-specific materiality:
+ * - Lv.1 Plain Granite (`!isFire && !isMeteor`): 100% rough sunlit granite polyhedron (ZERO orange ring!)
+ * - Lv.2–3 Fire Boulder (`applyStatus === 'fire'`): charred granite wrapped in iron straps + glowing magma fissures + smoke
+ * - Lv.4 Meteorite (`extraStatus === 'water'`): jagged obsidian basalt + molten gold magma cracks + supersonic shock cone
+ */
+function drawBoulderProjectile(ctx: CanvasRenderingContext2D, p: Projectile, time: number): void {
+  const tier = p.boulderTier ?? 1;
+  const isMeteor = p.extraStatus === 'water' || tier >= 4;
+  const isFire = !isMeteor && (p.applyStatus === 'fire' || tier >= 2);
+  const isPlainGranite = !isFire && !isMeteor;
+
+  // Parabolic progress (works seamlessly for both rightward player & leftward rival trebuchets!)
+  let prog = 0.5;
+  let lift = 0;
+  if (p.startX !== undefined && p.targetX !== undefined && p.arcHeight) {
+    const span = Math.abs(p.targetX - p.startX);
+    const traveled = Math.abs(p.x - p.startX);
+    prog = span > 1 ? Math.max(0, Math.min(1, traveled / span)) : 0.5;
+    lift = Math.sin(prog * Math.PI) * p.arcHeight;
+  }
+
+  // Perspective depth scale: swells from 0.86 -> 1.24 at parabolic apex for visceral volume!
+  const apexSin = Math.sin(prog * Math.PI);
+  const perspScale = 0.86 + apexSin * 0.38;
+  const dirX = p.vx >= 0 ? 1 : -1;
+
+  // 1. Subtle landing-zone stone impact warning ring during final 35% descent!
+  if (prog > 0.65 && p.targetX !== undefined && p.targetY !== undefined) {
+    const landU = (prog - 0.65) / 0.35;
+    const warnR = Math.max(12, (p.splashRadius || 48) * (0.72 - landU * 0.34));
+    ctx.save();
+    ctx.strokeStyle = isMeteor
+      ? `rgba(255, 198, 86, ${0.22 + landU * 0.48})`
+      : isFire
+      ? `rgba(255, 134, 58, ${0.2 + landU * 0.42})`
+      : `rgba(226, 214, 192, ${0.18 + landU * 0.38})`;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.ellipse(p.targetX, p.targetY + 6, warnR, warnR * 0.42, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.translate(p.x, p.y);
+
+  // 2. Altitude-reactive dynamic ground shadow (soft & wide at apex, tight & dark right before smash!)
+  const shRx = (12.5 + lift * 0.045) * (isMeteor ? 1.16 : 1);
+  const shRy = shRx * 0.42;
+  const shAlpha = Math.max(0.14, 0.48 - lift * 0.0028);
+  ctx.fillStyle = `rgba(10, 8, 5, ${shAlpha})`;
+  ctx.beginPath();
+  ctx.ellipse(0, 12, shRx, shRy, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Elevate to airborne stone position
+  ctx.translate(0, -lift);
+
+  const baseR = (isMeteor ? 14.8 : isFire ? 12.8 : 12.6) * perspScale;
+  const flightAng = Math.atan2(p.vy - Math.cos(prog * Math.PI) * (p.arcHeight ?? 70) * 1.4, p.vx);
+
+  // 3. Tier-specific flight trails BEHIND the sculpted stone (never obscuring the stone facets!)
+  if (isPlainGranite) {
+    // Faint aerodynamic pale wind-whoosh arcs + falling grey dust chips (ZERO fire/orange!)
+    ctx.save();
+    ctx.rotate(flightAng);
+    ctx.strokeStyle = 'rgba(228, 222, 210, 0.38)';
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(2, 0, baseR + 3.2, -0.72, 0.72);
+    ctx.stroke();
+
+    // 3 tiny flaking granite dust chips trailing behind
+    for (let c = 0; c < 3; c++) {
+      const cp = (time * 4.2 + c * 0.33 + p.uid * 0.19) % 1;
+      const cx = -baseR * 0.9 - cp * 22;
+      const cy = Math.sin(p.uid + c * 2.5) * 6 + cp * 5;
+      ctx.fillStyle = c % 2 === 0 ? `rgba(168, 158, 144, ${(1 - cp) * 0.65})` : `rgba(116, 108, 96, ${(1 - cp) * 0.55})`;
+      ctx.fillRect(cx - 1.5, cy - 1.5, 2.8, 2.4);
+    }
+    ctx.restore();
+  } else {
+    // Layered charcoal smoke plumes + leaping molten sparks trailing behind Fire/Meteor boulders
+    ctx.save();
+    ctx.rotate(flightAng);
+    for (let s = 0; s < 4; s++) {
+      const sp = (time * 3.4 + s * 0.25 + p.uid * 0.13) % 1;
+      const sx = -baseR * 0.7 - sp * 34;
+      const sy = Math.sin(time * 12 + s * 2.1 + p.uid) * (3 + sp * 5);
+      const sr = (4.5 + sp * 7.5) * perspScale;
+      const sa = Math.sin(sp * Math.PI) * (isMeteor ? 0.52 : 0.42);
+      const sg = ctx.createRadialGradient(sx, sy, 1, sx, sy, sr);
+      sg.addColorStop(0, `rgba(38, 30, 26, ${sa})`);
+      sg.addColorStop(1, 'rgba(20, 16, 14, 0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (let e = 0; e < (isMeteor ? 6 : 4); e++) {
+      const ep = (time * 5.2 + e * 0.18 + p.uid * 0.23) % 1;
+      const ex = -baseR * 0.5 - ep * 32;
+      const ey = ((e % 2 === 0 ? 1 : -1) * (3 + (e % 3) * 3.5)) * (0.5 + ep * 0.6);
+      const ea = (1 - ep) * 0.92;
+      ctx.fillStyle = isMeteor
+        ? e % 2 === 0
+          ? `rgba(255, 244, 178, ${ea})`
+          : `rgba(255, 166, 46, ${ea})`
+        : e % 2 === 0
+        ? `rgba(255, 224, 128, ${ea})`
+        : `rgba(255, 108, 32, ${ea})`;
+      ctx.beginPath();
+      ctx.arc(ex, ey, (2.1 - ep * 1.1) * perspScale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Tier 4 Meteorite supersonic shockwave air-cone slicing ahead of the obsidian boulder!
+    if (isMeteor) {
+      ctx.strokeStyle = 'rgba(255, 232, 148, 0.78)';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(3, 0, baseR + 4.5, -0.88, 0.88);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 138, 42, 0.45)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(6, 0, baseR + 8, -0.68, 0.68);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 4. Tumbling 9–11-Vertex Sculpted 3D Rock Polyhedron!
+  const tumbleRot = dirX * (time * 6.2 + p.uid * 1.7);
+  const verts = buildBoulderVertices(p.uid, baseR);
+
+  ctx.save();
+  ctx.rotate(tumbleRot);
+
+  // Build main irregular polygon path
+  const tracePoly = () => {
+    ctx.beginPath();
+    ctx.moveTo(verts[0].x, verts[0].y);
+    for (let i = 1; i < verts.length; i++) ctx.lineTo(verts[i].x, verts[i].y);
+    ctx.closePath();
+  };
+
+  // Volumetric top-left sunlit -> mid-tone -> deep underside rock shading
+  // Note: counter-rotate lighting vector so top-left sun stays consistent even as boulder tumbles!
+  const sunX = Math.cos(-tumbleRot - 2.35) * baseR;
+  const sunY = Math.sin(-tumbleRot - 2.35) * baseR;
+  const bodyGrad = ctx.createLinearGradient(sunX, sunY, -sunX, -sunY);
+  if (isMeteor) {
+    bodyGrad.addColorStop(0, '#726a7a');
+    bodyGrad.addColorStop(0.42, '#342f3d');
+    bodyGrad.addColorStop(0.78, '#1b1822');
+    bodyGrad.addColorStop(1, '#0d0b12');
+  } else if (isFire) {
+    bodyGrad.addColorStop(0, '#9c8f80');
+    bodyGrad.addColorStop(0.45, '#5d534a');
+    bodyGrad.addColorStop(0.8, '#332d28');
+    bodyGrad.addColorStop(1, '#1d1916');
+  } else {
+    // 100% Authentic Natural Rough Granite Shading (warm lit grey -> cool granite -> deep dark cleft)
+    bodyGrad.addColorStop(0, '#beb3a3');
+    bodyGrad.addColorStop(0.28, '#8d8273');
+    bodyGrad.addColorStop(0.58, '#6f665a');
+    bodyGrad.addColorStop(0.82, '#4b443c');
+    bodyGrad.addColorStop(1, '#29241f');
+  }
+
+  tracePoly();
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+
+  // Clip interior sculpted stone facets, ridge highlights, cracks & mineral speckles cleanly inside rock!
+  ctx.save();
+  tracePoly();
+  ctx.clip();
+
+  // Facet 1: Sunlit chiseled polygonal plane
+  ctx.fillStyle = isMeteor
+    ? 'rgba(136, 126, 152, 0.34)'
+    : isFire
+    ? 'rgba(176, 162, 146, 0.36)'
+    : 'rgba(218, 210, 196, 0.44)';
+  ctx.beginPath();
+  ctx.moveTo(verts[0].x, verts[0].y);
+  ctx.lineTo(verts[1].x, verts[1].y);
+  ctx.lineTo(verts[2].x, verts[2].y);
+  ctx.lineTo(verts[3].x * 0.45, verts[3].y * 0.45);
+  ctx.lineTo(-baseR * 0.12, -baseR * 0.08);
+  ctx.closePath();
+  ctx.fill();
+
+  // Facet 2: Deep shadowed underside shear plane
+  const half = Math.floor(verts.length * 0.5);
+  ctx.fillStyle = 'rgba(20, 16, 13, 0.48)';
+  ctx.beginPath();
+  ctx.moveTo(verts[half].x, verts[half].y);
+  ctx.lineTo(verts[(half + 1) % verts.length].x, verts[(half + 1) % verts.length].y);
+  ctx.lineTo(verts[(half + 2) % verts.length].x, verts[(half + 2) % verts.length].y);
+  ctx.lineTo(baseR * 0.14, baseR * 0.12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Facet 3: Mid angular granite shelf + crisp pale chisel ridge edge
+  ctx.strokeStyle = isMeteor ? 'rgba(182, 174, 202, 0.38)' : 'rgba(232, 224, 212, 0.42)';
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.moveTo(verts[0].x * 0.85, verts[0].y * 0.85);
+  ctx.lineTo(-baseR * 0.1, -baseR * 0.08);
+  ctx.lineTo(verts[3].x * 0.65, verts[3].y * 0.65);
+  ctx.stroke();
+
+  if (isPlainGranite) {
+    // Deep weathered dark-brown granite fracture cracks + tiny mineral speckles
+    ctx.strokeStyle = 'rgba(30, 24, 18, 0.72)';
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(-baseR * 0.48, -baseR * 0.25);
+    ctx.lineTo(-baseR * 0.04, baseR * 0.08);
+    ctx.lineTo(baseR * 0.42, baseR * 0.34);
+    ctx.moveTo(-baseR * 0.04, baseR * 0.08);
+    ctx.lineTo(baseR * 0.22, -baseR * 0.44);
+    ctx.stroke();
+
+    for (let m = 0; m < 6; m++) {
+      const ma = p.uid * 1.1 + m * 1.08;
+      const mr = baseR * (0.22 + (m % 3) * 0.22);
+      ctx.fillStyle = m % 2 === 0 ? 'rgba(228, 222, 210, 0.48)' : 'rgba(38, 32, 26, 0.56)';
+      ctx.beginPath();
+      ctx.arc(Math.cos(ma) * mr, Math.sin(ma) * mr, 1.05 + (m % 2) * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (isFire) {
+    // Crisscrossed charred forged-iron binding hoops + incandescent crimson-orange magma seams!
+    ctx.strokeStyle = '#1b1a1e';
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.moveTo(-baseR, -baseR * 0.15);
+    ctx.quadraticCurveTo(0, -baseR * 0.32, baseR, -baseR * 0.12);
+    ctx.moveTo(-baseR * 0.15, -baseR);
+    ctx.quadraticCurveTo(baseR * 0.26, 0, -baseR * 0.12, baseR);
+    ctx.stroke();
+
+    // Glowing fire crevices bleeding out of rock fractures (keeps 3D rock faces clearly visible!)
+    ctx.strokeStyle = '#ff6822';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(-baseR * 0.55, baseR * 0.2);
+    ctx.lineTo(0, -baseR * 0.06);
+    ctx.lineTo(baseR * 0.52, -baseR * 0.3);
+    ctx.moveTo(0, -baseR * 0.06);
+    ctx.lineTo(baseR * 0.28, baseR * 0.5);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffe588';
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+  } else {
+    // Tier 4 Obsidian Meteorite: searing molten-gold magma cracks coursing through volcanic glass
+    ctx.strokeStyle = '#ff8c28';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-baseR * 0.68, -baseR * 0.28);
+    ctx.lineTo(-baseR * 0.06, baseR * 0.05);
+    ctx.lineTo(baseR * 0.62, baseR * 0.38);
+    ctx.moveTo(-baseR * 0.06, baseR * 0.05);
+    ctx.lineTo(baseR * 0.38, -baseR * 0.55);
+    ctx.moveTo(-baseR * 0.06, baseR * 0.05);
+    ctx.lineTo(-baseR * 0.32, baseR * 0.58);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#fff5b8';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+  }
+
+  ctx.restore(); // end interior rock clip
+
+  // Crisp subtle natural contour rim (dark rock edge for plain granite — NEVER orange!)
+  tracePoly();
+  ctx.strokeStyle = isMeteor
+    ? 'rgba(255, 198, 92, 0.52)'
+    : isFire
+    ? 'rgba(42, 32, 26, 0.78)'
+    : 'rgba(34, 29, 24, 0.68)';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+
+  ctx.restore(); // end tumble rotation
+  ctx.restore(); // end boulder transform
+}
+
 function drawProjectiles(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+  const fogActive = game.isFogActive();
   for (const p of game.projectiles) {
+    if (fogActive && p.fromEnemy && game.getFogAtWorld(p.x, p.y) < 2) continue;
     if (p.kind === 'flame_wave') {
       drawLandFlameWave(ctx, p.x, p.y, Math.atan2(p.vy, p.vx), time, p.uid);
+      continue;
+    }
+    if (p.kind === 'boulder') {
+      drawBoulderProjectile(ctx, p, time);
       continue;
     }
     ctx.save();
@@ -1659,33 +2353,283 @@ function drawProjectiles(ctx: CanvasRenderingContext2D, game: GameEngine, time: 
       ctx.ellipse(0, 0, 18, 34, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
-    } else if (p.kind === 'boulder') {
-      // Parabolic trajectory elevation + ground shadow
-      let lift = 0;
-      if (p.startX !== undefined && p.targetX !== undefined && p.arcHeight) {
-        const span = Math.max(1, p.targetX - p.startX);
-        const prog = Math.max(0, Math.min(1, (p.x - p.startX) / span));
-        lift = Math.sin(prog * Math.PI) * p.arcHeight;
-      }
-      // Ground shadow under arcing boulder
-      ctx.fillStyle = 'rgba(10, 8, 6, 0.36)';
+    } else if (p.kind === 'arrow' || p.kind === 'fire_arrow') {
+      // Sculpted Real Arrow: wooden shaft + sharp steel triangular tip + twin tail feathers!
+      const ang = Math.atan2(p.vy, p.vx);
+      ctx.rotate(ang);
+      const isFireArrow = p.kind === 'fire_arrow';
+
+      // Subtle motion wind wake behind fletching
+      const wakeGrad = ctx.createLinearGradient(-26, 0, -10, 0);
+      wakeGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      wakeGrad.addColorStop(
+        1,
+        isFireArrow
+          ? 'rgba(255, 168, 56, 0.45)'
+          : p.fromEnemy
+          ? 'rgba(255, 96, 104, 0.34)'
+          : 'rgba(255, 240, 198, 0.38)'
+      );
+      ctx.strokeStyle = wakeGrad;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.ellipse(0, 12, 11, 5, 0, 0, Math.PI * 2);
+      ctx.moveTo(-26, 0);
+      ctx.lineTo(-10, 0);
+      ctx.stroke();
+
+      // Tapered hardwood arrow shaft
+      ctx.strokeStyle = p.fromEnemy ? '#3d2a20' : '#855a2e';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(-12, 0);
+      ctx.lineTo(8, 0);
+      ctx.stroke();
+
+      // Twin angled fletching feathers (Enemy: crimson feathers; Ally: ivory-gold feathers)
+      ctx.fillStyle = p.fromEnemy ? '#d63642' : '#f2e4c2';
+      ctx.beginPath();
+      ctx.moveTo(-13.5, 0);
+      ctx.lineTo(-17.5, -3.6);
+      ctx.lineTo(-10.5, -2.6);
+      ctx.lineTo(-8.2, 0);
+      ctx.lineTo(-10.5, 2.6);
+      ctx.lineTo(-17.5, 3.6);
+      ctx.closePath();
       ctx.fill();
 
-      ctx.translate(0, -lift);
-      // Flaming boulder with dark smoke wake
-      ctx.fillStyle = 'rgba(30, 24, 20, 0.38)';
+      // Razor triangular forged-steel arrowhead
+      ctx.fillStyle = p.fromEnemy ? '#969eaa' : '#eaf2fb';
+      ctx.strokeStyle = p.fromEnemy ? '#363a42' : '#5e6b7a';
+      ctx.lineWidth = 0.7;
       ctx.beginPath();
-      ctx.arc(-14, 4, 9, 0, Math.PI * 2);
+      ctx.moveTo(14.5, 0);
+      ctx.lineTo(6.5, -3.2);
+      ctx.lineTo(8.2, 0);
+      ctx.lineTo(6.5, 3.2);
+      ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = '#6c5c4c';
-      ctx.beginPath();
-      ctx.arc(0, 0, 11, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#ff8c2e';
-      ctx.lineWidth = 2.6;
       ctx.stroke();
+
+      // Blazing fire tip + faint curling smoke wisp on `fire_arrow`
+      if (isFireArrow) {
+        ctx.fillStyle = 'rgba(42, 34, 30, 0.36)';
+        ctx.beginPath();
+        ctx.arc(-6, Math.sin(time * 24 + p.uid) * 2.2, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const fg = ctx.createRadialGradient(11, 0, 1, 11, 0, 11);
+        fg.addColorStop(0, 'rgba(255, 250, 200, 0.95)');
+        fg.addColorStop(0.45, 'rgba(255, 138, 36, 0.75)');
+        fg.addColorStop(1, 'rgba(220, 40, 12, 0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(11, 0, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (p.kind === 'sniper_arrow') {
+      // 流金重甲穿云矢: Gilded armor-piercing heavy arrow + spiral wind-breaking shock rings!
+      const ang = Math.atan2(p.vy, p.vx);
+      ctx.rotate(ang);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const grad = ctx.createLinearGradient(-40, 0, 18, 0);
+      grad.addColorStop(0, 'rgba(255, 212, 82, 0)');
+      grad.addColorStop(0.55, 'rgba(255, 206, 78, 0.75)');
+      grad.addColorStop(1, 'rgba(255, 252, 215, 0.95)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-40, 0);
+      ctx.lineTo(14, 0);
+      ctx.stroke();
+
+      // Twin spiraling wind-breaking shock rings encircling the heavy shaft
+      for (let r = 0; r < 2; r++) {
+        const rx = -4 - r * 12 + Math.sin(time * 26 + p.uid + r) * 1.5;
+        ctx.strokeStyle = r === 0 ? 'rgba(255, 244, 184, 0.85)' : 'rgba(255, 198, 72, 0.56)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(rx, 0, 2.8, 6.8 + r * 2.2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Heavy bronze-gold arrow body + sculpted broad armor-piercing head
+      ctx.strokeStyle = '#d4a23e';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-18, 0);
+      ctx.lineTo(10, 0);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffe588';
+      ctx.beginPath();
+      ctx.moveTo(-19, 0);
+      ctx.lineTo(-24, -4.4);
+      ctx.lineTo(-14, -2.8);
+      ctx.lineTo(-12, 0);
+      ctx.lineTo(-14, 2.8);
+      ctx.lineTo(-24, 4.4);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#fff8d4';
+      ctx.strokeStyle = '#c48622';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(20, 0);
+      ctx.lineTo(9, -4.4);
+      ctx.lineTo(11.5, 0);
+      ctx.lineTo(9, 4.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (p.kind === 'wind_blade') {
+      // 双层碧青月牙风刃 + 卷风细纹
+      const ang = Math.atan2(p.vy, p.vx);
+      ctx.rotate(ang);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Outer jade-cyan crescent scythe
+      ctx.strokeStyle = 'rgba(72, 234, 220, 0.88)';
+      ctx.lineWidth = 4.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(-6, 0, 18, -0.95, 0.95);
+      ctx.stroke();
+
+      // Inner razor white-jade core crescent
+      ctx.strokeStyle = 'rgba(224, 255, 250, 0.96)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.arc(-4, 0, 15.5, -0.82, 0.82);
+      ctx.stroke();
+
+      // Swirling trailing wind filaments
+      for (let f = -1; f <= 1; f += 2) {
+        const wy = f * 8;
+        ctx.strokeStyle = 'rgba(130, 246, 236, 0.58)';
+        ctx.lineWidth = 1.35;
+        ctx.beginPath();
+        ctx.moveTo(6, wy * 0.7);
+        ctx.quadraticCurveTo(-10, wy + Math.sin(time * 24 + p.uid + f) * 4, -28, wy * 0.4);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (p.kind === 'lightning_orb') {
+      // 核心电浆球 + 环绕锯齿电弧
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const pulse = 0.82 + 0.18 * Math.sin(time * 28 + p.uid);
+      const lg = ctx.createRadialGradient(0, 0, 2, 0, 0, 20);
+      lg.addColorStop(0, `rgba(255, 255, 255, ${0.96 * pulse})`);
+      lg.addColorStop(0.35, `rgba(176, 138, 255, ${0.86 * pulse})`);
+      lg.addColorStop(0.7, `rgba(104, 198, 255, ${0.42 * pulse})`);
+      lg.addColorStop(1, 'rgba(92, 64, 235, 0)');
+      ctx.fillStyle = lg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 20, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 3 crackling jagged lightning arcs orbiting the plasma core
+      for (let a = 0; a < 3; a++) {
+        const baseA = time * 14 + a * ((Math.PI * 2) / 3) + p.uid;
+        const r = 11.5;
+        const x1 = Math.cos(baseA) * r;
+        const y1 = Math.sin(baseA) * r;
+        const x2 = Math.cos(baseA + 1.35) * r;
+        const y2 = Math.sin(baseA + 1.35) * r;
+        const mx = (x1 + x2) * 0.5 + Math.sin(time * 42 + a * 3) * 4.5;
+        const my = (y1 + y2) * 0.5 + Math.cos(time * 38 + a * 2) * 4.5;
+
+        ctx.strokeStyle = a % 2 === 0 ? '#e6f6ff' : '#d29eff';
+        ctx.lineWidth = 1.65;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(mx, my);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (p.kind === 'frost_bolt') {
+      // 多棱蓝白冰晶冰锥 + 霜雾
+      const ang = Math.atan2(p.vy, p.vx);
+      ctx.rotate(ang);
+
+      // Trailing pale frost mist puffs
+      ctx.save();
+      for (let m = 0; m < 3; m++) {
+        const mx = -12 - m * 8;
+        const my = Math.sin(time * 18 + p.uid + m * 1.9) * 3;
+        const fg = ctx.createRadialGradient(mx, my, 1, mx, my, 8 - m * 1.5);
+        fg.addColorStop(0, `rgba(216, 250, 255, ${0.42 - m * 0.1})`);
+        fg.addColorStop(1, 'rgba(116, 214, 255, 0)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(mx, my, 8 - m * 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Multi-faceted hexagonal blue-white icicle spearhead
+      const iceGrad = ctx.createLinearGradient(-14, -5, 16, 5);
+      iceGrad.addColorStop(0, '#46a8e8');
+      iceGrad.addColorStop(0.5, '#b8f2ff');
+      iceGrad.addColorStop(1, '#ffffff');
+      ctx.fillStyle = iceGrad;
+      ctx.beginPath();
+      ctx.moveTo(17, 0);
+      ctx.lineTo(4, -5.2);
+      ctx.lineTo(-10, -3.2);
+      ctx.lineTo(-15, 0);
+      ctx.lineTo(-10, 3.2);
+      ctx.lineTo(4, 5.2);
+      ctx.closePath();
+      ctx.fill();
+
+      // Specular crystalline ridge line
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(-13, 0);
+      ctx.lineTo(15, 0);
+      ctx.moveTo(4, -5.0);
+      ctx.lineTo(0, 0);
+      ctx.lineTo(4, 5.0);
+      ctx.stroke();
+    } else if (p.kind === 'sword_beam') {
+      // 寒光半月刀气弧
+      const ang = Math.atan2(p.vy, p.vx);
+      ctx.rotate(ang);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // Trailing energy sweep wash
+      const sg = ctx.createLinearGradient(-22, 0, 14, 0);
+      sg.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      sg.addColorStop(0.55, p.color || '#88e8ff');
+      sg.addColorStop(1, '#ffffff');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(-4, 0, 21, -1.05, 1.05);
+      ctx.quadraticCurveTo(4, 0, -4 + Math.cos(-1.05) * 21, Math.sin(-1.05) * 21);
+      ctx.closePath();
+      ctx.fill();
+
+      // Razor bright steel-white blade crescent edge
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(-4, 0, 21, -1.02, 1.02);
+      ctx.stroke();
+      ctx.restore();
     } else if (p.kind === 'chakram') {
       ctx.rotate(time * 22);
       ctx.strokeStyle = '#ffe066';
@@ -1744,34 +2688,18 @@ function drawProjectiles(ctx: CanvasRenderingContext2D, game: GameEngine, time: 
       ctx.moveTo(-46, 0);
       ctx.lineTo(18, 0);
       ctx.stroke();
-    } else if (p.kind === 'sniper_arrow') {
-      const ang = Math.atan2(p.vy, p.vx);
-      ctx.rotate(ang);
-      const grad = ctx.createLinearGradient(-34, 0, 16, 0);
-      grad.addColorStop(0, 'rgba(255, 212, 82, 0)');
-      grad.addColorStop(0.65, '#ffd452');
-      grad.addColorStop(1, '#ffffff');
-      ctx.strokeStyle = grad;
-      ctx.lineWidth = 3.8;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-34, 0);
-      ctx.lineTo(16, 0);
-      ctx.stroke();
     } else {
       const ang = Math.atan2(p.vy, p.vx);
       ctx.rotate(ang);
-      // Glowing motion streak tail
-      const trailLen = p.kind === 'sword_beam' || p.kind === 'wind_blade' ? 28 : 18;
-      const grad = ctx.createLinearGradient(-trailLen, 0, 12, 0);
+      const grad = ctx.createLinearGradient(-18, 0, 12, 0);
       grad.addColorStop(0, 'rgba(255,255,255,0)');
       grad.addColorStop(0.6, p.color);
       grad.addColorStop(1, '#ffffff');
       ctx.strokeStyle = grad;
-      ctx.lineWidth = p.kind === 'sword_beam' || p.kind === 'wind_blade' ? 5 : 3;
+      ctx.lineWidth = 3;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(-trailLen, 0);
+      ctx.moveTo(-18, 0);
       ctx.lineTo(12, 0);
       ctx.stroke();
     }
@@ -1780,7 +2708,35 @@ function drawProjectiles(ctx: CanvasRenderingContext2D, game: GameEngine, time: 
 }
 
 function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
-  // Melee Weapon Crescent Slash Arcs
+  // 1. Tactical Command Click Ripples (`game.vfx.ripples`)
+  if (game.vfx.ripples.length > 0) {
+    ctx.save();
+    for (const r of game.vfx.ripples) {
+      const u = Math.max(0, Math.min(1, 1 - r.life / Math.max(0.01, r.maxLife)));
+      const alpha = (1 - u) * 0.86;
+      const rx = Math.max(4, r.radius);
+      const ry = rx * 0.56;
+
+      ctx.strokeStyle = r.color;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = Math.max(1.1, 2.6 * (1 - u * 0.55));
+      ctx.beginPath();
+      ctx.ellipse(r.x, r.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Inner crisp companion ring
+      if (u < 0.72) {
+        ctx.globalAlpha = (1 - u / 0.72) * 0.62;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.ellipse(r.x, r.y, rx * 0.58, ry * 0.58, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // 2. Melee Weapon Crescent Slash Arcs
   for (const s of game.vfx.slashes) {
     const p = 1 - s.life / s.maxLife;
     ctx.save();
@@ -1801,7 +2757,51 @@ function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
     ctx.restore();
   }
 
-  // Shockwaves
+  // 3. Solid / Translucent Physical Debris (`shape === 'rock' | 'smoke'`) rendered in normal source-over mode
+  for (const p of game.vfx.particles) {
+    if (p.shape === 'rock') {
+      const sz = Math.max(2, p.size);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot ?? 0);
+
+      // Irregular 5-sided chiseled granite fragment with sunlit bevel highlight!
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.moveTo(-sz, -sz * 0.28);
+      ctx.lineTo(-sz * 0.32, -sz * 0.92);
+      ctx.lineTo(sz * 0.86, -sz * 0.52);
+      ctx.lineTo(sz * 0.96, sz * 0.42);
+      ctx.lineTo(-sz * 0.22, sz * 0.88);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sunlit upper-left chisel highlight facet
+      ctx.strokeStyle = 'rgba(232, 224, 210, 0.55)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(-sz, -sz * 0.28);
+      ctx.lineTo(-sz * 0.32, -sz * 0.92);
+      ctx.lineTo(sz * 0.86, -sz * 0.52);
+      ctx.stroke();
+      ctx.restore();
+    } else if (p.shape === 'smoke') {
+      const sr = Math.max(2.5, p.size);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha * 0.72));
+      const sg = ctx.createRadialGradient(p.x, p.y, sr * 0.12, p.x, p.y, sr);
+      sg.addColorStop(0, p.color);
+      sg.addColorStop(1, 'rgba(30, 26, 22, 0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, sr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // 4. Additive Energy Shockwaves, Lightning Arcs & Spark/Circle Particles
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (const w of game.vfx.waves) {
@@ -1829,27 +2829,53 @@ function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
     ctx.stroke();
   }
 
-  // Glowing Particles
+  // Glowing Sparks & Energy Circles
   for (const p of game.vfx.particles) {
+    if (p.shape === 'rock' || p.shape === 'smoke') continue;
     ctx.globalAlpha = Math.max(0, p.alpha);
-    ctx.fillStyle = p.color;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-    ctx.fill();
+    if (p.shape === 'spark') {
+      const spd = Math.hypot(p.vx, p.vy);
+      const len = Math.max(p.size * 2.4, Math.min(16, spd * 0.055));
+      const ang = Math.atan2(p.vy, p.vx);
+      const tx = p.x - Math.cos(ang) * len;
+      const ty = p.y - Math.sin(ang) * len;
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = Math.max(1.2, p.size * 0.72);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 
-  // Floating Combat Texts
+  // 5. Crisp Pop-In Elastic Floating Combat Texts (0..16% lifetime bouncy pop-in!)
   for (const t of game.vfx.texts) {
+    const elapsedFrac = Math.max(0, Math.min(1, 1 - t.life / Math.max(0.01, t.maxLife)));
+    let popScale = 1;
+    if (elapsedFrac < 0.16) {
+      const u = elapsedFrac / 0.16;
+      // Snappy elastic overshoot: 0.62 -> 1.24 -> 1.00
+      popScale = u < 0.58 ? 0.62 + (u / 0.58) * 0.62 : 1.24 - ((u - 0.58) / 0.42) * 0.24;
+    }
+
     ctx.save();
-    ctx.globalAlpha = Math.min(1, (t.life / t.maxLife) * 1.45);
+    ctx.globalAlpha = Math.min(1, (t.life / Math.max(0.01, t.maxLife)) * 1.45);
+    ctx.translate(t.x, t.y);
+    if (popScale !== 1) ctx.scale(popScale, popScale);
     ctx.font = `bold ${t.size}px "Microsoft YaHei", sans-serif`;
     ctx.textAlign = 'center';
     ctx.strokeStyle = 'rgba(0,0,0,0.9)';
     ctx.lineWidth = 3.2;
-    ctx.strokeText(t.text, t.x, t.y);
+    ctx.strokeText(t.text, 0, 0);
     ctx.fillStyle = t.color;
-    ctx.fillText(t.text, t.x, t.y);
+    ctx.fillText(t.text, 0, 0);
     ctx.restore();
   }
 }
