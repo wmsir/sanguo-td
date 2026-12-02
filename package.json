@@ -1,7 +1,7 @@
 {
   "name": "sanguo-td",
   "private": true,
-  "version": "2.9.0",
+  "version": "3.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,8 @@
     "desktop:build": "npx --yes @tauri-apps/cli@^2 build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "test": "node scripts/test-engine.mjs",
+    "steam:assets": "node scripts/generate-steam-assets.mjs",
     "verify": "node scripts/verify-core.mjs"
   },
   "devDependencies": {

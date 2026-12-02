@@ -3,8 +3,10 @@ import { BUILDING_DEFS } from '../data/buildings';
 import { HERO_DEFS } from '../data/heroes';
 import { sound } from '../engine/audio';
 import { GameEngine, STAGE_H, VIEW_W } from '../engine/game';
-import { saveStore } from '../engine/storage';
+import { getDisplaySettings, saveStore } from '../engine/storage';
+import { applyI18nToDocument, setLocale, t } from '../i18n';
 import { fwptAuth } from '../net/fwptAuth';
+import { FatalErrorReport, steamBridge } from '../platform/steamBridge';
 import { assets } from '../render/assets';
 import { renderGame } from '../render/canvasRenderer';
 import { MinimapController } from '../render/minimap';
@@ -20,6 +22,20 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 
+// Install Global Fatal Error Safe Recovery Overlay (zero white-screen crashes)
+const elFatalOverlay = document.getElementById('fatal-error-overlay');
+const elFatalLog = document.getElementById('fatal-error-log');
+let lastFatalReportText = '';
+function showFatalRecoveryOverlay(report: FatalErrorReport): void {
+  const txt = `[${new Date(report.timestamp).toISOString()}] (${report.source}) ${report.message}${
+    report.stack ? `\n${report.stack}` : ''
+  }`;
+  lastFatalReportText = txt;
+  if (elFatalLog) elFatalLog.textContent = txt;
+  elFatalOverlay?.classList.remove('hidden');
+}
+steamBridge.installGlobalErrorBoundary(showFatalRecoveryOverlay);
+
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
 const stageWrap = document.getElementById('stage-wrap') as HTMLElement;
@@ -28,10 +44,55 @@ const ctx = canvas.getContext('2d')!;
 const elDragGhost = document.getElementById('drag-ghost')!;
 const elDragGhostImg = document.getElementById('drag-ghost-img') as HTMLImageElement;
 const elDragGhostLabel = document.getElementById('drag-ghost-label')!;
+const elFpsHud = document.getElementById('fps-hud');
+
+// Hydrate initial audio, locale & accessibility body flags from saved profile
+const initDisplay = getDisplaySettings();
+sound.applyAudioSettings(saveStore.data.audio, false);
+setLocale(initDisplay.language);
+document.body.classList.toggle('colorblind-mode', Boolean(initDisplay.colorblindMode));
+document.body.classList.toggle('quality-medium', initDisplay.quality === 'medium');
 
 const game = new GameEngine(saveStore.data.lastCampaignId || 'hulao');
 const hud = new HudManager(game);
 const minimap = new MinimapController(minimapCanvas, game);
+
+applyI18nToDocument(document);
+
+document.getElementById('btn-error-reload')?.addEventListener('click', () => {
+  window.location.reload();
+});
+document.getElementById('btn-error-lobby')?.addEventListener('click', () => {
+  elFatalOverlay?.classList.add('hidden');
+  try {
+    game.exitToTitle();
+  } catch {
+    window.location.reload();
+  }
+});
+document.getElementById('btn-error-copy')?.addEventListener('click', async () => {
+  const btn = document.getElementById('btn-error-copy');
+  try {
+    await navigator.clipboard.writeText(lastFatalReportText || 'No diagnostic details');
+    if (btn) btn.textContent = t('error.copied');
+  } catch {
+    // Clipboard unavailable
+  }
+});
+
+// Hydrate Steam Auto-Cloud native profile.json if newer (non-blocking on Tauri Desktop)
+void steamBridge.hydrateNativeCloudSaveIfNewer().then((res) => {
+  if (res.hydrated) {
+    const syncedDisplay = getDisplaySettings();
+    sound.applyAudioSettings(saveStore.data.audio, false);
+    game.applyDisplaySettings(syncedDisplay);
+    setLocale(syncedDisplay.language);
+    document.body.classList.toggle('colorblind-mode', Boolean(syncedDisplay.colorblindMode));
+    document.body.classList.toggle('quality-medium', syncedDisplay.quality === 'medium');
+    hud.refreshAfterProfileSync();
+    resizeCanvas();
+  }
+});
 
 // Initialize FWPT OneID 2.0 runtime config & auth session (0 network calls when disabled)
 (window as unknown as { __fwptAuth?: typeof fwptAuth }).__fwptAuth = fwptAuth;
@@ -67,7 +128,14 @@ document.getElementById('btn-cam-extra')?.addEventListener('click', (ev) => {
   }
 });
 
-let dpr = Math.min(window.devicePixelRatio || 1, 2);
+function getQualityDprCap(): number {
+  const q = game.displaySettings.quality;
+  if (q === 'medium') return 1;
+  if (q === 'high') return 1.5;
+  return 2;
+}
+
+let dpr = Math.min(window.devicePixelRatio || 1, getQualityDprCap());
 
 function resizeCanvas(): void {
   const rect = stageCanvasFrame.getBoundingClientRect();
@@ -82,12 +150,18 @@ function resizeCanvas(): void {
     cssW = cssH * aspect;
   }
 
-  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  dpr = Math.min(window.devicePixelRatio || 1, getQualityDprCap());
   canvas.style.width = `${Math.floor(cssW)}px`;
   canvas.style.height = `${Math.floor(cssH)}px`;
   canvas.width = Math.round(VIEW_W * dpr);
   canvas.height = Math.round(STAGE_H * dpr);
 }
+
+hud.onDisplaySettingsChanged = () => {
+  document.body.classList.toggle('colorblind-mode', Boolean(game.displaySettings.colorblindMode));
+  document.body.classList.toggle('quality-medium', game.displaySettings.quality === 'medium');
+  resizeCanvas();
+};
 
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(() => resizeCanvas()).observe(stageCanvasFrame);
@@ -631,6 +705,16 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 // Commercial PC RTS Keyboard Shortcuts
 window.addEventListener('keydown', (ev) => {
+  // Global Steam/PC Fullscreen toggle (F11 or Alt+Enter) works everywhere including Lobby
+  if (ev.key === 'F11' || (ev.altKey && ev.key === 'Enter')) {
+    ev.preventDefault();
+    void steamBridge.toggleFullscreen().then((fs) => {
+      game.applyDisplaySettings({ fullscreen: fs });
+      hud.refreshSettingsView();
+    });
+    return;
+  }
+
   if (isTypingTarget(ev.target)) return;
 
   if (ev.key === 'Escape' && hud.closeTopModal()) {
@@ -830,9 +914,36 @@ if (typeof ResizeObserver !== 'undefined') {
 resizeCanvas();
 
 let lastTs = performance.now();
+let fpsFrames = 0;
+let fpsAccumMs = 0;
+let lastFpsVisible = false;
+
 function loop(ts: number): void {
-  const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+  const rawDeltaMs = Math.max(0.5, ts - lastTs);
+  const dt = Math.min(0.05, Math.max(0.001, rawDeltaMs / 1000));
   lastTs = ts;
+
+  // Live Performance FPS & Frame-Time Telemetry (#fps-hud)
+  const wantFps = Boolean(game.displaySettings.showFps);
+  if (elFpsHud) {
+    if (wantFps !== lastFpsVisible) {
+      lastFpsVisible = wantFps;
+      elFpsHud.classList.toggle('hidden', !wantFps);
+      fpsFrames = 0;
+      fpsAccumMs = 0;
+    }
+    if (wantFps) {
+      fpsFrames++;
+      fpsAccumMs += rawDeltaMs;
+      if (fpsAccumMs >= 350) {
+        const avgMs = fpsAccumMs / Math.max(1, fpsFrames);
+        const fps = Math.round(1000 / Math.max(1, avgMs));
+        elFpsHud.textContent = `${fps} FPS · ${avgMs.toFixed(1)}ms`;
+        fpsFrames = 0;
+        fpsAccumMs = 0;
+      }
+    }
+  }
 
   try {
     // Smooth 2D keyboard camera panning (works even while paused, adapts to 0.22x..4.00x free zoom!)

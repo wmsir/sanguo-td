@@ -1,0 +1,21 @@
+"AppBuild"
+{
+	// Replace 480 with your assigned Steamworks AppID before uploading to SteamPipe.
+	"AppID" "480"
+	"Desc" "Sanguo Frontline TD (烽火三国：阵防奇谋) v3.0.0 Steam Commercial Gold Master"
+	// Set Preview to "0" to execute a real upload; keep "1" for dry-run manifest validation.
+	"Preview" "1"
+	"Local" ""
+	"SetLive" ""
+	"ContentRoot" ".."
+	"BuildOutput" "./output/"
+
+	"Depots"
+	{
+		// Windows x64 Desktop Depot (replace DepotID 481 with your assigned Win64 DepotID)
+		"481" "depot_win64.vdf"
+
+		// macOS Apple Silicon (arm64) Desktop Depot (replace DepotID 482 with your assigned macOS DepotID)
+		"482" "depot_macos.vdf"
+	}
+}

@@ -285,7 +285,8 @@ export class MinimapController {
     h: number,
     hpRatio: number,
     timeSec: number,
-    veiled: boolean
+    veiled: boolean,
+    colorblind = false
   ): void {
     ctx.save();
     if (veiled) ctx.globalAlpha = 0.58;
@@ -321,8 +322,18 @@ export class MinimapController {
     }
 
     // 上下双角楼歇山屋顶
-    const roofColor = isWest ? '#287a56' : '#8f242c';
-    const roofRidge = isWest ? '#7ae8b2' : '#ff9ca4';
+    const roofColor = colorblind
+      ? isWest
+        ? '#0284c7'
+        : '#c2590a'
+      : isWest
+      ? '#287a56'
+      : '#8f242c';
+    const roofRidge = colorblind
+      ? '#ffffff'
+      : isWest
+      ? '#7ae8b2'
+      : '#ff9ca4';
     for (const cy of [wallTop + 4.5, wallTop + wallH - 4.5]) {
       ctx.fillStyle = roofColor;
       ctx.beginPath();
@@ -340,14 +351,20 @@ export class MinimapController {
     const flagX = bodyX + bodyW * 0.5;
     const flagY = wallTop + wallH * 0.5;
     const flutter = Math.sin(timeSec * 7 + (isWest ? 0 : 2.1)) * 1.1;
-    ctx.strokeStyle = '#e8c47a';
+    ctx.strokeStyle = colorblind ? '#ffffff' : '#e8c47a';
     ctx.lineWidth = 0.9;
     ctx.beginPath();
     ctx.moveTo(flagX, flagY + 4.5);
     ctx.lineTo(flagX, flagY - 4.5);
     ctx.stroke();
 
-    ctx.fillStyle = isWest ? '#2fd184' : '#e63946';
+    ctx.fillStyle = colorblind
+      ? isWest
+        ? '#38bdf8'
+        : '#ff922b'
+      : isWest
+      ? '#2fd184'
+      : '#e63946';
     ctx.beginPath();
     ctx.moveTo(flagX, flagY - 4.5);
     ctx.lineTo(flagX + (isWest ? 5.2 : -5.2), flagY - 2.6 + flutter);
@@ -360,8 +377,19 @@ export class MinimapController {
     ctx.fillStyle = 'rgba(12, 8, 6, 0.85)';
     ctx.fillRect(hpX, wallTop, barW, wallH);
     const fillH = Math.max(1.5, wallH * Math.max(0, Math.min(1, hpRatio)));
-    ctx.fillStyle = isWest ? '#3fe08e' : '#f04754';
+    ctx.fillStyle = colorblind
+      ? isWest
+        ? '#38bdf8'
+        : '#ff922b'
+      : isWest
+      ? '#3fe08e'
+      : '#f04754';
     ctx.fillRect(hpX + 0.3, wallTop + wallH - fillH, barW - 0.6, fillH);
+    if (colorblind) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 0.55;
+      ctx.strokeRect(hpX, wallTop, barW, wallH);
+    }
 
     ctx.restore();
   }
@@ -375,7 +403,8 @@ export class MinimapController {
     faction: MiniBuildingFaction,
     level: number,
     disabled: boolean,
-    timeSec: number
+    timeSec: number,
+    colorblind = false
   ): void {
     ctx.save();
     ctx.translate(x, y);
@@ -398,6 +427,14 @@ export class MinimapController {
       ? '#62e6ff'
       : isGhost
       ? '#6fb8c8'
+      : colorblind
+      ? isEnemy
+        ? level >= 3
+          ? '#ff922b'
+          : '#ea7917'
+        : level >= 4
+        ? '#bae6fd'
+        : '#38bdf8'
       : isEnemy
       ? level >= 3
         ? '#ff4d5c'
@@ -407,11 +444,21 @@ export class MinimapController {
       : level >= 3
       ? '#cfa2ff'
       : '#e8b954';
-    const wallFill = isGhost ? '#2b4752' : isEnemy ? '#4a1d20' : '#4a3621';
+    const wallFill = isGhost
+      ? '#2b4752'
+      : colorblind
+      ? isEnemy
+        ? '#5c2d0c'
+        : '#0c3554'
+      : isEnemy
+      ? '#4a1d20'
+      : '#4a3621';
     const strokeCol = disabled
       ? '#d8fcff'
       : isGhost
       ? '#a8e4f0'
+      : colorblind
+      ? '#ffffff'
       : isEnemy
       ? '#ffd0d6'
       : '#fff1c9';
@@ -606,6 +653,7 @@ export class MinimapController {
     const enemyFortressX = this.game.enemyFortressX;
     const dualBase = this.game.isDualBaseMode();
     const fogActive = this.game.isFogActive();
+    const cb = Boolean(this.game.displaySettings?.colorblindMode);
 
     const sx = w / worldW;
     const sy = h / STAGE_H;
@@ -823,7 +871,7 @@ export class MinimapController {
     // 4. 西侧我军城池 & 东侧敌军城池（微缩城垛+双角楼+飘旗+细血槽）
     const ownW = Math.max(9.5, PLAYER_CITADEL_X * sx);
     const ownRatio = Math.max(0, Math.min(1, this.game.ownHp / Math.max(1, this.game.ownMaxHp)));
-    this.drawMiniCitadel(ctx, 'west', 0.5, ownW, h, ownRatio, timeSec, false);
+    this.drawMiniCitadel(ctx, 'west', 0.5, ownW, h, ownRatio, timeSec, false, cb);
 
     const foeX = enemyFortressX * sx;
     const foeW = Math.max(9.5, w - foeX - 0.5);
@@ -841,7 +889,7 @@ export class MinimapController {
         }
       }
     }
-    this.drawMiniCitadel(ctx, 'east', foeX, foeW, h, foeRatio, timeSec, eastCitadelVeiled);
+    this.drawMiniCitadel(ctx, 'east', foeX, foeW, h, foeRatio, timeSec, eastCitadelVeiled, cb);
 
     // 5. 古风暗墨云雾（发展模式战争迷雾，柔和遮蔽未探明区）
     if (fogActive) {
@@ -884,9 +932,18 @@ export class MinimapController {
     for (const op of this.game.outposts) {
       const ox = op.x * sx;
       const oy = op.y * sy;
-      const col =
-        op.owner === 'player' ? '#4ee09c' : op.owner === 'enemy' ? '#ff525e' : '#ffd166';
-      ctx.strokeStyle = col;
+      const col = cb
+        ? op.owner === 'player'
+          ? '#38bdf8'
+          : op.owner === 'enemy'
+          ? '#ff922b'
+          : '#f8fafc'
+        : op.owner === 'player'
+        ? '#4ee09c'
+        : op.owner === 'enemy'
+        ? '#ff525e'
+        : '#ffd166';
+      ctx.strokeStyle = cb ? '#ffffff' : col;
       ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.arc(ox, oy, 4.0, 0, Math.PI * 2);
@@ -953,7 +1010,8 @@ export class MinimapController {
           'enemy',
           rb.level,
           rb.disabledTimer > 0,
-          timeSec
+          timeSec,
+          cb
         );
       }
 
@@ -974,7 +1032,8 @@ export class MinimapController {
             fog === 2 ? 'enemy' : 'ghost',
             2,
             false,
-            timeSec
+            timeSec,
+            cb
           );
         }
       }
@@ -984,7 +1043,7 @@ export class MinimapController {
         if (fogActive && this.game.getFogAtCell(rh.row, rh.col) < 2) continue;
         const hx = rh.x * sx;
         const hy = rh.y * sy;
-        ctx.fillStyle = rh.disabledTimer > 0 ? '#72f0ff' : '#e040fb';
+        ctx.fillStyle = rh.disabledTimer > 0 ? '#72f0ff' : cb ? '#ff922b' : '#e040fb';
         ctx.beginPath();
         ctx.moveTo(hx, hy - 3.6);
         ctx.lineTo(hx + 3.4, hy);
@@ -992,8 +1051,8 @@ export class MinimapController {
         ctx.lineTo(hx - 3.4, hy);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = '#ffe0f4';
-        ctx.lineWidth = 0.8;
+        ctx.strokeStyle = cb ? '#ffffff' : '#ffe0f4';
+        ctx.lineWidth = cb ? 1.0 : 0.8;
         ctx.stroke();
       }
     }
@@ -1002,7 +1061,7 @@ export class MinimapController {
     for (const b of this.game.buildings) {
       const bx = b.x * sx;
       const by = b.y * sy;
-      this.drawMiniBuildingSilhouette(ctx, bx, by, b.defId, 'player', b.level, false, timeSec);
+      this.drawMiniBuildingSilhouette(ctx, bx, by, b.defId, 'player', b.level, false, timeSec, cb);
       if (b.upgradeTargetLevel) {
         ctx.strokeStyle = `rgba(255, 224, 102, ${0.55 + 0.42 * Math.sin(timeSec * 12)})`;
         ctx.lineWidth = 1.0;
@@ -1017,25 +1076,42 @@ export class MinimapController {
       if (art.state === 'idle') continue;
       const ax = art.x * sx;
       const ay = art.y * sy;
-      ctx.fillStyle = art.state === 'working' ? '#ffe066' : '#7ef2c2';
+      ctx.fillStyle = cb ? '#bae6fd' : art.state === 'working' ? '#ffe066' : '#7ef2c2';
       ctx.fillRect(ax - 1.2, ay - 1.2, 2.4, 2.4);
     }
 
-    // 11. 己方兵团（步卒翠绿 / 铁骑紫金）
+    // 11. 己方兵团（步卒翠绿 / 铁骑紫金；色盲模式高对比天青+白描边）
     for (const a of this.game.allies) {
       const ax = a.x * sx;
       const ay = a.y * sy;
-      ctx.fillStyle = a.kind === 'cavalry' ? '#d8a6ff' : '#5ef098';
+      ctx.fillStyle = cb
+        ? a.kind === 'cavalry'
+          ? '#7dd3fc'
+          : '#38bdf8'
+        : a.kind === 'cavalry'
+        ? '#d8a6ff'
+        : '#5ef098';
       ctx.beginPath();
-      ctx.arc(ax, ay, a.kind === 'cavalry' ? 2.0 : 1.5, 0, Math.PI * 2);
+      ctx.arc(ax, ay, a.kind === 'cavalry' ? 2.1 : 1.65, 0, Math.PI * 2);
       ctx.fill();
+      if (cb) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 0.65;
+        ctx.stroke();
+      }
     }
 
-    // 12. 己方名将（固守青玉菱 / 突击金煌菱）
+    // 12. 己方名将（固守青玉菱 / 突击金煌菱；色盲模式天青/浅蓝+白边）
     for (const hero of this.game.heroes) {
       const hx = hero.x * sx;
       const hy = hero.y * sy;
-      ctx.fillStyle = hero.stance === 'assault' ? '#ffe066' : '#5ef2ff';
+      ctx.fillStyle = cb
+        ? hero.stance === 'assault'
+          ? '#7dd3fc'
+          : '#38bdf8'
+        : hero.stance === 'assault'
+        ? '#ffe066'
+        : '#5ef2ff';
       ctx.beginPath();
       ctx.moveTo(hx, hy - 3.6);
       ctx.lineTo(hx + 3.4, hy);
@@ -1043,12 +1119,12 @@ export class MinimapController {
       ctx.lineTo(hx - 3.4, hy);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#140c06';
-      ctx.lineWidth = 0.75;
+      ctx.strokeStyle = cb ? '#ffffff' : '#140c06';
+      ctx.lineWidth = cb ? 1.0 : 0.75;
       ctx.stroke();
     }
 
-    // 13. 敌军与 Boss（严守战争迷雾，绝不泄露迷雾内敌军）
+    // 13. 敌军与 Boss（严守战争迷雾，绝不泄露迷雾内敌军；色盲模式琥珀橙+白边）
     for (const e of this.game.enemies) {
       if (e.hp <= 0) continue;
       if (fogActive && this.game.getFogAtWorld(e.x, e.y) < 2) continue;
@@ -1056,13 +1132,13 @@ export class MinimapController {
       const ey = e.y * sy;
       if (e.isBoss) {
         const pulse = 4.2 + 1.9 * Math.sin(timeSec * 10);
-        ctx.strokeStyle = 'rgba(255, 92, 92, 0.85)';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = cb ? 'rgba(255, 146, 43, 0.92)' : 'rgba(255, 92, 92, 0.85)';
+        ctx.lineWidth = 1.25;
         ctx.beginPath();
         ctx.arc(ex, ey, pulse, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.fillStyle = '#ff3848';
+        ctx.fillStyle = cb ? '#ff922b' : '#ff3848';
         ctx.beginPath();
         ctx.moveTo(ex, ey - 4.1);
         ctx.lineTo(ex + 4.1, ey);
@@ -1070,14 +1146,19 @@ export class MinimapController {
         ctx.lineTo(ex - 4.1, ey);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = '#ffd166';
-        ctx.lineWidth = 1.0;
+        ctx.strokeStyle = cb ? '#ffffff' : '#ffd166';
+        ctx.lineWidth = 1.05;
         ctx.stroke();
       } else {
-        ctx.fillStyle = '#ff4b55';
+        ctx.fillStyle = cb ? '#ff922b' : '#ff4b55';
         ctx.beginPath();
-        ctx.arc(ex, ey, 1.85, 0, Math.PI * 2);
+        ctx.arc(ex, ey, cb ? 2.0 : 1.85, 0, Math.PI * 2);
         ctx.fill();
+        if (cb) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 0.6;
+          ctx.stroke();
+        }
       }
     }
 
@@ -1092,14 +1173,21 @@ export class MinimapController {
 
       ctx.save();
       ctx.setLineDash([1.8, 1.8]);
-      ctx.strokeStyle =
-        hd.faction === 'player'
+      ctx.strokeStyle = cb
+        ? hd.faction === 'player'
           ? alerting
-            ? 'rgba(255, 224, 102, 0.75)'
-            : 'rgba(246, 198, 96, 0.30)'
+            ? 'rgba(56, 189, 248, 0.9)'
+            : 'rgba(56, 189, 248, 0.42)'
           : alerting
-          ? 'rgba(255, 96, 96, 0.78)'
-          : 'rgba(255, 118, 102, 0.32)';
+          ? 'rgba(255, 146, 43, 0.92)'
+          : 'rgba(255, 146, 43, 0.44)'
+        : hd.faction === 'player'
+        ? alerting
+          ? 'rgba(255, 224, 102, 0.75)'
+          : 'rgba(246, 198, 96, 0.30)'
+        : alerting
+        ? 'rgba(255, 96, 96, 0.78)'
+        : 'rgba(255, 118, 102, 0.32)';
       ctx.lineWidth = alerting ? 1.0 : 0.7;
       ctx.beginPath();
       ctx.arc(hx, hy, sniffR, 0, Math.PI * 2);
@@ -1107,7 +1195,13 @@ export class MinimapController {
       ctx.setLineDash([]);
 
       // 微缩巡逻犬点与竖耳剪影
-      ctx.fillStyle = hd.faction === 'player' ? '#f5b841' : '#e84855';
+      ctx.fillStyle = cb
+        ? hd.faction === 'player'
+          ? '#38bdf8'
+          : '#ff922b'
+        : hd.faction === 'player'
+        ? '#f5b841'
+        : '#e84855';
       ctx.beginPath();
       ctx.arc(hx, hy, 2.2, 0, Math.PI * 2);
       ctx.fill();
@@ -1119,8 +1213,8 @@ export class MinimapController {
       ctx.lineTo(hx + 1.2, hy - 3.3);
       ctx.lineTo(hx + 0.1, hy - 1.7);
       ctx.fill();
-      ctx.strokeStyle = hd.faction === 'player' ? '#4ee09c' : '#26080b';
-      ctx.lineWidth = 0.7;
+      ctx.strokeStyle = cb ? '#ffffff' : hd.faction === 'player' ? '#4ee09c' : '#26080b';
+      ctx.lineWidth = cb ? 0.9 : 0.7;
       ctx.beginPath();
       ctx.arc(hx, hy, 2.2, 0, Math.PI * 2);
       ctx.stroke();
@@ -1136,15 +1230,17 @@ export class MinimapController {
       const phase = (timeSec * 1.4 + sp.uid * 0.37) % 1;
 
       if (sp.faction === 'enemy') {
-        // 暴露的敌方细作：猩红闪烁警示
+        // 暴露的敌方细作：高对比告警
         const alertR = 3.0 + phase * 7.5;
-        ctx.strokeStyle = `rgba(255, 64, 76, ${(1 - phase) * 0.95})`;
+        ctx.strokeStyle = cb
+          ? `rgba(255, 146, 43, ${(1 - phase) * 0.95})`
+          : `rgba(255, 64, 76, ${(1 - phase) * 0.95})`;
         ctx.lineWidth = 1.3;
         ctx.beginPath();
         ctx.arc(spx, spy, alertR, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.fillStyle = '#ff2e44';
+        ctx.fillStyle = cb ? '#ff922b' : '#ff2e44';
         ctx.beginPath();
         ctx.moveTo(spx, spy - 3.4);
         ctx.lineTo(spx + 3.1, spy);
@@ -1152,35 +1248,37 @@ export class MinimapController {
         ctx.lineTo(spx - 3.1, spy);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = '#ffe066';
-        ctx.lineWidth = 0.85;
+        ctx.strokeStyle = cb ? '#ffffff' : '#ffe066';
+        ctx.lineWidth = 0.95;
         ctx.stroke();
       } else if (sp.kind === 'scout_cavalry') {
         // 轻骑斥候：金青色骑兵小旗标 + 疾驰微环
         const haloR = 3.2 + phase * 7.2;
-        ctx.strokeStyle = `rgba(116, 238, 214, ${(1 - phase) * 0.72})`;
+        ctx.strokeStyle = cb
+          ? `rgba(56, 189, 248, ${(1 - phase) * 0.85})`
+          : `rgba(116, 238, 214, ${(1 - phase) * 0.72})`;
         ctx.lineWidth = 1.0;
         ctx.beginPath();
         ctx.arc(spx, spy, haloR, 0, Math.PI * 2);
         ctx.stroke();
 
         // 奔马底座与背插青金令旗
-        ctx.fillStyle = '#ffe074';
+        ctx.fillStyle = cb ? '#38bdf8' : '#ffe074';
         ctx.beginPath();
         ctx.ellipse(spx, spy + 1.1, 2.8, 1.5, 0, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#140c06';
-        ctx.lineWidth = 0.65;
+        ctx.strokeStyle = cb ? '#ffffff' : '#140c06';
+        ctx.lineWidth = 0.75;
         ctx.stroke();
 
-        ctx.strokeStyle = '#fff1b8';
+        ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 0.9;
         ctx.beginPath();
         ctx.moveTo(spx - 0.6, spy + 1.0);
         ctx.lineTo(spx - 0.6, spy - 4.6);
         ctx.stroke();
 
-        ctx.fillStyle = '#4ff2e4';
+        ctx.fillStyle = cb ? '#38bdf8' : '#4ff2e4';
         ctx.beginPath();
         ctx.moveTo(spx - 0.6, spy - 4.6);
         ctx.lineTo(spx + 3.8, spy - 3.2);
@@ -1190,22 +1288,22 @@ export class MinimapController {
       } else {
         // 密探步兵：青蓝潜行细作标（受警戒时转琥珀）
         const sonarR = 2.6 + phase * 6.8;
-        const alertRgb = sp.detectionProgress > 0.35 ? '255, 180, 68' : '74, 214, 248';
+        const alertRgb = sp.detectionProgress > 0.35 ? '255, 180, 68' : '56, 189, 248';
         ctx.strokeStyle = `rgba(${alertRgb}, ${(1 - phase) * 0.85})`;
         ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.arc(spx, spy, sonarR, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.fillStyle = sp.detectionProgress > 0.35 ? '#ffb74d' : '#4ad6f8';
+        ctx.fillStyle = sp.detectionProgress > 0.35 ? '#ffb74d' : cb ? '#38bdf8' : '#4ad6f8';
         ctx.beginPath();
         ctx.moveTo(spx, spy - 3.0);
         ctx.lineTo(spx + 2.7, spy + 1.6);
         ctx.lineTo(spx - 2.7, spy + 1.6);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = '#071b24';
-        ctx.lineWidth = 0.7;
+        ctx.strokeStyle = cb ? '#ffffff' : '#071b24';
+        ctx.lineWidth = cb ? 0.9 : 0.7;
         ctx.stroke();
       }
     }
@@ -1226,8 +1324,11 @@ export class MinimapController {
             : (startY + endY) * 0.5;
 
         ctx.save();
-        ctx.strokeStyle =
-          cavSt.order === 'flank' ? 'rgba(255, 198, 88, 0.84)' : 'rgba(255, 114, 72, 0.88)';
+        ctx.strokeStyle = cb
+          ? 'rgba(56, 189, 248, 0.92)'
+          : cavSt.order === 'flank'
+          ? 'rgba(255, 198, 88, 0.84)'
+          : 'rgba(255, 114, 72, 0.88)';
         ctx.lineWidth = 1.35;
         ctx.setLineDash([4, 3]);
         ctx.lineDashOffset = -timeSec * 14;
@@ -1240,7 +1341,7 @@ export class MinimapController {
         // 箭头尖端
         const ang = Math.atan2(endY - ctrlY, endX - midX);
         const headLen = 4.6;
-        ctx.fillStyle = cavSt.order === 'flank' ? '#ffd166' : '#ff7b4c';
+        ctx.fillStyle = cb ? '#38bdf8' : cavSt.order === 'flank' ? '#ffd166' : '#ff7b4c';
         ctx.beginPath();
         ctx.moveTo(endX, endY);
         ctx.lineTo(endX - Math.cos(ang - 0.52) * headLen, endY - Math.sin(ang - 0.52) * headLen);
@@ -1250,11 +1351,17 @@ export class MinimapController {
         ctx.restore();
       }
 
-      const bannerPalette: Record<TroopClassId, { fill: string; trim: string; xShift: number }> = {
-        cavalry: { fill: '#e04238', trim: '#ffd166', xShift: -2.2 },
-        infantry: { fill: '#2eb872', trim: '#f0cf82', xShift: 0 },
-        ranged: { fill: '#35a4e8', trim: '#ffe08a', xShift: 2.2 }
-      };
+      const bannerPalette: Record<TroopClassId, { fill: string; trim: string; xShift: number }> = cb
+        ? {
+            cavalry: { fill: '#0284c7', trim: '#ffffff', xShift: -2.2 },
+            infantry: { fill: '#38bdf8', trim: '#ffffff', xShift: 0 },
+            ranged: { fill: '#7dd3fc', trim: '#ffffff', xShift: 2.2 }
+          }
+        : {
+            cavalry: { fill: '#e04238', trim: '#ffd166', xShift: -2.2 },
+            infantry: { fill: '#2eb872', trim: '#f0cf82', xShift: 0 },
+            ranged: { fill: '#35a4e8', trim: '#ffe08a', xShift: 2.2 }
+          };
 
       for (const cls of ['ranged', 'infantry', 'cavalry'] as TroopClassId[]) {
         const st = this.game.troopStates[cls];
@@ -1362,7 +1469,7 @@ export class MinimapController {
       {
         text: compact ? '我营' : '西·我营',
         cx: (GRID_X + midStart * 0.5 * CELL_W) * sx,
-        color: 'rgba(182, 246, 208, 0.84)'
+        color: cb ? 'rgba(125, 211, 252, 0.94)' : 'rgba(182, 246, 208, 0.84)'
       },
       {
         text: '中场',
@@ -1372,7 +1479,7 @@ export class MinimapController {
       {
         text: compact ? '敌营' : '东·敌营',
         cx: (GRID_X + (eastStart + gridCols) * 0.5 * CELL_W) * sx,
-        color: 'rgba(255, 172, 174, 0.86)'
+        color: cb ? 'rgba(253, 186, 116, 0.94)' : 'rgba(255, 172, 174, 0.86)'
       }
     ];
     ctx.save();

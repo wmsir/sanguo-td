@@ -4,7 +4,9 @@ import { HERO_DEFS } from '../data/heroes';
 import { sound } from '../engine/audio';
 import { GameEngine, STAGE_H, VIEW_W } from '../engine/game';
 import { saveStore } from '../engine/storage';
+import { t } from '../i18n';
 import { fwptAuth } from '../net/fwptAuth';
+import { FatalErrorReport, steamBridge } from '../platform/steamBridge';
 import { assets } from '../render/assets';
 import { renderGame } from '../render/canvasRenderer';
 import { MinimapController } from '../render/minimap';
@@ -80,11 +82,15 @@ minimapCanvas.addEventListener('pointermove', (ev) => {
   }
 });
 
-// Mobile Performance & Battery Optimization: Cap canvas DPR at <= 1.75 (<= 1.35 in Power Save)
+// Mobile Performance & Battery Optimization: Scale canvas DPR cleanly by quality preset & power save
 let dpr = 1;
 
 function getMobileDpr(): number {
-  const cap = hud.prefs.powerSave ? 1.35 : 1.75;
+  const quality = game.displaySettings.quality;
+  let cap = quality === 'ultra' ? 1.9 : quality === 'high' ? 1.55 : 1.25;
+  if (hud.prefs.powerSave) {
+    cap = Math.min(cap, 1.25);
+  }
   return Math.min(window.devicePixelRatio || 1, cap);
 }
 
@@ -116,6 +122,69 @@ if (typeof ResizeObserver !== 'undefined') {
 hud.onPowerSaveToggle = () => {
   resizeCanvas();
 };
+
+hud.onDisplaySettingsChange = () => {
+  resizeCanvas();
+};
+
+// ==================== Global Error Boundary Safe Recovery Overlay (v3.0) ====================
+const elFatalOverlay = document.getElementById('fatal-error-overlay')!;
+const elFatalDetail = document.getElementById('fatal-error-detail')!;
+const elBtnFatalRecover = document.getElementById('btn-fatal-recover') as HTMLButtonElement;
+const elBtnFatalLobby = document.getElementById('btn-fatal-lobby') as HTMLButtonElement;
+const elBtnFatalCopy = document.getElementById('btn-fatal-copy') as HTMLButtonElement;
+let lastFatalReportText = '';
+
+function showFatalErrorOverlay(report: FatalErrorReport): void {
+  game.systemPaused = true;
+  const detailLines = [
+    `[${report.source}] ${new Date(report.timestamp).toISOString()}`,
+    report.message,
+    report.stack ? report.stack.split('\n').slice(0, 6).join('\n') : ''
+  ].filter(Boolean);
+  lastFatalReportText = detailLines.join('\n');
+  elFatalDetail.textContent = lastFatalReportText;
+  elFatalOverlay.classList.remove('hidden');
+}
+
+elBtnFatalRecover.addEventListener('click', () => {
+  elFatalOverlay.classList.add('hidden');
+  game.cancelTargeting();
+  game.systemPaused = false;
+  if (typeof window !== 'undefined') {
+    window.location.reload();
+  }
+});
+
+elBtnFatalLobby.addEventListener('click', () => {
+  elFatalOverlay.classList.add('hidden');
+  try {
+    game.cancelTargeting();
+    game.exitToTitle();
+  } catch {
+    window.location.reload();
+  }
+});
+
+elBtnFatalCopy.addEventListener('click', () => {
+  if (!lastFatalReportText) return;
+  try {
+    void navigator.clipboard?.writeText(lastFatalReportText);
+    const span = elBtnFatalCopy.querySelector('span');
+    if (span) {
+      span.textContent = t('error.copied');
+      window.setTimeout(() => {
+        span.textContent = t('error.copyLog');
+      }, 1800);
+    }
+  } catch {
+    // Ignore clipboard rejection
+  }
+});
+
+steamBridge.installGlobalErrorBoundary((report) => {
+  showFatalErrorOverlay(report);
+});
 
 function clientToStage(clientX: number, clientY: number): { x: number; y: number } | null {
   const rect = canvas.getBoundingClientRect();
@@ -582,7 +651,12 @@ canvas.addEventListener(
 
 canvas.addEventListener('contextmenu', (ev) => {
   ev.preventDefault();
-  if (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null) {
+  if (
+    game.selection ||
+    game.activeCommanderSkill ||
+    game.repositionHeroUid !== null ||
+    game.rallyPlacementClass !== null
+  ) {
     game.cancelTargeting();
     sound.playClick();
   }
@@ -609,10 +683,32 @@ resizeCanvas();
 
 // ==================== Mobile 60fps Game Loop ====================
 let lastTs = performance.now();
+const elFpsHud = document.getElementById('fps-hud');
+let fpsFrames = 0;
+let fpsAccumMs = 0;
 
 function loop(ts: number): void {
-  const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+  const frameMs = Math.max(1, ts - lastTs);
+  const dt = Math.min(0.05, Math.max(0.001, frameMs / 1000));
   lastTs = ts;
+
+  if (elFpsHud) {
+    const showFps = game.displaySettings.showFps && !hud.isTitleVisible();
+    elFpsHud.classList.toggle('hidden', !showFps);
+    if (showFps) {
+      fpsFrames += 1;
+      fpsAccumMs += frameMs;
+      if (fpsAccumMs >= 350) {
+        const fps = Math.round((fpsFrames * 1000) / Math.max(1, fpsAccumMs));
+        elFpsHud.textContent = `${fps} FPS`;
+        fpsFrames = 0;
+        fpsAccumMs = 0;
+      }
+    } else {
+      fpsFrames = 0;
+      fpsAccumMs = 0;
+    }
+  }
 
   try {
     // Edge auto-pan while finger-dragging a card near left/right edge of stage (zoom-aware!)
@@ -649,6 +745,7 @@ function loop(ts: number): void {
         !game.selection &&
         !game.activeCommanderSkill &&
         game.repositionHeroUid === null &&
+        game.rallyPlacementClass === null &&
         !game.inspect
       ) {
         const focusWorldX = game.getFrontlineWorldX();

@@ -37,6 +37,21 @@ import { AssetKey, assets } from './assets';
 export { drawAnimatedCavalry, drawCavalryDashAfterimage };
 export type { CavalryRenderParams };
 
+/**
+ * Protanopia/Deuteranopia Colorblind-Safe Tactical Palette switch synced per frame from
+ * `game.displaySettings?.colorblindMode` in `canvasRenderer.ts`.
+ * Friendly: Sky-Cyan (`#38bdf8`) / Gold (`#ffd43b`); Enemy: Vivid Orange-Amber (`#ff8c1a`).
+ */
+let activeColorblindMode = false;
+
+export function setSpriteColorblindMode(enabled: boolean): void {
+  activeColorblindMode = Boolean(enabled);
+}
+
+export function isSpriteColorblindMode(): boolean {
+  return activeColorblindMode;
+}
+
 const LEG_PALETTES: Record<
   'ally_footman' | 'ally_elite' | 'enemy_infantry' | 'enemy_archer' | 'boss_huaxiong' | 'boss_xiahoudun' | 'boss_caoren',
   LegArmorPalette
@@ -1595,11 +1610,11 @@ export function drawHeroSprite(
     drawHeroGearGroundAura(ctx, h.x, footY, h.uid, time, gearVisual, isMountedHero);
   }
 
-  // Selection golden tactical ring
+  // Selection golden (or Sky-Cyan in colorblind mode) tactical ring
   if (isSelected) {
     ctx.beginPath();
     ctx.ellipse(h.x, footY - 2, isMountedHero ? 39 : 34, isMountedHero ? 14.5 : 13, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = '#ffd166';
+    ctx.strokeStyle = activeColorblindMode ? '#38bdf8' : '#ffd166';
     ctx.lineWidth = 2.6;
     ctx.stroke();
   }
@@ -2093,9 +2108,24 @@ export function drawHeroSprite(
     ctx.fillRect(bx, by + 0.5, barW * ghostPct, hpH);
   }
 
-  // 2. Dynamic Color HP Fill (>60% Emerald, 35–60% Amber Gold, <35% Breathing Pulse Crimson)
+  // 2. Dynamic Color HP Fill (>60% Emerald / Sky-Cyan in colorblind mode, 35–60% Gold, <35% Crimson / Vivid Orange)
   const hpGrad = ctx.createLinearGradient(bx, by + 0.5, bx + barW, by + hpH);
-  if (hpPct > 0.6) {
+  if (activeColorblindMode) {
+    if (hpPct > 0.6) {
+      hpGrad.addColorStop(0, '#0284c7');
+      hpGrad.addColorStop(0.55, '#38bdf8');
+      hpGrad.addColorStop(1, '#bae6fd');
+    } else if (hpPct >= 0.35) {
+      hpGrad.addColorStop(0, '#b45309');
+      hpGrad.addColorStop(0.55, '#ffd43b');
+      hpGrad.addColorStop(1, '#fef08a');
+    } else {
+      const critPulse = 0.5 + 0.5 * Math.sin(time * 9.5 + h.uid);
+      hpGrad.addColorStop(0, critPulse > 0.5 ? '#c25100' : '#9a3412');
+      hpGrad.addColorStop(0.55, critPulse > 0.5 ? '#ff8c1a' : '#ea580c');
+      hpGrad.addColorStop(1, critPulse > 0.5 ? '#ffd08a' : '#fb923c');
+    }
+  } else if (hpPct > 0.6) {
     hpGrad.addColorStop(0, '#1ea85d');
     hpGrad.addColorStop(0.55, '#46dd84');
     hpGrad.addColorStop(1, '#84f7b2');
@@ -3006,9 +3036,9 @@ export function drawBuildingSprite(
   if (b.hp < b.maxHp) {
     const bw = 50;
     const hpBarY = isUpgrading ? b.y - 54 : b.y - 46;
-    ctx.fillStyle = 'rgba(12, 8, 6, 0.85)';
+    ctx.fillStyle = 'rgba(12, 8, 6, 0.88)';
     ctx.fillRect(b.x - bw / 2 - 1, hpBarY, bw + 2, 6);
-    ctx.fillStyle = '#4ad67f';
+    ctx.fillStyle = activeColorblindMode ? '#38bdf8' : '#4ad67f';
     ctx.fillRect(b.x - bw / 2, hpBarY + 1, bw * Math.max(0, b.hp / b.maxHp), 4);
   }
 }
@@ -3189,9 +3219,15 @@ export function drawAllySprite(
 
     if (a.hp < a.maxHp) {
       const hpY = badgeY - 11;
-      ctx.fillStyle = 'rgba(0,0,0,0.78)';
+      ctx.fillStyle = 'rgba(0,0,0,0.82)';
       ctx.fillRect(a.x - 19, hpY, 38, 4.5);
-      ctx.fillStyle = isRoyal ? '#ffd166' : '#56e38f';
+      ctx.fillStyle = isRoyal
+        ? activeColorblindMode
+          ? '#ffd43b'
+          : '#ffd166'
+        : activeColorblindMode
+        ? '#38bdf8'
+        : '#56e38f';
       ctx.fillRect(a.x - 18.5, hpY + 0.5, 37 * Math.max(0, a.hp / a.maxHp), 3.5);
     }
     return;
@@ -3266,18 +3302,26 @@ export function drawAllySprite(
     const pulse = 0.78 + 0.22 * Math.sin(time * 4.6 + a.uid);
     ctx.save();
 
-    // Subtle grounded bronze-jade defensive footing arc at soldier's front edge
-    ctx.strokeStyle = `rgba(92, 232, 168, ${0.46 * pulse})`;
+    // Subtle grounded bronze-jade (or Sky-Cyan in colorblind mode) defensive footing arc at soldier's front edge
+    ctx.strokeStyle = activeColorblindMode
+      ? `rgba(56, 189, 248, ${0.58 * pulse})`
+      : `rgba(92, 232, 168, ${0.46 * pulse})`;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.ellipse(a.x + 3, footY - 1, 18, 6.8, 0, -Math.PI * 0.42, Math.PI * 0.42);
     ctx.stroke();
 
-    // Translucent curved jade-emerald energy shield barrier pane
+    // Translucent curved jade-emerald (or Sky-Cyan in colorblind mode) energy shield barrier pane
     const paneGrad = ctx.createLinearGradient(sx - 3, midY - shieldH, sx + 9, midY + shieldH);
-    paneGrad.addColorStop(0, `rgba(116, 248, 188, ${0.14 * pulse})`);
-    paneGrad.addColorStop(0.5, `rgba(42, 192, 134, ${0.34 * pulse})`);
-    paneGrad.addColorStop(1, `rgba(28, 128, 92, ${0.16 * pulse})`);
+    if (activeColorblindMode) {
+      paneGrad.addColorStop(0, `rgba(186, 230, 253, ${0.18 * pulse})`);
+      paneGrad.addColorStop(0.5, `rgba(56, 189, 248, ${0.38 * pulse})`);
+      paneGrad.addColorStop(1, `rgba(2, 132, 199, ${0.2 * pulse})`);
+    } else {
+      paneGrad.addColorStop(0, `rgba(116, 248, 188, ${0.14 * pulse})`);
+      paneGrad.addColorStop(0.5, `rgba(42, 192, 134, ${0.34 * pulse})`);
+      paneGrad.addColorStop(1, `rgba(28, 128, 92, ${0.16 * pulse})`);
+    }
     ctx.fillStyle = paneGrad;
     ctx.beginPath();
     ctx.moveTo(sx - 2, midY - shieldH);
@@ -3295,8 +3339,10 @@ export function drawAllySprite(
     ctx.quadraticCurveTo(sx + 10.5, midY, sx - 1.5, midY + shieldH);
     ctx.stroke();
 
-    // Inner luminous jade highlight ridge
-    ctx.strokeStyle = `rgba(148, 255, 206, ${0.72 * pulse})`;
+    // Inner luminous jade/cyan highlight ridge
+    ctx.strokeStyle = activeColorblindMode
+      ? `rgba(186, 230, 253, ${0.8 * pulse})`
+      : `rgba(148, 255, 206, ${0.72 * pulse})`;
     ctx.lineWidth = 1.05;
     ctx.beginPath();
     ctx.moveTo(sx - 1, midY - shieldH * 0.76);
@@ -3318,9 +3364,9 @@ export function drawAllySprite(
   drawAllyTierBadge(ctx, a.x, footY + 5, tier);
 
   if (a.hp < a.maxHp) {
-    ctx.fillStyle = 'rgba(0,0,0,0.78)';
+    ctx.fillStyle = 'rgba(0,0,0,0.82)';
     ctx.fillRect(a.x - 16, footY - h - 6, 32, 4.5);
-    ctx.fillStyle = '#56e38f';
+    ctx.fillStyle = activeColorblindMode ? '#38bdf8' : '#56e38f';
     ctx.fillRect(a.x - 15.5, footY - h - 5.5, 31 * Math.max(0, a.hp / a.maxHp), 3.5);
   }
 }
@@ -3833,9 +3879,20 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
   // HP Bar & Status Runes
   const bw = e.isBoss ? 72 : 40;
   const by = footY - spriteH - 4;
-  ctx.fillStyle = 'rgba(10, 6, 6, 0.86)';
+  ctx.fillStyle = 'rgba(10, 6, 4, 0.92)';
   ctx.fillRect(e.x - bw / 2 - 1, by - 1, bw + 2, e.isBoss ? 8 : 5.5);
-  ctx.fillStyle = e.isBoss ? '#ff3b5c' : '#e84848';
+  if (activeColorblindMode) {
+    ctx.strokeStyle = '#120804';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(e.x - bw / 2 - 1, by - 1, bw + 2, e.isBoss ? 8 : 5.5);
+  }
+  ctx.fillStyle = activeColorblindMode
+    ? e.isBoss
+      ? '#ff7a00'
+      : '#ff8c1a'
+    : e.isBoss
+    ? '#ff3b5c'
+    : '#e84848';
   ctx.fillRect(e.x - bw / 2, by, bw * Math.max(0, e.hp / e.maxHp), e.isBoss ? 6 : 3.5);
 
   if (e.isBoss) {
@@ -6724,13 +6781,13 @@ export function drawRivalBuildingSprite(
   ctx.textBaseline = 'alphabetic';
   ctx.restore();
 
-  // Enemy Building Crimson HP Bar
+  // Enemy Building Crimson (or Vivid Orange-Amber in colorblind mode) HP Bar
   const hpPct = Math.max(0, Math.min(1, b.hp / Math.max(1, b.maxHp)));
   const bw = 54;
   const hpY = footY - renderedH - 6;
-  ctx.fillStyle = 'rgba(14, 6, 8, 0.88)';
+  ctx.fillStyle = 'rgba(14, 6, 6, 0.92)';
   ctx.fillRect(b.x - bw * 0.5 - 1, hpY, bw + 2, 6);
-  ctx.fillStyle = '#f0424e';
+  ctx.fillStyle = activeColorblindMode ? '#ff8c1a' : '#f0424e';
   ctx.fillRect(b.x - bw * 0.5, hpY + 1, bw * hpPct, 4);
 }
 
@@ -6891,15 +6948,20 @@ export function drawRivalHeroSprite(
   ctx.fillStyle = disabledTimer > 0 ? '#ccf9ff' : '#ffc8df';
   ctx.fillText(label, h.x, by - 4.8);
 
-  // Crimson-Violet HP Bar
-  ctx.fillStyle = 'rgba(14, 6, 10, 0.9)';
+  // Crimson-Violet (or Vivid Orange-Amber in colorblind mode) HP Bar
+  ctx.fillStyle = 'rgba(14, 6, 8, 0.92)';
   ctx.fillRect(bx - 1, by, barW + 2, 7.5);
-  ctx.strokeStyle = '#c44a7a';
+  ctx.strokeStyle = activeColorblindMode ? '#1a0c04' : '#c44a7a';
   ctx.lineWidth = 1;
   ctx.strokeRect(bx - 1, by, barW + 2, 7.5);
   const hpGrad = ctx.createLinearGradient(bx, by, bx + barW, by);
-  hpGrad.addColorStop(0, '#c82046');
-  hpGrad.addColorStop(1, '#ff5c94');
+  if (activeColorblindMode) {
+    hpGrad.addColorStop(0, '#c25100');
+    hpGrad.addColorStop(1, '#ff9933');
+  } else {
+    hpGrad.addColorStop(0, '#c82046');
+    hpGrad.addColorStop(1, '#ff5c94');
+  }
   ctx.fillStyle = hpGrad;
   ctx.fillRect(bx, by + 1, barW * hpPct, 5.5);
   ctx.restore();
@@ -7166,9 +7228,15 @@ export function drawSpySprite(
     // HP Bar
     const bw = 34;
     const hpPct = Math.max(0, Math.min(1, spy.hp / Math.max(1, spy.maxHp)));
-    ctx.fillStyle = 'rgba(0,0,0,0.82)';
+    ctx.fillStyle = 'rgba(0,0,0,0.85)';
     ctx.fillRect(spy.x - bw * 0.5, tagY + 8, bw, 4.5);
-    ctx.fillStyle = isEnemy ? '#ff525e' : '#56f0c8';
+    ctx.fillStyle = activeColorblindMode
+      ? isEnemy
+        ? '#ff8c1a'
+        : '#38bdf8'
+      : isEnemy
+      ? '#ff525e'
+      : '#56f0c8';
     ctx.fillRect(spy.x - bw * 0.5 + 0.5, tagY + 8.5, (bw - 1) * hpPct, 3.5);
 
     ctx.restore();
@@ -7395,9 +7463,15 @@ export function drawSpySprite(
   // HP bar if spy took damage
   if (spy.hp < spy.maxHp) {
     const bw = 28;
-    ctx.fillStyle = 'rgba(0,0,0,0.82)';
+    ctx.fillStyle = 'rgba(0,0,0,0.85)';
     ctx.fillRect(spy.x - bw * 0.5, footY - 31, bw, 4);
-    ctx.fillStyle = isEnemy ? '#ff5864' : '#56f0e8';
+    ctx.fillStyle = activeColorblindMode
+      ? isEnemy
+        ? '#ff8c1a'
+        : '#38bdf8'
+      : isEnemy
+      ? '#ff5864'
+      : '#56f0e8';
     ctx.fillRect(spy.x - bw * 0.5 + 0.5, footY - 30.5, (bw - 1) * Math.max(0, spy.hp / Math.max(1, spy.maxHp)), 3);
   }
 
@@ -7426,7 +7500,15 @@ export function drawGuardHoundSprite(
   const sniffRx = Math.min(118, Math.max(46, hound.detectRadius * 0.62));
   const sniffRy = sniffRx * 0.36;
   ctx.save();
-  ctx.strokeStyle = isPlayer
+  ctx.strokeStyle = activeColorblindMode
+    ? isPlayer
+      ? isAlert
+        ? 'rgba(56, 189, 248, 0.62)'
+        : 'rgba(56, 189, 248, 0.28)'
+      : isAlert
+      ? 'rgba(255, 140, 26, 0.62)'
+      : 'rgba(255, 140, 26, 0.28)'
+    : isPlayer
     ? isAlert
       ? 'rgba(92, 245, 168, 0.52)'
       : 'rgba(84, 224, 152, 0.22)'
@@ -7511,14 +7593,20 @@ export function drawGuardHoundSprite(
   drawPawLeg(-5.5, bodyY + 2.2, 0.85, false);
   drawPawLeg(8.5, bodyY + 2.2, 3.95, false);
 
-  // Faction Collar around wolfhound's neck: Emerald Jade (Player) vs Crimson Spiked Iron (Enemy)
-  ctx.strokeStyle = isPlayer ? '#38eb94' : '#e8323e';
+  // Faction Collar around wolfhound's neck: Emerald Jade / Sky-Cyan (Player) vs Crimson / Vivid Orange-Amber (Enemy)
+  ctx.strokeStyle = activeColorblindMode
+    ? isPlayer
+      ? '#38bdf8'
+      : '#ff8c1a'
+    : isPlayer
+    ? '#38eb94'
+    : '#e8323e';
   ctx.lineWidth = 3.2;
   ctx.beginPath();
   ctx.moveTo(8.0, bodyY - 4.8);
   ctx.lineTo(10.8, bodyY + 2.6);
   ctx.stroke();
-  ctx.fillStyle = isPlayer ? '#ffe478' : '#d2dae4';
+  ctx.fillStyle = isPlayer ? '#ffd43b' : '#d2dae4';
   ctx.beginPath();
   ctx.arc(10.6, bodyY + 2.2, 1.65, 0, Math.PI * 2);
   ctx.fill();
@@ -7597,7 +7685,13 @@ export function drawGuardHoundSprite(
     ctx.beginPath();
     ctx.roundRect(hound.x - tw * 0.5, by - 7, tw, 14, 4);
     ctx.fill();
-    ctx.strokeStyle = isPlayer ? '#58f2a2' : '#ff6b6b';
+    ctx.strokeStyle = activeColorblindMode
+      ? isPlayer
+        ? '#38bdf8'
+        : '#ff8c1a'
+      : isPlayer
+      ? '#58f2a2'
+      : '#ff6b6b';
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.fillStyle = '#fff5d4';
@@ -7608,9 +7702,15 @@ export function drawGuardHoundSprite(
   // HP bar if hound took damage
   if (hound.hp < hound.maxHp) {
     const bw = 26;
-    ctx.fillStyle = 'rgba(0,0,0,0.8)';
+    ctx.fillStyle = 'rgba(0,0,0,0.85)';
     ctx.fillRect(hound.x - bw * 0.5, footY - 26, bw, 4);
-    ctx.fillStyle = isPlayer ? '#56e89a' : '#ff5864';
+    ctx.fillStyle = activeColorblindMode
+      ? isPlayer
+        ? '#38bdf8'
+        : '#ff8c1a'
+      : isPlayer
+      ? '#56e89a'
+      : '#ff5864';
     ctx.fillRect(hound.x - bw * 0.5 + 0.5, footY - 25.5, (bw - 1) * Math.max(0, hound.hp / Math.max(1, hound.maxHp)), 3);
   }
 

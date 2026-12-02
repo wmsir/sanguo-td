@@ -501,18 +501,24 @@
         <span>📱 检测到窄屏设备：建议切换 <a href="./mobile.html">手机触控专属版</a> 获得最佳竖/横屏触控体验</span>
       </div>
 
-      <!-- Commercial Cinematic Title / 4-Mode Showcase Lobby -->
+      <!-- Commercial Cinematic Title / 5-Mode Showcase Lobby -->
       <section id="title-screen" class="title-screen">
         <div class="title-backdrop"></div>
+        <div id="title-embers" class="title-embers" aria-hidden="true">
+          <span class="ember e1"></span><span class="ember e2"></span><span class="ember e3"></span>
+          <span class="ember e4"></span><span class="ember e5"></span><span class="ember e6"></span>
+          <span class="ember e7"></span><span class="ember e8"></span><span class="ember e9"></span>
+          <span class="ember e10"></span><span class="ember e11"></span><span class="ember e12"></span>
+        </div>
         <div class="title-content">
-          <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Armory, Codex & Music Toggle -->
+          <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Achievements, Armory, Codex, Settings & Audio -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v2.9</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.0</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
-                <button class="diff-pill" data-diff="easy">🌿 休闲入门</button>
-                <button class="diff-pill active" data-diff="normal">⚔ 铁血征战 <small>推荐</small></button>
-                <button class="diff-pill" data-diff="hard">🔥 霸王修罗</button>
+                <button class="diff-pill" data-diff="easy">🌿 <span data-i18n="diff.easy">休闲</span></button>
+                <button class="diff-pill active" data-diff="normal">⚔ <span data-i18n="diff.normal">铁血</span> <small>★</small></button>
+                <button class="diff-pill" data-diff="hard">🔥 <span data-i18n="diff.hard">霸主</span></button>
               </div>
             </div>
             <div class="title-topbar-right">
@@ -523,18 +529,28 @@
               >
                 <span id="title-account-label">👤 通行证登录</span>
               </button>
-              <button id="btn-title-armory" class="btn-title-armory compact">
-                ⚔ 军库神兵 <span id="title-armory-badge" class="armory-pill-badge">💰 200 · 2/12</span>
+              <button id="btn-title-achievements" class="btn-title-ach compact" data-i18n-title="lobby.achievements" title="功勋成就殿">
+                🏆 <span data-i18n="lobby.achievements">功勋成就殿</span> <span id="title-ach-badge" class="armory-pill-badge">0/24</span>
               </button>
-              <button id="btn-title-codex" class="btn-title-sub compact">📖 图鉴</button>
+              <button id="btn-title-armory" class="btn-title-armory compact">
+                ⚔ <span data-i18n="lobby.armory">神兵宝库</span> <span id="title-armory-badge" class="armory-pill-badge">💰 200 · 2/12</span>
+              </button>
+              <button id="btn-title-codex" class="btn-title-sub compact">📖 <span data-i18n="lobby.codex">武将兵法图鉴</span></button>
+              <button id="btn-title-settings" class="btn-title-sub compact" title="系统设置 · 音频/画面/语言/存档">⚙ <span data-i18n="lobby.settings">系统设置</span></button>
               <button id="btn-title-audio" class="btn-title-sub compact" title="开启或静音古风配乐与音效">🔊 音律</button>
+              <button id="btn-title-quit" class="btn-title-sub btn-title-quit compact hidden" data-i18n-title="lobby.exit" title="退出游戏">⏻</button>
             </div>
           </div>
 
           <div class="title-hero-banner">
-            <h1 class="title-logo">烽火三国：阵防奇谋</h1>
+            <div class="title-hero-head">
+              <h1 class="title-logo" data-i18n="app.title">烽火三国：阵防奇谋</h1>
+              <button id="btn-title-resume" class="btn-title-resume hidden" title="一键续战上次游玩模式或战役">
+                ▶ <span data-i18n="lobby.quickResume">继续征程</span> <small id="title-resume-sub"></small>
+              </button>
+            </div>
             <p id="title-diff-desc" class="diff-bar-desc">
-              开局多粮+3工匠，升级减费20%、施工提速35%，默认开启磁吸自动拾取！
+              标准三国战场平衡，战利品收益 +25%，体验完整攻防博弈。
             </p>
           </div>
 
@@ -548,23 +564,23 @@
           <!-- 5 Prominent Core Game Mode Entry Cards -->
           <div class="title-modes-grid">
             <button id="btn-title-start" class="btn-title-primary mode-card-btn active" data-showcase="defense">
-              <span class="mc-title">🛡 经典守塔</span>
+              <span class="mc-title">🛡 <span data-i18n="mode.defense">战役守关</span></span>
               <span class="mc-sub">4大历史名战 · 专属配乐</span>
             </button>
             <button id="btn-title-siege" class="btn-title-siege mode-card-btn" data-showcase="siege">
-              <span class="mc-title">🏯 史实守城</span>
+              <span class="mc-title">🏯 <span data-i18n="mode.siege">名城攻防</span></span>
               <span class="mc-sub">合肥·陈仓·樊城·西城</span>
             </button>
             <button id="btn-title-dev" class="btn-title-dev mode-card-btn" data-showcase="development">
-              <span class="mc-title">🌾 发展争霸</span>
-              <span class="mc-sub">26格诸侯双营 · 斥候密探</span>
+              <span class="mc-title">🌾 <span data-i18n="mode.development">发展争霸</span></span>
+              <span class="mc-sub">26格双营 · 排兵布阵</span>
             </button>
             <button id="btn-title-pvp" class="btn-title-pvp mode-card-btn" data-showcase="pvp">
-              <span class="mc-title">⚔ 1v1 对战</span>
+              <span class="mc-title">⚔ <span data-i18n="mode.pvp">1v1 奇袭对战</span></span>
               <span class="mc-sub">双线战线奇袭 · AI/P2P</span>
             </button>
             <button id="btn-title-trial" class="btn-title-trial mode-card-btn" data-showcase="trial">
-              <span class="mc-title">🔥 无双试炼</span>
+              <span class="mc-title">🔥 <span data-i18n="mode.trial">无尽与试炼</span></span>
               <span class="mc-sub">四Boss速通 · 双倍神兵</span>
             </button>
           </div>
@@ -878,46 +894,185 @@
       <div id="modal-settings" class="modal hidden">
         <div class="modal-card settings-card">
           <div class="modal-head">
-            <h2>军机处 · 系统音频与 PC RTS 键鼠总览</h2>
+            <h2>⚙ <span data-i18n="settings.title">系统设置</span> · 军机处</h2>
             <button id="close-settings" class="btn-close-modal">✕</button>
           </div>
+          <div id="settings-tabs" class="settings-tabs" role="tablist">
+            <button class="settings-tab active" data-stab="audio">🔊 <span data-i18n="settings.tabAudio">音频混音</span></button>
+            <button class="settings-tab" data-stab="display">🖥 <span data-i18n="settings.tabDisplay">画面显示</span></button>
+            <button class="settings-tab" data-stab="save">💾 <span data-i18n="settings.tabSave">存档管理</span></button>
+            <button class="settings-tab" data-stab="about">📜 <span data-i18n="settings.tabCredits">制作人员</span></button>
+          </div>
           <div class="settings-body">
-            <div class="setting-row">
-              <span>主音量</span>
-              <input id="opt-volume" type="range" min="0" max="100" value="75" />
-              <span id="opt-volume-txt">75%</span>
-            </div>
-            <div class="setting-row">
-              <span>古风战鼓背景乐 (BGM)</span>
-              <button id="opt-bgm" class="btn-hud active">开启</button>
-            </div>
-            <div class="setting-row">
-              <span>战场兵器与技能音效 (SFX)</span>
-              <button id="opt-sfx" class="btn-hud active">开启</button>
-            </div>
-            <div class="setting-row">
-              <span>🧲 磁吸自动拾取掉落物</span>
-              <button id="opt-autocollect" class="btn-hud active">开启</button>
-            </div>
-            <div class="setting-row">
-              <span>⚖ 战役/发展局内难度（下局生效）</span>
-              <div id="settings-difficulty-bar" class="settings-diff-row">
-                <button class="diff-pill compact" data-diff="easy">🌿 休闲</button>
-                <button class="diff-pill compact active" data-diff="normal">⚔ 铁血</button>
-                <button class="diff-pill compact" data-diff="hard">🔥 修罗</button>
+            <!-- Tab 1: 4-Channel Commercial Audio Mixer -->
+            <div class="settings-panel" data-spanel="audio">
+              <div class="setting-row mixer-row">
+                <span data-i18n="settings.masterVol">主音量</span>
+                <input id="opt-volume" type="range" min="0" max="100" value="80" />
+                <span id="opt-volume-txt" class="mixer-pct">80%</span>
+              </div>
+              <div class="setting-row mixer-row">
+                <span data-i18n="settings.bgmVol">背景音乐</span>
+                <input id="opt-bgm-vol" type="range" min="0" max="100" value="72" />
+                <span id="opt-bgm-vol-txt" class="mixer-pct">72%</span>
+                <button id="opt-bgm" class="btn-hud active">开启</button>
+              </div>
+              <div class="setting-row mixer-row">
+                <span data-i18n="settings.sfxVol">战场音效</span>
+                <input id="opt-sfx-vol" type="range" min="0" max="100" value="85" />
+                <span id="opt-sfx-vol-txt" class="mixer-pct">85%</span>
+                <button id="opt-sfx" class="btn-hud active">开启</button>
+              </div>
+              <div class="setting-row mixer-row">
+                <span data-i18n="settings.voiceVol">武将语音</span>
+                <input id="opt-voice-vol" type="range" min="0" max="100" value="95" />
+                <span id="opt-voice-vol-txt" class="mixer-pct">95%</span>
+                <button id="opt-voice" class="btn-hud active">开启</button>
               </div>
             </div>
-            <div class="setting-shortcuts">
-              <div><b>PC RTS 键鼠操作：</b></div>
-              <div>· <code>左键点敌军</code> 切换🎯全军集火 · <code>左键拖拽</code> 框选多名武将 · <code>Shift+左键</code> 连续建造同种建筑 · <code>双击建筑/满怒名将</code> 快捷升阶/放大招</div>
-              <div>· <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 滚屏 · <code>右键空地</code> 取消建造/选中 · <code>鼠标滚轮</code> / <code>+ -</code> 自由缩放 (0.22x~4.00x) · <code>M</code> 全景 · <code>0</code> 重置</div>
-              <div>· <code>C / I / B</code> 轻骑斥候 / 密探步兵 / 营哨军犬（双营模式） · <code>T / Y / O</code> 骑/步/弓快捷军令（可自定义） · <code>P</code> 循环排兵布阵 · <code>Tab</code> 实时DPS战报</div>
-              <div>· <code>N</code> 提前迎战领赏 · <code>U</code> 智能快捷升阶 · <code>V</code> 史实守城秘计 · <code>F1~F3</code> 召唤编队 · <code>H / J / K</code> 跳我营 / 前线 / 敌营 · <code>G / X</code> 固守 / 突击 · <code>E / R</code> 炮火 / 急援 · <code>Q</code> 切页 · <code>1-9</code> 选卡 · <code>F</code> 倍速 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
+
+            <!-- Tab 2: Display, Quality, Accessibility & Difficulty -->
+            <div class="settings-panel hidden" data-spanel="display">
+              <div class="setting-row">
+                <span>⛶ <span data-i18n="settings.fullscreen">全屏独占显示</span> (F11 / Alt+Enter)</span>
+                <button id="opt-fullscreen" class="btn-hud">切换全屏</button>
+              </div>
+              <div class="setting-row">
+                <span data-i18n="settings.quality">画质渲染档位</span>
+                <div id="opt-quality-bar" class="settings-seg-row">
+                  <button class="diff-pill compact active" data-quality="ultra" data-i18n="settings.qualityUltra">极致典藏 (Ultra)</button>
+                  <button class="diff-pill compact" data-quality="high" data-i18n="settings.qualityHigh">高清流畅 (High)</button>
+                  <button class="diff-pill compact" data-quality="medium" data-i18n="settings.qualityMedium">均衡节能 (Medium)</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <span>💥 <span data-i18n="settings.screenShake">战鼓震屏特效</span> &amp; 打击顿帧</span>
+                <button id="opt-screen-shake" class="btn-hud active">开启</button>
+              </div>
+              <div class="setting-row">
+                <span>🔢 <span data-i18n="settings.damageNumbers">浮空伤害数字</span></span>
+                <button id="opt-damage-numbers" class="btn-hud active">开启</button>
+              </div>
+              <div class="setting-row">
+                <span>📈 <span data-i18n="settings.showFps">显示实时帧率 (FPS)</span></span>
+                <button id="opt-show-fps" class="btn-hud">关闭</button>
+              </div>
+              <div class="setting-row">
+                <span>👁 <span data-i18n="settings.colorblindMode">色弱高对比色板</span></span>
+                <button id="opt-colorblind" class="btn-hud">关闭</button>
+              </div>
+              <div class="setting-row">
+                <span>🧲 <span data-i18n="settings.autoCollect">自动拾取粮草与铁矿</span></span>
+                <button id="opt-autocollect" class="btn-hud active">开启</button>
+              </div>
+              <div class="setting-row">
+                <span>⚖ 战役/发展局内难度（下局生效）</span>
+                <div id="settings-difficulty-bar" class="settings-diff-row">
+                  <button class="diff-pill compact" data-diff="easy">🌿 <span data-i18n="diff.easy">休闲</span></button>
+                  <button class="diff-pill compact active" data-diff="normal">⚔ <span data-i18n="diff.normal">铁血</span></button>
+                  <button class="diff-pill compact" data-diff="hard">🔥 <span data-i18n="diff.hard">霸主</span></button>
+                </div>
+              </div>
             </div>
-            <div class="setting-footer">
-              <button id="btn-back-title" class="btn-secondary">返回主标题页</button>
-              <button id="btn-reset-save" class="btn-danger-outline">重置全部战绩存档</button>
+
+            <!-- Tab 3: Language & Save Data Management -->
+            <div class="settings-panel hidden" data-spanel="save">
+              <div class="setting-row">
+                <span>🌐 <span data-i18n="settings.language">界面语言</span></span>
+                <div id="opt-lang-bar" class="settings-seg-row">
+                  <button class="diff-pill compact active" data-lang="zh-CN">简体中文</button>
+                  <button class="diff-pill compact" data-lang="en-US">English</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <span>💾 JSON 存档备份文件</span>
+                <div class="settings-btn-pair">
+                  <button id="btn-save-export-json" class="btn-hud btn-gold-outline">📤 <span data-i18n="settings.exportSaveFile">导出存档文件 (.json)</span></button>
+                  <button id="btn-save-import-json" class="btn-hud">📥 <span data-i18n="settings.importSaveFile">导入存档文件 (.json)</span></button>
+                  <input id="input-save-import-json" type="file" accept=".json,application/json" class="hidden" />
+                </div>
+              </div>
+              <div class="setting-backup-box">
+                <div class="sbb-head">
+                  <span data-i18n="settings.backupCode">跨设备存档备份码</span>
+                  <button id="btn-save-copy-code" class="btn-hud btn-gold-outline" data-i18n="settings.exportBackupCode">复制备份码</button>
+                </div>
+                <div class="sbb-row">
+                  <input id="input-save-backup-code" class="mp-room-input sbb-input" type="text" data-i18n-placeholder="settings.backupPlaceholder" placeholder="粘贴 SGTD1: 开头存档备份码..." />
+                  <button id="btn-save-import-code" class="btn-hud" data-i18n="settings.importBackupCode">恢复备份码</button>
+                </div>
+              </div>
+              <div id="settings-cloud-note" class="settings-cloud-note">☁ 本地与桌面云存档自动同步保护中</div>
+              <div id="settings-save-feedback" class="settings-save-feedback hidden"></div>
+              <div class="setting-footer">
+                <button id="btn-back-title" class="btn-secondary" data-i18n="pause.retreat">班师回营</button>
+                <button id="btn-reset-save" class="btn-danger-outline" data-i18n="settings.resetSave">重置当前存档</button>
+              </div>
             </div>
+
+            <!-- Tab 4: Controls Cheat Sheet & Credits -->
+            <div class="settings-panel hidden" data-spanel="about">
+              <div class="setting-shortcuts">
+                <div><b>PC RTS 键鼠操作总览：</b></div>
+                <div>· <code>左键点敌军</code> 切换🎯全军集火 · <code>左键拖拽</code> 框选多名武将 · <code>Shift+左键</code> 连续建造同种建筑 · <code>双击建筑/满怒名将</code> 快捷升阶/放大招</div>
+                <div>· <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 滚屏 · <code>右键空地</code> 取消建造/选中 · <code>鼠标滚轮</code> / <code>+ -</code> 自由缩放 (0.22x~4.00x) · <code>M</code> 全景 · <code>0</code> 重置</div>
+                <div>· <code>C / I / B</code> 轻骑斥候 / 密探步兵 / 营哨军犬（双营模式） · <code>T / Y / O</code> 骑/步/弓快捷军令（可自定义） · <code>P</code> 循环排兵布阵 · <code>Tab</code> 实时DPS战报</div>
+                <div>· <code>F11 / Alt+Enter</code> 切换全屏 · <code>N</code> 提前迎战 · <code>U</code> 快捷升阶 · <code>V</code> 守城秘计 · <code>F1~F3</code> 编队 · <code>H/J/K</code> 镜位 · <code>G/X</code> 固守/突击 · <code>E/R</code> 炮火/急援 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
+              </div>
+              <div class="setting-footer">
+                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.0.0 版本信息</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Steam Achievements Hall Modal (#modal-achievements) -->
+      <div id="modal-achievements" class="modal hidden">
+        <div class="modal-card modal-wide ach-modal">
+          <div class="modal-head">
+            <h2>🏆 <span data-i18n="ach.title">功勋成就殿</span></h2>
+            <button id="close-achievements" class="btn-close-modal">✕</button>
+          </div>
+          <div class="ach-summary-bar">
+            <div class="ach-summary-top">
+              <span id="ach-progress-txt" class="ach-progress-txt">已达成 0 / 24（0%）</span>
+              <span id="ach-points-txt" class="ach-points-txt">功勋总点：0 / 750</span>
+            </div>
+            <div class="ach-progress-track"><div id="ach-progress-fill" class="ach-progress-fill"></div></div>
+          </div>
+          <div id="ach-career-strip" class="ach-career-strip"></div>
+          <div id="ach-filter-tabs" class="ach-filter-tabs">
+            <button class="ach-flt active" data-cat="all" data-i18n="ach.filterAll">全部</button>
+            <button class="ach-flt" data-cat="campaign" data-i18n="ach.cat.campaign">经典战役</button>
+            <button class="ach-flt" data-cat="tactics" data-i18n="ach.cat.tactics">兵法连携</button>
+            <button class="ach-flt" data-cat="development" data-i18n="ach.cat.development">双基地谍战</button>
+            <button class="ach-flt" data-cat="siege" data-i18n="ach.cat.siege">名城攻防</button>
+            <button class="ach-flt" data-cat="mastery" data-i18n="ach.cat.mastery">无双典藏</button>
+          </div>
+          <div id="ach-grid" class="ach-grid"></div>
+        </div>
+      </div>
+
+      <!-- Studio Credits & Version Info Modal (#modal-credits) -->
+      <div id="modal-credits" class="modal hidden">
+        <div class="modal-card credits-card">
+          <div class="modal-head">
+            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.0.0</h2>
+            <button id="close-credits" class="btn-close-modal">✕</button>
+          </div>
+          <div class="credits-body">
+            <div class="credits-badge-row">
+              <span class="credits-edition-pill" data-i18n="app.edition">Steam 商业典藏版</span>
+              <span class="credits-ver-pill">v3.0.0 Gold Master</span>
+            </div>
+            <p class="credits-studio" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</p>
+            <p class="credits-tech" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</p>
+            <div id="credits-platform-info" class="credits-platform-box">运行环境检测中...</div>
+            <div class="credits-licenses">
+              <b>开源组件与许可致谢：</b> TypeScript (Apache-2.0) · Vite (MIT) · Tauri v2 (MIT/Apache-2.0) · PeerJS (MIT) · Capacitor (MIT)。Steam Auto-Cloud 兼容原生存档路径 <code>profile.json</code>。
+            </div>
+            <p class="credits-thanks" data-i18n="settings.creditsThanks">感谢每一位驰骋三国沙场的主公！</p>
           </div>
         </div>
       </div>
@@ -966,7 +1121,7 @@
       <div id="modal-pause" class="modal hidden">
         <div class="modal-card pause-card">
           <div class="modal-head">
-            <h2>🏯 军帐菜单 · 战局暂歇</h2>
+            <h2>🏯 <span data-i18n="pause.title">战局暂歇</span></h2>
             <button id="close-pause" class="btn-close-modal">✕</button>
           </div>
           <div class="pause-bgm-pill">
@@ -979,10 +1134,14 @@
             <button id="pause-opt-autocollect" class="btn-hud active">🧲 自动拾取：开</button>
           </div>
           <div class="pause-actions">
-            <button id="btn-pause-resume" class="btn-title-primary">▶ 继续征战</button>
-            <button id="btn-pause-restart" class="btn-gold">🔄 重新开始本局</button>
-            <button id="btn-pause-exit" class="btn-secondary">🚪 撤军返回模式大厅</button>
-            <button id="btn-pause-quit-app" class="btn-danger-outline hidden">⏻ 退出桌面程序</button>
+            <button id="btn-pause-resume" class="btn-title-primary">▶ <span data-i18n="pause.resume">继续征战</span></button>
+            <button id="btn-pause-restart" class="btn-gold">🔄 <span data-i18n="pause.restart">重整旗鼓</span></button>
+            <div class="pause-sub-row">
+              <button id="btn-pause-settings" class="btn-secondary">⚙ <span data-i18n="pause.settings">系统设置</span></button>
+              <button id="btn-pause-achievements" class="btn-secondary">🏆 <span data-i18n="pause.achievements">功勋成就</span></button>
+            </div>
+            <button id="btn-pause-exit" class="btn-secondary">🚪 <span data-i18n="pause.retreat">班师回营</span></button>
+            <button id="btn-pause-quit-app" class="btn-danger-outline hidden">⏻ <span data-i18n="pause.exit">退出游戏</span></button>
           </div>
         </div>
       </div>
@@ -992,17 +1151,49 @@
         <div class="modal-card result-card">
           <div id="result-stars" class="result-stars"></div>
           <div id="result-record-badge" class="result-record-badge hidden">🏆 打破历史纪录！</div>
-          <h2 id="result-title">大获全胜</h2>
+          <h2 id="result-title" data-i18n="result.victory">大获全胜</h2>
           <p id="result-desc"></p>
           <div id="result-stats" class="result-stats"></div>
           <div id="result-mvp" class="result-mvp hidden"></div>
           <div id="result-loot" class="result-loot hidden"></div>
           <div class="result-btns">
-            <button id="btn-next-campaign" class="btn-gold">➡ 下一战役</button>
-            <button id="btn-retry" class="btn-primary">🔄 再战一局</button>
-            <button id="btn-result-armory" class="btn-title-armory btn-sm">⚔ 前往军库配装</button>
-            <button id="btn-result-title" class="btn-secondary">🏠 返回模式大厅</button>
+            <button id="btn-next-campaign" class="btn-gold">➡ <span data-i18n="result.nextStage">挥师下一关</span></button>
+            <button id="btn-retry" class="btn-primary">🔄 <span data-i18n="result.retry">再战一回</span></button>
+            <button id="btn-result-armory" class="btn-title-armory btn-sm">⚔ <span data-i18n="lobby.armory">神兵宝库</span></button>
+            <button id="btn-result-title" class="btn-secondary">🏠 <span data-i18n="result.backLobby">返回军营</span></button>
             <button id="btn-open-campaigns" class="btn-secondary">🗺 切换战役</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Performance FPS & Frame-Time Pill (fixed bottom-right, 0px stage overlap) -->
+      <div id="fps-hud" class="fps-hud hidden" aria-live="off">60 FPS · 16.6ms</div>
+
+      <!-- Steam-Style Gilded Achievement Unlock Toast -->
+      <div id="achievement-toast" class="achievement-toast hidden" role="status" aria-live="polite">
+        <div class="ach-toast-icon" id="ach-toast-icon">🏆</div>
+        <div class="ach-toast-body">
+          <div class="ach-toast-head">
+            <span class="ach-toast-kicker" data-i18n="ach.toastHeader">功勋成就解锁</span>
+            <span id="ach-toast-rarity" class="ach-rarity-pill gold">鎏金</span>
+            <span id="ach-toast-pts" class="ach-toast-pts">+25</span>
+          </div>
+          <div id="ach-toast-name" class="ach-toast-name">初战告捷</div>
+          <div id="ach-toast-desc" class="ach-toast-desc">在任意模式中赢得首场战役胜利。</div>
+        </div>
+        <button id="btn-ach-toast-close" class="ach-toast-close" aria-label="关闭">✕</button>
+      </div>
+
+      <!-- Global Fatal Error Safe Recovery Overlay (Zero White-Screen Crash Guard) -->
+      <div id="fatal-error-overlay" class="fatal-error-overlay hidden" role="alertdialog" aria-modal="true">
+        <div class="fatal-error-card">
+          <h2 class="fatal-error-title">⚠ <span data-i18n="error.title">战场引擎遇到意外中断</span></h2>
+          <p class="fatal-error-desc" data-i18n="error.desc">您的存档与战功已安全保护，可尝试安全恢复或重新载入战局。</p>
+          <pre id="fatal-error-log" class="fatal-error-log"></pre>
+          <div class="fatal-error-actions">
+            <button id="btn-error-reload" class="btn-gold" data-i18n="error.reload">安全重载游戏</button>
+            <button id="btn-error-lobby" class="btn-secondary" data-i18n="error.backLobby">尝试返回大厅</button>
+            <button id="btn-error-copy" class="btn-hud btn-gold-outline" data-i18n="error.copyLog">复制错误报告</button>
           </div>
         </div>
       </div>

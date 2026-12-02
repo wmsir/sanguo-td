@@ -806,3 +806,18 @@ export interface TroopClassSummary {
   rallyCol: number;
   rallyActive: boolean;
 }
+
+// Re-export Steam Gold Master v3.0 types for unified engine/UI imports
+export type {
+  AchievementCategory,
+  AchievementDef,
+  AchievementRarity
+} from './data/achievements';
+export type {
+  AchievementProgress,
+  AppLocale,
+  AudioSettings,
+  CareerStats,
+  DisplaySettings,
+  RenderQuality
+} from './engine/storage';

@@ -176,6 +176,11 @@ const desktopOnlyHooks = [
   'raid-lane-btns',
   'raid-emote-btns',
   'siege-banner',
+  'modal-achievements',
+  'achievement-toast',
+  'modal-credits',
+  'fatal-error-overlay',
+  'fps-hud',
   'mobile.html'
 ];
 for (const hook of desktopOnlyHooks) {
@@ -329,6 +334,43 @@ assert(
   'src-tauri/capabilities/default.json missing window close / app exit permissions'
 );
 
+// v3.0.0 Steam store assets (6 official PNG dimensions) + achievements_schema.vdf + dist forbidden-term audit
+const steamAchVdf = path.join(ROOT, 'steam/achievements_schema.vdf');
+assert(fs.existsSync(steamAchVdf) && fs.statSync(steamAchVdf).size > 200, 'Missing steam/achievements_schema.vdf');
+
+const requiredSteamPngs = [
+  ['steam/store-assets/header_capsule_920x430.png', 920, 430],
+  ['steam/store-assets/main_capsule_1232x706.png', 1232, 706],
+  ['steam/store-assets/small_capsule_462x174.png', 462, 174],
+  ['steam/store-assets/library_capsule_600x900.png', 600, 900],
+  ['steam/store-assets/library_hero_3840x1240.png', 3840, 1240],
+  ['steam/store-assets/library_logo_1280x720.png', 1280, 720]
+];
+for (const [relPng, expW, expH] of requiredSteamPngs) {
+  const fullPng = path.join(ROOT, relPng);
+  assert(fs.existsSync(fullPng), `Missing Steam store asset: ${relPng}`);
+  const buf = fs.readFileSync(fullPng);
+  assert(buf.length >= 24 && buf.subarray(0, 8).toString('hex') === '89504e470d0a1a0a', `Invalid PNG magic in ${relPng}`);
+  const w = buf.readUInt32BE(16);
+  const h = buf.readUInt32BE(20);
+  assert(w === expW && h === expH, `Steam asset ${relPng} dimensions ${w}x${h} !== expected ${expW}x${expH}`);
+}
+
+const forbiddenRe = new RegExp('\\u7ea2\\u8b66|\\u7ea2\\u8272\\u8b66\\u6212|red[\\s_-]?alert|\\u96f7\\u8fbe', 'gi');
+function scanDistTextFiles(dir) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      scanDistTextFiles(p);
+    } else if (/\.(html|js|css|json)$/i.test(ent.name)) {
+      const txt = fs.readFileSync(p, 'utf8');
+      const m = txt.match(forbiddenRe);
+      assert(!m, `Forbidden legacy term found in ${path.relative(ROOT, p)}: ${m ? m[0] : ''}`);
+    }
+  }
+}
+scanDistTextFiles(DIST_WEB);
+
 console.log(
-  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files incl. config.json & 12 hero voices + dist-desktop/ + dist-mobile/ + v2.6 zero-occlusion boss HUD & water/land hooks + Tauri v2 & Capacitor configs verified)!`
+  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files incl. config.json & 12 hero voices + dist-desktop/ + dist-mobile/ + 6 Steam store PNGs & VDF + zero forbidden terms + Tauri v2 & Capacitor configs verified)!`
 );

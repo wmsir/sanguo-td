@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.9.0)'
+        description: 'Release tag (e.g. v3.0.0)'
         required: false
-        default: 'v2.9.0'
+        default: 'v3.0.0'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.9.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.9.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.9.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -250,7 +250,7 @@ jobs:
           exit 1
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.9.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -308,7 +308,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.9.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -359,7 +359,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.9.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -385,6 +385,18 @@ jobs:
           - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### 🏆 v3.0.0 Steam 商业发行黄金版（24 项功勋成就 × 4 轨混音 × 中英双语 × 无障碍 × 自动云存档）
+
+          - **🏆 24 项 Steam 功勋成就殿堂与实时鎏金弹窗 (`ACH_*` · 750 功勋点)**：
+            - 完整覆盖经典战役、五行兵法、双基地谍战排兵布阵、史实名城攻防与神兵典藏五大类别（含隐藏奇谋成就与完整 VDF Schema 同步）；达成瞬间实时弹出鎏金战功成就浮窗并奏响编钟雅乐！
+            - 内置 **战绩功勋长卷**（累计胜场、歼敌、斩将 Boss、五行联动、武将合体、缉拿细作、排兵布阵、零伤完胜与总征战时长）。
+          - **🔊 专业 4 轨音频混音器 × 🖥 商业级画面与无障碍套件 × 🌐 中英双语切换**：
+            - 独立调节 **主音量 / 情景配乐 (BGM) / 战斗音效 (SFX) / 名将配音 (Voices)** 四大声道滑杆与静音开关；
+            - 支持 **极高 (Ultra) / 高清 (High) / 流畅 (Medium)** 三档渲染画质（实时适配 DPR 与粒子预算）、**`F11` / `Alt+Enter` 原生全屏切换**、**震屏与打击顿帧开关**、**浮空伤害数字开关**、**实时 FPS / 帧耗时监视器** 与 **色盲友好高对比色板（天青 vs 亮橙）**；
+            - 一键实时切换 **简体中文 / English** 双语界面，并支持 **`.json` 校验和存档导出/导入**、`SGTD1:` 跨设备备份码与 **Tauri 原生磁盘自动云存档镜像**！
+          - **🛡 Steam 发行级稳定性、大厅焰火氛围与一键续战**：
+            - 大厅新增飘浮战火余烬氛围、**`▶ 继续征战`** 一键续战按钮、制作名单与运行平台诊断弹窗，以及 **全局异常安全恢复保护层**（零白屏崩溃）+ 6 张 Steam 商店高清规范封装图与自动化回归测试套件。
 
           ### 🚩 v2.9.0 发展模式分兵种快捷指挥 × 自定义热键 × 三国排兵布阵
 

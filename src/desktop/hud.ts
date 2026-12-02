@@ -1,4 +1,9 @@
 import {
+  ACHIEVEMENT_DEFS,
+  AchievementCategory,
+  AchievementDef
+} from '../data/achievements';
+import {
   BUILDING_DEFS,
   BUILDING_LIST,
   DifficultyMode,
@@ -47,9 +52,18 @@ import {
   PvpModeVariant,
   RAID_LIST
 } from '../engine/pvpProtocol';
-import { saveStore } from '../engine/storage';
+import {
+  exportSaveJsonFileContent,
+  getAchievementProgress,
+  importSaveJsonFileContent,
+  RenderQuality,
+  resetActiveProfileSave,
+  saveStore
+} from '../engine/storage';
+import { applyI18nToDocument, getLocale, Locale, setLocale, t } from '../i18n';
 import { AuthStatus, fwptAuth } from '../net/fwptAuth';
 import { ConnectionStatus, MultiplayerManager } from '../net/p2p';
+import { steamBridge } from '../platform/steamBridge';
 import { assets } from '../render/assets';
 import {
   BuildingId,
@@ -114,6 +128,9 @@ export class HudManager {
   private lastFormationPopKey = '';
   private formationPopOpen = false;
   private dismissedSpyReportAt = -1;
+  private achCategoryFilter: 'all' | AchievementCategory = 'all';
+  private settingsTab: 'audio' | 'display' | 'save' | 'about' = 'audio';
+  private activeAchToast: { def: AchievementDef; hideAtMs: number } | null = null;
   private siegeScenarioId: SiegeScenarioId = 'hefei_215';
   private siegeRole: SiegeRole = 'defender';
   private siegePlayKind: 'pvc' | 'pvp' = 'pvc';
@@ -411,18 +428,70 @@ export class HudManager {
   private elPauseOptBgm = document.getElementById('pause-opt-bgm') as HTMLButtonElement;
   private elPauseOptSfx = document.getElementById('pause-opt-sfx') as HTMLButtonElement;
   private elPauseOptAuto = document.getElementById('pause-opt-autocollect') as HTMLButtonElement;
+  private elBtnPauseSettings = document.getElementById('btn-pause-settings') as HTMLButtonElement;
+  private elBtnPauseAchievements = document.getElementById('btn-pause-achievements') as HTMLButtonElement;
   private elBtnPauseQuitApp = document.getElementById('btn-pause-quit-app') as HTMLButtonElement;
 
-  // Modals
+  // Lobby v3.0 Studio Chrome
+  private elBtnTitleAchievements = document.getElementById('btn-title-achievements') as HTMLButtonElement;
+  private elTitleAchBadge = document.getElementById('title-ach-badge')!;
+  private elBtnTitleSettings = document.getElementById('btn-title-settings') as HTMLButtonElement;
+  private elBtnTitleQuit = document.getElementById('btn-title-quit') as HTMLButtonElement;
+  private elBtnTitleResume = document.getElementById('btn-title-resume') as HTMLButtonElement;
+  private elTitleResumeSub = document.getElementById('title-resume-sub')!;
+
+  // Achievements Hall & Steam Unlock Toast
+  private elModalAchievements = document.getElementById('modal-achievements')!;
+  private elAchProgressTxt = document.getElementById('ach-progress-txt')!;
+  private elAchPointsTxt = document.getElementById('ach-points-txt')!;
+  private elAchProgressFill = document.getElementById('ach-progress-fill')!;
+  private elAchCareerStrip = document.getElementById('ach-career-strip')!;
+  private elAchFilterTabs = document.getElementById('ach-filter-tabs')!;
+  private elAchGrid = document.getElementById('ach-grid')!;
+  private elAchToast = document.getElementById('achievement-toast')!;
+  private elAchToastIcon = document.getElementById('ach-toast-icon')!;
+  private elAchToastRarity = document.getElementById('ach-toast-rarity')!;
+  private elAchToastPts = document.getElementById('ach-toast-pts')!;
+  private elAchToastName = document.getElementById('ach-toast-name')!;
+  private elAchToastDesc = document.getElementById('ach-toast-desc')!;
+  private elBtnAchToastClose = document.getElementById('btn-ach-toast-close') as HTMLButtonElement;
+
+  // Modals & Commercial 4-Ch Settings Suite
   private elModalCamp = document.getElementById('modal-campaigns')!;
   private elCampList = document.getElementById('campaign-list')!;
   private elModalSettings = document.getElementById('modal-settings')!;
+  private elSettingsTabs = document.getElementById('settings-tabs')!;
   private elOptVolume = document.getElementById('opt-volume') as HTMLInputElement;
   private elOptVolumeTxt = document.getElementById('opt-volume-txt')!;
+  private elOptBgmVol = document.getElementById('opt-bgm-vol') as HTMLInputElement;
+  private elOptBgmVolTxt = document.getElementById('opt-bgm-vol-txt')!;
+  private elOptSfxVol = document.getElementById('opt-sfx-vol') as HTMLInputElement;
+  private elOptSfxVolTxt = document.getElementById('opt-sfx-vol-txt')!;
+  private elOptVoiceVol = document.getElementById('opt-voice-vol') as HTMLInputElement;
+  private elOptVoiceVolTxt = document.getElementById('opt-voice-vol-txt')!;
   private elOptBgm = document.getElementById('opt-bgm') as HTMLButtonElement;
   private elOptSfx = document.getElementById('opt-sfx') as HTMLButtonElement;
+  private elOptVoice = document.getElementById('opt-voice') as HTMLButtonElement;
+  private elOptFullscreen = document.getElementById('opt-fullscreen') as HTMLButtonElement;
+  private elOptQualityBar = document.getElementById('opt-quality-bar')!;
+  private elOptScreenShake = document.getElementById('opt-screen-shake') as HTMLButtonElement;
+  private elOptDamageNumbers = document.getElementById('opt-damage-numbers') as HTMLButtonElement;
+  private elOptShowFps = document.getElementById('opt-show-fps') as HTMLButtonElement;
+  private elOptColorblind = document.getElementById('opt-colorblind') as HTMLButtonElement;
+  private elOptLangBar = document.getElementById('opt-lang-bar')!;
   private elOptAutoCollect = document.getElementById('opt-autocollect') as HTMLButtonElement;
+  private elBtnSaveExportJson = document.getElementById('btn-save-export-json') as HTMLButtonElement;
+  private elBtnSaveImportJson = document.getElementById('btn-save-import-json') as HTMLButtonElement;
+  private elInputSaveImportJson = document.getElementById('input-save-import-json') as HTMLInputElement;
+  private elBtnSaveCopyCode = document.getElementById('btn-save-copy-code') as HTMLButtonElement;
+  private elInputSaveBackupCode = document.getElementById('input-save-backup-code') as HTMLInputElement;
+  private elBtnSaveImportCode = document.getElementById('btn-save-import-code') as HTMLButtonElement;
+  private elSettingsCloudNote = document.getElementById('settings-cloud-note')!;
+  private elSettingsSaveFeedback = document.getElementById('settings-save-feedback')!;
   private elBtnResetSave = document.getElementById('btn-reset-save') as HTMLButtonElement;
+  private elBtnOpenCredits = document.getElementById('btn-open-credits') as HTMLButtonElement;
+  private elModalCredits = document.getElementById('modal-credits')!;
+  private elCreditsPlatformInfo = document.getElementById('credits-platform-info')!;
   private elModalStrat = document.getElementById('modal-stratagem')!;
   private elStratChoices = document.getElementById('stratagem-choices')!;
   private elModalCodex = document.getElementById('modal-codex')!;
@@ -435,6 +504,7 @@ export class HudManager {
   private elBtnNextCamp = document.getElementById('btn-next-campaign') as HTMLButtonElement;
 
   onStartCardDrag?: (ev: PointerEvent, kind: 'building' | 'hero', id: BuildingId | HeroId) => void;
+  onDisplaySettingsChanged?: () => void;
 
   constructor(private game: GameEngine) {
     this.bindStaticControls();
@@ -544,10 +614,27 @@ export class HudManager {
     this.elPauseOptSfx.classList.toggle('active', sfxOn);
     this.elPauseOptAuto.textContent = this.game.autoCollect ? '🧲 自动拾取：开' : '🧲 自动拾取：关';
     this.elPauseOptAuto.classList.toggle('active', this.game.autoCollect);
-    const isTauri =
-      typeof window !== 'undefined' &&
-      Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
+    const isTauri = steamBridge.isTauriDesktop();
     this.elBtnPauseQuitApp.classList.toggle('hidden', !isTauri);
+    this.elBtnTitleQuit.classList.toggle('hidden', !isTauri);
+  }
+
+  refreshSettingsView(): void {
+    this.syncSettingsUi();
+  }
+
+  refreshAfterProfileSync(): void {
+    this.syncSettingsUi();
+    this.updateTitleRecord();
+    this.renderTitleShowcase();
+    this.buildCampaignList();
+    if (!this.elModalAchievements.classList.contains('hidden')) {
+      this.renderAchievementsModal();
+    }
+    if (!this.elModalArmory.classList.contains('hidden')) {
+      this.renderArmory();
+    }
+    applyI18nToDocument(document);
   }
 
   isTitleVisible(): boolean {
@@ -581,6 +668,8 @@ export class HudManager {
       return true;
     }
     const modals = [
+      this.elModalCredits,
+      this.elModalAchievements,
       this.elModalPause,
       this.elModalTroopConfig,
       this.elModalArmory,
@@ -832,6 +921,8 @@ export class HudManager {
       !this.elModalCodex.classList.contains('hidden') ||
       !this.elModalSettings.classList.contains('hidden') ||
       !this.elModalTroopConfig.classList.contains('hidden') ||
+      !this.elModalAchievements.classList.contains('hidden') ||
+      !this.elModalCredits.classList.contains('hidden') ||
       !this.elModalMp.classList.contains('hidden') ||
       !this.elModalArmory.classList.contains('hidden');
     this.game.systemPaused = anyBlockingModal;
@@ -847,6 +938,8 @@ export class HudManager {
     this.elModalCamp.classList.add('hidden');
     this.elModalSettings.classList.add('hidden');
     this.elModalTroopConfig.classList.add('hidden');
+    this.elModalAchievements.classList.add('hidden');
+    this.elModalCredits.classList.add('hidden');
     this.elModalCodex.classList.add('hidden');
     this.elModalMp.classList.add('hidden');
     this.elModalArmory.classList.add('hidden');
@@ -1523,20 +1616,76 @@ export class HudManager {
       this.game.exitToTitle();
       sound.playClick();
     });
+    this.elBtnPauseSettings.addEventListener('click', () => {
+      sound.unlock();
+      this.elModalPause.classList.add('hidden');
+      this.openSettingsModal();
+    });
+    this.elBtnPauseAchievements.addEventListener('click', () => {
+      sound.unlock();
+      this.elModalPause.classList.add('hidden');
+      this.openAchievementsModal();
+    });
     this.elBtnPauseQuitApp.addEventListener('click', () => {
       sound.playClick();
-      const tauri = (
-        window as unknown as {
-          __TAURI_INTERNALS__?: { invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> };
-        }
-      ).__TAURI_INTERNALS__;
-      if (tauri?.invoke) {
-        void tauri.invoke('plugin:window|close', { label: 'main' }).catch(() => {
-          void tauri.invoke?.('plugin:app|exit', { code: 0 }).catch(() => window.close());
+      void steamBridge.exitDesktopApp();
+    });
+    this.elBtnTitleQuit.addEventListener('click', () => {
+      sound.playClick();
+      void steamBridge.exitDesktopApp();
+    });
+    this.elBtnTitleAchievements.addEventListener('click', () => {
+      sound.unlock();
+      this.openAchievementsModal();
+    });
+    this.elBtnTitleSettings.addEventListener('click', () => {
+      sound.unlock();
+      this.openSettingsModal();
+    });
+    this.elBtnTitleResume.addEventListener('click', () => {
+      sound.unlock();
+      const lm = saveStore.getLastMode() || 'defense';
+      if (lm === 'development') {
+        this.enterDevelopmentBattle('ai', { difficulty: this.mpDifficulty, mapTheme: this.mpMapTheme });
+      } else if (lm === 'siege') {
+        this.enterSiegeBattle(this.siegeScenarioId, {
+          rival: 'ai',
+          role: this.siegeRole,
+          difficulty: this.mpDifficulty
         });
+      } else if (lm === 'pvp') {
+        this.enterPvpBattle('pvp_ai', { difficulty: this.mpDifficulty, mapTheme: this.mpMapTheme });
+      } else if (lm === 'trial') {
+        this.enterTrialBattle(this.mpMapTheme);
       } else {
-        window.close();
+        this.enterBattle(saveStore.data.lastCampaignId || 'hulao');
       }
+    });
+    document.getElementById('close-achievements')!.addEventListener('click', () => {
+      this.elModalAchievements.classList.add('hidden');
+      this.syncSystemPause();
+      sound.playClick();
+    });
+    this.elModalAchievements.addEventListener('click', (ev) => {
+      if (ev.target === this.elModalAchievements) {
+        this.elModalAchievements.classList.add('hidden');
+        this.syncSystemPause();
+        sound.playClick();
+      }
+    });
+    this.elAchFilterTabs.querySelectorAll<HTMLButtonElement>('.ach-flt').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.achCategoryFilter = (btn.dataset.cat as 'all' | AchievementCategory) || 'all';
+        this.elAchFilterTabs.querySelectorAll('.ach-flt').forEach((x) => x.classList.remove('active'));
+        btn.classList.add('active');
+        this.renderAchievementsModal();
+        sound.playClick();
+      });
+    });
+    this.elBtnAchToastClose.addEventListener('click', () => {
+      this.activeAchToast = null;
+      this.elAchToast.classList.add('hidden');
+      sound.playClick();
     });
     this.elPauseOptBgm.addEventListener('click', () => {
       sound.unlock();
@@ -1669,19 +1818,16 @@ export class HudManager {
       sound.playClick();
     });
 
-    this.elBtnFullscreen.addEventListener('click', () => {
+    const toggleFs = (): void => {
       sound.unlock();
-      try {
-        if (!document.fullscreenElement) {
-          void document.documentElement.requestFullscreen?.();
-        } else {
-          void document.exitFullscreen?.();
-        }
-      } catch {
-        // Ignore on unsupported browsers
-      }
+      void steamBridge.toggleFullscreen().then((fs) => {
+        this.game.applyDisplaySettings({ fullscreen: fs });
+        this.syncSettingsUi();
+      });
       sound.playClick();
-    });
+    };
+    this.elBtnFullscreen.addEventListener('click', toggleFs);
+    this.elOptFullscreen.addEventListener('click', toggleFs);
 
     document.getElementById('btn-all-guard')!.addEventListener('click', () => {
       sound.unlock();
@@ -1699,37 +1845,220 @@ export class HudManager {
 
     document.getElementById('btn-settings')!.addEventListener('click', () => {
       sound.unlock();
-      this.resetConfirmArmed = false;
-      this.elBtnResetSave.textContent = '重置全部战绩存档';
-      this.syncSettingsUi();
-      this.elModalSettings.classList.remove('hidden');
-      this.syncSystemPause();
-      sound.playClick();
+      this.openSettingsModal();
     });
     document.getElementById('close-settings')!.addEventListener('click', () => {
       this.elModalSettings.classList.add('hidden');
       this.syncSystemPause();
       sound.playClick();
     });
+    this.elModalSettings.addEventListener('click', (ev) => {
+      if (ev.target === this.elModalSettings) {
+        this.elModalSettings.classList.add('hidden');
+        this.syncSystemPause();
+        sound.playClick();
+      }
+    });
 
+    this.elSettingsTabs.querySelectorAll<HTMLButtonElement>('.settings-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = (btn.dataset.stab as 'audio' | 'display' | 'save' | 'about') || 'audio';
+        this.switchSettingsTab(tab);
+        sound.playClick();
+      });
+    });
+
+    // 4-Channel Commercial Audio Mixer Sliders & Mute Toggles
     this.elOptVolume.addEventListener('input', () => {
       const val = Number(this.elOptVolume.value) / 100;
-      sound.setVolume(val);
+      sound.applyAudioSettings({ volume: val }, true);
       this.elOptVolumeTxt.textContent = `${this.elOptVolume.value}%`;
     });
-
+    this.elOptBgmVol.addEventListener('input', () => {
+      const val = Number(this.elOptBgmVol.value) / 100;
+      sound.applyAudioSettings({ bgmVolume: val }, true);
+      this.elOptBgmVolTxt.textContent = `${this.elOptBgmVol.value}%`;
+    });
+    this.elOptSfxVol.addEventListener('input', () => {
+      const val = Number(this.elOptSfxVol.value) / 100;
+      sound.applyAudioSettings({ sfxVolume: val }, true);
+      this.elOptSfxVolTxt.textContent = `${this.elOptSfxVol.value}%`;
+    });
+    this.elOptVoiceVol.addEventListener('input', () => {
+      const val = Number(this.elOptVoiceVol.value) / 100;
+      sound.applyAudioSettings({ voiceVolume: val }, true);
+      this.elOptVoiceVolTxt.textContent = `${this.elOptVoiceVol.value}%`;
+    });
     this.elOptBgm.addEventListener('click', () => {
       sound.unlock();
-      sound.setBgmMuted(!sound.isBgmMuted());
+      sound.applyAudioSettings({ bgmMuted: !sound.isBgmMuted() }, true);
+      this.syncSettingsUi();
+      sound.playClick();
+    });
+    this.elOptSfx.addEventListener('click', () => {
+      sound.unlock();
+      sound.applyAudioSettings({ sfxMuted: !sound.isSfxMuted() }, true);
+      this.syncSettingsUi();
+      sound.playClick();
+    });
+    this.elOptVoice.addEventListener('click', () => {
+      sound.unlock();
+      sound.applyAudioSettings({ voiceMuted: !sound.isVoiceMuted() }, true);
       this.syncSettingsUi();
       sound.playClick();
     });
 
-    this.elOptSfx.addEventListener('click', () => {
+    // Graphics Quality, Screen Shake, Damage Numbers, FPS Monitor & Colorblind Palette
+    this.elOptQualityBar.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        const q = btn.dataset.quality as RenderQuality;
+        if (q === 'ultra' || q === 'high' || q === 'medium') {
+          this.game.applyDisplaySettings({ quality: q });
+          this.onDisplaySettingsChanged?.();
+          this.syncSettingsUi();
+          sound.playClick();
+        }
+      });
+    });
+    this.elOptScreenShake.addEventListener('click', () => {
       sound.unlock();
-      sound.setSfxMuted(!sound.isSfxMuted());
+      this.game.applyDisplaySettings({ screenShake: !this.game.displaySettings.screenShake });
       this.syncSettingsUi();
       sound.playClick();
+    });
+    this.elOptDamageNumbers.addEventListener('click', () => {
+      sound.unlock();
+      this.game.applyDisplaySettings({ damageNumbers: !this.game.displaySettings.damageNumbers });
+      this.syncSettingsUi();
+      sound.playClick();
+    });
+    this.elOptShowFps.addEventListener('click', () => {
+      sound.unlock();
+      this.game.applyDisplaySettings({ showFps: !this.game.displaySettings.showFps });
+      this.syncSettingsUi();
+      sound.playClick();
+    });
+    this.elOptColorblind.addEventListener('click', () => {
+      sound.unlock();
+      this.game.applyDisplaySettings({ colorblindMode: !this.game.displaySettings.colorblindMode });
+      this.onDisplaySettingsChanged?.();
+      this.syncSettingsUi();
+      sound.playClick();
+    });
+
+    // Bilingual EN / ZH Language Switcher
+    this.elOptLangBar.querySelectorAll<HTMLButtonElement>('[data-lang]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        const loc = (btn.dataset.lang === 'en-US' ? 'en-US' : 'zh-CN') as Locale;
+        setLocale(loc);
+        this.game.applyDisplaySettings({ language: loc });
+        applyI18nToDocument(document);
+        this.syncSettingsUi();
+        this.updateTitleRecord();
+        if (!this.elModalAchievements.classList.contains('hidden')) {
+          this.renderAchievementsModal();
+        }
+        sound.playClick();
+      });
+    });
+
+    // JSON Save File Export / Import & SGTD1 Backup Code
+    const showSaveFb = (msg: string, isErr = false): void => {
+      this.elSettingsSaveFeedback.textContent = msg;
+      this.elSettingsSaveFeedback.classList.remove('hidden', 'err');
+      this.elSettingsSaveFeedback.classList.toggle('err', isErr);
+    };
+    this.elBtnSaveExportJson.addEventListener('click', () => {
+      sound.unlock();
+      try {
+        const json = exportSaveJsonFileContent();
+        const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'sanguo-td-save-v3.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showSaveFb('✅ 已导出校验和存档文件 sanguo-td-save-v3.json！');
+      } catch {
+        showSaveFb('⚠ 导出存档失败，请改用备份码复制。', true);
+      }
+      sound.playClick();
+    });
+    this.elBtnSaveImportJson.addEventListener('click', () => {
+      sound.unlock();
+      this.elInputSaveImportJson.value = '';
+      this.elInputSaveImportJson.click();
+    });
+    this.elInputSaveImportJson.addEventListener('change', async () => {
+      const file = this.elInputSaveImportJson.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const res = importSaveJsonFileContent(text);
+        if (!res.ok) {
+          showSaveFb(`⚠ 导入失败：${res.error ?? '文件格式或校验和无效'}`, true);
+          return;
+        }
+        this.game.setDifficulty(saveStore.getDifficulty());
+        this.game.applyDisplaySettings(saveStore.getDisplaySettings());
+        sound.applyAudioSettings(saveStore.data.audio, false);
+        setLocale(saveStore.getDisplaySettings().language);
+        this.onDisplaySettingsChanged?.();
+        this.refreshAfterProfileSync();
+        showSaveFb(`✅ 导入存档成功（累计 ${res.importedStars ?? 0} 星）！`);
+        sound.playCombo();
+      } catch {
+        showSaveFb('⚠ 读取存档文件失败。', true);
+      }
+    });
+    this.elBtnSaveCopyCode.addEventListener('click', async () => {
+      sound.unlock();
+      const code = saveStore.exportBackupCode();
+      try {
+        await navigator.clipboard.writeText(code);
+        showSaveFb('✅ 已复制 SGTD1: 跨设备存档备份码到剪贴板！');
+      } catch {
+        this.elInputSaveBackupCode.value = code;
+        this.elInputSaveBackupCode.select();
+        showSaveFb('📋 已将备份码填入输入框，请按 Ctrl+C 复制。');
+      }
+      sound.playClick();
+    });
+    this.elBtnSaveImportCode.addEventListener('click', () => {
+      sound.unlock();
+      const raw = this.elInputSaveBackupCode.value.trim();
+      const res = saveStore.importBackupCode(raw);
+      if (!res.ok) {
+        showSaveFb(`⚠ 备份码恢复失败：${res.message || '格式无效'}`, true);
+        return;
+      }
+      this.elInputSaveBackupCode.value = '';
+      this.refreshAfterProfileSync();
+      showSaveFb(`✅ ${res.message || '备份码恢复成功！'}`);
+      sound.playCombo();
+    });
+
+    // Credits Modal
+    this.elBtnOpenCredits.addEventListener('click', () => {
+      sound.unlock();
+      this.openCreditsModal();
+    });
+    document.getElementById('close-credits')!.addEventListener('click', () => {
+      this.elModalCredits.classList.add('hidden');
+      this.syncSystemPause();
+      sound.playClick();
+    });
+    this.elModalCredits.addEventListener('click', (ev) => {
+      if (ev.target === this.elModalCredits) {
+        this.elModalCredits.classList.add('hidden');
+        this.syncSystemPause();
+        sound.playClick();
+      }
     });
 
     document.getElementById('btn-back-title')!.addEventListener('click', () => {
@@ -1740,16 +2069,19 @@ export class HudManager {
     this.elBtnResetSave.addEventListener('click', () => {
       if (!this.resetConfirmArmed) {
         this.resetConfirmArmed = true;
-        this.elBtnResetSave.textContent = '再次点击确认清空存档';
+        this.elBtnResetSave.textContent =
+          getLocale() === 'en-US' ? 'Click Again to Confirm Reset' : '再点一次确认重置';
         return;
       }
-      saveStore.resetAll();
+      resetActiveProfileSave();
       this.game.setDifficulty(saveStore.getDifficulty());
+      this.game.applyDisplaySettings(saveStore.getDisplaySettings());
+      sound.applyAudioSettings(saveStore.data.audio, false);
+      this.onDisplaySettingsChanged?.();
       this.resetConfirmArmed = false;
-      this.elBtnResetSave.textContent = '已清空存档 ✓';
-      this.syncDifficultyUi();
-      this.buildCampaignList();
-      this.updateTitleRecord();
+      this.elBtnResetSave.textContent = getLocale() === 'en-US' ? 'Profile Reset ✓' : '已清空存档 ✓';
+      this.refreshAfterProfileSync();
+      showSaveFb('✅ 已安全重置本地档案。');
       sound.playClick();
     });
 
@@ -1970,6 +2302,7 @@ export class HudManager {
       sound.unlock();
       saveStore.autoEquipAll(ALL_HERO_IDS);
       this.game.refreshDeployedHeroGear();
+      this.game.checkArmoryAchievements();
       this.renderArmory();
       this.game.showToast('✨ 已为全军 12 位名将智能分配最强神兵！', 2.2);
       sound.playCombo();
@@ -1979,6 +2312,7 @@ export class HudManager {
       sound.unlock();
       saveStore.autoEquipHero(this.armoryHeroId);
       this.game.refreshDeployedHeroGear();
+      this.game.checkArmoryAchievements();
       this.renderArmory();
       sound.playBuild();
     });
@@ -1997,6 +2331,7 @@ export class HudManager {
       this.elArmoryForgeResult.innerHTML = res.duplicate
         ? `🔨 锻出已有神兵 ${res.gear.icon} <b>【${res.gear.name}】</b>（${meta.label}），自动熔铸返还 <b>+${res.refundCoins ?? 90} 铜钱</b>！`
         : `✨ 锻造大捷！获得新藏品 ${res.gear.icon} <b>【${res.gear.name}】</b>（${meta.label}）· ${formatGearStats(res.gear).join(' / ')}`;
+      this.game.checkArmoryAchievements();
       this.renderArmory();
       this.updateTitleRecord();
       sound.playCombo();
@@ -2152,6 +2487,7 @@ export class HudManager {
           saveStore.equipGear(this.armoryHeroId, g.id);
         }
         this.game.refreshDeployedHeroGear();
+        this.game.checkArmoryAchievements();
         this.renderArmory();
         sound.playBuild();
       });
@@ -2676,17 +3012,200 @@ export class HudManager {
     });
   }
 
+  private switchSettingsTab(tab: 'audio' | 'display' | 'save' | 'about'): void {
+    this.settingsTab = tab;
+    this.elSettingsTabs.querySelectorAll<HTMLButtonElement>('.settings-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.stab === tab);
+    });
+    this.elModalSettings.querySelectorAll<HTMLElement>('.settings-panel').forEach((panel) => {
+      panel.classList.toggle('hidden', panel.dataset.spanel !== tab);
+    });
+  }
+
+  private openSettingsModal(tab?: 'audio' | 'display' | 'save' | 'about'): void {
+    this.resetConfirmArmed = false;
+    this.elBtnResetSave.textContent = t('settings.resetSave');
+    this.elSettingsSaveFeedback.classList.add('hidden');
+    this.switchSettingsTab(tab ?? this.settingsTab);
+    this.syncSettingsUi();
+    this.elModalSettings.classList.remove('hidden');
+    this.syncSystemPause();
+    void steamBridge.getPlatformInfo().then((info) => {
+      this.elSettingsCloudNote.textContent = info.steamCloudDir
+        ? `☁ ${t('settings.steamCloudDir')}：${info.steamCloudDir}`
+        : `☁ ${t('lobby.cloudSynced')}（Web LocalStorage）`;
+    });
+    sound.playClick();
+  }
+
+  private openAchievementsModal(): void {
+    this.renderAchievementsModal();
+    this.elModalAchievements.classList.remove('hidden');
+    this.syncSystemPause();
+    sound.playClick();
+  }
+
+  private renderAchievementsModal(): void {
+    const prog = getAchievementProgress();
+    const en = getLocale() === 'en-US';
+    this.elAchProgressTxt.textContent = t('ach.progress', {
+      unlocked: prog.unlockedCount,
+      total: prog.totalCount,
+      pct: prog.pct
+    });
+    this.elAchPointsTxt.textContent = t('ach.points', {
+      earned: prog.pointsEarned,
+      total: prog.totalPoints
+    });
+    this.elAchProgressFill.style.width = `${prog.pct}%`;
+
+    const cs = saveStore.data.career;
+    const totals = saveStore.data.totals;
+    const hrs = Math.floor(cs.totalPlaySec / 3600);
+    const mins = Math.floor((cs.totalPlaySec % 3600) / 60);
+    const playStr = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+    const statItems: Array<[string, string | number]> = [
+      [en ? 'Wins' : '胜场', totals.wins],
+      [en ? 'Kills' : '歼敌', totals.kills],
+      [en ? 'Bosses' : '斩将Boss', cs.bossesSlain],
+      [en ? 'Reactions' : '五行联动', totals.reactions],
+      [en ? 'Combos' : '合体技', totals.combos],
+      [en ? 'Spies Caught' : '缉拿细作', cs.spiesCaptured],
+      [en ? 'Formations' : '排兵布阵', cs.formationsUsed],
+      [en ? 'Flawless' : '零伤完胜', cs.flawlessWins],
+      [en ? 'Playtime' : '征战时长', playStr]
+    ];
+    this.elAchCareerStrip.innerHTML = statItems
+      .map(([k, v]) => `<div class="ach-stat-chip"><span>${k}</span><b>${v}</b></div>`)
+      .join('');
+
+    const list =
+      this.achCategoryFilter === 'all'
+        ? ACHIEVEMENT_DEFS
+        : ACHIEVEMENT_DEFS.filter((d) => d.category === this.achCategoryFilter);
+
+    this.elAchGrid.innerHTML = list
+      .map((def) => {
+        const unlockedTs = prog.records[def.id];
+        const unlocked = typeof unlockedTs === 'number';
+        const isMasked = Boolean(def.secret) && !unlocked;
+        const name = isMasked ? `🔒 ${t('ach.secret')} · ???` : en ? def.nameEn : def.nameZh;
+        const desc = isMasked ? (en ? 'Discover a hidden battlefield feat to reveal.' : '在战场上完成隐秘奇谋即可揭晓。') : en ? def.descEn : def.descZh;
+        const rarityTxt = t(`ach.rarity.${def.rarity}`);
+        const dateStr = unlocked
+          ? new Date(unlockedTs).toLocaleDateString(en ? 'en-US' : 'zh-CN', { month: 'short', day: 'numeric' })
+          : t('ach.locked');
+        return `
+          <div class="ach-card ${unlocked ? 'unlocked' : 'locked'} rarity-${def.rarity}">
+            <div class="ach-card-ico">${isMasked ? '🔒' : def.icon}</div>
+            <div class="ach-card-body">
+              <div class="ach-card-top">
+                <b class="ach-card-name">${name}</b>
+                <span class="ach-rarity-pill ${def.rarity}">${rarityTxt} · +${def.points}</span>
+              </div>
+              <div class="ach-card-desc">${desc}</div>
+              <div class="ach-card-foot">
+                <span>${t(`ach.cat.${def.category}`)}</span>
+                <span>${unlocked ? `✓ ${dateStr}` : dateStr}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  private openCreditsModal(): void {
+    this.elModalCredits.classList.remove('hidden');
+    this.syncSystemPause();
+    this.elCreditsPlatformInfo.textContent = '正在读取运行环境信息...';
+    void steamBridge.getPlatformInfo().then((info) => {
+      const runtime = info.isTauri ? `Tauri v2 Native Desktop (${info.os} / ${info.arch})` : `Browser Web Edition (${info.os})`;
+      const cloudLine = info.steamCloudDir ? `\nSteam Auto-Cloud: ${info.steamCloudDir}` : '\nSave Storage: Browser LocalStorage + JSON Export';
+      const steamLine = info.steamAppIdPresent ? ' · steam_appid.txt Detected' : '';
+      this.elCreditsPlatformInfo.textContent = `Runtime: ${runtime}${steamLine}\nBuild Version: v${info.version} Gold Master${cloudLine}`;
+    });
+    sound.playClick();
+  }
+
+  private updateAchievementToast(): void {
+    const now = performance.now();
+    if (this.activeAchToast && now >= this.activeAchToast.hideAtMs) {
+      this.activeAchToast = null;
+      this.elAchToast.classList.add('hidden');
+    }
+    if (!this.activeAchToast) {
+      const next = this.game.consumeAchievementToast();
+      if (next) {
+        const en = getLocale() === 'en-US';
+        this.activeAchToast = { def: next, hideAtMs: now + 4200 };
+        this.elAchToastIcon.textContent = next.icon;
+        this.elAchToastRarity.textContent = t(`ach.rarity.${next.rarity}`);
+        this.elAchToastRarity.className = `ach-rarity-pill ${next.rarity}`;
+        this.elAchToastPts.textContent = `+${next.points}`;
+        this.elAchToastName.textContent = en ? next.nameEn : next.nameZh;
+        this.elAchToastDesc.textContent = en ? next.descEn : next.descZh;
+        this.elAchToast.classList.remove('hidden');
+        this.updateTitleRecord();
+        if (!this.elModalAchievements.classList.contains('hidden')) {
+          this.renderAchievementsModal();
+        }
+      }
+    }
+  }
+
   private syncSettingsUi(): void {
-    const volPct = Math.round(sound.getVolume() * 100);
+    const audio = sound.getAudioSettings();
+    const disp = this.game.displaySettings;
+    const en = getLocale() === 'en-US';
+    const onTxt = en ? 'ON' : '开启';
+    const offTxt = en ? 'OFF' : '关闭';
+    const muteTxt = en ? 'Muted' : '已静音';
+
+    const volPct = Math.round(audio.volume * 100);
+    const bgmPct = Math.round(audio.bgmVolume * 100);
+    const sfxPct = Math.round(audio.sfxVolume * 100);
+    const voicePct = Math.round(audio.voiceVolume * 100);
+
     this.elOptVolume.value = String(volPct);
     this.elOptVolumeTxt.textContent = `${volPct}%`;
-    const bgmOn = !sound.isBgmMuted();
-    const sfxOn = !sound.isSfxMuted();
-    this.elOptBgm.textContent = bgmOn ? '开启' : '已静音';
+    this.elOptBgmVol.value = String(bgmPct);
+    this.elOptBgmVolTxt.textContent = `${bgmPct}%`;
+    this.elOptSfxVol.value = String(sfxPct);
+    this.elOptSfxVolTxt.textContent = `${sfxPct}%`;
+    this.elOptVoiceVol.value = String(voicePct);
+    this.elOptVoiceVolTxt.textContent = `${voicePct}%`;
+
+    const bgmOn = !audio.bgmMuted;
+    const sfxOn = !audio.sfxMuted;
+    const voiceOn = !audio.voiceMuted;
+    this.elOptBgm.textContent = bgmOn ? onTxt : muteTxt;
     this.elOptBgm.classList.toggle('active', bgmOn);
-    this.elOptSfx.textContent = sfxOn ? '开启' : '已静音';
+    this.elOptSfx.textContent = sfxOn ? onTxt : muteTxt;
     this.elOptSfx.classList.toggle('active', sfxOn);
-    this.elTitleAudio.textContent = sound.isMuted() ? '🔇 静音' : '🔊 音律';
+    this.elOptVoice.textContent = voiceOn ? onTxt : muteTxt;
+    this.elOptVoice.classList.toggle('active', voiceOn);
+
+    this.elOptFullscreen.textContent = disp.fullscreen ? (en ? 'Windowed' : '退出全屏') : (en ? 'Fullscreen' : '进入全屏');
+    this.elOptFullscreen.classList.toggle('active', Boolean(disp.fullscreen));
+
+    this.elOptQualityBar.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.quality === disp.quality);
+    });
+    this.elOptLangBar.querySelectorAll<HTMLButtonElement>('[data-lang]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.lang === disp.language);
+    });
+
+    this.elOptScreenShake.textContent = disp.screenShake ? onTxt : offTxt;
+    this.elOptScreenShake.classList.toggle('active', Boolean(disp.screenShake));
+    this.elOptDamageNumbers.textContent = disp.damageNumbers ? onTxt : offTxt;
+    this.elOptDamageNumbers.classList.toggle('active', Boolean(disp.damageNumbers));
+    this.elOptShowFps.textContent = disp.showFps ? onTxt : offTxt;
+    this.elOptShowFps.classList.toggle('active', Boolean(disp.showFps));
+    this.elOptColorblind.textContent = disp.colorblindMode ? onTxt : offTxt;
+    this.elOptColorblind.classList.toggle('active', Boolean(disp.colorblindMode));
+
+    this.elTitleAudio.textContent = sound.isMuted() ? (en ? '🔇 Muted' : '🔇 静音') : (en ? '🔊 Audio' : '🔊 音律');
     this.elTitleAudio.classList.toggle('muted', sound.isMuted());
     this.syncDifficultyUi();
     this.syncPauseModalUi();
@@ -2858,30 +3377,50 @@ export class HudManager {
   }
 
   private updateTitleRecord(): void {
-    const t = saveStore.data.totals;
+    const totals = saveStore.data.totals;
     const { coins } = saveStore.data.treasury;
     const ownedCount = saveStore.data.ownedGear.length;
     this.elTitleArmoryBadge.textContent = `💰 ${coins} · ${ownedCount}/${GEAR_LIST.length}`;
+
+    const achProg = getAchievementProgress();
+    this.elTitleAchBadge.textContent = `${achProg.unlockedCount}/${achProg.totalCount}`;
 
     const starCampaigns = CAMPAIGNS.filter((c) => !c.isEndless);
     const totalStars = starCampaigns.reduce((acc, c) => acc + saveStore.getRecord(c.id).stars, 0);
     const maxStars = starCampaigns.length * 3;
     const bestEndless = saveStore.getBestEndlessWave();
     const bestTrial = saveStore.getBestTrialTimeSec();
-    if (
-      t.wins === 0 &&
-      t.kills === 0 &&
-      bestEndless === 0 &&
-      bestTrial === null &&
-      saveStore.data.devWins === 0
-    ) {
+    const lastMode = saveStore.getLastMode();
+    const hasHistory = Boolean(
+      lastMode ||
+        totals.wins > 0 ||
+        totals.kills > 0 ||
+        bestEndless > 0 ||
+        bestTrial !== null ||
+        saveStore.data.devWins > 0
+    );
+    this.elBtnTitleResume.classList.toggle('hidden', !hasHistory);
+    if (hasHistory) {
+      const modeNameMap: Record<string, string> = {
+        defense: CAMPAIGNS.find((c) => c.id === saveStore.data.lastCampaignId)?.name ?? t('mode.defense'),
+        development: t('mode.development'),
+        siege: t('mode.siege'),
+        pvp: t('mode.pvp'),
+        trial: t('mode.trial')
+      };
+      this.elTitleResumeSub.textContent = `· ${modeNameMap[lastMode ?? 'defense'] ?? t('mode.defense')}`;
+    }
+
+    if (!hasHistory) {
       this.elTitleRecord.textContent =
-        '首次出征 · 推荐【🛡 守塔战役】或【🌾 发展模式】，随时进【⚔ 军库神兵】为名将配装！';
+        getLocale() === 'en-US'
+          ? 'First sortie · Try Campaign Defense or Dual-Base Conquest, and equip relics in Divine Armory!'
+          : '首次出征 · 推荐【🛡 战役守关】或【🌾 发展争霸】，随时进【⚔ 神兵宝库】为名将配装！';
     } else {
       const endlessTag = bestEndless > 0 ? ` · <span>无尽 第${bestEndless}波</span>` : '';
       const trialTag = bestTrial !== null ? ` · <span>试炼最快 ${formatMinSec(bestTrial)}</span>` : '';
       const devTag = saveStore.data.devWins > 0 ? ` · <span>发展胜 ${saveStore.data.devWins}</span>` : '';
-      this.elTitleRecord.innerHTML = `累计战绩：<span>⭐ ${totalStars}/${maxStars}</span>${endlessTag}${trialTag}${devTag} · <span>胜场 ${t.wins}</span> · <span>歼敌 ${t.kills}</span> · <span>💰 ${coins}铜钱</span> · <span>神兵 ${ownedCount}/${GEAR_LIST.length}</span>`;
+      this.elTitleRecord.innerHTML = `累计战绩：<span>⭐ ${totalStars}/${maxStars}</span>${endlessTag}${trialTag}${devTag} · <span>🏆 ${achProg.unlockedCount}/${achProg.totalCount}</span> · <span>胜场 ${totals.wins}</span> · <span>歼敌 ${totals.kills}</span> · <span>💰 ${coins}铜钱</span>`;
     }
   }
 
@@ -3432,6 +3971,7 @@ export class HudManager {
     this.updateInspector();
     this.updateTroopCommandBar();
     this.updatePlacementHintBar();
+    this.updateAchievementToast();
   }
 
   private updateDevelopmentBanner(): void {

@@ -1,0 +1,22 @@
+"DepotBuild"
+{
+	// Replace 481 with your assigned Windows x64 DepotID in Steamworks Partner Portal.
+	"DepotID" "481"
+
+	// Stage the Tauri Windows x64 portable/unpacked release payload into `steam/payload/win64/`
+	// (e.g. `SanguoTD.exe`, WebView2Loader.dll if bundled, resources, and EULA/README).
+	"FileMapping"
+	{
+		"LocalPath" "steam/payload/win64/*"
+		"DepotPath" "."
+		"recursive" "1"
+	}
+
+	// Exclude debug symbols, temporary logs, and local-only sandbox steam_appid.txt files.
+	"FileExclusion" "*.pdb"
+	"FileExclusion" "*.log"
+	"FileExclusion" "steam_appid.txt"
+	"FileExclusion" "steam_appid.txt.example"
+	"FileExclusion" ".DS_Store"
+	"FileExclusion" "Thumbs.db"
+}

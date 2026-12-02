@@ -3736,6 +3736,8 @@ body {
   align-items: center;
   justify-content: center;
   gap: 3px;
+  min-width: 0;
+  overflow: hidden;
   padding: 9px 6px;
   border-radius: 10px;
   cursor: pointer;
@@ -3756,16 +3758,24 @@ body {
 }
 
 .mc-title {
+  display: block;
+  max-width: 100%;
   font-size: 13.5px;
   font-weight: 800;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mc-sub {
+  display: block;
+  max-width: 100%;
   font-size: 10px;
   opacity: 0.88;
   font-weight: 500;
   line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .btn-title-dev {
@@ -6076,6 +6086,832 @@ body {
   flex-shrink: 0;
 }
 
+/* ==================== v3.0.0 Commercial Steam PC UI: Embers, Quick Resume, Settings, Achievements, Credits, FPS & Error Guard ==================== */
+
+/* Lobby Ambient Drifting Embers (GPU-composited transform+opacity only; auto-disabled in Medium quality & reduced-motion) */
+.title-embers {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.title-embers .ember {
+  position: absolute;
+  bottom: -14px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff3c4 0%, #ff9d2e 55%, rgba(255, 92, 18, 0) 100%);
+  box-shadow: 0 0 8px rgba(255, 168, 56, 0.72);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: ember-rise 9s linear infinite;
+}
+
+.title-embers .e1  { left: 6%;  width: 3px; height: 3px; animation-duration: 9.2s;  animation-delay: -1.2s; }
+.title-embers .e2  { left: 14%; width: 5px; height: 5px; animation-duration: 11.4s; animation-delay: -5.4s; }
+.title-embers .e3  { left: 23%; width: 3px; height: 3px; animation-duration: 8.6s;  animation-delay: -3.1s; }
+.title-embers .e4  { left: 32%; width: 4px; height: 4px; animation-duration: 10.8s; animation-delay: -7.5s; }
+.title-embers .e5  { left: 41%; width: 3px; height: 3px; animation-duration: 9.8s;  animation-delay: -2.0s; }
+.title-embers .e6  { left: 50%; width: 5px; height: 5px; animation-duration: 12.1s; animation-delay: -6.2s; }
+.title-embers .e7  { left: 59%; width: 3px; height: 3px; animation-duration: 8.9s;  animation-delay: -4.4s; }
+.title-embers .e8  { left: 68%; width: 4px; height: 4px; animation-duration: 10.5s; animation-delay: -8.1s; }
+.title-embers .e9  { left: 76%; width: 5px; height: 5px; animation-duration: 11.7s; animation-delay: -2.7s; }
+.title-embers .e10 { left: 84%; width: 3px; height: 3px; animation-duration: 9.4s;  animation-delay: -5.9s; }
+.title-embers .e11 { left: 91%; width: 4px; height: 4px; animation-duration: 10.2s; animation-delay: -1.6s; }
+.title-embers .e12 { left: 96%; width: 3px; height: 3px; animation-duration: 8.8s;  animation-delay: -6.8s; }
+
+@keyframes ember-rise {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.75);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.78;
+  }
+  55% {
+    transform: translate3d(24px, -52vh, 0) scale(1.05);
+    opacity: 0.56;
+  }
+  100% {
+    transform: translate3d(-18px, -104vh, 0) scale(0.4);
+    opacity: 0;
+  }
+}
+
+body.quality-medium .title-embers {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-embers {
+    display: none;
+  }
+}
+
+/* Lobby Achievements, Quit & Quick Resume Chrome */
+.btn-title-ach {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1.5px solid #d4a64a;
+  background: linear-gradient(180deg, #4b3119 0%, #2b1a0c 100%);
+  color: #ffefc4;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease, box-shadow 0.14s ease;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 226, 152, 0.28);
+}
+
+.btn-title-ach.compact {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.btn-title-ach:hover {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+  box-shadow: 0 5px 14px rgba(247, 206, 104, 0.28);
+}
+
+.btn-title-quit {
+  border-color: rgba(214, 79, 79, 0.65);
+  color: #ffb8b8;
+  padding: 5px 9px !important;
+}
+
+.btn-title-quit:hover {
+  background: rgba(162, 32, 32, 0.45);
+  border-color: #ff6b6b;
+  color: #fff2f2;
+}
+
+.title-hero-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.btn-title-resume {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 13px;
+  border-radius: 20px;
+  border: 1.5px solid #6df29c;
+  background: linear-gradient(180deg, #215737 0%, #123421 100%);
+  color: #e9fff1;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(18, 92, 50, 0.45), inset 0 1px 0 rgba(166, 255, 201, 0.3);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.btn-title-resume small {
+  font-size: 11px;
+  font-weight: 700;
+  color: #b2f7cb;
+  opacity: 0.92;
+}
+
+.btn-title-resume:hover {
+  filter: brightness(1.14);
+  transform: translateY(-1px);
+}
+
+/* Pause Sub-Row */
+.pause-sub-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  width: 100%;
+}
+
+/* Commercial 4-Tab Settings Suite */
+.settings-card {
+  width: min(580px, 94vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.settings-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.settings-tab {
+  min-width: 0;
+  padding: 7px 6px;
+  border-radius: 8px;
+  border: 1px solid #6b4f2b;
+  background: linear-gradient(180deg, #322318 0%, #1d130d 100%);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: filter 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-tab:hover {
+  filter: brightness(1.12);
+  color: #ffe8bd;
+}
+
+.settings-tab.active {
+  border-color: var(--gold);
+  background: linear-gradient(180deg, #5e3f1c 0%, #38230e 100%);
+  color: #fff3d2;
+  box-shadow: inset 0 1px 0 rgba(255, 232, 168, 0.32), 0 0 10px rgba(247, 206, 104, 0.22);
+}
+
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.mixer-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mixer-row > span:first-child {
+  min-width: 82px;
+  flex-shrink: 0;
+  font-weight: 700;
+  color: #f6e7c8;
+}
+
+.mixer-row input[type="range"] {
+  flex: 1;
+  min-width: 100px;
+}
+
+.mixer-pct {
+  min-width: 40px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--gold);
+  flex-shrink: 0;
+}
+
+.mixer-row .btn-hud {
+  min-width: 58px;
+  flex-shrink: 0;
+}
+
+.settings-seg-row,
+.settings-btn-pair {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.setting-backup-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid #594127;
+}
+
+.sbb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f4dfb6;
+}
+
+.sbb-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sbb-input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.settings-cloud-note {
+  font-size: 11.5px;
+  color: #9ed7ff;
+  background: rgba(20, 52, 74, 0.42);
+  border: 1px solid rgba(90, 174, 232, 0.38);
+  border-radius: 7px;
+  padding: 6px 10px;
+}
+
+.settings-save-feedback {
+  font-size: 12px;
+  font-weight: 700;
+  color: #93f7be;
+  background: rgba(22, 72, 44, 0.45);
+  border: 1px solid rgba(102, 224, 152, 0.48);
+  border-radius: 7px;
+  padding: 6px 10px;
+}
+
+.settings-save-feedback.err {
+  color: #ffb0b0;
+  background: rgba(112, 24, 24, 0.45);
+  border-color: rgba(235, 95, 95, 0.55);
+}
+
+/* Steam Achievements Hall Modal (#modal-achievements) */
+.ach-modal {
+  width: min(840px, 94vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ach-summary-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(46, 31, 18, 0.88) 0%, rgba(24, 16, 10, 0.94) 100%);
+  border: 1px solid rgba(212, 166, 74, 0.5);
+}
+
+.ach-summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.ach-progress-txt {
+  color: #fff2cf;
+}
+
+.ach-points-txt {
+  color: var(--gold);
+}
+
+.ach-progress-track {
+  height: 9px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(186, 138, 60, 0.45);
+  overflow: hidden;
+}
+
+.ach-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #b86f18 0%, #f5b942 55%, #fff0a8 100%);
+  box-shadow: 0 0 10px rgba(247, 206, 104, 0.52);
+  transition: width 0.25s ease-out;
+}
+
+.ach-career-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 6px;
+}
+
+.ach-stat-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid #4c3823;
+  text-align: center;
+}
+
+.ach-stat-chip span {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.ach-stat-chip b {
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: #ffedc4;
+}
+
+.ach-filter-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ach-flt {
+  padding: 5px 11px;
+  border-radius: 16px;
+  border: 1px solid #63492a;
+  background: rgba(24, 16, 11, 0.84);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.ach-flt:hover {
+  color: #ffebc0;
+  border-color: #a98144;
+}
+
+.ach-flt.active {
+  background: linear-gradient(180deg, #62421e 0%, #3d2710 100%);
+  border-color: var(--gold);
+  color: #fff4d6;
+}
+
+.ach-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 46vh;
+  padding-right: 4px;
+}
+
+.ach-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid #4e3924;
+  border-left-width: 3.5px;
+  background: linear-gradient(180deg, rgba(38, 26, 16, 0.92) 0%, rgba(20, 13, 9, 0.96) 100%);
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.ach-card.unlocked {
+  border-color: rgba(235, 186, 86, 0.56);
+  box-shadow: inset 0 1px 0 rgba(255, 228, 158, 0.18), 0 4px 12px rgba(0, 0, 0, 0.42);
+}
+
+.ach-card.locked {
+  opacity: 0.68;
+  filter: saturate(0.65);
+}
+
+.ach-card.rarity-bronze { border-left-color: #cd7f32; }
+.ach-card.rarity-silver { border-left-color: #c7d4e2; }
+.ach-card.rarity-gold { border-left-color: #f7ce68; }
+.ach-card.rarity-legendary { border-left-color: #ff6b3d; }
+
+.ach-card-ico {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  background: rgba(0, 0, 0, 0.46);
+  border: 1px solid rgba(196, 152, 74, 0.42);
+}
+
+.ach-card.unlocked .ach-card-ico {
+  background: radial-gradient(circle at 30% 25%, rgba(247, 206, 104, 0.32), rgba(32, 20, 10, 0.85));
+  border-color: #f5c45e;
+}
+
+.ach-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ach-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ach-card-name {
+  font-size: 13px;
+  color: #fff2d4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ach-rarity-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ach-rarity-pill.bronze {
+  background: rgba(168, 102, 42, 0.35);
+  border: 1px solid #cd7f32;
+  color: #f7cba0;
+}
+
+.ach-rarity-pill.silver {
+  background: rgba(132, 154, 178, 0.28);
+  border: 1px solid #b8c9dc;
+  color: #e6f0fa;
+}
+
+.ach-rarity-pill.gold {
+  background: rgba(196, 142, 32, 0.34);
+  border: 1px solid #f7ce68;
+  color: #fff0b3;
+}
+
+.ach-rarity-pill.legendary {
+  background: rgba(196, 56, 26, 0.38);
+  border: 1px solid #ff7a45;
+  color: #ffd3bd;
+}
+
+.ach-card-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.ach-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: #a99272;
+  margin-top: 2px;
+}
+
+.ach-card.unlocked .ach-card-foot span:last-child {
+  color: #8bf2b5;
+  font-weight: 700;
+}
+
+/* Studio Credits Modal (#modal-credits) */
+.credits-card {
+  width: min(510px, 92vw);
+}
+
+.credits-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #e9d9bd;
+}
+
+.credits-badge-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.credits-edition-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5d3d18, #3b240c);
+  border: 1px solid var(--gold);
+  color: #fff2cf;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.credits-ver-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(25, 76, 52, 0.55);
+  border: 1px solid #6df29c;
+  color: #d8ffe6;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.credits-studio,
+.credits-tech {
+  margin: 0;
+  font-weight: 700;
+  color: #ffefc8;
+}
+
+.credits-tech {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.credits-platform-box {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.48);
+  border: 1px solid #4e3923;
+  color: #b4e4ff;
+}
+
+.credits-licenses {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid #43311e;
+}
+
+.credits-licenses code {
+  color: var(--gold);
+}
+
+.credits-thanks {
+  margin: 2px 0 0;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--gold);
+}
+
+/* Live Performance FPS HUD Pill (0px stage occlusion) */
+.fps-hud {
+  position: fixed;
+  bottom: 4px;
+  right: 8px;
+  z-index: 52;
+  pointer-events: none;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: rgba(12, 9, 6, 0.84);
+  border: 1px solid rgba(196, 152, 74, 0.45);
+  color: #a4f5c7;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+/* Steam-Style Gilded Achievement Unlock Toast */
+.achievement-toast {
+  position: fixed;
+  bottom: 32px;
+  right: 14px;
+  width: min(334px, calc(100vw - 28px));
+  z-index: 98;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(50, 32, 18, 0.97) 0%, rgba(22, 14, 9, 0.99) 100%);
+  border: 1.5px solid #f7ce68;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.85), 0 0 20px rgba(247, 206, 104, 0.3);
+  animation: ach-toast-in 0.28s ease-out;
+}
+
+@keyframes ach-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.ach-toast-icon {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  background: radial-gradient(circle at 30% 25%, rgba(247, 206, 104, 0.38), rgba(26, 16, 9, 0.9));
+  border: 1px solid #f7ce68;
+}
+
+.ach-toast-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ach-toast-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+}
+
+.ach-toast-kicker {
+  color: #f7ce68;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+}
+
+.ach-toast-pts {
+  color: #9bf7c0;
+  font-weight: 800;
+  margin-left: auto;
+}
+
+.ach-toast-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff6dc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ach-toast-desc {
+  font-size: 11px;
+  color: #d6c3a4;
+  line-height: 1.35;
+}
+
+.ach-toast-close {
+  pointer-events: auto;
+  align-self: flex-start;
+  background: transparent;
+  border: none;
+  color: #bda889;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+  line-height: 1;
+}
+
+.ach-toast-close:hover {
+  color: #fff4d6;
+}
+
+/* Global Fatal Error Safe Recovery Overlay (Zero White-Screen Crash Guard) */
+.fatal-error-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(10, 6, 4, 0.92);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.fatal-error-card {
+  width: min(560px, 94vw);
+  padding: 20px 22px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #2d1b12 0%, #160d08 100%);
+  border: 1.5px solid #d45b4a;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.9);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fatal-error-title {
+  margin: 0;
+  font-size: 18px;
+  color: #ffd5c2;
+}
+
+.fatal-error-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #e4cfa9;
+}
+
+.fatal-error-log {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.56);
+  border: 1px solid #59352b;
+  color: #ffae9e;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.fatal-error-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* High-Contrast Colorblind Accessibility Palette Overrides (Azure-Cyan Friendly vs Vivid Amber-Orange Hostile) */
+body.colorblind-mode .own-fill {
+  background: linear-gradient(90deg, #0284c7 0%, #38bdf8 100%);
+}
+
+body.colorblind-mode .enemy-fill,
+body.colorblind-mode .rival-fill,
+body.colorblind-mode .bhb-fill,
+body.colorblind-mode .boss-hud-bar.enraged .bhb-fill {
+  background: linear-gradient(90deg, #ea580c 0%, #ff922b 65%, #ffd43b 100%);
+}
+
+body.colorblind-mode .rival-bar {
+  border-color: #ff922b;
+}
+
 /* ==================== Responsive Desktop Top HUD & Stage Breakpoints (MUST stay at bottom!) ==================== */
 @media (max-width: 1580px) {
   #top-hud {
@@ -6624,4 +7460,59 @@ body {
     padding: 6px 8px;
     gap: 5px;
   }
+
+  .ach-grid {
+    max-height: 40vh;
+  }
+}
+
+@media (max-width: 1280px) {
+  .title-topbar-right {
+    gap: 4px;
+  }
+
+  .btn-title-ach.compact,
+  .btn-title-armory.compact,
+  .btn-title-sub.compact {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .btn-title-resume {
+    padding: 4px 10px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 760px) {
+  .ach-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-tabs {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* Bilingual English (en-US) Compact Mode-Card & Lobby Typography Guard (0px Overflow on 1280x800 & 1100x640) */
+html[lang="en-US"] .mode-card-btn {
+  padding: 7px 6px;
+}
+
+html[lang="en-US"] .mc-title {
+  font-size: clamp(10.5px, 0.94vw, 12px);
+  white-space: normal;
+  line-height: 1.2;
+  text-wrap: balance;
+  word-break: break-word;
+}
+
+html[lang="en-US"] .mc-sub {
+  font-size: 9.5px;
+  line-height: 1.2;
+}
+
+html[lang="en-US"] .title-topbar-right .compact {
+  padding: 4px 8px;
+  font-size: 11px;
 }

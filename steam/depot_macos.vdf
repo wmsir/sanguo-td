@@ -1,0 +1,20 @@
+"DepotBuild"
+{
+	// Replace 482 with your assigned macOS arm64 DepotID in Steamworks Partner Portal.
+	"DepotID" "482"
+
+	// Stage the notarized Tauri macOS arm64 `.app` bundle into `steam/payload/macos/SanguoTD.app`.
+	"FileMapping"
+	{
+		"LocalPath" "steam/payload/macos/SanguoTD.app/*"
+		"DepotPath" "SanguoTD.app"
+		"recursive" "1"
+	}
+
+	// Exclude local sandbox overrides and macOS Finder metadata files.
+	"FileExclusion" "*.dSYM/*"
+	"FileExclusion" "*.log"
+	"FileExclusion" "steam_appid.txt"
+	"FileExclusion" "steam_appid.txt.example"
+	"FileExclusion" ".DS_Store"
+}

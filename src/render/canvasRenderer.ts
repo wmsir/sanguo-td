@@ -40,7 +40,8 @@ import {
   drawSpySprite,
   drawStrategicOutpost,
   drawSupplyCrate,
-  drawWastelandPlot
+  drawWastelandPlot,
+  setSpriteColorblindMode
 } from './sprites';
 
 // Pre-seeded ambient dust & drifting battle embers across wide world
@@ -182,12 +183,49 @@ export interface RenderGameOptions {
   lowPower?: boolean;
 }
 
+type EffectiveRenderQuality = 'ultra' | 'high' | 'medium';
+
+interface RuntimeRenderPrefs {
+  quality: EffectiveRenderQuality;
+  colorblindMode: boolean;
+  screenShake: boolean;
+  hitStopTimer: number;
+}
+
+function getRuntimeRenderPrefs(game: GameEngine, lowPower: boolean): RuntimeRenderPrefs {
+  const g = game as unknown as {
+    displaySettings?: {
+      quality?: EffectiveRenderQuality;
+      colorblindMode?: boolean;
+      screenShake?: boolean;
+    };
+    hitStopTimer?: number;
+  };
+  const rawQuality = g.displaySettings?.quality ?? 'ultra';
+  const quality: EffectiveRenderQuality =
+    rawQuality === 'medium' || rawQuality === 'high' || rawQuality === 'ultra'
+      ? rawQuality
+      : lowPower
+      ? 'high'
+      : 'ultra';
+  return {
+    quality,
+    colorblindMode: Boolean(g.displaySettings?.colorblindMode),
+    screenShake: g.displaySettings?.screenShake !== false,
+    hitStopTimer: Math.max(0, Number(g.hitStopTimer) || 0)
+  };
+}
+
 export function renderGame(
   ctx: CanvasRenderingContext2D,
   game: GameEngine,
   timeSec: number,
   options?: RenderGameOptions
 ): void {
+  const lowPower = Boolean(options?.lowPower);
+  const prefs = getRuntimeRenderPrefs(game, lowPower);
+  setSpriteColorblindMode(prefs.colorblindMode);
+
   ctx.save();
 
   // Warm dark obsidian slate backdrop (visible cleanly as subtle top/bottom matte when zoomed out < 1.0x)
@@ -237,10 +275,10 @@ export function renderGame(
   }
 
   // 2. Photorealistic Special Terrain Tiles (Water Shoals, Oil Grass, Stone Highlands) + Tactical Grid Markers
-  drawGridAndTerrain(ctx, game, timeSec);
+  drawGridAndTerrain(ctx, game, timeSec, prefs.quality);
 
   // 2a0. Persistent Ground Impact Decals (Sunken Stone Craters, Scorched Blast Marks, Frost Cracks)
-  drawGroundDecals(ctx, game, timeSec);
+  drawGroundDecals(ctx, game, timeSec, prefs.quality);
 
   // 2a. Col 0 City Wall Medical Camp Emerald Recovery Zone (visible when any deployed hero is wounded!)
   drawMedicalCampZone(ctx, game, timeSec);
@@ -251,7 +289,7 @@ export function renderGame(
   }
 
   // 3. Citadel & Enemy Fortress Dynamic Overlays (Braziers, Tech Glow, Damage Smoke, Sculpted HP Badges)
-  drawFortressOverlays(ctx, game, timeSec);
+  drawFortressOverlays(ctx, game, timeSec, prefs.quality, prefs.colorblindMode);
 
   // 3a. Historical Siege City Gatehouse Plaque, Battlement Shields & Scenario Ambiance
   if (game.gameMode === 'siege') {
@@ -270,7 +308,7 @@ export function renderGame(
   }
 
   // 3b. Incoming Enemy Lane Warnings & Level Strategy Lane Formation Alert
-  drawIncomingWarnings(ctx, game, timeSec);
+  drawIncomingWarnings(ctx, game, timeSec, prefs.colorblindMode);
   drawStrategyLaneAlert(ctx, game, timeSec);
 
   // 4. Synergy Bond Energy Leylines & Multi-Hero Co-op Focus Fire Arcs
@@ -283,15 +321,15 @@ export function renderGame(
   // 4c. Development Mode Per-Class War Banner Ground Markings (Flank Arrows, Shield Wall Lines, Focus Rings)
   const isDualBase = game.isDualBaseMode();
   if (isDualBase) {
-    drawTroopRallyFlags(ctx, game, timeSec, 'ground');
+    drawTroopRallyFlags(ctx, game, timeSec, 'ground', prefs.colorblindMode);
   }
 
   // 5. Placement Hover Preview, Semantic Hover Feedback, Hero Reposition Preview, Rally Placement, Commander Reticle & Tutorial
   drawTutorialHighlights(ctx, game, timeSec);
   drawPlacementPreview(ctx, game, timeSec);
-  drawHoverInteractFeedback(ctx, game, timeSec);
+  drawHoverInteractFeedback(ctx, game, timeSec, prefs.colorblindMode);
   drawRepositionPreview(ctx, game, timeSec);
-  drawRallyPlacementPreview(ctx, game, timeSec);
+  drawRallyPlacementPreview(ctx, game, timeSec, prefs.colorblindMode);
   drawCommanderReticle(ctx, game, timeSec);
 
   // 6. Depth-sorted 2.5D Entities (Player Buildings/Heroes/Allies + War Banners + Rival Base/Ghosts + Visible Enemies)
@@ -312,7 +350,8 @@ export function renderGame(
     for (const entry of getVisibleTroopRallyEntries(game)) {
       items.push({
         y: entry.flagY + 1,
-        fn: () => drawClassicalWarBanner(ctx, entry.cls, entry.flagX, entry.flagY, timeSec)
+        fn: () =>
+          drawClassicalWarBanner(ctx, entry.cls, entry.flagX, entry.flagY, timeSec, 1, 1, prefs.colorblindMode)
       });
     }
   }
@@ -480,9 +519,9 @@ export function renderGame(
     const rw = Math.abs(game.marqueeRect.curX - game.marqueeRect.startX);
     const rh = Math.abs(game.marqueeRect.curY - game.marqueeRect.startY);
     ctx.save();
-    ctx.fillStyle = 'rgba(78, 224, 156, 0.16)';
+    ctx.fillStyle = prefs.colorblindMode ? 'rgba(56, 189, 248, 0.2)' : 'rgba(78, 224, 156, 0.16)';
     ctx.fillRect(rx, ry, rw, rh);
-    ctx.strokeStyle = '#58f2a8';
+    ctx.strokeStyle = prefs.colorblindMode ? '#38bdf8' : '#58f2a8';
     ctx.lineWidth = 1.8 / game.cameraZoom;
     ctx.strokeRect(rx, ry, rw, rh);
     ctx.restore();
@@ -491,11 +530,11 @@ export function renderGame(
   ctx.restore();
   // ==================== SCREEN SPACE (anchored to 1280x560 viewport) ====================
 
-  // 10. Map-Specific Atmospheric Sunbeams, Biome Ambiance Particles & Vignette
-  drawAtmosphere(ctx, timeSec, game.cameraX, game.selectedMapTheme, Boolean(options?.lowPower));
+  // 10. Map-Specific Atmospheric Sunbeams, Biome Ambiance Particles & Vignette (scaled by RenderQuality)
+  drawAtmosphere(ctx, timeSec, game.cameraX, game.selectedMapTheme, lowPower, prefs.quality);
 
   // 10b. Battlefield Scroll Edge Indicators & Offscreen Threat Arrows
-  drawEdgePanHints(ctx, game, timeSec);
+  drawEdgePanHints(ctx, game, timeSec, prefs.colorblindMode);
 
   // 10c. Active Foundry Masterwork Army-Wide Buff Pill
   if (game.masterworkBuffTimer > 0) {
@@ -548,6 +587,28 @@ export function renderGame(
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = Math.min(0.32, game.vfx.flashTimer);
     ctx.fillStyle = game.vfx.flashColor;
+    ctx.fillRect(0, 0, VIEW_W, STAGE_H);
+    ctx.restore();
+  }
+
+  // 12b. Combat Hit-Stop Gilded Impact Vignette Flash (Boss kill / Synergy Combo / Lv.4 Meteor Boulder)
+  if (prefs.hitStopTimer > 0 && prefs.screenShake) {
+    const intensity = Math.min(1, prefs.hitStopTimer / 0.085);
+    const maxEdgeAlpha = 0.14 * intensity;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const vig = ctx.createRadialGradient(
+      VIEW_W * 0.5,
+      STAGE_H * 0.5,
+      VIEW_W * 0.24,
+      VIEW_W * 0.5,
+      STAGE_H * 0.5,
+      VIEW_W * 0.62
+    );
+    vig.addColorStop(0, 'rgba(255, 224, 130, 0)');
+    vig.addColorStop(0.68, `rgba(255, 206, 98, ${(maxEdgeAlpha * 0.45).toFixed(3)})`);
+    vig.addColorStop(1, `rgba(255, 178, 62, ${maxEdgeAlpha.toFixed(3)})`);
+    ctx.fillStyle = vig;
     ctx.fillRect(0, 0, VIEW_W, STAGE_H);
     ctx.restore();
   }
@@ -828,7 +889,12 @@ function drawFogOfWar(ctx: CanvasRenderingContext2D, game: GameEngine, time: num
   ctx.restore();
 }
 
-function drawIncomingWarnings(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+function drawIncomingWarnings(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  time: number,
+  colorblindMode = false
+): void {
   const rows = game.getIncomingLaneWarnings();
   if (rows.length === 0) return;
   const enemyFortressX = game.enemyFortressX;
@@ -839,23 +905,26 @@ function drawIncomingWarnings(ctx: CanvasRenderingContext2D, game: GameEngine, t
     const cy = GRID_Y + r * CELL_H + CELL_H / 2;
     const x = enemyFortressX - 18 + slide;
 
-    // Subtle red danger lane wash telegraph near enemy camp edge
+    // Subtle danger lane wash telegraph near enemy camp edge (Vivid Orange-Amber in colorblind mode)
     const laneGrad = ctx.createLinearGradient(enemyFortressX - 150, cy, enemyFortressX, cy);
-    laneGrad.addColorStop(0, 'rgba(235, 45, 45, 0)');
-    laneGrad.addColorStop(1, `rgba(235, 45, 45, ${0.24 * pulse})`);
+    laneGrad.addColorStop(0, colorblindMode ? 'rgba(255, 140, 26, 0)' : 'rgba(235, 45, 45, 0)');
+    laneGrad.addColorStop(
+      1,
+      colorblindMode ? `rgba(255, 140, 26, ${0.28 * pulse})` : `rgba(235, 45, 45, ${0.24 * pulse})`
+    );
     ctx.fillStyle = laneGrad;
     ctx.fillRect(enemyFortressX - 150, GRID_Y + r * CELL_H + 6, 150, CELL_H - 12);
 
     ctx.globalAlpha = pulse;
-    ctx.fillStyle = 'rgba(215, 36, 42, 0.92)';
+    ctx.fillStyle = colorblindMode ? 'rgba(235, 122, 16, 0.95)' : 'rgba(215, 36, 42, 0.92)';
     ctx.beginPath();
     ctx.moveTo(x - 19, cy);
     ctx.lineTo(x + 4, cy - 14);
     ctx.lineTo(x + 4, cy + 14);
     ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = '#ffd166';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = colorblindMode ? '#140904' : '#ffd166';
+    ctx.lineWidth = colorblindMode ? 2.0 : 1.6;
     ctx.stroke();
 
     ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
@@ -960,12 +1029,19 @@ function drawTutorialHighlights(ctx: CanvasRenderingContext2D, game: GameEngine,
   ctx.restore();
 }
 
-function drawGridAndTerrain(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+function drawGridAndTerrain(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  time: number,
+  quality: EffectiveRenderQuality = 'ultra'
+): void {
   const waterImg = assets.get('terrain_water');
   const oilImg = assets.get('terrain_oilgrass');
   const highlandImg = assets.get('terrain_highland');
   const mountainImg = assets.get('terrain_mountain' as AssetKey);
   const placingMode = game.selection !== null;
+  const waveCount = quality === 'medium' ? 1 : quality === 'high' ? 2 : 3;
+  const glintCount = quality === 'medium' ? 0 : quality === 'high' ? 2 : 3;
 
   const gridCols = game.gridCols;
   for (let r = 0; r < ROWS; r++) {
@@ -989,27 +1065,29 @@ function drawGridAndTerrain(ctx: CanvasRenderingContext2D, game: GameEngine, tim
           ctx.fillStyle = 'rgba(32, 102, 146, 0.55)';
           ctx.fillRect(x, y, CELL_W, CELL_H);
         }
-        // Animated sunlit river caustics, flowing current glints & fine shimmering water sparkles
+        // Animated sunlit river caustics, flowing current glints & fine shimmering water sparkles (quality-scaled)
         ctx.strokeStyle = 'rgba(195, 240, 255, 0.36)';
         ctx.lineWidth = 1.6;
-        for (let k = 0; k < 3; k++) {
-          const offsetY = ((time * 18 + k * 34 + c * 17) % CELL_H);
+        for (let k = 0; k < waveCount; k++) {
+          const offsetY = (time * 18 + k * 34 + c * 17) % CELL_H;
           const wave = Math.sin(time * 3.2 + k + r) * 5;
           ctx.beginPath();
           ctx.moveTo(x + 12, y + offsetY);
           ctx.quadraticCurveTo(x + CELL_W * 0.5, y + offsetY + wave, x + CELL_W - 12, y + offsetY);
           ctx.stroke();
         }
-        // Fine sunlit specular water-surface glints
-        ctx.fillStyle = 'rgba(235, 252, 255, 0.58)';
-        for (let g = 0; g < 3; g++) {
-          const spark = 0.25 + 0.75 * Math.max(0, Math.sin(time * 4.2 + r * 3.1 + c * 2.3 + g * 2.1));
-          if (spark > 0.52) {
-            const gx = x + 16 + ((g * 29 + c * 13) % (CELL_W - 32));
-            const gy = y + 18 + ((g * 27 + r * 19) % (CELL_H - 36));
-            ctx.globalAlpha = spark * 0.65;
-            ctx.fillRect(gx - 5, gy, 10, 1.4);
-            ctx.fillRect(gx - 1, gy - 2, 2, 5.4);
+        if (glintCount > 0) {
+          // Fine sunlit specular water-surface glints
+          ctx.fillStyle = 'rgba(235, 252, 255, 0.58)';
+          for (let g = 0; g < glintCount; g++) {
+            const spark = 0.25 + 0.75 * Math.max(0, Math.sin(time * 4.2 + r * 3.1 + c * 2.3 + g * 2.1));
+            if (spark > 0.52) {
+              const gx = x + 16 + ((g * 29 + c * 13) % (CELL_W - 32));
+              const gy = y + 18 + ((g * 27 + r * 19) % (CELL_H - 36));
+              ctx.globalAlpha = spark * 0.65;
+              ctx.fillRect(gx - 5, gy, 10, 1.4);
+              ctx.fillRect(gx - 1, gy - 2, 2, 5.4);
+            }
           }
         }
         ctx.globalAlpha = 1;
@@ -1190,7 +1268,13 @@ function drawTerrainTag(ctx: CanvasRenderingContext2D, x: number, y: number, tex
   ctx.restore();
 }
 
-function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+function drawFortressOverlays(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  time: number,
+  quality: EffectiveRenderQuality = 'ultra',
+  colorblindMode = false
+): void {
   const worldW = game.worldW;
   const enemyFortressX = game.enemyFortressX;
 
@@ -1222,7 +1306,7 @@ function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, t
   const lpY = STAGE_H - 72;
   const lpW = PLAYER_CITADEL_X - 24;
   ctx.fillStyle = 'rgba(18, 12, 8, 0.84)';
-  ctx.strokeStyle = game.techLevel === 3 ? '#ffd166' : '#a87d3e';
+  ctx.strokeStyle = colorblindMode ? '#38bdf8' : game.techLevel === 3 ? '#ffd166' : '#a87d3e';
   ctx.lineWidth = 1.8;
   ctx.beginPath();
   ctx.roundRect(lpX, lpY, lpW, 56, 7);
@@ -1230,45 +1314,50 @@ function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, t
   ctx.stroke();
 
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#ffd166';
+  ctx.fillStyle = colorblindMode ? '#bae6fd' : '#ffd166';
   ctx.font = 'bold 13px "Microsoft YaHei", serif';
   ctx.fillText(`汉军主营 · T${game.techLevel}`, lpX + lpW / 2, lpY + 19);
 
-  // Own HP bar
-  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  // Own HP bar (Sky-Cyan in colorblind mode)
+  ctx.fillStyle = 'rgba(0,0,0,0.8)';
   ctx.fillRect(lpX + 10, lpY + 27, lpW - 20, 9);
-  ctx.fillStyle = '#4ad67f';
+  ctx.fillStyle = colorblindMode ? '#38bdf8' : '#4ad67f';
   ctx.fillRect(lpX + 10, lpY + 27, (lpW - 20) * Math.max(0, game.ownHp / game.ownMaxHp), 9);
 
   ctx.fillStyle = '#f5e7cc';
   ctx.font = 'bold 11px sans-serif';
   ctx.fillText(`${Math.round(game.ownHp)} / ${game.ownMaxHp}`, lpX + lpW / 2, lpY + 49);
 
-  // Right Enemy Fortress Plaque
+  // Right Enemy Fortress Plaque (Vivid Orange-Amber with crisp dark outline in colorblind mode)
   const rpX = enemyFortressX + 14;
   const rpY = STAGE_H - 72;
   const rpW = worldW - rpX - 12;
-  ctx.fillStyle = 'rgba(24, 10, 12, 0.86)';
-  ctx.strokeStyle = '#c9404b';
+  ctx.fillStyle = 'rgba(24, 10, 12, 0.88)';
+  ctx.strokeStyle = colorblindMode ? '#ff8c1a' : '#c9404b';
   ctx.lineWidth = 1.8;
   ctx.beginPath();
   ctx.roundRect(rpX, rpY, rpW, 56, 7);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = '#ff858d';
+  ctx.fillStyle = colorblindMode ? '#ffbe6b' : '#ff858d';
   ctx.font = 'bold 13px "Microsoft YaHei", serif';
   ctx.fillText('敌军大营', rpX + rpW / 2, rpY + 19);
 
-  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  ctx.fillStyle = 'rgba(0,0,0,0.84)';
   ctx.fillRect(rpX + 10, rpY + 27, rpW - 20, 9);
-  ctx.fillStyle = '#f04754';
+  ctx.fillStyle = colorblindMode ? '#ff8c1a' : '#f04754';
   ctx.fillRect(
     rpX + 10,
     rpY + 27,
     (rpW - 20) * Math.max(0, game.enemyFortressHp / game.enemyFortressMaxHp),
     9
   );
+  if (colorblindMode) {
+    ctx.strokeStyle = '#120804';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(rpX + 10, rpY + 27, rpW - 20, 9);
+  }
   ctx.fillStyle = '#ffe5e7';
   ctx.font = 'bold 11px sans-serif';
   ctx.fillText(`${Math.round(game.enemyFortressHp)} / ${game.enemyFortressMaxHp}`, rpX + rpW / 2, rpY + 49);
@@ -1311,16 +1400,40 @@ function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, t
     ctx.restore();
   }
 
-  // Battle damage smoke on Enemy Fortress when damaged
-  if (game.enemyFortressHp < game.enemyFortressMaxHp * 0.7) {
-    for (let s = 0; s < 3; s++) {
-      const ph = (time * 0.8 + s * 0.33) % 1;
-      const sx = enemyFortressX + 55 + s * 28 + Math.sin(time * 2 + s) * 10;
-      const sy = 210 + s * 65 - ph * 85;
-      ctx.fillStyle = `rgba(22, 18, 16, ${(1 - ph) * 0.45})`;
-      ctx.beginPath();
-      ctx.arc(sx, sy, 12 + ph * 22, 0, Math.PI * 2);
-      ctx.fill();
+  // Smooth Citadel & Enemy Fortress Damage Smoke Wisps when HP < 45% (skipped on `medium` quality for 60 FPS!)
+  if (quality !== 'medium') {
+    const drawFortressSmoke = (baseX: number, severe: boolean, seedOff: number) => {
+      const count = severe ? 4 : 3;
+      for (let s = 0; s < count; s++) {
+        const ph = (time * (severe ? 0.72 : 0.62) + s / count + seedOff) % 1;
+        const sx = baseX + (s - 1.2) * 20 + Math.sin(time * 2.1 + s * 1.7 + seedOff) * 11;
+        const sy = 190 + (s % 3) * 76 - ph * 92;
+        const rad = 11 + ph * (severe ? 25 : 20);
+        const alpha = Math.sin(ph * Math.PI) * (severe ? 0.44 : 0.34);
+        const sg = ctx.createRadialGradient(sx, sy, 2, sx, sy, rad);
+        sg.addColorStop(0, `rgba(26, 20, 17, ${alpha})`);
+        sg.addColorStop(0.65, `rgba(48, 38, 32, ${alpha * 0.55})`);
+        sg.addColorStop(1, 'rgba(32, 24, 20, 0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Warm rising ember spark when fortress is critically damaged (< 45% HP)
+        if (severe && s % 2 === 0) {
+          ctx.fillStyle = `rgba(255, 162, 58, ${Math.sin(ph * Math.PI) * 0.78})`;
+          ctx.beginPath();
+          ctx.arc(sx + Math.sin(time * 6 + s) * 6, sy + 6, 2.0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    };
+
+    if (game.ownHp < game.ownMaxHp * 0.45) {
+      drawFortressSmoke(86, true, 0.17);
+    }
+    if (game.enemyFortressHp < game.enemyFortressMaxHp * 0.7) {
+      drawFortressSmoke(enemyFortressX + 76, game.enemyFortressHp < game.enemyFortressMaxHp * 0.45, 0.53);
     }
   }
   ctx.restore();
@@ -1666,7 +1779,12 @@ function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine, t
  * hovering interactive battlefield objects (wasteland, supply crate, upgradable building,
  * full-rage hero, or focusable enemy) outside placement/skill modes.
  */
-function drawHoverInteractFeedback(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+function drawHoverInteractFeedback(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  time: number,
+  colorblindMode = false
+): void {
   if (
     !game.hoverWorldPos ||
     game.selection !== null ||
@@ -1691,15 +1809,20 @@ function drawHoverInteractFeedback(ctx: CanvasRenderingContext2D, game: GameEngi
   }
 
   const pulse = 0.62 + 0.38 * Math.sin(time * 6.2);
-  const accent =
-    hint.color ??
-    (hint.kind === 'wasteland'
-      ? '#7ef2a6'
+  const accent = colorblindMode
+    ? hint.kind === 'enemy'
+      ? '#ff8c1a'
       : hint.kind === 'crate'
-      ? '#ffd666'
-      : hint.kind === 'enemy'
-      ? '#ff6b6b'
-      : '#ffe082');
+      ? '#ffd43b'
+      : '#38bdf8'
+    : hint.color ??
+      (hint.kind === 'wasteland'
+        ? '#7ef2a6'
+        : hint.kind === 'crate'
+        ? '#ffd666'
+        : hint.kind === 'enemy'
+        ? '#ff6b6b'
+        : '#ffe082');
 
   const isBuilding = hint.kind === 'building';
   const isWasteland = hint.kind === 'wasteland';
@@ -1756,11 +1879,20 @@ function drawHoverInteractFeedback(ctx: CanvasRenderingContext2D, game: GameEngi
  * Draws persistent ground impact decals (`crater`, `scorch`, `frost`) flat on the battlefield floor
  * beneath all buildings, heroes, and troops.
  */
-function drawGroundDecals(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
-  if (game.vfx.decals.length === 0) return;
+function drawGroundDecals(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  time: number,
+  quality: EffectiveRenderQuality = 'ultra'
+): void {
+  const allDecals = game.vfx.decals;
+  if (allDecals.length === 0) return;
+  const maxDecals = quality === 'medium' ? 8 : quality === 'high' ? 18 : allDecals.length;
+  const startIdx = Math.max(0, allDecals.length - maxDecals);
 
   ctx.save();
-  for (const d of game.vfx.decals) {
+  for (let di = startIdx; di < allDecals.length; di++) {
+    const d = allDecals[di];
     const lifeRatio = Math.max(0, Math.min(1, d.life / Math.max(0.01, d.maxLife)));
     // Stay crisp for most of lifetime, fade smoothly in final 28%
     const alpha = lifeRatio < 0.28 ? lifeRatio / 0.28 : 1;
@@ -2020,7 +2152,8 @@ function drawClassicalWarBanner(
   baseY: number,
   time: number,
   alpha = 1,
-  scale = 1
+  scale = 1,
+  colorblindMode = false
 ): void {
   const phase = cls === 'cavalry' ? 0.4 : cls === 'infantry' ? 2.1 : 4.0;
   const w1 = Math.sin(time * 5.6 + phase);
@@ -2067,15 +2200,21 @@ function drawClassicalWarBanner(
 
   // 3. Silk Banner Cloth + Distinct Finial per Class
   if (cls === 'cavalry') {
-    // Crimson-and-gold triangular swallow-tail pennant (骑)
+    // Crimson-and-gold (or Imperial Gold-Cyan in colorblind mode) triangular swallow-tail pennant (骑)
     const topY = -poleH + 4;
     const botY = -poleH + 28;
     const len = 34;
 
     const silkGrad = ctx.createLinearGradient(0, topY, len, botY);
-    silkGrad.addColorStop(0, '#c92c32');
-    silkGrad.addColorStop(0.55, '#b8252a');
-    silkGrad.addColorStop(1, '#7a1217');
+    if (colorblindMode) {
+      silkGrad.addColorStop(0, '#ffd43b');
+      silkGrad.addColorStop(0.55, '#d99616');
+      silkGrad.addColorStop(1, '#854d0e');
+    } else {
+      silkGrad.addColorStop(0, '#c92c32');
+      silkGrad.addColorStop(0.55, '#b8252a');
+      silkGrad.addColorStop(1, '#7a1217');
+    }
 
     ctx.fillStyle = silkGrad;
     ctx.beginPath();
@@ -2164,9 +2303,15 @@ function drawClassicalWarBanner(
     ctx.fill();
 
     const silkGrad = ctx.createLinearGradient(1, topY, w, topY + h);
-    silkGrad.addColorStop(0, '#27916c');
-    silkGrad.addColorStop(0.55, '#1f7a5a');
-    silkGrad.addColorStop(1, '#104733');
+    if (colorblindMode) {
+      silkGrad.addColorStop(0, '#38bdf8');
+      silkGrad.addColorStop(0.55, '#0284c7');
+      silkGrad.addColorStop(1, '#0c4a6e');
+    } else {
+      silkGrad.addColorStop(0, '#27916c');
+      silkGrad.addColorStop(0.55, '#1f7a5a');
+      silkGrad.addColorStop(1, '#104733');
+    }
 
     ctx.fillStyle = silkGrad;
     ctx.beginPath();
@@ -2308,7 +2453,8 @@ function drawInfantryShieldWallLine(
   lineX: number,
   centerY: number,
   time: number,
-  alpha = 1
+  alpha = 1,
+  colorblindMode = false
 ): void {
   const halfH = CELL_H * 0.52;
   const pulse = 0.78 + 0.22 * Math.sin(time * 4.2);
@@ -2316,19 +2462,28 @@ function drawInfantryShieldWallLine(
   ctx.save();
   ctx.globalAlpha = alpha;
 
-  // Soft translucent jade-emerald vertical energy ribbon
+  // Soft translucent jade-emerald (or Sky-Cyan in colorblind mode) vertical energy ribbon
   const bandGrad = ctx.createLinearGradient(lineX - 8, centerY, lineX + 8, centerY);
-  bandGrad.addColorStop(0, 'rgba(31, 122, 90, 0)');
-  bandGrad.addColorStop(0.5, `rgba(62, 212, 152, ${0.26 * pulse})`);
-  bandGrad.addColorStop(1, 'rgba(31, 122, 90, 0)');
+  if (colorblindMode) {
+    bandGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+    bandGrad.addColorStop(0.5, `rgba(56, 189, 248, ${0.32 * pulse})`);
+    bandGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+  } else {
+    bandGrad.addColorStop(0, 'rgba(31, 122, 90, 0)');
+    bandGrad.addColorStop(0.5, `rgba(62, 212, 152, ${0.26 * pulse})`);
+    bandGrad.addColorStop(1, 'rgba(31, 122, 90, 0)');
+  }
   ctx.fillStyle = bandGrad;
   ctx.fillRect(lineX - 8, centerY - halfH, 16, halfH * 2);
 
-  // Crisp bronze-gold spine line with glowing jade highlight
+  // Crisp bronze-gold spine line with glowing jade/cyan highlight
   const lineGrad = ctx.createLinearGradient(lineX, centerY - halfH, lineX, centerY + halfH);
   lineGrad.addColorStop(0, 'rgba(232, 197, 107, 0.12)');
   lineGrad.addColorStop(0.18, `rgba(232, 197, 107, ${0.78 * pulse})`);
-  lineGrad.addColorStop(0.5, `rgba(118, 246, 188, ${0.88 * pulse})`);
+  lineGrad.addColorStop(
+    0.5,
+    colorblindMode ? `rgba(125, 211, 252, ${0.94 * pulse})` : `rgba(118, 246, 188, ${0.88 * pulse})`
+  );
   lineGrad.addColorStop(0.82, `rgba(232, 197, 107, ${0.78 * pulse})`);
   lineGrad.addColorStop(1, 'rgba(232, 197, 107, 0.12)');
   ctx.strokeStyle = lineGrad;
@@ -2338,12 +2493,14 @@ function drawInfantryShieldWallLine(
   ctx.lineTo(lineX, centerY + halfH);
   ctx.stroke();
 
-  // 3 refined rightward bronze-jade chevron shield glyphs along the defensive edge
+  // 3 refined rightward bronze-jade (or Sky-Cyan) chevron shield glyphs along the defensive edge
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   for (const frac of [-0.54, 0, 0.54]) {
     const cy = centerY + halfH * frac;
-    ctx.fillStyle = `rgba(31, 122, 90, ${0.52 * pulse})`;
+    ctx.fillStyle = colorblindMode
+      ? `rgba(2, 132, 199, ${0.62 * pulse})`
+      : `rgba(31, 122, 90, ${0.52 * pulse})`;
     ctx.strokeStyle = `rgba(232, 197, 107, ${0.86 * pulse})`;
     ctx.lineWidth = 1.25;
     ctx.beginPath();
@@ -2369,7 +2526,8 @@ function drawTroopRallyFlags(
   ctx: CanvasRenderingContext2D,
   game: GameEngine,
   time: number,
-  pass: 'ground' | 'banners' | 'all' = 'all'
+  pass: 'ground' | 'banners' | 'all' = 'all',
+  colorblindMode = false
 ): void {
   const entries = getVisibleTroopRallyEntries(game);
   if (entries.length === 0) return;
@@ -2381,19 +2539,19 @@ function drawTroopRallyFlags(
       const pulse = 0.78 + 0.22 * Math.sin(time * 4.5 + (cls === 'cavalry' ? 0 : cls === 'infantry' ? 2 : 4));
 
       if (cls === 'cavalry') {
-        // Soft dashed crimson-gold staging / flank ground ring
+        // Soft dashed crimson-gold (or Gold-Cyan in colorblind mode) staging / flank ground ring
         const rx = 34;
         const ry = 13.5;
         const rg = ctx.createRadialGradient(centerX, centerY + 14, 4, centerX, centerY + 14, rx);
-        rg.addColorStop(0, 'rgba(235, 86, 68, 0.04)');
-        rg.addColorStop(0.75, 'rgba(235, 86, 68, 0.16)');
-        rg.addColorStop(1, 'rgba(235, 86, 68, 0)');
+        rg.addColorStop(0, colorblindMode ? 'rgba(255, 212, 59, 0.05)' : 'rgba(235, 86, 68, 0.04)');
+        rg.addColorStop(0.75, colorblindMode ? 'rgba(255, 212, 59, 0.2)' : 'rgba(235, 86, 68, 0.16)');
+        rg.addColorStop(1, colorblindMode ? 'rgba(255, 212, 59, 0)' : 'rgba(235, 86, 68, 0)');
         ctx.fillStyle = rg;
         ctx.beginPath();
         ctx.ellipse(centerX, centerY + 14, rx, ry, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.strokeStyle = 'rgba(235, 86, 68, 0.42)';
+        ctx.strokeStyle = colorblindMode ? 'rgba(255, 212, 59, 0.56)' : 'rgba(235, 86, 68, 0.42)';
         ctx.lineWidth = 1.45;
         ctx.setLineDash([6, 5]);
         ctx.lineDashOffset = -time * 18;
@@ -2458,8 +2616,8 @@ function drawTroopRallyFlags(
           ctx.restore();
         }
       } else if (cls === 'infantry') {
-        // Subtle jade-bronze staging ground ring
-        ctx.strokeStyle = 'rgba(72, 212, 154, 0.34)';
+        // Subtle jade-bronze (or Sky-Cyan in colorblind mode) staging ground ring
+        ctx.strokeStyle = colorblindMode ? 'rgba(56, 189, 248, 0.48)' : 'rgba(72, 212, 154, 0.34)';
         ctx.lineWidth = 1.3;
         ctx.setLineDash([5, 5]);
         ctx.lineDashOffset = -time * 12;
@@ -2471,7 +2629,7 @@ function drawTroopRallyFlags(
         // Refined vertical translucent bronze-jade shield wall formation line when `order === 'hold'`!
         if (st.order === 'hold') {
           const wallX = GRID_X + (st.rallyCol + 0.88) * CELL_W;
-          drawInfantryShieldWallLine(ctx, wallX, centerY, time, 0.95);
+          drawInfantryShieldWallLine(ctx, wallX, centerY, time, 0.95, colorblindMode);
         }
       } else {
         // Ranged soft concentric indigo-azure & gold focus rings on targeted tile
@@ -2536,7 +2694,7 @@ function drawTroopRallyFlags(
 
   if (pass === 'banners' || pass === 'all') {
     for (const entry of entries) {
-      drawClassicalWarBanner(ctx, entry.cls, entry.flagX, entry.flagY, time);
+      drawClassicalWarBanner(ctx, entry.cls, entry.flagX, entry.flagY, time, 1, 1, colorblindMode);
     }
   }
 }
@@ -2544,7 +2702,12 @@ function drawTroopRallyFlags(
 /**
  * Interactive ghost war banner + lane guidance band + floating Chinese pill when placing a Troop Rally Flag.
  */
-function drawRallyPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+function drawRallyPlacementPreview(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  time: number,
+  colorblindMode = false
+): void {
   const cls = game.rallyPlacementClass;
   if (!cls || !game.hoverCell) return;
   const { row, col } = game.hoverCell;
@@ -2559,17 +2722,17 @@ function drawRallyPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngi
     cls === 'cavalry'
       ? {
           name: '骑兵',
-          stroke: '#f28b66',
-          fill: 'rgba(184, 37, 42, 0.22)',
-          band: 'rgba(184, 37, 42, 0.09)',
+          stroke: colorblindMode ? '#ffd43b' : '#f28b66',
+          fill: colorblindMode ? 'rgba(255, 212, 59, 0.22)' : 'rgba(184, 37, 42, 0.22)',
+          band: colorblindMode ? 'rgba(255, 212, 59, 0.09)' : 'rgba(184, 37, 42, 0.09)',
           border: 'rgba(242, 198, 109, 0.85)'
         }
       : cls === 'infantry'
       ? {
           name: '步兵',
-          stroke: '#6df2b4',
-          fill: 'rgba(31, 122, 90, 0.22)',
-          band: 'rgba(31, 122, 90, 0.09)',
+          stroke: colorblindMode ? '#38bdf8' : '#6df2b4',
+          fill: colorblindMode ? 'rgba(56, 189, 248, 0.22)' : 'rgba(31, 122, 90, 0.22)',
+          band: colorblindMode ? 'rgba(56, 189, 248, 0.09)' : 'rgba(31, 122, 90, 0.09)',
           border: 'rgba(232, 197, 107, 0.85)'
         }
       : {
@@ -2631,7 +2794,7 @@ function drawRallyPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngi
 
   // Optional class preview ground motif (infantry shield wall line / cavalry ring / ranged focus rings)
   if (cls === 'infantry') {
-    drawInfantryShieldWallLine(ctx, GRID_X + (col + 0.88) * CELL_W, center.y, time, 0.72);
+    drawInfantryShieldWallLine(ctx, GRID_X + (col + 0.88) * CELL_W, center.y, time, 0.72, colorblindMode);
   } else if (cls === 'ranged') {
     ctx.strokeStyle = 'rgba(124, 200, 255, 0.62)';
     ctx.lineWidth = 1.4;
@@ -2641,7 +2804,7 @@ function drawRallyPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngi
     ctx.stroke();
     ctx.setLineDash([]);
   } else {
-    ctx.strokeStyle = 'rgba(242, 139, 102, 0.62)';
+    ctx.strokeStyle = colorblindMode ? 'rgba(255, 212, 59, 0.68)' : 'rgba(242, 139, 102, 0.62)';
     ctx.lineWidth = 1.4;
     ctx.setLineDash([6, 4]);
     ctx.beginPath();
@@ -2651,7 +2814,7 @@ function drawRallyPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngi
   }
 
   // 3. Translucent pulsing ghost 2.5D war banner right on the hovered tile
-  drawClassicalWarBanner(ctx, cls, center.x, center.y + 18, time, 0.64 + 0.2 * pulse, 1.04);
+  drawClassicalWarBanner(ctx, cls, center.x, center.y + 18, time, 0.64 + 0.2 * pulse, 1.04, colorblindMode);
 
   // 4. Compact floating dark-lacquer Chinese canvas pill safely clamped inside visible frame
   const pillText = `🚩 点击设立【${cfg.name}】阵位 · 右键取消`;
@@ -3650,100 +3813,106 @@ function drawAtmosphere(
   time: number,
   cameraX: number,
   mapTheme: string,
-  lowPower = false
+  lowPower = false,
+  quality: EffectiveRenderQuality = 'ultra'
 ): void {
-  ctx.save();
-  // Biome-adapted multi-shaft slanted golden Tyndall God-Rays from top-left sun
-  ctx.globalCompositeOperation = 'lighter';
-  const rayPalette =
-    mapTheme === 'yangtze_river'
-      ? ['rgba(165, 228, 255, 0.085)', 'rgba(255, 204, 134, 0.036)', 'rgba(120, 190, 240, 0)']
-      : mapTheme === 'mountain_valley'
-      ? ['rgba(255, 200, 132, 0.085)', 'rgba(225, 142, 86, 0.035)', 'rgba(190, 100, 60, 0)']
-      : mapTheme === 'frontier_bastion'
-      ? ['rgba(240, 248, 185, 0.085)', 'rgba(168, 228, 148, 0.034)', 'rgba(140, 210, 130, 0)']
-      : ['rgba(255, 218, 136, 0.09)', 'rgba(255, 190, 96, 0.036)', 'rgba(255, 180, 90, 0)'];
+  // Medium quality (Steam Deck / 60 FPS budget): skip sunlight shafts & ambient mote loops, retain subtle vignette
+  if (quality !== 'medium') {
+    ctx.save();
+    // Biome-adapted multi-shaft slanted golden Tyndall God-Rays from top-left sun
+    ctx.globalCompositeOperation = 'lighter';
+    const rayPalette =
+      mapTheme === 'yangtze_river'
+        ? ['rgba(165, 228, 255, 0.085)', 'rgba(255, 204, 134, 0.036)', 'rgba(120, 190, 240, 0)']
+        : mapTheme === 'mountain_valley'
+        ? ['rgba(255, 200, 132, 0.085)', 'rgba(225, 142, 86, 0.035)', 'rgba(190, 100, 60, 0)']
+        : mapTheme === 'frontier_bastion'
+        ? ['rgba(240, 248, 185, 0.085)', 'rgba(168, 228, 148, 0.034)', 'rgba(140, 210, 130, 0)']
+        : ['rgba(255, 218, 136, 0.09)', 'rgba(255, 190, 96, 0.036)', 'rgba(255, 180, 90, 0)'];
 
-  const rayShift = Math.sin(time * 0.35) * 18;
-  const shafts = [
-    { x0: -40 + rayShift, w0: 360, x1: 210 + rayShift, w1: 520, a: 1.0 },
-    { x0: 390 - rayShift * 0.7, w0: 210, x1: 690 - rayShift * 0.7, w1: 360, a: 0.62 }
-  ];
-  for (const sh of shafts) {
-    const beamGrad = ctx.createLinearGradient(sh.x0, 0, sh.x1 + sh.w1 * 0.5, STAGE_H * 0.92);
-    beamGrad.addColorStop(0, rayPalette[0]);
-    beamGrad.addColorStop(0.52, rayPalette[1]);
-    beamGrad.addColorStop(1, rayPalette[2]);
-    ctx.globalAlpha = sh.a;
-    ctx.fillStyle = beamGrad;
-    ctx.beginPath();
-    ctx.moveTo(sh.x0, 0);
-    ctx.lineTo(sh.x0 + sh.w0, 0);
-    ctx.lineTo(sh.x1 + sh.w1, STAGE_H);
-    ctx.lineTo(sh.x1, STAGE_H);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  // Map-specific ambient drifting particles (halved in mobile lowPower mode, 0 performance overhead)
-  const step = lowPower ? 2 : 1;
-  for (let i = 0; i < AMBIENT_MOTES.length; i += step) {
-    const m = AMBIENT_MOTES[i];
-    const pulse = 0.35 + 0.38 * Math.sin(time * 2.6 + m.x);
-    if (mapTheme === 'mountain_valley') {
-      // Drifting crimson & amber autumn leaves descending diagonally through the gorge
-      const mx = ((m.x + time * (m.vx * 0.95) - cameraX * 0.48) % VIEW_W + VIEW_W) % VIEW_W;
-      const my = (m.y + time * (11 + (i % 4) * 3.5) + Math.sin(time * 2.2 + i) * 10) % STAGE_H;
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.translate(mx, my);
-      ctx.rotate(time * (1.4 + (i % 3) * 0.4) + i);
-      ctx.fillStyle =
-        i % 2 === 0
-          ? `rgba(218, 76, 46, ${0.42 + pulse * 0.35})`
-          : `rgba(235, 152, 54, ${0.42 + pulse * 0.32})`;
+    const shaftScale = quality === 'high' ? 0.58 : 1.0;
+    const rayShift = Math.sin(time * 0.35) * 18;
+    const shafts = [
+      { x0: -40 + rayShift, w0: 360, x1: 210 + rayShift, w1: 520, a: 1.0 * shaftScale },
+      { x0: 390 - rayShift * 0.7, w0: 210, x1: 690 - rayShift * 0.7, w1: 360, a: 0.62 * shaftScale }
+    ];
+    for (const sh of shafts) {
+      const beamGrad = ctx.createLinearGradient(sh.x0, 0, sh.x1 + sh.w1 * 0.5, STAGE_H * 0.92);
+      beamGrad.addColorStop(0, rayPalette[0]);
+      beamGrad.addColorStop(0.52, rayPalette[1]);
+      beamGrad.addColorStop(1, rayPalette[2]);
+      ctx.globalAlpha = sh.a;
+      ctx.fillStyle = beamGrad;
       ctx.beginPath();
-      ctx.ellipse(0, 0, m.size * 2.2, m.size * 1.05, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    } else if (mapTheme === 'yangtze_river') {
-      // Shimmering river surface glints + floating warm naval-camp fire embers
-      const mx = ((m.x + time * m.vx - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
-      const my = (m.y + time * (m.isEmber ? m.vy * 1.6 : 4) + STAGE_H * 4) % STAGE_H;
-      if (m.isEmber) {
-        ctx.fillStyle = `rgba(255, 138, 48, ${pulse * 0.78})`;
-        ctx.beginPath();
-        ctx.arc(mx, my, m.size * 1.15, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.fillStyle = `rgba(175, 238, 255, ${pulse * 0.45})`;
-        ctx.fillRect(mx - m.size * 2.4, my, m.size * 4.8, 1.4);
-      }
-    } else if (mapTheme === 'frontier_bastion') {
-      // Fresh grass/meadow wind pollen & sunlit emerald-gold wisps
-      const mx = ((m.x + time * (m.vx * 1.15) - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
-      const my = (m.y + Math.sin(time * 1.8 + i) * 18 + STAGE_H * 4) % STAGE_H;
-      ctx.fillStyle =
-        i % 3 === 0
-          ? `rgba(172, 248, 168, ${pulse * 0.55})`
-          : `rgba(255, 242, 178, ${pulse * 0.46})`;
-      ctx.beginPath();
-      ctx.arc(mx, my, m.size * 1.05, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      // Loess Pass: warm sunlit golden dust motes & gentle battlefield embers
-      const mx = ((m.x + time * m.vx - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
-      const my = (m.y + time * m.vy + STAGE_H * 4) % STAGE_H;
-      ctx.fillStyle = m.isEmber
-        ? `rgba(255, 152, 58, ${pulse * 0.72})`
-        : `rgba(255, 234, 182, ${pulse * 0.45})`;
-      ctx.beginPath();
-      ctx.arc(mx, my, m.size * 1.08, 0, Math.PI * 2);
+      ctx.moveTo(sh.x0, 0);
+      ctx.lineTo(sh.x0 + sh.w0, 0);
+      ctx.lineTo(sh.x1 + sh.w1, STAGE_H);
+      ctx.lineTo(sh.x1, STAGE_H);
+      ctx.closePath();
       ctx.fill();
     }
+    ctx.globalAlpha = 1;
+
+    // Map-specific ambient drifting particles (`ultra`: 100%, `high`: ~60%, mobile `lowPower`: 50%)
+    const step = lowPower ? 2 : 1;
+    for (let i = 0; i < AMBIENT_MOTES.length; i += step) {
+      if (quality === 'high' && (i % 5 === 1 || i % 5 === 3)) continue;
+      const m = AMBIENT_MOTES[i];
+      const pulse = 0.35 + 0.38 * Math.sin(time * 2.6 + m.x);
+      if (mapTheme === 'mountain_valley') {
+        // Drifting crimson & amber autumn leaves descending diagonally through the gorge
+        const mx = ((m.x + time * (m.vx * 0.95) - cameraX * 0.48) % VIEW_W + VIEW_W) % VIEW_W;
+        const my = (m.y + time * (11 + (i % 4) * 3.5) + Math.sin(time * 2.2 + i) * 10) % STAGE_H;
+        ctx.save();
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.translate(mx, my);
+        ctx.rotate(time * (1.4 + (i % 3) * 0.4) + i);
+        ctx.fillStyle =
+          i % 2 === 0
+            ? `rgba(218, 76, 46, ${0.42 + pulse * 0.35})`
+            : `rgba(235, 152, 54, ${0.42 + pulse * 0.32})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, m.size * 2.2, m.size * 1.05, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (mapTheme === 'yangtze_river') {
+        // Shimmering river surface glints + floating warm naval-camp fire embers
+        const mx = ((m.x + time * m.vx - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
+        const my = (m.y + time * (m.isEmber ? m.vy * 1.6 : 4) + STAGE_H * 4) % STAGE_H;
+        if (m.isEmber) {
+          ctx.fillStyle = `rgba(255, 138, 48, ${pulse * 0.78})`;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.size * 1.15, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = `rgba(175, 238, 255, ${pulse * 0.45})`;
+          ctx.fillRect(mx - m.size * 2.4, my, m.size * 4.8, 1.4);
+        }
+      } else if (mapTheme === 'frontier_bastion') {
+        // Fresh grass/meadow wind pollen & sunlit emerald-gold wisps
+        const mx = ((m.x + time * (m.vx * 1.15) - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
+        const my = (m.y + Math.sin(time * 1.8 + i) * 18 + STAGE_H * 4) % STAGE_H;
+        ctx.fillStyle =
+          i % 3 === 0
+            ? `rgba(172, 248, 168, ${pulse * 0.55})`
+            : `rgba(255, 242, 178, ${pulse * 0.46})`;
+        ctx.beginPath();
+        ctx.arc(mx, my, m.size * 1.05, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Loess Pass: warm sunlit golden dust motes & gentle battlefield embers
+        const mx = ((m.x + time * m.vx - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
+        const my = (m.y + time * m.vy + STAGE_H * 4) % STAGE_H;
+        ctx.fillStyle = m.isEmber
+          ? `rgba(255, 152, 58, ${pulse * 0.72})`
+          : `rgba(255, 234, 182, ${pulse * 0.45})`;
+        ctx.beginPath();
+        ctx.arc(mx, my, m.size * 1.08, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
   }
-  ctx.restore();
 
   // Subtle cinematic dark vignette framing
   const vig = ctx.createRadialGradient(
@@ -3755,12 +3924,17 @@ function drawAtmosphere(
     VIEW_W * 0.65
   );
   vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(8, 5, 3, 0.34)');
+  vig.addColorStop(1, quality === 'medium' ? 'rgba(8, 5, 3, 0.24)' : 'rgba(8, 5, 3, 0.34)');
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, VIEW_W, STAGE_H);
 }
 
-function drawEdgePanHints(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+function drawEdgePanHints(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  time: number,
+  colorblindMode = false
+): void {
   const pulse = 0.45 + 0.25 * Math.sin(time * 4.5);
   const fogActive = game.isFogActive();
   ctx.save();
@@ -3769,9 +3943,17 @@ function drawEdgePanHints(ctx: CanvasRenderingContext2D, game: GameEngine, time:
     const offscreenLeftThreat = game.enemies.some(
       (e) => e.hp > 0 && e.x < game.cameraX + 12 && (!fogActive || game.getFogAtWorld(e.x, e.y) >= 2)
     );
-    ctx.fillStyle = offscreenLeftThreat ? `rgba(220, 45, 45, ${0.72 + 0.2 * Math.sin(time * 12)})` : `rgba(20, 14, 9, ${pulse * 0.8})`;
-    ctx.strokeStyle = offscreenLeftThreat ? '#ff9999' : 'rgba(247, 206, 104, 0.55)';
-    ctx.lineWidth = 1.4;
+    ctx.fillStyle = offscreenLeftThreat
+      ? colorblindMode
+        ? `rgba(235, 122, 16, ${0.78 + 0.18 * Math.sin(time * 12)})`
+        : `rgba(220, 45, 45, ${0.72 + 0.2 * Math.sin(time * 12)})`
+      : `rgba(20, 14, 9, ${pulse * 0.8})`;
+    ctx.strokeStyle = offscreenLeftThreat
+      ? colorblindMode
+        ? '#140904'
+        : '#ff9999'
+      : 'rgba(247, 206, 104, 0.55)';
+    ctx.lineWidth = offscreenLeftThreat && colorblindMode ? 2.0 : 1.4;
     ctx.beginPath();
     ctx.roundRect(8, STAGE_H / 2 - 22, 24, 44, 6);
     ctx.fill();
@@ -3790,9 +3972,17 @@ function drawEdgePanHints(ctx: CanvasRenderingContext2D, game: GameEngine, time:
       (e) => e.hp > 0 && e.x > visRight - 12 && (!fogActive || game.getFogAtWorld(e.x, e.y) >= 2)
     );
     const hasRightAlert = offscreenRightEnemies.length > 0 || game.getIncomingLaneWarnings().length > 0;
-    ctx.fillStyle = hasRightAlert ? `rgba(185, 38, 34, ${0.65 + 0.2 * Math.sin(time * 10)})` : `rgba(20, 14, 9, ${pulse * 0.8})`;
-    ctx.strokeStyle = hasRightAlert ? '#ffd166' : 'rgba(247, 206, 104, 0.55)';
-    ctx.lineWidth = 1.4;
+    ctx.fillStyle = hasRightAlert
+      ? colorblindMode
+        ? `rgba(228, 114, 14, ${0.72 + 0.18 * Math.sin(time * 10)})`
+        : `rgba(185, 38, 34, ${0.65 + 0.2 * Math.sin(time * 10)})`
+      : `rgba(20, 14, 9, ${pulse * 0.8})`;
+    ctx.strokeStyle = hasRightAlert
+      ? colorblindMode
+        ? '#140904'
+        : '#ffd166'
+      : 'rgba(247, 206, 104, 0.55)';
+    ctx.lineWidth = hasRightAlert && colorblindMode ? 2.0 : 1.4;
     ctx.beginPath();
     ctx.roundRect(VIEW_W - 32, STAGE_H / 2 - 22, 24, 44, 6);
     ctx.fill();

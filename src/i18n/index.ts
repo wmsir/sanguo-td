@@ -1,0 +1,434 @@
+import { saveStore } from '../engine/storage';
+
+export type Locale = 'zh-CN' | 'en-US';
+
+const DICTIONARY: Record<Locale, Record<string, string>> = {
+  'zh-CN': {
+    // Title, brand & studio
+    'app.title': '烽火三国：阵防奇谋',
+    'app.subtitle': '三国即时战阵策略 · 商业典藏版',
+    'app.studio': '烽火三国工作室',
+    'app.version': '版本 {version}',
+    'app.edition': 'Steam 商业典藏版',
+
+    // Lobby buttons
+    'lobby.quickResume': '继续征程',
+    'lobby.startBattle': '出征开战',
+    'lobby.armory': '神兵宝库',
+    'lobby.codex': '武将兵法图鉴',
+    'lobby.achievements': '功勋成就殿',
+    'lobby.settings': '系统设置',
+    'lobby.audio': '音效混音',
+    'lobby.account': '主公账号',
+    'lobby.multiplayer': '联机对战',
+    'lobby.exit': '退出游戏',
+    'lobby.fullscreen': '全屏切换',
+    'lobby.langToggle': '中 / EN',
+    'lobby.steamCloud': 'Steam 云存档',
+    'lobby.cloudSynced': '云端与本地存档已同步',
+
+    // 5 Modes
+    'mode.defense': '战役守关',
+    'mode.defenseDesc': '四大经典三国战役，排兵布阵触发五行元素连携',
+    'mode.development': '发展争霸',
+    'mode.developmentDesc': '二十六格双基地沙盘，兴屯建城、古阵调度与细作博弈',
+    'mode.siege': '名城攻防',
+    'mode.siegeDesc': '合肥、陈仓、樊城、西城四大名城非对称攻守大战',
+    'mode.pvp': '1v1 奇袭对战',
+    'mode.pvpDesc': '零服务器跨端联机或人机对抗，发兵奇袭与合体压制',
+    'mode.trial': '无尽与试炼',
+    'mode.trialDesc': '无尽烽火极限守关与群雄无双速通试炼',
+    'mode.endless': '无尽烽火',
+
+    // 3 Difficulties
+    'diff.easy': '休闲',
+    'diff.normal': '铁血',
+    'diff.hard': '霸主',
+    'diff.easyLabel': '休闲 · 初出茅庐',
+    'diff.normalLabel': '铁血 · 百战沙场',
+    'diff.hardLabel': '霸主 · 天下无双',
+    'diff.easyDesc': '敌军攻势缓和，适合熟悉五行连携与兵种克制。',
+    'diff.normalDesc': '标准三国战场平衡，战利品收益 +25%，体验完整攻防博弈。',
+    'diff.hardDesc': '敌将骁勇且兵法多变，战利品 +50%，赢取霸主成就勋章！',
+
+    // Settings Modal
+    'settings.title': '系统设置',
+    'settings.tabAudio': '音频混音',
+    'settings.tabDisplay': '画面显示',
+    'settings.tabAccess': '辅助操控',
+    'settings.tabSave': '存档管理',
+    'settings.tabCredits': '制作人员',
+    'settings.masterVol': '主音量',
+    'settings.bgmVol': '背景音乐',
+    'settings.sfxVol': '战场音效',
+    'settings.voiceVol': '武将语音',
+    'settings.bgmMute': '音乐静音',
+    'settings.sfxMute': '音效静音',
+    'settings.voiceMute': '语音静音',
+    'settings.quality': '画质渲染档位',
+    'settings.qualityUltra': '极致典藏 (Ultra)',
+    'settings.qualityHigh': '高清流畅 (High)',
+    'settings.qualityMedium': '均衡节能 (Medium)',
+    'settings.fullscreen': '全屏独占显示',
+    'settings.screenShake': '战鼓震屏特效',
+    'settings.damageNumbers': '浮空伤害数字',
+    'settings.showFps': '显示实时帧率 (FPS)',
+    'settings.colorblindMode': '色弱高对比色板',
+    'settings.language': '界面语言',
+    'settings.autoCollect': '自动拾取粮草与铁矿',
+    'settings.exportSaveFile': '导出存档文件 (.json)',
+    'settings.importSaveFile': '导入存档文件 (.json)',
+    'settings.backupCode': '跨设备存档备份码',
+    'settings.exportBackupCode': '复制备份码',
+    'settings.importBackupCode': '恢复备份码',
+    'settings.backupPlaceholder': '粘贴 SGTD1: 开头存档备份码...',
+    'settings.resetSave': '重置当前存档',
+    'settings.resetConfirm': '确定清空当前全部战役星级、神兵收藏与成就记录吗？此操作不可撤销。',
+    'settings.steamCloudDir': 'Steam 自动云存档目录',
+    'settings.creditsTitle': '烽火三国：阵防奇谋',
+    'settings.creditsStudio': '出品与研发：烽火三国工作室',
+    'settings.creditsTech': '技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P',
+    'settings.creditsThanks': '感谢每一位驰骋三国沙场的主公！',
+    'settings.close': '关闭',
+    'settings.saveAndClose': '保存并返回',
+
+    // Pause Menu
+    'pause.title': '战局暂歇',
+    'pause.resume': '继续征战',
+    'pause.restart': '重整旗鼓',
+    'pause.settings': '系统设置',
+    'pause.achievements': '功勋成就',
+    'pause.retreat': '班师回营',
+    'pause.exit': '退出游戏',
+
+    // Achievements Hall
+    'ach.title': '功勋成就殿',
+    'ach.subtitle': '二十四项三国传奇功勋，Steam 成就全程同步',
+    'ach.progress': '已达成 {unlocked} / {total}（{pct}%）',
+    'ach.points': '功勋总点：{earned} / {total}',
+    'ach.filterAll': '全部',
+    'ach.cat.campaign': '经典战役',
+    'ach.cat.tactics': '兵法连携',
+    'ach.cat.development': '双基地谍战',
+    'ach.cat.siege': '名城攻防',
+    'ach.cat.mastery': '无双典藏',
+    'ach.rarity.bronze': '青铜',
+    'ach.rarity.silver': '白银',
+    'ach.rarity.gold': '鎏金',
+    'ach.rarity.legendary': '传奇',
+    'ach.unlocked': '已解锁',
+    'ach.locked': '未解锁',
+    'ach.secret': '隐藏奇谋成就',
+    'ach.toastHeader': '功勋成就解锁',
+
+    // Victory / Defeat Modal
+    'result.victory': '大获全胜',
+    'result.defeat': '败走麦城',
+    'result.kills': '歼敌数',
+    'result.reactions': '五行联动',
+    'result.combos': '武将合体',
+    'result.clearTime': '破敌耗时',
+    'result.lootTitle': '战利品清点',
+    'result.mvp': '本战首功',
+    'result.nextStage': '挥师下一关',
+    'result.retry': '再战一回',
+    'result.backLobby': '返回军营',
+
+    // Troop Quick-Command & Formations
+    'tactics.formationTitle': '三国古阵调度',
+    'tactics.formation.crane': '鹤翼阵',
+    'tactics.formation.fish': '鱼鳞阵',
+    'tactics.formation.arrow': '锋矢阵',
+    'tactics.formation.square': '方圆阵',
+    'tactics.quickCmdTitle': '三军快捷军令',
+    'tactics.cmdCharge': '全军突击',
+    'tactics.cmdHold': '固守防线',
+    'tactics.cmdRally': '战旗集结',
+    'tactics.cmdScout': '派遣细作',
+    'tactics.warMap': '沙盘军情图',
+
+    // Error Recovery Overlay
+    'error.title': '战场引擎遇到意外中断',
+    'error.desc': '您的存档与战功已安全保护，可尝试安全恢复或重新载入战局。',
+    'error.details': '诊断信息',
+    'error.reload': '安全重载游戏',
+    'error.backLobby': '尝试返回大厅',
+    'error.copyLog': '复制错误报告',
+    'error.copied': '已复制诊断信息'
+  },
+
+  'en-US': {
+    // Title, brand & studio
+    'app.title': 'Sanguo Frontline TD',
+    'app.subtitle': 'Three Kingdoms Tactical Strategy · Commercial Edition',
+    'app.studio': 'Sanguo Frontline Studio',
+    'app.version': 'Version {version}',
+    'app.edition': 'Steam Commercial Edition',
+
+    // Lobby buttons
+    'lobby.quickResume': 'Quick Resume',
+    'lobby.startBattle': 'Launch Battle',
+    'lobby.armory': 'Divine Armory',
+    'lobby.codex': 'Warriors Codex',
+    'lobby.achievements': 'Achievements',
+    'lobby.settings': 'Settings',
+    'lobby.audio': 'Audio',
+    'lobby.account': 'Account',
+    'lobby.multiplayer': 'Online PvP',
+    'lobby.exit': 'Exit Game',
+    'lobby.fullscreen': 'Fullscreen',
+    'lobby.langToggle': 'EN / 中',
+    'lobby.steamCloud': 'Steam Cloud',
+    'lobby.cloudSynced': 'Local & Cloud Save Synced',
+
+    // 5 Modes
+    'mode.defense': 'Campaign Defense',
+    'mode.defenseDesc': 'Four iconic Three Kingdoms battles with elemental combo tactics',
+    'mode.development': 'Dual-Base Conquest',
+    'mode.developmentDesc': '26-tile dual-base warfare with economy, formations & espionage',
+    'mode.siege': 'Historical Siege',
+    'mode.siegeDesc': 'Asymmetric sieges at Hefei, Chencang, Fancheng & Xicheng',
+    'mode.pvp': '1v1 Tactical PvP',
+    'mode.pvpDesc': 'Zero-backend P2P or AI rivalry with raid economy & ultimates',
+    'mode.trial': 'Endless & Boss Trial',
+    'mode.trialDesc': 'Endless wave survival & timed Warlord Boss speedrun trial',
+    'mode.endless': 'Endless Watch',
+
+    // 3 Difficulties
+    'diff.easy': 'Casual',
+    'diff.normal': 'Iron-Blood',
+    'diff.hard': 'Overlord',
+    'diff.easyLabel': 'Casual · Recruits',
+    'diff.normalLabel': 'Iron-Blood · Standard',
+    'diff.hardLabel': 'Overlord · Mastery',
+    'diff.easyDesc': 'Gentle enemy pacing ideal for learning elemental combos and unit counters.',
+    'diff.normalDesc': 'Balanced Three Kingdoms warfare with +25% battle spoils.',
+    'diff.hardDesc': 'Relentless enemy tactics, +50% battle spoils, and Overlord honors!',
+
+    // Settings Modal
+    'settings.title': 'System Settings',
+    'settings.tabAudio': 'Audio Mixer',
+    'settings.tabDisplay': 'Display',
+    'settings.tabAccess': 'Accessibility',
+    'settings.tabSave': 'Saves & Cloud',
+    'settings.tabCredits': 'Credits',
+    'settings.masterVol': 'Master Volume',
+    'settings.bgmVol': 'Music Volume',
+    'settings.sfxVol': 'Battle SFX',
+    'settings.voiceVol': 'Hero Voices',
+    'settings.bgmMute': 'Mute Music',
+    'settings.sfxMute': 'Mute SFX',
+    'settings.voiceMute': 'Mute Voices',
+    'settings.quality': 'Graphics Quality',
+    'settings.qualityUltra': 'Ultra',
+    'settings.qualityHigh': 'High',
+    'settings.qualityMedium': 'Medium',
+    'settings.fullscreen': 'Fullscreen Mode',
+    'settings.screenShake': 'Combat Screen Shake',
+    'settings.damageNumbers': 'Floating Damage Numbers',
+    'settings.showFps': 'Show FPS Counter',
+    'settings.colorblindMode': 'Colorblind High-Contrast Palette',
+    'settings.language': 'Language',
+    'settings.autoCollect': 'Auto-Collect Grain & Iron',
+    'settings.exportSaveFile': 'Export Save File (.json)',
+    'settings.importSaveFile': 'Import Save File (.json)',
+    'settings.backupCode': 'Cross-Device Backup Code',
+    'settings.exportBackupCode': 'Copy Code',
+    'settings.importBackupCode': 'Restore Code',
+    'settings.backupPlaceholder': 'Paste SGTD1: backup code here...',
+    'settings.resetSave': 'Reset Save Profile',
+    'settings.resetConfirm': 'Clear all campaign stars, relics, and achievements? This cannot be undone.',
+    'settings.steamCloudDir': 'Steam Auto-Cloud Save Path',
+    'settings.creditsTitle': 'Sanguo Frontline TD',
+    'settings.creditsStudio': 'Developed by Sanguo Frontline Studio',
+    'settings.creditsTech': 'Engine: TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P',
+    'settings.creditsThanks': 'Thank you for commanding the Three Kingdoms frontlines!',
+    'settings.close': 'Close',
+    'settings.saveAndClose': 'Save & Close',
+
+    // Pause Menu
+    'pause.title': 'Battle Paused',
+    'pause.resume': 'Resume Battle',
+    'pause.restart': 'Restart Stage',
+    'pause.settings': 'Settings',
+    'pause.achievements': 'Achievements',
+    'pause.retreat': 'Return to Lobby',
+    'pause.exit': 'Exit to Desktop',
+
+    // Achievements Hall
+    'ach.title': 'Hall of Achievements',
+    'ach.subtitle': '24 legendary Three Kingdoms honors synced with Steam',
+    'ach.progress': 'Unlocked {unlocked} / {total} ({pct}%)',
+    'ach.points': 'Honor Points: {earned} / {total}',
+    'ach.filterAll': 'All',
+    'ach.cat.campaign': 'Campaign',
+    'ach.cat.tactics': 'Tactics',
+    'ach.cat.development': 'Conquest & Intel',
+    'ach.cat.siege': 'Historical Siege',
+    'ach.cat.mastery': 'Mastery',
+    'ach.rarity.bronze': 'Bronze',
+    'ach.rarity.silver': 'Silver',
+    'ach.rarity.gold': 'Gold',
+    'ach.rarity.legendary': 'Legendary',
+    'ach.unlocked': 'Unlocked',
+    'ach.locked': 'Locked',
+    'ach.secret': 'Hidden Stratagem',
+    'ach.toastHeader': 'Achievement Unlocked',
+
+    // Victory / Defeat Modal
+    'result.victory': 'Glorious Victory',
+    'result.defeat': 'Tactical Defeat',
+    'result.kills': 'Enemies Slain',
+    'result.reactions': 'Elemental Combos',
+    'result.combos': 'Hero Ultimates',
+    'result.clearTime': 'Clear Time',
+    'result.lootTitle': 'Battle Spoils',
+    'result.mvp': 'Battle MVP',
+    'result.nextStage': 'Next Stage',
+    'result.retry': 'Play Again',
+    'result.backLobby': 'Return to Lobby',
+
+    // Troop Quick-Command & Formations
+    'tactics.formationTitle': 'Ancient Formations',
+    'tactics.formation.crane': 'Crane Wing',
+    'tactics.formation.fish': 'Fish Scale',
+    'tactics.formation.arrow': 'Arrowhead',
+    'tactics.formation.square': 'Iron Square',
+    'tactics.quickCmdTitle': 'Quick Troop Orders',
+    'tactics.cmdCharge': 'All-Out Charge',
+    'tactics.cmdHold': 'Hold the Line',
+    'tactics.cmdRally': 'Rally Banner',
+    'tactics.cmdScout': 'Dispatch Scout',
+    'tactics.warMap': 'Tactical War Map',
+
+    // Error Recovery Overlay
+    'error.title': 'Battle Engine Interrupted',
+    'error.desc': 'Your save profile and progress are safely preserved. Reload or return to the lobby.',
+    'error.details': 'Diagnostics',
+    'error.reload': 'Safe Reload',
+    'error.backLobby': 'Return to Lobby',
+    'error.copyLog': 'Copy Diagnostics',
+    'error.copied': 'Diagnostics Copied'
+  }
+};
+
+const localeListeners = new Set<(loc: Locale) => void>();
+
+export function getLocale(): Locale {
+  return saveStore.getDisplaySettings().language === 'en-US' ? 'en-US' : 'zh-CN';
+}
+
+export function onLocaleChange(fn: (loc: Locale) => void): () => void {
+  localeListeners.add(fn);
+  return () => {
+    localeListeners.delete(fn);
+  };
+}
+
+export function setLocale(loc: Locale): Locale {
+  const normalized: Locale = loc === 'en-US' ? 'en-US' : 'zh-CN';
+  saveStore.saveDisplaySettings({ language: normalized });
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = normalized;
+    applyI18nToDocument(document);
+  }
+  for (const fn of localeListeners) {
+    try {
+      fn(normalized);
+    } catch {
+      // Isolate listener errors
+    }
+  }
+  return normalized;
+}
+
+export function t(key: string, vars?: Record<string, string | number>): string {
+  const loc = getLocale();
+  const template = DICTIONARY[loc][key] ?? DICTIONARY['zh-CN'][key] ?? key;
+  if (!vars) return template;
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, varName: string) => {
+    const val = vars[varName];
+    return val !== undefined ? String(val) : match;
+  });
+}
+
+function setElementTextPreservingSpans(el: Element, text: string): void {
+  if (el.childElementCount === 0) {
+    el.textContent = text;
+    return;
+  }
+
+  // Prefer an explicit dedicated text slot if present
+  for (let i = 0; i < el.children.length; i++) {
+    const child = el.children[i];
+    if (child.hasAttribute('data-i18n-text')) {
+      child.textContent = text;
+      return;
+    }
+  }
+
+  // Otherwise update the first meaningful direct text node without removing dynamic child elements
+  for (let i = 0; i < el.childNodes.length; i++) {
+    const node = el.childNodes[i];
+    if (node.nodeType === 3 && (node.nodeValue ?? '').trim().length > 0) {
+      node.nodeValue = text;
+      return;
+    }
+  }
+
+  if (typeof document !== 'undefined') {
+    el.insertBefore(document.createTextNode(text), el.firstChild);
+  }
+}
+
+/**
+ * Hydrates `[data-i18n]`, `[data-i18n-title]`, `[data-i18n-placeholder]`, and `[data-i18n-aria]`
+ * attributes cleanly without clobbering dynamic child spans/badges.
+ */
+export function applyI18nToDocument(root?: ParentNode): void {
+  const target: ParentNode | null =
+    root ?? (typeof document !== 'undefined' ? document : null);
+  if (!target) return;
+
+  if (typeof document !== 'undefined' && target === document) {
+    document.documentElement.lang = getLocale();
+  }
+
+  const textEls = target.querySelectorAll('[data-i18n]');
+  for (let i = 0; i < textEls.length; i++) {
+    const el = textEls[i];
+    const key = el.getAttribute('data-i18n');
+    if (key) {
+      setElementTextPreservingSpans(el, t(key));
+    }
+  }
+
+  const titleEls = target.querySelectorAll('[data-i18n-title]');
+  for (let i = 0; i < titleEls.length; i++) {
+    const el = titleEls[i];
+    const key = el.getAttribute('data-i18n-title');
+    if (key) {
+      el.setAttribute('title', t(key));
+    }
+  }
+
+  const placeholderEls = target.querySelectorAll('[data-i18n-placeholder]');
+  for (let i = 0; i < placeholderEls.length; i++) {
+    const el = placeholderEls[i];
+    const key = el.getAttribute('data-i18n-placeholder');
+    if (key) {
+      el.setAttribute('placeholder', t(key));
+    }
+  }
+
+  const ariaEls = target.querySelectorAll('[data-i18n-aria]');
+  for (let i = 0; i < ariaEls.length; i++) {
+    const el = ariaEls[i];
+    const key = el.getAttribute('data-i18n-aria');
+    if (key) {
+      el.setAttribute('aria-label', t(key));
+    }
+  }
+}
+
+export { DICTIONARY as I18N_DICTIONARY };

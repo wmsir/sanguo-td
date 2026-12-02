@@ -1,6 +1,6 @@
 import { HERO_VOICES, HeroVoiceDef } from '../data/heroVoices';
 import type { HeroId } from '../types';
-import { saveStore } from './storage';
+import { AudioSettings, saveStore } from './storage';
 
 export type BgmTheme =
   | 'title'
@@ -129,9 +129,15 @@ const BGM_SPECS: Record<BgmTheme, BgmThemeSpec> = {
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private bgmGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
   private sfxMuted = saveStore.data.audio.sfxMuted;
   private bgmMuted = saveStore.data.audio.bgmMuted;
+  private voiceMuted = Boolean(saveStore.data.audio.voiceMuted);
   private volume = saveStore.data.audio.volume;
+  private bgmVolume = saveStore.data.audio.bgmVolume ?? 0.72;
+  private sfxVolume = saveStore.data.audio.sfxVolume ?? 0.85;
+  private voiceVolume = saveStore.data.audio.voiceVolume ?? 0.95;
   private bgmTimer: number | null = null;
   private bgmStep = 0;
   private bgmTheme: BgmTheme = 'title';
@@ -158,6 +164,14 @@ class SoundEngine {
           this.masterGain = this.ctx.createGain();
           this.masterGain.gain.value = this.volume;
           this.masterGain.connect(this.ctx.destination);
+
+          this.bgmGain = this.ctx.createGain();
+          this.bgmGain.gain.value = this.bgmVolume * this.bgmDuckMult;
+          this.bgmGain.connect(this.masterGain);
+
+          this.sfxGain = this.ctx.createGain();
+          this.sfxGain.gain.value = this.sfxVolume;
+          this.sfxGain.connect(this.masterGain);
         }
       }
       if (this.ctx && this.ctx.state === 'suspended') {
@@ -191,63 +205,124 @@ class SoundEngine {
     }
   }
 
-  setVolume(v: number): void {
-    this.volume = Math.max(0, Math.min(1, v));
-    this.applyMasterGain();
-    if (this.activeVoiceAudio) {
-      this.activeVoiceAudio.volume = Math.min(1, this.volume * 1.15);
-    }
-    saveStore.updateAudio({ volume: this.volume });
+  private clampChannel(v: number): number {
+    return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.8;
   }
 
-  private applyMasterGain(): void {
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(
-        this.volume * this.bgmDuckMult,
-        this.ctx.currentTime,
-        0.07
-      );
+  private syncGainNodes(): void {
+    if (this.ctx) {
+      const t = this.ctx.currentTime;
+      if (this.masterGain) {
+        this.masterGain.gain.setTargetAtTime(this.volume, t, 0.05);
+      }
+      if (this.bgmGain) {
+        this.bgmGain.gain.setTargetAtTime(this.bgmVolume * this.bgmDuckMult, t, 0.07);
+      }
+      if (this.sfxGain) {
+        this.sfxGain.gain.setTargetAtTime(this.sfxVolume, t, 0.04);
+      }
     }
+    if (this.activeVoiceAudio) {
+      const targetVol = this.voiceMuted
+        ? 0
+        : Math.min(1, Math.max(0, this.volume * this.voiceVolume * 1.15));
+      this.activeVoiceAudio.volume = targetVol;
+    }
+  }
+
+  applyAudioSettings(audio: Partial<AudioSettings>, persist = false): void {
+    if (typeof audio.volume === 'number') this.volume = this.clampChannel(audio.volume);
+    if (typeof audio.bgmVolume === 'number') this.bgmVolume = this.clampChannel(audio.bgmVolume);
+    if (typeof audio.sfxVolume === 'number') this.sfxVolume = this.clampChannel(audio.sfxVolume);
+    if (typeof audio.voiceVolume === 'number') this.voiceVolume = this.clampChannel(audio.voiceVolume);
+    if (typeof audio.bgmMuted === 'boolean') this.bgmMuted = audio.bgmMuted;
+    if (typeof audio.sfxMuted === 'boolean') this.sfxMuted = audio.sfxMuted;
+    if (typeof audio.voiceMuted === 'boolean') this.voiceMuted = audio.voiceMuted;
+
+    this.syncGainNodes();
+
+    if (this.bgmMuted) {
+      this.stopBgmLoop();
+    } else if (this.activeBgm && this.ctx && this.bgmTimer === null) {
+      this.startBgmLoop();
+    }
+
+    if (this.voiceMuted) {
+      this.stopHeroVoice();
+    }
+
+    if (persist) {
+      saveStore.updateAudio(this.getAudioSettings());
+    }
+  }
+
+  getAudioSettings(): AudioSettings {
+    return {
+      volume: this.volume,
+      bgmVolume: this.bgmVolume,
+      sfxVolume: this.sfxVolume,
+      voiceVolume: this.voiceVolume,
+      bgmMuted: this.bgmMuted,
+      sfxMuted: this.sfxMuted,
+      voiceMuted: this.voiceMuted
+    };
+  }
+
+  setVolume(v: number): void {
+    this.applyAudioSettings({ volume: v }, true);
+  }
+
+  setBgmVolume(v: number): void {
+    this.applyAudioSettings({ bgmVolume: v }, true);
+  }
+
+  setSfxVolume(v: number): void {
+    this.applyAudioSettings({ sfxVolume: v }, true);
+  }
+
+  setVoiceVolume(v: number): void {
+    this.applyAudioSettings({ voiceVolume: v }, true);
   }
 
   private setBgmDucking(ducked: boolean): void {
     this.bgmDuckMult = ducked ? 0.52 : 1.0;
-    this.applyMasterGain();
+    this.syncGainNodes();
   }
 
   getVolume(): number {
     return this.volume;
   }
 
+  getBgmVolume(): number {
+    return this.bgmVolume;
+  }
+
+  getSfxVolume(): number {
+    return this.sfxVolume;
+  }
+
+  getVoiceVolume(): number {
+    return this.voiceVolume;
+  }
+
   setMuted(mute: boolean): void {
-    this.sfxMuted = mute;
-    this.bgmMuted = mute;
-    saveStore.updateAudio({ sfxMuted: mute, bgmMuted: mute });
-    if (mute) {
-      this.stopBgmLoop();
-      this.stopHeroVoice();
-    } else if (this.activeBgm) {
-      this.startBgmLoop();
-    }
+    this.applyAudioSettings({ sfxMuted: mute, bgmMuted: mute, voiceMuted: mute }, true);
   }
 
   setSfxMuted(mute: boolean): void {
-    this.sfxMuted = mute;
-    saveStore.updateAudio({ sfxMuted: mute });
-    if (mute) {
-      this.stopHeroVoice();
-    }
+    this.applyAudioSettings({ sfxMuted: mute }, true);
   }
 
   setBgmMuted(mute: boolean): void {
-    this.bgmMuted = mute;
-    saveStore.updateAudio({ bgmMuted: mute });
-    if (mute) this.stopBgmLoop();
-    else if (this.activeBgm) this.startBgmLoop();
+    this.applyAudioSettings({ bgmMuted: mute }, true);
+  }
+
+  setVoiceMuted(mute: boolean): void {
+    this.applyAudioSettings({ voiceMuted: mute }, true);
   }
 
   isMuted(): boolean {
-    return this.sfxMuted && this.bgmMuted;
+    return this.sfxMuted && this.bgmMuted && this.voiceMuted;
   }
 
   isSfxMuted(): boolean {
@@ -256,6 +331,10 @@ class SoundEngine {
 
   isBgmMuted(): boolean {
     return this.bgmMuted;
+  }
+
+  isVoiceMuted(): boolean {
+    return this.voiceMuted;
   }
 
   setBossIntensity(isBoss: boolean): void {
@@ -357,9 +436,11 @@ class SoundEngine {
     duration: number,
     type: OscillatorType,
     gainPeak: number,
-    delay = 0
+    delay = 0,
+    bus: 'bgm' | 'sfx' = 'bgm'
   ): void {
-    if (!this.ctx || !this.masterGain) return;
+    const dest = bus === 'sfx' ? this.sfxGain ?? this.masterGain : this.bgmGain ?? this.masterGain;
+    if (!this.ctx || !dest) return;
     try {
       const now = this.ctx.currentTime + delay;
       const osc = this.ctx.createOscillator();
@@ -373,7 +454,7 @@ class SoundEngine {
       gain.gain.linearRampToValueAtTime(gainPeak, now + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       osc.start(now);
       osc.stop(now + duration + 0.02);
     } catch {
@@ -390,11 +471,12 @@ class SoundEngine {
     delay = 0
   ): void {
     if (this.sfxMuted) return;
-    this.rawTone(freq, endFreq, duration, type, gainPeak, delay);
+    this.rawTone(freq, endFreq, duration, type, gainPeak, delay, 'sfx');
   }
 
   private noise(duration: number, filterFreq: number, gainPeak: number, delay = 0): void {
-    if (this.sfxMuted || !this.ctx || !this.masterGain) return;
+    const dest = this.sfxGain ?? this.masterGain;
+    if (this.sfxMuted || !this.ctx || !dest) return;
     try {
       const sr = this.ctx.sampleRate;
       const len = Math.max(1, Math.floor(sr * duration));
@@ -418,7 +500,7 @@ class SoundEngine {
 
       src.connect(filter);
       filter.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(dest);
       src.start(now);
     } catch {
       // Ignore
@@ -570,6 +652,15 @@ class SoundEngine {
     this.tone(987.77, 1318.5, 0.18, 'sine', 0.06, 0.075);
   }
 
+  /** Crisp, warm Three Kingdoms bronze-bell pentatonic arpeggio + silk chime for Steam achievement unlocks */
+  playAchievementUnlock(): void {
+    this.tone(587.33, 587.33, 0.24, 'triangle', 0.068, 0);
+    this.tone(739.99, 739.99, 0.26, 'sine', 0.065, 0.075);
+    this.tone(880.0, 880.0, 0.30, 'triangle', 0.072, 0.15);
+    this.tone(1174.66, 1170.0, 0.48, 'sine', 0.082, 0.23);
+    this.tone(1760.0, 1756.0, 0.36, 'sine', 0.032, 0.25);
+  }
+
   /** Heavy wooden sling whip + taut rope release when trebuchet launches a boulder */
   playBoulderThrow(): void {
     this.noise(0.11, 520, 0.09);
@@ -678,7 +769,8 @@ class SoundEngine {
     this.speakingHeroId = heroId;
     this.onHeroVoiceStart?.(def);
 
-    if (this.sfxMuted || typeof Audio === 'undefined') {
+    const effectiveVoiceVol = Math.min(1, Math.max(0, this.volume * this.voiceVolume * 1.15));
+    if (this.voiceMuted || effectiveVoiceVol <= 0.005 || typeof Audio === 'undefined') {
       this.speakingTimer = window.setTimeout(() => {
         this.speakingHeroId = null;
         this.speakingTimer = null;
@@ -695,7 +787,7 @@ class SoundEngine {
         this.voiceCache.set(heroId, audio);
       }
       audio.currentTime = 0;
-      audio.volume = Math.min(1, Math.max(0.05, this.volume * 1.15));
+      audio.volume = effectiveVoiceVol;
       this.activeVoiceAudio = audio;
       this.setBgmDucking(true);
 

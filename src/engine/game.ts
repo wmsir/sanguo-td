@@ -1,3 +1,4 @@
+import { ACHIEVEMENT_MAP } from '../data/achievements';
 import {
   ArtisanHireCost,
   BUILDING_DEFS,
@@ -31,6 +32,7 @@ import {
 } from '../data/siegeScenarios';
 import { STRATAGEM_POOL } from '../data/stratagems';
 import {
+  AchievementDef,
   ActiveStrategyInfo,
   AllyUnit,
   ArtisanWorker,
@@ -43,6 +45,7 @@ import {
   ComboDef,
   ComboId,
   CommanderSkillId,
+  DisplaySettings,
   EarlyWaveStatus,
   EmoteBannerState,
   EnemyInstance,
@@ -119,7 +122,15 @@ import {
   RAID_DEFS,
   RaidUnitId
 } from './pvpProtocol';
-import { BattleLootSummary, saveStore } from './storage';
+import {
+  BattleLootSummary,
+  evaluateSaveAchievements,
+  getDisplaySettings,
+  recordCareerStat,
+  saveDisplaySettings,
+  saveStore,
+  unlockAchievement
+} from './storage';
 
 const RANGED_HERO_IDS = new Set<HeroId>([
   'zhugeliang',
@@ -729,16 +740,169 @@ export class GameEngine {
   private trickleGrainAccum = 0;
   private trickleIronAccum = 0;
 
+  // v3.0 Commercial Gold Master: Display/Accessibility, Hit-Stop & Steam Achievements
+  displaySettings: DisplaySettings = getDisplaySettings();
+  hitStopTimer = 0;
+  achievementToastQueue: AchievementDef[] = [];
+  private playTimeFlushAccum = 0;
+
   onModalStateChange?: () => void;
   onActionEvent?: (evt: 'build' | 'hero' | 'stance' | 'combo' | 'tech') => void;
   onSendPvpCommand?: (cmd: ClientCommand) => void;
   onSyncPvpState?: (state: PeerStateSync) => void;
   onExitToTitle?: () => void;
   onDisconnectMultiplayer?: () => void;
+  onAchievementUnlocked?: (def: AchievementDef) => void;
 
   constructor(campaignId?: string) {
+    this.installVfxAccessibilityGuards();
+    saveStore.subscribe(() => {
+      this.displaySettings = getDisplaySettings();
+    });
     const camp = CAMPAIGNS.find((c) => c.id === campaignId) ?? CAMPAIGNS[0];
     this.startCampaign(camp, false);
+  }
+
+  private installVfxAccessibilityGuards(): void {
+    const rawTriggerShake = this.vfx.triggerShake.bind(this.vfx);
+    const rawAddText = this.vfx.addText.bind(this.vfx);
+    const rawBurst = this.vfx.burst.bind(this.vfx);
+    const rawRockBurst = this.vfx.rockBurst.bind(this.vfx);
+    const rawAddDecal = this.vfx.addDecal.bind(this.vfx);
+
+    this.vfx.triggerShake = (intensity: number, duration = 0.25) => {
+      if (!this.displaySettings.screenShake) {
+        this.vfx.shakeTimer = 0;
+        this.vfx.shakeIntensity = 0;
+        return;
+      }
+      rawTriggerShake(intensity, duration);
+    };
+
+    const dmgNumberPattern = /^(?:暴击!?\s*)?[+-]?\d+(?:!|★)?$/;
+    this.vfx.addText = (x: number, y: number, text: string, color = '#fff', size = 14) => {
+      if (!this.displaySettings.damageNumbers && dmgNumberPattern.test(text.trim())) {
+        return;
+      }
+      rawAddText(x, y, text, color, size);
+    };
+
+    this.vfx.burst = (
+      x: number,
+      y: number,
+      color: string,
+      count = 10,
+      speed = 110,
+      size = 4,
+      gravity = 120
+    ) => {
+      const scaled = Math.max(1, Math.round(count * this.getParticleBudgetScale()));
+      rawBurst(x, y, color, scaled, speed, size, gravity);
+    };
+
+    this.vfx.rockBurst = (
+      x: number,
+      y: number,
+      count = 12,
+      speed = 145,
+      isFire = false,
+      isMeteor = false
+    ) => {
+      const scaled = Math.max(3, Math.round(count * this.getParticleBudgetScale()));
+      rawRockBurst(x, y, scaled, speed, isFire, isMeteor);
+    };
+
+    this.vfx.addDecal = (x: number, y: number, radius = 34, kind = 'crater', duration = 8.0) => {
+      const maxDecals =
+        this.displaySettings.quality === 'medium'
+          ? 8
+          : this.displaySettings.quality === 'high'
+          ? 16
+          : 24;
+      while (this.vfx.decals.length >= maxDecals) {
+        this.vfx.decals.shift();
+      }
+      rawAddDecal(x, y, radius, kind, duration);
+    };
+  }
+
+  applyDisplaySettings(patch: Partial<DisplaySettings>): DisplaySettings {
+    const next = saveDisplaySettings(patch);
+    this.displaySettings = next;
+    if (!next.screenShake) {
+      this.vfx.shakeTimer = 0;
+      this.vfx.shakeIntensity = 0;
+      this.hitStopTimer = 0;
+    }
+    const maxDecals = next.quality === 'medium' ? 8 : next.quality === 'high' ? 16 : 24;
+    if (this.vfx.decals.length > maxDecals) {
+      this.vfx.decals.splice(0, this.vfx.decals.length - maxDecals);
+    }
+    return next;
+  }
+
+  getParticleBudgetScale(): number {
+    if (this.displaySettings.quality === 'medium') return 0.42;
+    if (this.displaySettings.quality === 'high') return 0.72;
+    return 1.0;
+  }
+
+  triggerHitStop(durationSec: number): void {
+    if (!this.displaySettings.screenShake || isOnlinePvpMode(this.pvpMode)) return;
+    const clamped = Math.max(0.05, Math.min(0.09, durationSec));
+    this.hitStopTimer = Math.max(this.hitStopTimer, clamped);
+  }
+
+  consumeAchievementToast(): AchievementDef | null {
+    return this.achievementToastQueue.shift() ?? null;
+  }
+
+  checkArmoryAchievements(): AchievementDef[] {
+    const unlocked = evaluateSaveAchievements();
+    this.emitAchievements(unlocked);
+    return unlocked;
+  }
+
+  private emitAchievements(defs: Array<AchievementDef | null | undefined>): void {
+    let played = false;
+    for (const def of defs) {
+      if (!def) continue;
+      if (!this.achievementToastQueue.some((q) => q.id === def.id)) {
+        this.achievementToastQueue.push(def);
+      }
+      this.onAchievementUnlocked?.(def);
+      if (!played) {
+        sound.playAchievementUnlock();
+        played = true;
+      }
+    }
+  }
+
+  private unlockAchievementId(id: string): void {
+    const def = unlockAchievement(id);
+    if (def) {
+      this.emitAchievements([def]);
+    }
+  }
+
+  private emitNewlyUnlockedSince(beforeIds: Set<string>): void {
+    const freshly: AchievementDef[] = [];
+    for (const id of Object.keys(saveStore.data.achievements)) {
+      if (!beforeIds.has(id) && ACHIEVEMENT_MAP[id]) {
+        freshly.push(ACHIEVEMENT_MAP[id]);
+      }
+    }
+    if (freshly.length > 0) {
+      this.emitAchievements(freshly);
+    }
+  }
+
+  private flushPlayTime(force = false): void {
+    if (!force && this.playTimeFlushAccum < 10) return;
+    const whole = Math.floor(this.playTimeFlushAccum);
+    if (whole <= 0) return;
+    this.playTimeFlushAccum -= whole;
+    this.emitAchievements(recordCareerStat({ totalPlaySec: whole }));
   }
 
   getElapsedSec(): number {
@@ -1790,6 +1954,7 @@ export class GameEngine {
     }
 
     persistTroopConfigs(this.troopConfigs);
+    this.unlockAchievementId('mixed_arms');
   }
 
   resetTroopClassConfigs(): void {
@@ -2036,6 +2201,8 @@ export class GameEngine {
     this.showToast(msg, 2.8);
     this.logEvent('info', msg);
     sound.playFormationHorn();
+    this.emitAchievements(recordCareerStat({ formationsUsed: 1 }));
+    this.unlockAchievementId('crane_flank');
   }
 
   cycleFormationPreset(): FormationPresetId {
@@ -2089,6 +2256,8 @@ export class GameEngine {
     const note = `🚩 已设立【${meta.label}】集结阵位于第 ${row + 1} 路·第 ${col + 1} 列！`;
     this.showToast(note, 2.3);
     this.logEvent('info', note);
+    this.emitAchievements(recordCareerStat({ rallyBannersPlaced: 1 }));
+    this.unlockAchievementId('mixed_arms');
     return true;
   }
 
@@ -2101,6 +2270,7 @@ export class GameEngine {
     this.vfx.addText(b.x, b.y - 28, label, '#ffe08a', 13);
     this.showToast(`兵营已切换为【${label}】训练队列！`, 2.0);
     sound.playClick();
+    this.unlockAchievementId('mixed_arms');
     return true;
   }
 
@@ -3281,6 +3451,8 @@ export class GameEngine {
               this.showToast('🐕 我方营哨军犬成功擒获潜入的敌军细作！缴获 +65粮/+25铁/+20钱！', 3.0);
               this.logEvent('spy', `🐕 我方军犬擒获潜入营地的敌军细作，缴获军饷 +65粮/+25铁！`);
               this.addRadarPing(targetSpy.x, targetSpy.y, '#64f29b', '军犬擒获敌细作', 4.2);
+              this.emitAchievements(recordCareerStat({ spiesCaptured: 1 }));
+              this.unlockAchievementId('counter_spy');
             }
           } else {
             // Scout cavalry takes a bite wound but can keep galloping past unless killed
@@ -3551,6 +3723,10 @@ export class GameEngine {
 
         this.recomputeFogOfWar();
         this.buildSpyIntelReport(sp.kind, reliability, sabotageText, outcomeNote);
+        if (reliability === 'verified') {
+          this.emitAchievements(recordCareerStat({ verifiedIntels: 1 }));
+          this.unlockAchievementId('master_scout');
+        }
         const fxCol = reliability === 'forged' ? '#ff9b54' : isCav ? '#ffd166' : '#38f2d8';
         this.vfx.addWave(sp.x, sp.y, 185, fxCol, 0.55);
         this.vfx.burst(sp.x, sp.y, fxCol, 20, 140, 4.2);
@@ -4093,6 +4269,9 @@ export class GameEngine {
 
     this.campaign = camp;
     saveStore.setLastCampaign(camp.id);
+    if (playIntroSound) {
+      saveStore.setLastMode('defense');
+    }
     const diffCfg = getDifficultyConfig(this.difficulty);
     this.grain = Math.round(camp.startGrain * diffCfg.startResourceMult);
     this.iron = Math.round(camp.startIron * diffCfg.startResourceMult);
@@ -4192,6 +4371,8 @@ export class GameEngine {
   }
 
   exitToTitle(): void {
+    this.flushPlayTime(true);
+    this.hitStopTimer = 0;
     this.onDisconnectMultiplayer?.();
     this.outcome = 'playing';
     this.pvpOutcomeReason = '';
@@ -4294,6 +4475,7 @@ export class GameEngine {
     };
     this.startCampaign(trialCamp, true);
     this.gameMode = 'trial';
+    saveStore.setLastMode('trial');
     this.selectedMapTheme = theme;
     sound.setBgmTheme('boss_trial');
     this.vfx.showBanner(
@@ -4325,6 +4507,7 @@ export class GameEngine {
     });
 
     this.gameMode = 'development';
+    saveStore.setLastMode('development');
     this.developmentEra = 1;
     this.reclaimedCount = 0;
     this.resetTacticalAndDualBaseState(DEV_DUAL_BASE_COLS);
@@ -4448,6 +4631,7 @@ export class GameEngine {
     });
 
     this.gameMode = 'siege';
+    saveStore.setLastMode('siege');
     this.selectedMapTheme = sc.mapTheme;
     this.siegeScenarioId = sc.id;
     this.siegeRole = role;
@@ -4864,6 +5048,7 @@ export class GameEngine {
     const themeDef = MAP_THEME_DEFS[theme] ?? MAP_THEME_DEFS.frontier_bastion;
     const arenaBase = CAMPAIGNS.find((c) => c.id === 'sandbox') ?? CAMPAIGNS[CAMPAIGNS.length - 1];
     this.gameMode = opts?.isDevelopment ? 'development' : 'pvp';
+    saveStore.setLastMode(this.gameMode);
     this.developmentEra = 1;
     this.reclaimedCount = 0;
     this.bossesKilled = 0;
@@ -5527,6 +5712,10 @@ export class GameEngine {
       this.endlessWaveNum = idx + 1;
       wave = idx === 0 ? this.campaign.waves[0] : this.generateEndlessWave(this.endlessWaveNum);
       this.endlessWaveDef = wave;
+      if (this.endlessWaveNum >= 10) {
+        saveStore.recordEndlessWave(this.endlessWaveNum);
+        this.unlockAchievementId('endless_wave_10');
+      }
     } else {
       wave = this.campaign.waves[idx];
     }
@@ -7069,6 +7258,11 @@ export class GameEngine {
 
     this.comboEnergy = 0;
     this.totalCombosUsed++;
+    this.triggerHitStop(0.075);
+    this.unlockAchievementId('combo_debut');
+    if (saveStore.data.totals.combos + this.totalCombosUsed >= 10) {
+      this.unlockAchievementId('combo_virtuoso');
+    }
     sound.playCombo();
     this.haptic(35);
     this.vfx.triggerShake(9, 0.45);
@@ -7397,6 +7591,13 @@ export class GameEngine {
         this.damageEnemy(e, dmg, ignoreArmor, label, color),
       onGainComboEnergy: (amt) => {
         this.totalReactions++;
+        const cumReactions = saveStore.data.totals.reactions + this.totalReactions;
+        if (this.totalReactions >= 10 || cumReactions >= 10) {
+          this.unlockAchievementId('elemental_spark');
+        }
+        if (cumReactions >= 100) {
+          this.unlockAchievementId('elemental_master');
+        }
         this.bumpStreak(1);
         this.gainComboEnergy(amt);
       },
@@ -7527,12 +7728,16 @@ export class GameEngine {
 
   private onEnemyKilled(enemy: EnemyInstance, sourceHeroUid?: number): void {
     this.totalKills++;
+    if (saveStore.data.totals.kills + this.totalKills >= 500) {
+      this.unlockAchievementId('slayer_500');
+    }
     if (this.focusEnemyUid === enemy.uid) {
       this.focusEnemyUid = null;
       this.focusTimer = 0;
     }
     if (enemy.isBoss) {
       this.bossesKilled++;
+      this.triggerHitStop(0.085);
     }
     if (sourceHeroUid !== undefined) {
       const srcHero = this.heroes.find((x) => x.uid === sourceHeroUid);
@@ -7745,6 +7950,10 @@ export class GameEngine {
     if (this.outcome !== 'playing') return;
     this.outcome = 'won';
     this.pvpOutcomeReason = reason;
+    this.hitStopTimer = 0;
+    this.flushPlayTime(true);
+
+    const beforeAchIds = new Set(Object.keys(saveStore.data.achievements));
     const hpRatio = this.ownHp / Math.max(1, this.ownMaxHp);
     const stars: 1 | 2 | 3 = hpRatio >= 0.8 ? 3 : hpRatio >= 0.45 ? 2 : 1;
     this.lastStars = stars;
@@ -7753,8 +7962,16 @@ export class GameEngine {
       if (saveStore.recordTrialClear(this.trialElapsedSec)) {
         this.isNewRecord = true;
       }
+      unlockAchievement('trial_clear');
+      if (this.trialElapsedSec <= 150) {
+        unlockAchievement('trial_speedrun');
+      }
     } else if (this.gameMode === 'siege') {
       saveStore.recordSiegeWin(this.siegeScenarioId, this.siegeRole, stars);
+      if (this.siegeScenarioId === 'hefei_215') unlockAchievement('siege_hefei');
+      else if (this.siegeScenarioId === 'chencang_228') unlockAchievement('siege_chencang');
+      else if (this.siegeScenarioId === 'fancheng_219') unlockAchievement('siege_fancheng');
+      else if (this.siegeScenarioId === 'xicheng_228') unlockAchievement('siege_empty_fort');
       if (isOnlinePvpMode(this.pvpMode)) {
         this.onSyncPvpState?.(this.getLocalPeerState());
       }
@@ -7767,9 +7984,26 @@ export class GameEngine {
         this.totalReactions,
         this.totalCombosUsed
       );
+      if (this.campaign.id === 'hulao') unlockAchievement('hulao_clear');
+      else if (this.campaign.id === 'chibi') unlockAchievement('chibi_clear');
     } else if (isOnlinePvpMode(this.pvpMode)) {
       this.onSyncPvpState?.(this.getLocalPeerState());
     }
+
+    unlockAchievement('first_victory');
+    if (this.gameMode === 'development') {
+      unlockAchievement('dev_first_win');
+    }
+    if (this.ownHp >= this.ownMaxHp) {
+      recordCareerStat({ flawlessWins: 1 });
+      unlockAchievement('flawless_citadel');
+    }
+    if (this.difficulty === 'hard') {
+      unlockAchievement('overlord_conqueror');
+    }
+    evaluateSaveAchievements();
+    this.emitNewlyUnlockedSince(beforeAchIds);
+
     sound.setBossIntensity(false);
     this.vfx.triggerFlash('#ffd166', 0.35);
     this.vfx.showBanner('大获全胜', reason, '#ffd166', 3.0);
@@ -7789,11 +8023,18 @@ export class GameEngine {
     if (this.outcome !== 'playing') return;
     this.outcome = 'lost';
     this.pvpOutcomeReason = reason;
+    this.hitStopTimer = 0;
+    this.flushPlayTime(true);
+
+    const beforeAchIds = new Set(Object.keys(saveStore.data.achievements));
     this.lastStars = 0;
     this.settleBattleLoot(false);
     if (this.campaign.isEndless) {
       if (saveStore.recordEndlessWave(this.endlessWaveNum)) {
         this.isNewRecord = true;
+      }
+      if (this.endlessWaveNum >= 10) {
+        unlockAchievement('endless_wave_10');
       }
     }
     if (!isPvpMode(this.pvpMode)) {
@@ -7801,6 +8042,9 @@ export class GameEngine {
     } else if (isOnlinePvpMode(this.pvpMode)) {
       this.onSyncPvpState?.(this.getLocalPeerState());
     }
+    evaluateSaveAchievements();
+    this.emitNewlyUnlockedSince(beforeAchIds);
+
     sound.setBossIntensity(false);
     this.vfx.showBanner(
       this.campaign.isEndless ? `无尽止步 第${this.endlessWaveNum}波` : '主城失守',
@@ -8114,6 +8358,18 @@ export class GameEngine {
       this.awaitingStratagem ||
       this.outcome !== 'playing'
     ) {
+      return;
+    }
+
+    // Track active battle playtime for Career Stats (flushed every 10s + on match end/exit)
+    this.playTimeFlushAccum += rawDt;
+    if (this.playTimeFlushAccum >= 10) {
+      this.flushPlayTime(false);
+    }
+
+    // Cinematic micro-freeze Hit-Stop (Boss kill, Grand Combo, Lv.4 Meteor direct hit)
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - rawDt);
       return;
     }
 
@@ -10705,6 +10961,9 @@ export class GameEngine {
           this.vfx.rockBurst(p.x, p.y, isMeteor ? 16 : 12, isMeteor ? 175 : 140, isFire, isMeteor);
           this.vfx.addDecal(p.x, p.y + 6, isMeteor ? 44 : 34, isFire || isMeteor ? 'scorch' : 'crater', 8.5);
           this.vfx.triggerShake(isMeteor ? 5.2 : 2.8, isMeteor ? 0.24 : 0.16);
+          if (isMeteor) {
+            this.triggerHitStop(0.055);
+          }
           sound.playBoulderImpact(isFire || isMeteor);
           if (isFire) {
             const bc = this.worldToCell(p.x, p.y);

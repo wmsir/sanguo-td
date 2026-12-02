@@ -1,4 +1,9 @@
 import {
+  ACHIEVEMENT_DEFS,
+  AchievementCategory,
+  AchievementDef
+} from '../data/achievements';
+import {
   BUILDING_DEFS,
   BUILDING_LIST,
   BUILDING_TIERS,
@@ -46,7 +51,14 @@ import {
   PvpModeVariant,
   RAID_LIST
 } from '../engine/pvpProtocol';
-import { BattleLootSummary, saveStore } from '../engine/storage';
+import {
+  BattleLootSummary,
+  exportSaveJsonFileContent,
+  importSaveJsonFileContent,
+  RenderQuality,
+  saveStore
+} from '../engine/storage';
+import { applyI18nToDocument, getLocale, onLocaleChange, setLocale, t } from '../i18n';
 import { AuthStatus, fwptAuth } from '../net/fwptAuth';
 import { ConnectionStatus, MultiplayerManager } from '../net/p2p';
 import { assets } from '../render/assets';
@@ -146,6 +158,9 @@ export class MobileHudManager {
   private requiredGateAutoShown = false;
   private voiceSubtitleTimer: number | null = null;
   private quickHealUid: number | null = null;
+  private achFilter: 'all' | AchievementCategory = 'all';
+  private achToastActive = false;
+  private achToastTimer: number | null = null;
 
   prefs: MobilePrefs = loadMobilePrefs();
   private autoFollowPausedSec = 0;
@@ -343,6 +358,10 @@ export class MobileHudManager {
   private elTitleScreen = document.getElementById('title-screen')!;
   private elBtnTitleAccount = document.getElementById('btn-title-account') as HTMLButtonElement;
   private elTitleAccountLabel = document.getElementById('title-account-label')!;
+  private elBtnTitleAch = document.getElementById('btn-title-achievements') as HTMLButtonElement;
+  private elTitleAchBadge = document.getElementById('title-ach-badge')!;
+  private elBtnTitleSettings = document.getElementById('btn-title-settings') as HTMLButtonElement;
+  private elBtnTitleResume = document.getElementById('btn-title-resume') as HTMLButtonElement;
   private elBtnTitleAudio = document.getElementById('btn-title-audio') as HTMLButtonElement;
   private elTitleDiffStrip = document.getElementById('title-diff-strip')!;
   private elTitleDiffDesc = document.getElementById('title-diff-desc')!;
@@ -392,15 +411,50 @@ export class MobileHudManager {
   private elModalCamp = document.getElementById('modal-campaigns')!;
   private elCampList = document.getElementById('campaign-list')!;
   private elModalPause = document.getElementById('modal-pause')!;
+  private elPausePrimaryRow = document.getElementById('pause-primary-row')!;
+  private elBtnPauseAch = document.getElementById('btn-pause-achievements') as HTMLButtonElement;
   private elPauseBgmLabel = document.getElementById('pause-bgm-label')!;
   private elOptVolume = document.getElementById('opt-volume') as HTMLInputElement;
   private elOptVolumeTxt = document.getElementById('opt-volume-txt')!;
+  private elOptBgmVol = document.getElementById('opt-bgm-vol') as HTMLInputElement;
+  private elOptBgmVolTxt = document.getElementById('opt-bgm-vol-txt')!;
+  private elOptSfxVol = document.getElementById('opt-sfx-vol') as HTMLInputElement;
+  private elOptSfxVolTxt = document.getElementById('opt-sfx-vol-txt')!;
+  private elOptVoiceVol = document.getElementById('opt-voice-vol') as HTMLInputElement;
+  private elOptVoiceVolTxt = document.getElementById('opt-voice-vol-txt')!;
   private elOptBgm = document.getElementById('opt-bgm') as HTMLButtonElement;
   private elOptSfx = document.getElementById('opt-sfx') as HTMLButtonElement;
+  private elOptVoice = document.getElementById('opt-voice') as HTMLButtonElement;
+  private elOptLangZh = document.getElementById('opt-lang-zh') as HTMLButtonElement;
+  private elOptLangEn = document.getElementById('opt-lang-en') as HTMLButtonElement;
+  private elOptQualUltra = document.getElementById('opt-quality-ultra') as HTMLButtonElement;
+  private elOptQualHigh = document.getElementById('opt-quality-high') as HTMLButtonElement;
+  private elOptQualMedium = document.getElementById('opt-quality-medium') as HTMLButtonElement;
+  private elOptScreenShake = document.getElementById('opt-screen-shake') as HTMLButtonElement;
+  private elOptDamageNumbers = document.getElementById('opt-damage-numbers') as HTMLButtonElement;
+  private elOptShowFps = document.getElementById('opt-show-fps') as HTMLButtonElement;
+  private elOptColorblind = document.getElementById('opt-colorblind') as HTMLButtonElement;
   private elOptAutoCollect = document.getElementById('opt-auto-collect') as HTMLButtonElement;
   private elOptAutoFollow = document.getElementById('opt-auto-follow') as HTMLButtonElement;
   private elOptPowerSave = document.getElementById('opt-power-save') as HTMLButtonElement;
+  private elBtnSaveExportJson = document.getElementById('btn-save-export-json') as HTMLButtonElement;
+  private elBtnSaveImportJson = document.getElementById('btn-save-import-json') as HTMLButtonElement;
+  private elInputSaveImportJson = document.getElementById('input-save-import-json') as HTMLInputElement;
+  private elSaveJsonMsg = document.getElementById('save-json-msg')!;
   private elBtnResetSave = document.getElementById('btn-reset-save') as HTMLButtonElement;
+  private elModalAch = document.getElementById('modal-achievements')!;
+  private elBtnCloseAch = document.getElementById('close-achievements') as HTMLButtonElement;
+  private elAchProgressText = document.getElementById('ach-progress-text')!;
+  private elAchPointsText = document.getElementById('ach-points-text')!;
+  private elAchProgressFill = document.getElementById('ach-progress-fill')!;
+  private elAchCareerStrip = document.getElementById('ach-career-strip')!;
+  private elAchFilterBar = document.getElementById('ach-filter-bar')!;
+  private elAchGrid = document.getElementById('ach-grid')!;
+  private elAchToast = document.getElementById('achievement-toast')!;
+  private elAchToastIcon = document.getElementById('ach-toast-icon')!;
+  private elAchToastPts = document.getElementById('ach-toast-pts')!;
+  private elAchToastName = document.getElementById('ach-toast-name')!;
+  private elAchToastDesc = document.getElementById('ach-toast-desc')!;
   private elModalStrat = document.getElementById('modal-stratagem')!;
   private elStratChoices = document.getElementById('stratagem-choices')!;
   private elModalCodex = document.getElementById('modal-codex')!;
@@ -447,6 +501,7 @@ export class MobileHudManager {
   onStartCardDrag?: (ev: PointerEvent, kind: 'building' | 'hero', id: BuildingId | HeroId) => void;
   onAutoFollowToggle?: (enabled: boolean) => void;
   onPowerSaveToggle?: (enabled: boolean) => void;
+  onDisplaySettingsChange?: () => void;
   onManualCameraAction?: () => void;
 
   constructor(private game: GameEngine) {
@@ -464,6 +519,8 @@ export class MobileHudManager {
     this.buildCampaignList();
     this.buildTitleCampaignCards();
     this.switchLobbyMode('defense');
+    document.body.classList.toggle('colorblind-mode', Boolean(this.game.displaySettings.colorblindMode));
+    applyI18nToDocument(document);
     this.syncSettingsUi();
     this.syncAutoFollowButton(0);
     this.syncAutoCollectUi();
@@ -471,8 +528,18 @@ export class MobileHudManager {
     this.syncSiegeSelectionUi();
     this.updateTitleRecord();
     this.syncArmorySummaryBadges();
+    this.syncAchievementsBadge();
     this.syncAccountUi(fwptAuth.getStatus());
     this.syncSystemPause();
+
+    onLocaleChange(() => {
+      this.syncSettingsUi();
+      this.updateTitleRecord();
+      this.syncAchievementsBadge();
+      if (!this.elModalAch.classList.contains('hidden')) {
+        this.renderAchievementsModal();
+      }
+    });
 
     // Sync UI whenever FWPT OneID 2.0 auth status or active save slot changes
     fwptAuth.subscribe((status) => this.syncAccountUi(status));
@@ -512,6 +579,7 @@ export class MobileHudManager {
       this.buildSiegeScenarioCards();
       this.updateTitleRecord();
       this.syncArmorySummaryBadges();
+      this.syncAchievementsBadge();
       this.syncDifficultySelectionUi();
       this.syncSystemPause();
     };
@@ -586,9 +654,10 @@ export class MobileHudManager {
 
   private syncAutoCollectUi(): void {
     const on = this.game.autoCollect;
+    const isEn = getLocale() === 'en-US';
     this.elBtnAutoCollect.classList.toggle('active', on);
     this.elBtnAutoCollect.setAttribute('aria-pressed', String(on));
-    this.elOptAutoCollect.textContent = on ? '开启' : '关闭';
+    this.elOptAutoCollect.textContent = on ? (isEn ? 'ON' : '开启') : isEn ? 'OFF' : '关闭';
     this.elOptAutoCollect.classList.toggle('active', on);
   }
 
@@ -886,7 +955,8 @@ export class MobileHudManager {
       !this.elModalMp.classList.contains('hidden') ||
       !this.elModalArmory.classList.contains('hidden') ||
       !this.elModalAccount.classList.contains('hidden') ||
-      !this.elModalTroopConfig.classList.contains('hidden');
+      !this.elModalTroopConfig.classList.contains('hidden') ||
+      !this.elModalAch.classList.contains('hidden');
     this.game.systemPaused = anyBlockingModal;
   }
 
@@ -899,6 +969,7 @@ export class MobileHudManager {
     this.elModalArmory.classList.add('hidden');
     this.elModalAccount.classList.add('hidden');
     this.elModalTroopConfig.classList.add('hidden');
+    this.elModalAch.classList.add('hidden');
     this.elModalResult.classList.add('hidden');
   }
 
@@ -919,9 +990,13 @@ export class MobileHudManager {
     this.buildCampaignList();
     this.updateTitleRecord();
     this.syncArmorySummaryBadges();
+    this.syncAchievementsBadge();
     this.syncAccountProgressSummary();
     if (!this.elModalArmory.classList.contains('hidden')) {
       this.renderArmory();
+    }
+    if (!this.elModalAch.classList.contains('hidden')) {
+      this.renderAchievementsModal();
     }
     this.game.refreshDeployedHeroGear();
   }
@@ -1489,6 +1564,9 @@ export class MobileHudManager {
           saveStore.equipGear(this.armoryHeroId, gear.id);
         }
         this.game.refreshDeployedHeroGear();
+        this.game.checkArmoryAchievements();
+        this.syncAchievementsBadge();
+        this.pumpAchievementToast();
         this.renderArmory();
         sound.sfxUiClick();
       });
@@ -1688,6 +1766,15 @@ export class MobileHudManager {
     });
 
     // Lobby Secondary Actions
+    this.elBtnTitleAch.addEventListener('click', () => {
+      this.openAchievementsModal();
+    });
+    this.elBtnTitleSettings.addEventListener('click', () => {
+      this.openSettingsModal();
+    });
+    this.elBtnTitleResume.addEventListener('click', () => {
+      this.triggerQuickResume();
+    });
     document.getElementById('btn-title-armory')!.addEventListener('click', () => {
       this.openArmoryModal();
     });
@@ -1738,6 +1825,9 @@ export class MobileHudManager {
       sound.unlock();
       saveStore.autoEquipAll(HERO_LIST.map((h) => h.id));
       this.game.refreshDeployedHeroGear();
+      this.game.checkArmoryAchievements();
+      this.syncAchievementsBadge();
+      this.pumpAchievementToast();
       this.renderArmory();
       this.elArmoryForgeBanner.textContent = '✨ 已按名将契合度完成全员一键配装，场上武将光环已刷新！';
       this.elArmoryForgeBanner.classList.remove('hidden');
@@ -1747,6 +1837,9 @@ export class MobileHudManager {
       sound.unlock();
       saveStore.autoEquipHero(this.armoryHeroId);
       this.game.refreshDeployedHeroGear();
+      this.game.checkArmoryAchievements();
+      this.syncAchievementsBadge();
+      this.pumpAchievementToast();
       this.renderArmory();
       sound.sfxUiClick();
     });
@@ -1765,6 +1858,9 @@ export class MobileHudManager {
         : `<span>🔥 锻造成功！获得全新【${rMeta.label}】${res.gear.icon} <b>${res.gear.name}</b>（${formatGearStats(res.gear).slice(0, 3).join(' · ')}）</span>`;
       this.elArmoryForgeBanner.classList.remove('hidden');
       this.game.refreshDeployedHeroGear();
+      this.game.checkArmoryAchievements();
+      this.syncAchievementsBadge();
+      this.pumpAchievementToast();
       this.renderArmory();
       sound.playCombo();
     });
@@ -2095,16 +2191,9 @@ export class MobileHudManager {
       this.lastInspKey = '';
     });
 
-    // In-Match Pause / Exit / Settings Modal (#modal-pause)
+    // In-Match Pause / Exit / Commercial Settings Suite Modal (#modal-pause)
     document.getElementById('btn-settings')!.addEventListener('click', () => {
-      sound.unlock();
-      this.resetConfirmArmed = false;
-      this.elBtnResetSave.textContent = '重置存档';
-      this.elPauseBgmLabel.textContent = sound.getBgmThemeLabel();
-      this.syncSettingsUi();
-      this.elModalPause.classList.remove('hidden');
-      this.syncSystemPause();
-      sound.sfxUiClick();
+      this.openSettingsModal();
     });
     const closePauseModal = () => {
       this.elModalPause.classList.add('hidden');
@@ -2113,6 +2202,28 @@ export class MobileHudManager {
     };
     document.getElementById('close-settings')!.addEventListener('click', closePauseModal);
     document.getElementById('btn-pause-resume')!.addEventListener('click', closePauseModal);
+    this.elModalPause.addEventListener('click', (ev) => {
+      if (ev.target === this.elModalPause) closePauseModal();
+    });
+
+    this.elBtnPauseAch.addEventListener('click', () => {
+      this.elModalPause.classList.add('hidden');
+      this.openAchievementsModal();
+    });
+
+    // Achievements Drawer (#modal-achievements)
+    this.elBtnCloseAch.addEventListener('click', () => this.closeAchievementsModal());
+    this.elModalAch.addEventListener('click', (ev) => {
+      if (ev.target === this.elModalAch) this.closeAchievementsModal();
+    });
+    this.elAchFilterBar.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.ach-filter-btn');
+      if (!btn) return;
+      sound.unlock();
+      this.achFilter = (btn.dataset.cat as 'all' | AchievementCategory) || 'all';
+      this.renderAchievementsModal();
+      sound.sfxUiClick();
+    });
 
     document.getElementById('btn-pause-restart')!.addEventListener('click', () => {
       sound.unlock();
@@ -2139,22 +2250,101 @@ export class MobileHudManager {
       sound.sfxUiClick();
     });
 
+    // 4-Channel Audio Mixer (Master / BGM / SFX / Hero Voices)
     this.elOptVolume.addEventListener('input', () => {
       const val = Number(this.elOptVolume.value) / 100;
-      sound.setVolume(val);
+      sound.applyAudioSettings({ volume: val }, true);
       this.elOptVolumeTxt.textContent = `${this.elOptVolume.value}%`;
+    });
+    this.elOptBgmVol.addEventListener('input', () => {
+      const val = Number(this.elOptBgmVol.value) / 100;
+      sound.applyAudioSettings({ bgmVolume: val }, true);
+      this.elOptBgmVolTxt.textContent = `${this.elOptBgmVol.value}%`;
+    });
+    this.elOptSfxVol.addEventListener('input', () => {
+      const val = Number(this.elOptSfxVol.value) / 100;
+      sound.applyAudioSettings({ sfxVolume: val }, true);
+      this.elOptSfxVolTxt.textContent = `${this.elOptSfxVol.value}%`;
+    });
+    this.elOptVoiceVol.addEventListener('input', () => {
+      const val = Number(this.elOptVoiceVol.value) / 100;
+      sound.applyAudioSettings({ voiceVolume: val }, true);
+      this.elOptVoiceVolTxt.textContent = `${this.elOptVoiceVol.value}%`;
     });
 
     this.elOptBgm.addEventListener('click', () => {
       sound.unlock();
-      sound.setBgmMuted(!sound.isBgmMuted());
+      sound.applyAudioSettings({ bgmMuted: !sound.isBgmMuted() }, true);
       this.syncSettingsUi();
       sound.sfxUiClick();
     });
 
     this.elOptSfx.addEventListener('click', () => {
       sound.unlock();
-      sound.setSfxMuted(!sound.isSfxMuted());
+      sound.applyAudioSettings({ sfxMuted: !sound.isSfxMuted() }, true);
+      this.syncSettingsUi();
+      sound.sfxUiClick();
+    });
+
+    this.elOptVoice.addEventListener('click', () => {
+      sound.unlock();
+      sound.applyAudioSettings({ voiceMuted: !sound.isVoiceMuted() }, true);
+      this.syncSettingsUi();
+      sound.sfxUiClick();
+    });
+
+    // Language Switcher (简体中文 / English)
+    this.elOptLangZh.addEventListener('click', () => {
+      sound.unlock();
+      setLocale('zh-CN');
+      this.game.applyDisplaySettings({ language: 'zh-CN' });
+      sound.sfxUiClick();
+    });
+    this.elOptLangEn.addEventListener('click', () => {
+      sound.unlock();
+      setLocale('en-US');
+      this.game.applyDisplaySettings({ language: 'en-US' });
+      sound.sfxUiClick();
+    });
+
+    // Render Quality Segmented Control (ultra / high / medium)
+    const bindQualityBtn = (btn: HTMLButtonElement, quality: RenderQuality): void => {
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        this.game.applyDisplaySettings({ quality });
+        this.onDisplaySettingsChange?.();
+        this.syncSettingsUi();
+        sound.sfxUiClick();
+      });
+    };
+    bindQualityBtn(this.elOptQualUltra, 'ultra');
+    bindQualityBtn(this.elOptQualHigh, 'high');
+    bindQualityBtn(this.elOptQualMedium, 'medium');
+
+    // Display & Accessibility Toggles
+    this.elOptScreenShake.addEventListener('click', () => {
+      sound.unlock();
+      this.game.applyDisplaySettings({ screenShake: !this.game.displaySettings.screenShake });
+      this.syncSettingsUi();
+      sound.sfxUiClick();
+    });
+    this.elOptDamageNumbers.addEventListener('click', () => {
+      sound.unlock();
+      this.game.applyDisplaySettings({ damageNumbers: !this.game.displaySettings.damageNumbers });
+      this.syncSettingsUi();
+      sound.sfxUiClick();
+    });
+    this.elOptShowFps.addEventListener('click', () => {
+      sound.unlock();
+      this.game.applyDisplaySettings({ showFps: !this.game.displaySettings.showFps });
+      this.syncSettingsUi();
+      sound.sfxUiClick();
+    });
+    this.elOptColorblind.addEventListener('click', () => {
+      sound.unlock();
+      const next = !this.game.displaySettings.colorblindMode;
+      this.game.applyDisplaySettings({ colorblindMode: next });
+      document.body.classList.toggle('colorblind-mode', next);
       this.syncSettingsUi();
       sound.sfxUiClick();
     });
@@ -2171,22 +2361,91 @@ export class MobileHudManager {
       sound.sfxUiClick();
     });
 
+    // JSON Save File Export / Import
+    this.elBtnSaveExportJson.addEventListener('click', () => {
+      sound.unlock();
+      try {
+        const content = exportSaveJsonFileContent();
+        const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `sanguo-frontline-td-save-v3.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        this.setSaveJsonMessage(
+          getLocale() === 'en-US' ? '✅ Save file exported (.json).' : '✅ 已导出商业存档备份文件 (.json)！',
+          'ok'
+        );
+      } catch {
+        this.setSaveJsonMessage(
+          getLocale() === 'en-US' ? '⚠ Failed to export save file.' : '⚠ 导出存档失败，请重试。',
+          'err'
+        );
+      }
+      sound.sfxUiClick();
+    });
+
+    this.elBtnSaveImportJson.addEventListener('click', () => {
+      sound.unlock();
+      this.elInputSaveImportJson.value = '';
+      this.elInputSaveImportJson.click();
+      sound.sfxUiClick();
+    });
+
+    this.elInputSaveImportJson.addEventListener('change', () => {
+      const file = this.elInputSaveImportJson.files?.[0];
+      if (!file) return;
+      void file.text().then((raw) => {
+        const res = importSaveJsonFileContent(raw);
+        if (!res.ok) {
+          this.setSaveJsonMessage(`⚠ ${res.error ?? '存档文件校验失败'}`, 'err');
+          return;
+        }
+        sound.applyAudioSettings(saveStore.data.audio, false);
+        const disp = saveStore.getDisplaySettings();
+        this.game.applyDisplaySettings(disp);
+        document.body.classList.toggle('colorblind-mode', Boolean(disp.colorblindMode));
+        setLocale(disp.language);
+        this.onDisplaySettingsChange?.();
+        this.refreshUiFromSaveStore();
+        this.syncSettingsUi();
+        this.setSaveJsonMessage(
+          getLocale() === 'en-US'
+            ? `✅ Save imported cleanly (${res.importedStars ?? 0} stars).`
+            : `✅ 存档已安全导入合并（累计 ${res.importedStars ?? 0} 星）！`,
+          'ok'
+        );
+        sound.playCombo();
+      });
+    });
+
     this.elBtnResetSave.addEventListener('click', () => {
       if (!this.resetConfirmArmed) {
         this.resetConfirmArmed = true;
-        this.elBtnResetSave.textContent = '再点确认清空';
+        this.elBtnResetSave.textContent =
+          getLocale() === 'en-US' ? 'Tap Again to Reset' : '再点确认清空';
         return;
       }
       saveStore.resetAll();
       this.resetConfirmArmed = false;
-      this.elBtnResetSave.textContent = '已清空 ✓';
+      this.elBtnResetSave.textContent = getLocale() === 'en-US' ? 'Cleared ✓' : '已清空 ✓';
+      sound.applyAudioSettings(saveStore.data.audio, false);
+      const disp = saveStore.getDisplaySettings();
+      this.game.applyDisplaySettings(disp);
+      document.body.classList.toggle('colorblind-mode', Boolean(disp.colorblindMode));
+      this.onDisplaySettingsChange?.();
       this.game.setDifficulty(saveStore.getDifficulty());
       this.syncDifficultySelectionUi();
+      this.syncSettingsUi();
       this.syncAutoCollectUi();
       this.buildCampaignList();
       this.buildTitleCampaignCards();
       this.updateTitleRecord();
       this.syncArmorySummaryBadges();
+      this.syncAchievementsBadge();
       this.game.refreshDeployedHeroGear();
       sound.sfxUiClick();
     });
@@ -2591,33 +2850,264 @@ export class MobileHudManager {
     });
   }
 
+  private openSettingsModal(): void {
+    sound.unlock();
+    this.resetConfirmArmed = false;
+    this.elBtnResetSave.textContent = t('settings.resetSave');
+    this.elSaveJsonMsg.classList.add('hidden');
+    this.elPausePrimaryRow.classList.toggle('hidden', this.isTitleVisible());
+    this.elPauseBgmLabel.textContent = sound.getBgmThemeLabel();
+    this.syncSettingsUi();
+    this.elModalPause.classList.remove('hidden');
+    this.syncSystemPause();
+    sound.sfxUiClick();
+  }
+
+  private setSaveJsonMessage(text: string, tone: 'ok' | 'err'): void {
+    this.elSaveJsonMsg.textContent = text;
+    this.elSaveJsonMsg.className = `save-json-msg ${tone}`;
+  }
+
+  private syncAchievementsBadge(): void {
+    const prog = saveStore.getAchievementProgress();
+    this.elTitleAchBadge.textContent = `${prog.unlockedCount}/${prog.totalCount}`;
+  }
+
+  private openAchievementsModal(): void {
+    sound.unlock();
+    this.renderAchievementsModal();
+    this.elModalAch.classList.remove('hidden');
+    this.syncSystemPause();
+    sound.sfxUiClick();
+  }
+
+  private closeAchievementsModal(): void {
+    this.elModalAch.classList.add('hidden');
+    this.syncSystemPause();
+    sound.sfxUiClick();
+  }
+
+  private renderAchievementsModal(): void {
+    const prog = saveStore.getAchievementProgress();
+    const isEn = getLocale() === 'en-US';
+    this.elAchProgressText.textContent = t('ach.progress', {
+      unlocked: prog.unlockedCount,
+      total: prog.totalCount,
+      pct: prog.pct
+    });
+    this.elAchPointsText.textContent = t('ach.points', {
+      earned: prog.pointsEarned,
+      total: prog.totalPoints
+    });
+    this.elAchProgressFill.style.width = `${prog.pct}%`;
+
+    const c = saveStore.data.career;
+    const mins = Math.floor((c.totalPlaySec || 0) / 60);
+    const hrs = Math.floor(mins / 60);
+    const timeStr = hrs > 0 ? `${hrs}h${mins % 60}m` : `${mins}m`;
+    const careerItems: Array<[string, string | number]> = isEn
+      ? [
+          ['⏱ Time', timeStr],
+          ['💀 Kills', saveStore.data.totals.kills],
+          ['👹 Bosses', c.bossesSlain],
+          ['🐕 Spies Caught', c.spiesCaptured],
+          ['📜 Verified Intel', c.verifiedIntels],
+          ['⚔ Formations', c.formationsUsed],
+          ['🏰 Flawless', c.flawlessWins],
+          ['👑 Overlord Wins', c.hardWins]
+        ]
+      : [
+          ['⏱ 征战时长', timeStr],
+          ['💀 累计歼敌', saveStore.data.totals.kills],
+          ['👹 斩杀Boss', c.bossesSlain],
+          ['🐕 擒获细作', c.spiesCaptured],
+          ['📜 核实军情', c.verifiedIntels],
+          ['⚔ 古阵调度', c.formationsUsed],
+          ['🏰 无伤完胜', c.flawlessWins],
+          ['👑 霸主胜场', c.hardWins]
+        ];
+    this.elAchCareerStrip.innerHTML = careerItems
+      .map(([lbl, val]) => `<span class="ach-career-chip">${lbl} <b>${val}</b></span>`)
+      .join('');
+
+    const filterBtns = this.elAchFilterBar.querySelectorAll<HTMLButtonElement>('.ach-filter-btn');
+    for (let i = 0; i < filterBtns.length; i++) {
+      const btn = filterBtns[i];
+      btn.classList.toggle('active', (btn.dataset.cat || 'all') === this.achFilter);
+    }
+
+    const list =
+      this.achFilter === 'all'
+        ? ACHIEVEMENT_DEFS
+        : ACHIEVEMENT_DEFS.filter((d) => d.category === this.achFilter);
+
+    this.elAchGrid.innerHTML = '';
+    for (const def of list) {
+      const unlockedAt = prog.records[def.id];
+      const unlocked = typeof unlockedAt === 'number' && unlockedAt > 0;
+      const isHiddenSecret = Boolean(def.secret && !unlocked);
+      const name = isHiddenSecret
+        ? t('ach.secret')
+        : isEn
+          ? def.nameEn
+          : def.nameZh;
+      const desc = isHiddenSecret
+        ? isEn
+          ? 'Hidden Three Kingdoms feat. Discover in battle.'
+          : '隐藏奇谋功勋，待主公于沙场中亲手发掘。'
+        : isEn
+          ? def.descEn
+          : def.descZh;
+      const rarityLabel = t(`ach.rarity.${def.rarity}`);
+      const statusLabel = unlocked ? `✓ ${t('ach.unlocked')}` : t('ach.locked');
+
+      const card = document.createElement('div');
+      card.className = `ach-card rarity-${def.rarity}${unlocked ? ' unlocked' : ' locked'}`;
+      card.innerHTML = `
+        <div class="ach-card-icon">${isHiddenSecret ? '❓' : def.icon}</div>
+        <div class="ach-card-body">
+          <div class="ach-card-top">
+            <strong class="ach-card-name">${name}</strong>
+            <span class="ach-rarity-pill ${def.rarity}">${rarityLabel} +${def.points}</span>
+          </div>
+          <div class="ach-card-desc">${desc}</div>
+          <div class="ach-card-foot">
+            <span class="ach-card-cat">${t(`ach.cat.${def.category}`)}</span>
+            <span class="ach-card-state${unlocked ? ' ok' : ''}">${statusLabel}</span>
+          </div>
+        </div>
+      `;
+      this.elAchGrid.appendChild(card);
+    }
+  }
+
+  private pumpAchievementToast(): void {
+    if (this.achToastActive) return;
+    const next = this.game.consumeAchievementToast();
+    if (!next) return;
+    this.showAchievementToast(next);
+  }
+
+  private showAchievementToast(def: AchievementDef): void {
+    this.achToastActive = true;
+    const isEn = getLocale() === 'en-US';
+    this.elAchToastIcon.textContent = def.icon;
+    this.elAchToastPts.textContent = `+${def.points}`;
+    this.elAchToastName.textContent = isEn ? def.nameEn : def.nameZh;
+    this.elAchToastDesc.textContent = isEn ? def.descEn : def.descZh;
+    this.elAchToast.className = `achievement-toast rarity-${def.rarity}`;
+    this.syncAchievementsBadge();
+    if (!this.elModalAch.classList.contains('hidden')) {
+      this.renderAchievementsModal();
+    }
+    if (this.achToastTimer !== null) {
+      window.clearTimeout(this.achToastTimer);
+    }
+    this.achToastTimer = window.setTimeout(() => {
+      this.achToastTimer = null;
+      this.elAchToast.classList.add('hidden');
+      this.achToastActive = false;
+      this.pumpAchievementToast();
+    }, 3800);
+  }
+
+  private triggerQuickResume(): void {
+    const mode = saveStore.data.lastMode || 'defense';
+    if (mode === 'development') {
+      this.enterDevelopmentBattle('ai', {
+        difficulty: this.mpDifficulty,
+        mapTheme: this.selectedMapTheme
+      });
+    } else if (mode === 'pvp') {
+      this.enterPvpBattle('pvp_ai', {
+        difficulty: this.mpDifficulty,
+        mapTheme: this.selectedMapTheme
+      });
+    } else if (mode === 'trial') {
+      this.enterTrialBattle();
+    } else if (mode === 'siege') {
+      this.enterSiegeBattle('ai', this.selectedSiegeId, this.selectedSiegeRole);
+    } else {
+      this.enterBattle(saveStore.data.lastCampaignId || 'hulao');
+    }
+  }
+
   private syncSettingsUi(): void {
+    const isEn = getLocale() === 'en-US';
+    const onLabel = isEn ? 'ON' : '开启';
+    const offLabel = isEn ? 'OFF' : '关闭';
+    const mutedLabel = isEn ? 'Muted' : '已静音';
+
     const volPct = Math.round(sound.getVolume() * 100);
+    const bgmPct = Math.round(sound.getBgmVolume() * 100);
+    const sfxPct = Math.round(sound.getSfxVolume() * 100);
+    const voicePct = Math.round(sound.getVoiceVolume() * 100);
     this.elOptVolume.value = String(volPct);
     this.elOptVolumeTxt.textContent = `${volPct}%`;
+    this.elOptBgmVol.value = String(bgmPct);
+    this.elOptBgmVolTxt.textContent = `${bgmPct}%`;
+    this.elOptSfxVol.value = String(sfxPct);
+    this.elOptSfxVolTxt.textContent = `${sfxPct}%`;
+    this.elOptVoiceVol.value = String(voicePct);
+    this.elOptVoiceVolTxt.textContent = `${voicePct}%`;
+
     const bgmOn = !sound.isBgmMuted();
     const sfxOn = !sound.isSfxMuted();
-    this.elOptBgm.textContent = bgmOn ? '开启' : '已静音';
+    const voiceOn = !sound.isVoiceMuted();
+    this.elOptBgm.textContent = bgmOn ? onLabel : mutedLabel;
     this.elOptBgm.classList.toggle('active', bgmOn);
-    this.elOptSfx.textContent = sfxOn ? '开启' : '已静音';
+    this.elOptSfx.textContent = sfxOn ? onLabel : mutedLabel;
     this.elOptSfx.classList.toggle('active', sfxOn);
-    this.elOptAutoFollow.textContent = this.prefs.autoFollow ? '开启' : '关闭';
+    this.elOptVoice.textContent = voiceOn ? onLabel : mutedLabel;
+    this.elOptVoice.classList.toggle('active', voiceOn);
+
+    const disp = this.game.displaySettings;
+    this.elOptLangZh.classList.toggle('active', !isEn);
+    this.elOptLangEn.classList.toggle('active', isEn);
+    this.elOptQualUltra.classList.toggle('active', disp.quality === 'ultra');
+    this.elOptQualHigh.classList.toggle('active', disp.quality === 'high');
+    this.elOptQualMedium.classList.toggle('active', disp.quality === 'medium');
+    this.elOptQualUltra.textContent = isEn ? 'Ultra' : '极高';
+    this.elOptQualHigh.textContent = isEn ? 'High' : '高清';
+    this.elOptQualMedium.textContent = isEn ? 'Medium' : '流畅';
+
+    this.elOptScreenShake.textContent = disp.screenShake ? onLabel : offLabel;
+    this.elOptScreenShake.classList.toggle('active', disp.screenShake);
+    this.elOptDamageNumbers.textContent = disp.damageNumbers ? onLabel : offLabel;
+    this.elOptDamageNumbers.classList.toggle('active', disp.damageNumbers);
+    this.elOptShowFps.textContent = disp.showFps ? onLabel : offLabel;
+    this.elOptShowFps.classList.toggle('active', disp.showFps);
+    this.elOptColorblind.textContent = disp.colorblindMode ? onLabel : offLabel;
+    this.elOptColorblind.classList.toggle('active', disp.colorblindMode);
+
+    this.elOptAutoFollow.textContent = this.prefs.autoFollow ? onLabel : offLabel;
     this.elOptAutoFollow.classList.toggle('active', this.prefs.autoFollow);
-    this.elOptPowerSave.textContent = this.prefs.powerSave ? '开启' : '关闭';
+    this.elOptPowerSave.textContent = this.prefs.powerSave ? onLabel : offLabel;
     this.elOptPowerSave.classList.toggle('active', this.prefs.powerSave);
-    this.elBtnTitleAudio.textContent = bgmOn || sfxOn ? '🔊 音律' : '🔇 静音';
+    this.elBtnTitleAudio.textContent =
+      bgmOn || sfxOn ? (isEn ? '🔊 Audio' : '🔊 音律') : isEn ? '🔇 Muted' : '🔇 静音';
     this.elBtnTitleAudio.classList.toggle('active', bgmOn || sfxOn);
     this.syncAutoCollectUi();
   }
 
   private updateTitleRecord(): void {
-    const t = saveStore.data.totals;
+    const totals = saveStore.data.totals;
     const starCampaigns = CAMPAIGNS.filter((c) => !c.isEndless);
     const totalStars = starCampaigns.reduce((acc, c) => acc + saveStore.getRecord(c.id).stars, 0);
     const maxStars = starCampaigns.length * 3;
     const bestEndless = saveStore.getBestEndlessWave();
     const bestTrial = saveStore.getBestTrialTimeSec();
     const devWins = saveStore.data.devWins;
+    const hasHistory =
+      totalStars > 0 ||
+      totals.wins > 0 ||
+      totals.kills > 0 ||
+      bestEndless > 0 ||
+      devWins > 0 ||
+      bestTrial !== null ||
+      Boolean(saveStore.data.lastMode);
+
+    this.elBtnTitleResume.classList.toggle('hidden', !hasHistory);
 
     this.elBtnTitleEndless.textContent =
       bestEndless > 0 ? `♾ 无尽(第${bestEndless}波)` : '♾ 无尽守关';
@@ -2627,14 +3117,22 @@ export class MobileHudManager {
         bestTrial !== null ? `🏆 最快 ${formatClock(bestTrial)} · 爆神兵` : '全12将连斩Boss爆神兵';
     }
 
-    if (t.wins === 0 && t.kills === 0 && bestEndless === 0 && devWins === 0 && bestTrial === null) {
+    if (
+      totals.wins === 0 &&
+      totals.kills === 0 &&
+      bestEndless === 0 &&
+      devWins === 0 &&
+      bestTrial === null
+    ) {
       this.elTitleRecord.textContent =
-        '首次出征 · 三阶难度自由切换 · 26格诸侯双营斥候谍战 · 12位名将中文配音 · 国库赠200铜钱！';
+        getLocale() === 'en-US'
+          ? 'First Campaign · 3 Difficulties · 26-Tile Dual-Base Conquest · 24 Achievements · 200 Starter Coins!'
+          : '首次出征 · 三阶难度自由切换 · 26格诸侯双营排兵布阵 · 24项功勋成就 · 国库赠200铜钱！';
     } else {
       const devTag = devWins > 0 ? ` · <span>发展胜 ${devWins}</span>` : '';
       const endlessTag = bestEndless > 0 ? ` · <span>无尽 第${bestEndless}波</span>` : '';
       const trialTag = bestTrial !== null ? ` · <span>试炼 ${formatClock(bestTrial)}</span>` : '';
-      this.elTitleRecord.innerHTML = `战绩：<span>⭐ ${totalStars}/${maxStars}</span>${devTag}${endlessTag}${trialTag} · <span>胜 ${t.wins}</span> · <span>歼敌 ${t.kills}</span>`;
+      this.elTitleRecord.innerHTML = `战绩：<span>⭐ ${totalStars}/${maxStars}</span>${devTag}${endlessTag}${trialTag} · <span>胜 ${totals.wins}</span> · <span>歼敌 ${totals.kills}</span>`;
     }
   }
 
@@ -2999,6 +3497,7 @@ export class MobileHudManager {
     this.updateTutorialHud();
     this.updatePlacementHintBar();
     this.updateQuickHealPill();
+    this.pumpAchievementToast();
 
     // v2.3 Early Wave Call Pill + Next Wave Intel Brief
     const early = this.game.canCallWaveEarly();

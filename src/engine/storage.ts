@@ -1,3 +1,9 @@
+import {
+  ACHIEVEMENT_DEFS,
+  ACHIEVEMENT_MAP,
+  AchievementDef,
+  TOTAL_ACHIEVEMENT_POINTS
+} from '../data/achievements';
 import { DifficultyMode, isDifficultyMode } from '../data/buildings';
 import {
   DUPLICATE_REFUND_COINS,
@@ -15,6 +21,7 @@ import {
   scoreGearForHero
 } from '../data/equipment';
 import type { SiegeRole } from '../data/siegeScenarios';
+import { steamBridge } from '../platform/steamBridge';
 import type { HeroId } from '../types';
 
 export interface SiegeScenarioRecord {
@@ -34,7 +41,45 @@ export interface CampaignRecord {
 export interface AudioSettings {
   sfxMuted: boolean;
   bgmMuted: boolean;
-  volume: number; // 0..1
+  voiceMuted?: boolean;
+  volume: number; // 0..1 master
+  bgmVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+  voiceVolume: number; // 0..1
+}
+
+export type RenderQuality = 'ultra' | 'high' | 'medium';
+export type AppLocale = 'zh-CN' | 'en-US';
+
+export interface DisplaySettings {
+  language: AppLocale;
+  quality: RenderQuality;
+  screenShake: boolean;
+  damageNumbers: boolean;
+  showFps: boolean;
+  colorblindMode: boolean;
+  fullscreen: boolean;
+}
+
+export interface CareerStats {
+  totalPlaySec: number;
+  bossesSlain: number;
+  spiesCaptured: number;
+  verifiedIntels: number;
+  formationsUsed: number;
+  flawlessWins: number;
+  hardWins: number;
+  rallyBannersPlaced: number;
+}
+
+export interface AchievementProgress {
+  unlockedIds: string[];
+  unlockedCount: number;
+  totalCount: number;
+  pointsEarned: number;
+  totalPoints: number;
+  pct: number;
+  records: Record<string, number>;
 }
 
 export interface TreasuryData {
@@ -45,11 +90,12 @@ export interface TreasuryData {
 export type EquippedGearMap = Partial<Record<HeroId, Partial<Record<GearSlot, string>>>>;
 
 export interface SaveData {
-  version: 1;
+  version: 2;
   tutorialDone: boolean;
   difficulty: DifficultyMode;
   autoCollect: boolean;
   lastCampaignId: string;
+  lastMode?: string;
   bestEndlessWave: number;
   bestTrialTimeSec: number | null;
   records: Record<string, CampaignRecord>;
@@ -60,12 +106,16 @@ export interface SaveData {
     combos: number;
   };
   audio: AudioSettings;
+  display: DisplaySettings;
+  career: CareerStats;
+  achievements: Record<string, number>;
   treasury: TreasuryData;
   ownedGear: string[];
   equippedGear: EquippedGearMap;
   devWins: number;
   trialBestScore: number;
   siegeRecords: Record<string, SiegeScenarioRecord>;
+  updatedAtMs?: number;
 }
 
 export interface ForgeGearResult {
@@ -110,9 +160,46 @@ export interface BattleLootSummary {
   totalRefinedIronAfter: number;
 }
 
+export interface SaveFileImportResult {
+  ok: boolean;
+  error?: string;
+  importedStars?: number;
+}
+
+interface ExportSaveFileEnvelope {
+  format: 'sanguo-frontline-td-save';
+  schemaVersion: 2;
+  exportedAt: string;
+  checksum: string;
+  data: SaveData;
+}
+
 const STORAGE_KEY = 'sanguo_frontline_td_save_v1';
 const BACKUP_CODE_PREFIX = 'SGTD1:';
+const BACKUP_CODE_PREFIX_V2 = 'SGTD2:';
+const SAVE_FILE_FORMAT = 'sanguo-frontline-td-save';
+const MAIN_CAMPAIGN_IDS: readonly string[] = ['hulao', 'bowang', 'changban', 'chibi'];
 const ALL_SLOTS: readonly GearSlot[] = ['weapon', 'armor', 'relic'];
+
+function clamp01(val: unknown, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(0, Math.min(1, val));
+}
+
+function nonNegInt(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.floor(num);
+}
+
+function computeFnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
 
 function sanitizeAccountSub(accountId: string): string {
   return accountId
@@ -145,25 +232,133 @@ function base64ToUtf8(b64: string): string {
   return new TextDecoder('utf-8').decode(bytes);
 }
 
+function createDefaultAudio(): AudioSettings {
+  return {
+    sfxMuted: false,
+    bgmMuted: false,
+    voiceMuted: false,
+    volume: 0.8,
+    bgmVolume: 0.72,
+    sfxVolume: 0.85,
+    voiceVolume: 0.95
+  };
+}
+
+function createDefaultDisplay(): DisplaySettings {
+  return {
+    language: 'zh-CN',
+    quality: 'high',
+    screenShake: true,
+    damageNumbers: true,
+    showFps: false,
+    colorblindMode: false,
+    fullscreen: false
+  };
+}
+
+function createDefaultCareer(): CareerStats {
+  return {
+    totalPlaySec: 0,
+    bossesSlain: 0,
+    spiesCaptured: 0,
+    verifiedIntels: 0,
+    formationsUsed: 0,
+    flawlessWins: 0,
+    hardWins: 0,
+    rallyBannersPlaced: 0
+  };
+}
+
 function createDefaultSave(): SaveData {
   return {
-    version: 1,
+    version: 2,
     tutorialDone: false,
     difficulty: 'normal',
     autoCollect: true,
     lastCampaignId: 'hulao',
+    lastMode: undefined,
     bestEndlessWave: 0,
     bestTrialTimeSec: null,
     records: {},
     totals: { wins: 0, kills: 0, reactions: 0, combos: 0 },
-    audio: { sfxMuted: false, bgmMuted: false, volume: 0.75 },
+    audio: createDefaultAudio(),
+    display: createDefaultDisplay(),
+    career: createDefaultCareer(),
+    achievements: {},
     treasury: { coins: 200, refinedIron: 20 },
     ownedGear: [...STARTER_GEAR_IDS],
     equippedGear: {},
     devWins: 0,
     trialBestScore: 0,
-    siegeRecords: {}
+    siegeRecords: {},
+    updatedAtMs: Date.now()
   };
+}
+
+function sanitizeAudio(raw: unknown): AudioSettings {
+  const base = createDefaultAudio();
+  if (!raw || typeof raw !== 'object') return base;
+  const a = raw as Record<string, unknown>;
+  return {
+    sfxMuted: Boolean(a.sfxMuted),
+    bgmMuted: Boolean(a.bgmMuted),
+    voiceMuted: Boolean(a.voiceMuted),
+    volume: clamp01(a.volume, base.volume),
+    bgmVolume: clamp01(a.bgmVolume, base.bgmVolume),
+    sfxVolume: clamp01(a.sfxVolume, base.sfxVolume),
+    voiceVolume: clamp01(a.voiceVolume, base.voiceVolume)
+  };
+}
+
+function sanitizeDisplay(raw: unknown): DisplaySettings {
+  const base = createDefaultDisplay();
+  if (!raw || typeof raw !== 'object') return base;
+  const d = raw as Record<string, unknown>;
+  const language: AppLocale = d.language === 'en-US' ? 'en-US' : 'zh-CN';
+  const quality: RenderQuality =
+    d.quality === 'ultra' || d.quality === 'high' || d.quality === 'medium'
+      ? d.quality
+      : base.quality;
+  return {
+    language,
+    quality,
+    screenShake: typeof d.screenShake === 'boolean' ? d.screenShake : base.screenShake,
+    damageNumbers:
+      typeof d.damageNumbers === 'boolean' ? d.damageNumbers : base.damageNumbers,
+    showFps: typeof d.showFps === 'boolean' ? d.showFps : base.showFps,
+    colorblindMode:
+      typeof d.colorblindMode === 'boolean' ? d.colorblindMode : base.colorblindMode,
+    fullscreen: typeof d.fullscreen === 'boolean' ? d.fullscreen : base.fullscreen
+  };
+}
+
+function sanitizeCareer(raw: unknown): CareerStats {
+  const base = createDefaultCareer();
+  if (!raw || typeof raw !== 'object') return base;
+  const c = raw as Record<string, unknown>;
+  return {
+    totalPlaySec: nonNegInt(c.totalPlaySec),
+    bossesSlain: nonNegInt(c.bossesSlain),
+    spiesCaptured: nonNegInt(c.spiesCaptured),
+    verifiedIntels: nonNegInt(c.verifiedIntels),
+    formationsUsed: nonNegInt(c.formationsUsed),
+    flawlessWins: nonNegInt(c.flawlessWins),
+    hardWins: nonNegInt(c.hardWins),
+    rallyBannersPlaced: nonNegInt(c.rallyBannersPlaced)
+  };
+}
+
+function sanitizeAchievements(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [id, ts] of Object.entries(raw as Record<string, unknown>)) {
+    if (!ACHIEVEMENT_MAP[id]) continue;
+    const cleanTs = typeof ts === 'number' && Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0;
+    if (cleanTs > 0) {
+      out[id] = cleanTs;
+    }
+  }
+  return out;
 }
 
 function sanitizeOwnedGear(raw: unknown): string[] {
@@ -248,71 +443,133 @@ function sanitizeSiegeRecords(raw: unknown): Record<string, SiegeScenarioRecord>
   return out;
 }
 
+function parseSaveObject(rawObj: unknown): SaveData | null {
+  if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return null;
+  const parsed = rawObj as Record<string, unknown>;
+  if (parsed.version !== 1 && parsed.version !== 2) return null;
+
+  const base = createDefaultSave();
+  const ownedGear = sanitizeOwnedGear(parsed.ownedGear);
+  const equippedGear = sanitizeEquippedGear(parsed.equippedGear, ownedGear);
+
+  const rawTreasury =
+    parsed.treasury && typeof parsed.treasury === 'object'
+      ? (parsed.treasury as Record<string, unknown>)
+      : {};
+  const rawCoins = rawTreasury.coins;
+  const rawIron = rawTreasury.refinedIron;
+
+  const rawTotals =
+    parsed.totals && typeof parsed.totals === 'object'
+      ? (parsed.totals as Record<string, unknown>)
+      : {};
+
+  const lastMode =
+    typeof parsed.lastMode === 'string' && parsed.lastMode.trim().length > 0
+      ? parsed.lastMode.trim().slice(0, 64)
+      : undefined;
+
+  const updatedAtMs =
+    typeof parsed.updatedAtMs === 'number' &&
+    Number.isFinite(parsed.updatedAtMs) &&
+    parsed.updatedAtMs > 0
+      ? Math.floor(parsed.updatedAtMs)
+      : undefined;
+
+  return {
+    version: 2,
+    tutorialDone: Boolean(parsed.tutorialDone),
+    difficulty: isDifficultyMode(parsed.difficulty) ? parsed.difficulty : base.difficulty,
+    autoCollect:
+      typeof parsed.autoCollect === 'boolean' ? parsed.autoCollect : base.autoCollect,
+    lastCampaignId:
+      typeof parsed.lastCampaignId === 'string' && parsed.lastCampaignId.trim().length > 0
+        ? parsed.lastCampaignId
+        : base.lastCampaignId,
+    lastMode,
+    bestEndlessWave: nonNegInt(parsed.bestEndlessWave),
+    bestTrialTimeSec:
+      typeof parsed.bestTrialTimeSec === 'number' &&
+      Number.isFinite(parsed.bestTrialTimeSec) &&
+      parsed.bestTrialTimeSec > 0
+        ? Math.round(parsed.bestTrialTimeSec)
+        : null,
+    records: sanitizeRecords(parsed.records),
+    totals: {
+      wins: nonNegInt(rawTotals.wins),
+      kills: nonNegInt(rawTotals.kills),
+      reactions: nonNegInt(rawTotals.reactions),
+      combos: nonNegInt(rawTotals.combos)
+    },
+    audio: sanitizeAudio(parsed.audio),
+    display: sanitizeDisplay(parsed.display),
+    career: sanitizeCareer(parsed.career),
+    achievements: sanitizeAchievements(parsed.achievements),
+    treasury: {
+      coins:
+        typeof rawCoins === 'number' && Number.isFinite(rawCoins)
+          ? Math.max(0, Math.floor(rawCoins))
+          : base.treasury.coins,
+      refinedIron:
+        typeof rawIron === 'number' && Number.isFinite(rawIron)
+          ? Math.max(0, Math.floor(rawIron))
+          : base.treasury.refinedIron
+    },
+    ownedGear,
+    equippedGear,
+    devWins: nonNegInt(parsed.devWins),
+    trialBestScore: nonNegInt(parsed.trialBestScore),
+    siegeRecords: sanitizeSiegeRecords(parsed.siegeRecords),
+    updatedAtMs
+  };
+}
+
 function parseSaveJson(raw: string): SaveData | null {
   try {
-    const parsed = JSON.parse(raw) as Partial<SaveData>;
-    if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) return null;
-    const base = createDefaultSave();
-    const ownedGear = sanitizeOwnedGear(parsed.ownedGear);
-    const equippedGear = sanitizeEquippedGear(parsed.equippedGear, ownedGear);
-
-    const rawCoins = parsed.treasury?.coins;
-    const rawIron = parsed.treasury?.refinedIron;
-
-    return {
-      version: 1,
-      tutorialDone: Boolean(parsed.tutorialDone),
-      difficulty: isDifficultyMode(parsed.difficulty) ? parsed.difficulty : base.difficulty,
-      autoCollect:
-        typeof parsed.autoCollect === 'boolean' ? parsed.autoCollect : base.autoCollect,
-      lastCampaignId:
-        typeof parsed.lastCampaignId === 'string' ? parsed.lastCampaignId : base.lastCampaignId,
-      bestEndlessWave: Math.max(0, Math.floor(Number(parsed.bestEndlessWave) || 0)),
-      bestTrialTimeSec:
-        typeof parsed.bestTrialTimeSec === 'number' &&
-        Number.isFinite(parsed.bestTrialTimeSec) &&
-        parsed.bestTrialTimeSec > 0
-          ? Math.round(parsed.bestTrialTimeSec)
-          : null,
-      records: sanitizeRecords(parsed.records),
-      totals: {
-        wins: Math.max(0, Math.floor(Number(parsed.totals?.wins) || 0)),
-        kills: Math.max(0, Math.floor(Number(parsed.totals?.kills) || 0)),
-        reactions: Math.max(0, Math.floor(Number(parsed.totals?.reactions) || 0)),
-        combos: Math.max(0, Math.floor(Number(parsed.totals?.combos) || 0))
-      },
-      audio: {
-        sfxMuted: Boolean(parsed.audio?.sfxMuted),
-        bgmMuted: Boolean(parsed.audio?.bgmMuted),
-        volume:
-          typeof parsed.audio?.volume === 'number' && Number.isFinite(parsed.audio.volume)
-            ? Math.max(0, Math.min(1, parsed.audio.volume))
-            : 0.75
-      },
-      treasury: {
-        coins:
-          typeof rawCoins === 'number' && Number.isFinite(rawCoins)
-            ? Math.max(0, Math.floor(rawCoins))
-            : base.treasury.coins,
-        refinedIron:
-          typeof rawIron === 'number' && Number.isFinite(rawIron)
-            ? Math.max(0, Math.floor(rawIron))
-            : base.treasury.refinedIron
-      },
-      ownedGear,
-      equippedGear,
-      devWins: Math.max(0, Math.floor(Number(parsed.devWins) || 0)),
-      trialBestScore: Math.max(0, Math.floor(Number(parsed.trialBestScore) || 0)),
-      siegeRecords: sanitizeSiegeRecords(parsed.siegeRecords)
-    };
+    const parsed = JSON.parse(raw) as unknown;
+    return parseSaveObject(parsed);
   } catch {
     return null;
   }
 }
 
+function countTotalStars(data: SaveData): number {
+  let stars = 0;
+  for (const rec of Object.values(data.records)) {
+    stars += rec.stars;
+  }
+  for (const s of Object.values(data.siegeRecords)) {
+    stars += s.defenderBestStars + s.attackerBestStars;
+  }
+  return stars;
+}
+
+function computeProgressScore(data: SaveData): number {
+  const starPoints = countTotalStars(data) * 100;
+  const achPoints = Object.keys(data.achievements).length * 80;
+  const gearPoints = data.ownedGear.length * 60;
+  const winPoints = (data.totals.wins + data.devWins) * 40;
+  const endlessPoints = data.bestEndlessWave * 25;
+  const trialPoints = data.bestTrialTimeSec !== null ? 200 : 0;
+  const econPoints = Math.min(500, Math.floor(data.treasury.coins / 20));
+  const killPoints = Math.min(500, Math.floor(data.totals.kills / 10));
+  return (
+    starPoints +
+    achPoints +
+    gearPoints +
+    winPoints +
+    endlessPoints +
+    trialPoints +
+    econPoints +
+    killPoints +
+    (data.tutorialDone ? 10 : 0)
+  );
+}
+
 /**
  * Losslessly merges `incoming` into `target` (taking max stars, max treasury,
- * union of owned relics, max endless wave, and fastest trial clear time).
+ * union of owned relics, union of achievements, max career stats, max endless wave,
+ * and fastest trial clear time).
  */
 function mergeSaveData(target: SaveData, incoming: SaveData): SaveData {
   const mergedRecords: Record<string, CampaignRecord> = {};
@@ -385,12 +642,34 @@ function mergeSaveData(target: SaveData, incoming: SaveData): SaveData {
     }
   }
 
+  const mergedAchievements: Record<string, number> = { ...target.achievements };
+  for (const [id, ts] of Object.entries(incoming.achievements)) {
+    if (!ACHIEVEMENT_MAP[id]) continue;
+    const prev = mergedAchievements[id];
+    mergedAchievements[id] = prev ? Math.min(prev, ts) : ts;
+  }
+
+  const mergedCareer: CareerStats = {
+    totalPlaySec: Math.max(target.career.totalPlaySec, incoming.career.totalPlaySec),
+    bossesSlain: Math.max(target.career.bossesSlain, incoming.career.bossesSlain),
+    spiesCaptured: Math.max(target.career.spiesCaptured, incoming.career.spiesCaptured),
+    verifiedIntels: Math.max(target.career.verifiedIntels, incoming.career.verifiedIntels),
+    formationsUsed: Math.max(target.career.formationsUsed, incoming.career.formationsUsed),
+    flawlessWins: Math.max(target.career.flawlessWins, incoming.career.flawlessWins),
+    hardWins: Math.max(target.career.hardWins, incoming.career.hardWins),
+    rallyBannersPlaced: Math.max(
+      target.career.rallyBannersPlaced,
+      incoming.career.rallyBannersPlaced
+    )
+  };
+
   return {
-    version: 1,
+    version: 2,
     tutorialDone: target.tutorialDone || incoming.tutorialDone,
     difficulty: target.difficulty,
     autoCollect: target.autoCollect,
     lastCampaignId: target.lastCampaignId || incoming.lastCampaignId,
+    lastMode: target.lastMode ?? incoming.lastMode,
     bestEndlessWave: Math.max(target.bestEndlessWave, incoming.bestEndlessWave),
     bestTrialTimeSec,
     records: mergedRecords,
@@ -401,6 +680,9 @@ function mergeSaveData(target: SaveData, incoming: SaveData): SaveData {
       combos: Math.max(target.totals.combos, incoming.totals.combos)
     },
     audio: { ...target.audio },
+    display: { ...target.display },
+    career: mergedCareer,
+    achievements: mergedAchievements,
     treasury: {
       coins: Math.max(target.treasury.coins, incoming.treasury.coins),
       refinedIron: Math.max(target.treasury.refinedIron, incoming.treasury.refinedIron)
@@ -409,7 +691,8 @@ function mergeSaveData(target: SaveData, incoming: SaveData): SaveData {
     equippedGear,
     devWins: Math.max(target.devWins, incoming.devWins),
     trialBestScore: Math.max(target.trialBestScore, incoming.trialBestScore),
-    siegeRecords: mergedSiegeRecords
+    siegeRecords: mergedSiegeRecords,
+    updatedAtMs: Math.max(target.updatedAtMs ?? 0, incoming.updatedAtMs ?? 0, Date.now())
   };
 }
 
@@ -501,6 +784,29 @@ class SaveStore {
   }
 
   /**
+   * Hydrates active profile from native Steam Auto-Cloud `profile.json` if it contains
+   * richer or newer progress. Returns true when local state was updated.
+   */
+  hydrateFromCloudJson(rawJson: string): boolean {
+    const parsed = this.extractSaveFromJsonOrEnvelope(rawJson).data;
+    if (!parsed) return false;
+
+    const beforeScore = computeProgressScore(this.data);
+    const merged = mergeSaveData(this.data, parsed);
+    const afterScore = computeProgressScore(merged);
+    const cloudNewer = (parsed.updatedAtMs ?? 0) > (this.data.updatedAtMs ?? 0);
+
+    if (afterScore > beforeScore || (cloudNewer && afterScore >= beforeScore)) {
+      this.data = merged;
+      this.persistLocalOnly();
+      this.evaluateSaveAchievements();
+      this.notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Exports the active save slot as a portable `SGTD1:<base64>` backup code.
    */
   exportBackupCode(): string {
@@ -509,18 +815,24 @@ class SaveStore {
   }
 
   /**
-   * Validates and losslessly merges a `SGTD1:<base64>` backup code into the active save slot.
+   * Validates and losslessly merges a `SGTD1:<base64>` or `SGTD2:<base64>` backup code
+   * into the active save slot.
    */
   importBackupCode(code: string): { ok: boolean; message: string } {
     const trimmed = typeof code === 'string' ? code.trim() : '';
-    if (!trimmed.startsWith(BACKUP_CODE_PREFIX)) {
+    let prefix = '';
+    if (trimmed.startsWith(BACKUP_CODE_PREFIX)) {
+      prefix = BACKUP_CODE_PREFIX;
+    } else if (trimmed.startsWith(BACKUP_CODE_PREFIX_V2)) {
+      prefix = BACKUP_CODE_PREFIX_V2;
+    } else {
       return {
         ok: false,
         message: '备份码格式错误：请粘贴以 SGTD1: 开头的完整存档备份码'
       };
     }
 
-    const payload = trimmed.slice(BACKUP_CODE_PREFIX.length).replace(/\s+/g, '');
+    const payload = trimmed.slice(prefix.length).replace(/\s+/g, '');
     if (!payload) {
       return { ok: false, message: '备份码内容为空，请重新复制后再试' };
     }
@@ -533,6 +845,7 @@ class SaveStore {
       }
       this.data = mergeSaveData(this.data, parsed);
       this.save();
+      this.evaluateSaveAchievements();
       this.notifyListeners();
       return {
         ok: true,
@@ -543,12 +856,99 @@ class SaveStore {
     }
   }
 
-  save(): void {
+  /**
+   * Produces a pretty-printed, checksummed commercial JSON file for Desktop / Steam export.
+   */
+  exportSaveJsonFileContent(): string {
+    const canonicalData = JSON.stringify(this.data);
+    const envelope: ExportSaveFileEnvelope = {
+      format: SAVE_FILE_FORMAT,
+      schemaVersion: 2,
+      exportedAt: new Date().toISOString(),
+      checksum: computeFnv1aHex(canonicalData),
+      data: this.data
+    };
+    return JSON.stringify(envelope, null, 2);
+  }
+
+  private extractSaveFromJsonOrEnvelope(raw: string): {
+    data: SaveData | null;
+    error?: string;
+  } {
+    let parsed: unknown;
     try {
-      if (typeof window === 'undefined' || !window.localStorage) return;
-      window.localStorage.setItem(this.getActiveStorageKey(), JSON.stringify(this.data));
+      parsed = JSON.parse(raw);
     } catch {
-      // Ignore storage quota or private browsing errors
+      return { data: null, error: '无效的 JSON 文件格式' };
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { data: null, error: '存档文件内容结构异常' };
+    }
+
+    const obj = parsed as Record<string, unknown>;
+    if (obj.format === SAVE_FILE_FORMAT) {
+      if (obj.schemaVersion !== 1 && obj.schemaVersion !== 2) {
+        return { data: null, error: '不支持的存档文件版本' };
+      }
+      if (!obj.data || typeof obj.data !== 'object') {
+        return { data: null, error: '存档文件缺少 data 字段' };
+      }
+      if (typeof obj.checksum === 'string' && obj.checksum.trim().length > 0) {
+        const expected = computeFnv1aHex(JSON.stringify(obj.data));
+        if (expected !== obj.checksum.trim().toLowerCase()) {
+          return { data: null, error: '存档校验和不匹配，文件可能已损坏或被篡改' };
+        }
+      }
+      const normalized = parseSaveObject(obj.data);
+      if (!normalized) {
+        return { data: null, error: '存档内容校验失败' };
+      }
+      return { data: normalized };
+    }
+
+    // Fallback: direct raw SaveData JSON (e.g. Steam Auto-Cloud profile.json)
+    const direct = parseSaveObject(obj);
+    if (!direct) {
+      return { data: null, error: '未识别的烽火三国存档格式或版本不兼容' };
+    }
+    return { data: direct };
+  }
+
+  importSaveJsonFileContent(raw: string): SaveFileImportResult {
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      return { ok: false, error: '存档文件内容为空' };
+    }
+    const { data: incoming, error } = this.extractSaveFromJsonOrEnvelope(raw);
+    if (!incoming) {
+      return { ok: false, error: error ?? '存档解析失败' };
+    }
+
+    const importedStars = countTotalStars(incoming);
+    this.data = mergeSaveData(this.data, incoming);
+    this.save();
+    this.evaluateSaveAchievements();
+    this.notifyListeners();
+    return { ok: true, importedStars };
+  }
+
+  private persistLocalOnly(): string | null {
+    try {
+      const serialized = JSON.stringify(this.data);
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(this.getActiveStorageKey(), serialized);
+      }
+      return serialized;
+    } catch {
+      return null;
+    }
+  }
+
+  save(): void {
+    this.data.updatedAtMs = Date.now();
+    const serialized = this.persistLocalOnly();
+    if (serialized) {
+      steamBridge.mirrorSaveToNativeDisk(serialized);
     }
   }
 
@@ -585,7 +985,11 @@ class SaveStore {
     this.data.totals.kills += kills;
     this.data.totals.reactions += reactions;
     this.data.totals.combos += combos;
+    if (this.data.difficulty === 'hard') {
+      this.data.career.hardWins += 1;
+    }
     this.save();
+    this.evaluateSaveAchievements();
   }
 
   recordDefeatStats(kills: number, reactions: number, combos: number): void {
@@ -593,6 +997,7 @@ class SaveStore {
     this.data.totals.reactions += reactions;
     this.data.totals.combos += combos;
     this.save();
+    this.evaluateSaveAchievements();
   }
 
   getBestEndlessWave(): number {
@@ -604,6 +1009,7 @@ class SaveStore {
     if (clean > this.data.bestEndlessWave) {
       this.data.bestEndlessWave = clean;
       this.save();
+      this.evaluateSaveAchievements();
       return true;
     }
     return false;
@@ -616,17 +1022,22 @@ class SaveStore {
   recordTrialClear(sec: number): boolean {
     if (!Number.isFinite(sec) || sec <= 0) return false;
     const clean = Math.max(1, Math.round(sec));
-    if (this.data.bestTrialTimeSec === null || clean < this.data.bestTrialTimeSec) {
+    const improved = this.data.bestTrialTimeSec === null || clean < this.data.bestTrialTimeSec;
+    if (improved) {
       this.data.bestTrialTimeSec = clean;
       this.save();
-      return true;
     }
-    return false;
+    this.evaluateSaveAchievements();
+    return improved;
   }
 
   recordDevWin(): void {
     this.data.devWins += 1;
+    if (this.data.difficulty === 'hard') {
+      this.data.career.hardWins += 1;
+    }
     this.save();
+    this.evaluateSaveAchievements();
   }
 
   getSiegeRecord(id: string): SiegeScenarioRecord {
@@ -657,7 +1068,11 @@ class SaveStore {
       };
     }
     this.data.totals.wins += 1;
+    if (this.data.difficulty === 'hard') {
+      this.data.career.hardWins += 1;
+    }
     this.save();
+    this.evaluateSaveAchievements();
     this.notifyListeners();
   }
 
@@ -666,12 +1081,26 @@ class SaveStore {
     if (clean > this.data.trialBestScore) {
       this.data.trialBestScore = clean;
       this.save();
+      this.evaluateSaveAchievements();
     }
   }
 
   setLastCampaign(id: string): void {
     this.data.lastCampaignId = id;
     this.save();
+  }
+
+  getLastMode(): string | undefined {
+    return this.data.lastMode;
+  }
+
+  setLastMode(mode: string): void {
+    const clean = mode.trim().slice(0, 64);
+    if (!clean) return;
+    if (this.data.lastMode !== clean) {
+      this.data.lastMode = clean;
+      this.save();
+    }
   }
 
   getDifficulty(): DifficultyMode {
@@ -733,8 +1162,188 @@ class SaveStore {
   }
 
   updateAudio(partial: Partial<AudioSettings>): void {
-    this.data.audio = { ...this.data.audio, ...partial };
+    const next: AudioSettings = {
+      ...this.data.audio,
+      ...partial
+    };
+    this.data.audio = sanitizeAudio(next);
     this.save();
+    this.notifyListeners();
+  }
+
+  // === Display & Accessibility Settings ===
+
+  getDisplaySettings(): DisplaySettings {
+    return { ...this.data.display };
+  }
+
+  saveDisplaySettings(patch: Partial<DisplaySettings>): DisplaySettings {
+    this.data.display = sanitizeDisplay({
+      ...this.data.display,
+      ...patch
+    });
+    this.save();
+    this.notifyListeners();
+    return this.getDisplaySettings();
+  }
+
+  // === Achievements & Career Stats ===
+
+  getAchievementProgress(): AchievementProgress {
+    const records: Record<string, number> = { ...this.data.achievements };
+    const unlockedIds = ACHIEVEMENT_DEFS.filter((def) => Boolean(records[def.id])).map(
+      (def) => def.id
+    );
+    const unlockedCount = unlockedIds.length;
+    const totalCount = ACHIEVEMENT_DEFS.length;
+    const pointsEarned = unlockedIds.reduce(
+      (sum, id) => sum + (ACHIEVEMENT_MAP[id]?.points ?? 0),
+      0
+    );
+    const totalPoints = TOTAL_ACHIEVEMENT_POINTS;
+    const pct = totalCount > 0 ? Math.round((unlockedCount / totalCount) * 100) : 0;
+    return {
+      unlockedIds,
+      unlockedCount,
+      totalCount,
+      pointsEarned,
+      totalPoints,
+      pct,
+      records
+    };
+  }
+
+  /**
+   * Idempotently unlocks an achievement by ID.
+   * Returns `AchievementDef` ONLY on first-ever unlock, persists immediately,
+   * and notifies `steamBridge.notifyAchievementUnlocked(def.steamApiName)`.
+   */
+  unlockAchievement(id: string): AchievementDef | null {
+    const def = ACHIEVEMENT_MAP[id];
+    if (!def) return null;
+    if (this.data.achievements[id]) return null;
+
+    this.data.achievements[id] = Date.now();
+    this.save();
+    steamBridge.notifyAchievementUnlocked(def.steamApiName);
+    this.notifyListeners();
+    return def;
+  }
+
+  /**
+   * Evaluates all cumulative & save-derived Steam achievement criteria and
+   * returns any newly unlocked achievements.
+   */
+  evaluateSaveAchievements(): AchievementDef[] {
+    const d = this.data;
+    const anyCampaignClear = Object.values(d.records).some((r) => r.clears > 0 || r.stars > 0);
+    const anySiegeClear = Object.values(d.siegeRecords).some(
+      (r) => r.defenderClears > 0 || r.attackerClears > 0
+    );
+
+    const checks: Array<[string, boolean]> = [
+      [
+        'first_victory',
+        d.totals.wins >= 1 ||
+          d.devWins >= 1 ||
+          anyCampaignClear ||
+          anySiegeClear ||
+          d.bestTrialTimeSec !== null
+      ],
+      ['hulao_clear', (d.records.hulao?.clears ?? 0) >= 1 || (d.records.hulao?.stars ?? 0) >= 1],
+      ['chibi_clear', (d.records.chibi?.clears ?? 0) >= 1 || (d.records.chibi?.stars ?? 0) >= 1],
+      [
+        'three_stars_all',
+        MAIN_CAMPAIGN_IDS.every((cid) => (d.records[cid]?.stars ?? 0) >= 3)
+      ],
+      ['flawless_citadel', d.career.flawlessWins >= 1],
+      ['elemental_spark', d.totals.reactions >= 10],
+      ['elemental_master', d.totals.reactions >= 100],
+      ['combo_debut', d.totals.combos >= 1],
+      ['combo_virtuoso', d.totals.combos >= 10],
+      ['slayer_500', d.totals.kills >= 500],
+      ['dev_first_win', d.devWins >= 1],
+      ['crane_flank', d.career.formationsUsed >= 1],
+      ['master_scout', d.career.verifiedIntels >= 1],
+      ['counter_spy', d.career.spiesCaptured >= 1],
+      ['mixed_arms', d.career.rallyBannersPlaced >= 1],
+      [
+        'siege_hefei',
+        (d.siegeRecords.hefei_215?.defenderClears ?? 0) +
+          (d.siegeRecords.hefei_215?.attackerClears ?? 0) >=
+          1
+      ],
+      [
+        'siege_chencang',
+        (d.siegeRecords.chencang_228?.defenderClears ?? 0) +
+          (d.siegeRecords.chencang_228?.attackerClears ?? 0) >=
+          1
+      ],
+      [
+        'siege_fancheng',
+        (d.siegeRecords.fancheng_219?.defenderClears ?? 0) +
+          (d.siegeRecords.fancheng_219?.attackerClears ?? 0) >=
+          1
+      ],
+      [
+        'siege_empty_fort',
+        (d.siegeRecords.xicheng_228?.defenderClears ?? 0) +
+          (d.siegeRecords.xicheng_228?.attackerClears ?? 0) >=
+          1
+      ],
+      ['endless_wave_10', d.bestEndlessWave >= 10],
+      ['trial_clear', d.bestTrialTimeSec !== null || d.trialBestScore > 0],
+      ['trial_speedrun', d.bestTrialTimeSec !== null && d.bestTrialTimeSec <= 150],
+      ['armory_collector', d.ownedGear.length >= 8],
+      ['overlord_conqueror', d.career.hardWins >= 1]
+    ];
+
+    const unlocked: AchievementDef[] = [];
+    for (const [id, ok] of checks) {
+      if (!ok || d.achievements[id]) continue;
+      const def = ACHIEVEMENT_MAP[id];
+      if (!def) continue;
+      d.achievements[id] = Date.now();
+      unlocked.push(def);
+    }
+
+    if (unlocked.length > 0) {
+      this.save();
+      for (const def of unlocked) {
+        steamBridge.notifyAchievementUnlocked(def.steamApiName);
+      }
+      this.notifyListeners();
+    }
+    return unlocked;
+  }
+
+  /**
+   * Increments career statistics by the given positive deltas, persists,
+   * and returns any newly unlocked achievements.
+   */
+  recordCareerStat(patch: Partial<CareerStats>): AchievementDef[] {
+    let changed = false;
+    const keys: Array<keyof CareerStats> = [
+      'totalPlaySec',
+      'bossesSlain',
+      'spiesCaptured',
+      'verifiedIntels',
+      'formationsUsed',
+      'flawlessWins',
+      'hardWins',
+      'rallyBannersPlaced'
+    ];
+    for (const k of keys) {
+      const delta = patch[k];
+      if (typeof delta === 'number' && Number.isFinite(delta) && delta > 0) {
+        this.data.career[k] += Math.floor(delta);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.save();
+    }
+    return this.evaluateSaveAchievements();
   }
 
   // === Divine Armory & Gear Management ===
@@ -906,6 +1515,7 @@ class SaveStore {
     if (!duplicate && !this.data.ownedGear.includes(gear.id)) {
       this.data.ownedGear.push(gear.id);
       this.save();
+      this.evaluateSaveAchievements();
       return { ok: true, gear, duplicate: false };
     }
 
@@ -1002,8 +1612,14 @@ class SaveStore {
     this.data.treasury.coins += coinsEarned;
     this.data.treasury.refinedIron += refinedIronEarned;
 
+    if (bossesKilled > 0) {
+      this.data.career.bossesSlain += bossesKilled;
+    }
     if (input.won && input.mode === 'development') {
       this.data.devWins += 1;
+    }
+    if (input.won && diffMode === 'hard') {
+      this.data.career.hardWins += 1;
     }
     if (input.mode === 'trial') {
       const trialScore = kills * 25 + bossesKilled * 200 + reactions * 15 + (input.won ? 500 : 0);
@@ -1013,6 +1629,7 @@ class SaveStore {
     }
 
     this.save();
+    this.evaluateSaveAchievements();
 
     return {
       won: input.won,
@@ -1034,8 +1651,56 @@ class SaveStore {
   resetAll(): void {
     this.data = createDefaultSave();
     this.save();
+    this.notifyListeners();
+  }
+
+  resetActiveProfileSave(): SaveData {
+    this.resetAll();
+    return this.data;
   }
 }
 
 export const saveStore = new SaveStore();
+
+// Wire native Steam Auto-Cloud hydrator into steamBridge without circular runtime imports
+steamBridge.registerSaveHydrator((rawJson: string) => saveStore.hydrateFromCloudJson(rawJson));
+
+// === Top-level helper exports ===
+
+export function getDisplaySettings(): DisplaySettings {
+  return saveStore.getDisplaySettings();
+}
+
+export function saveDisplaySettings(patch: Partial<DisplaySettings>): DisplaySettings {
+  return saveStore.saveDisplaySettings(patch);
+}
+
+export function getAchievementProgress(): AchievementProgress {
+  return saveStore.getAchievementProgress();
+}
+
+export function unlockAchievement(id: string): AchievementDef | null {
+  return saveStore.unlockAchievement(id);
+}
+
+export function evaluateSaveAchievements(): AchievementDef[] {
+  return saveStore.evaluateSaveAchievements();
+}
+
+export function recordCareerStat(patch: Partial<CareerStats>): AchievementDef[] {
+  return saveStore.recordCareerStat(patch);
+}
+
+export function exportSaveJsonFileContent(): string {
+  return saveStore.exportSaveJsonFileContent();
+}
+
+export function importSaveJsonFileContent(raw: string): SaveFileImportResult {
+  return saveStore.importSaveJsonFileContent(raw);
+}
+
+export function resetActiveProfileSave(): SaveData {
+  return saveStore.resetActiveProfileSave();
+}
+
 export { GEAR_DEFS };

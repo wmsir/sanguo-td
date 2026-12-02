@@ -1,0 +1,5 @@
+// Steamworks Local Development AppID Template
+// 1. Copy this file to `steam_appid.txt` beside `SanguoTD.exe` (Windows) or inside `SanguoTD.app/Contents/MacOS/` (macOS).
+// 2. Replace the Valve Spacewar sandbox AppID `480` below with your assigned Sanguo Frontline TD AppID from Steamworks Partner Portal.
+// 3. IMPORTANT: Do NOT ship `steam_appid.txt` inside final SteamPipe retail depots; Steam Client injects the live AppID on launch.
+480

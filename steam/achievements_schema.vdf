@@ -1,0 +1,423 @@
+// Steamworks Achievements & Stats Schema — Sanguo Frontline TD (烽火三国：阵防奇谋) v3.0.0
+// All 24 Steam API Names match `src/data/achievements.ts` (`ACH_*`) 1-for-1.
+// Import or configure under: Steamworks Partner Portal -> Stats & Achievements -> Achievements.
+
+"lang"
+{
+	"Language" "english"
+	"Tokens"
+	{
+		"NEW_ACHIEVEMENT_1_0_NAME"	"First Victory"
+		"NEW_ACHIEVEMENT_1_0_DESC"	"Win your first battle in Sanguo Frontline TD."
+		"NEW_ACHIEVEMENT_1_1_NAME"	"Hulao Pass Breached"
+		"NEW_ACHIEVEMENT_1_1_DESC"	"Clear the Battle of Hulao Pass in Campaign Defense."
+		"NEW_ACHIEVEMENT_1_2_NAME"	"Flames of Red Cliffs"
+		"NEW_ACHIEVEMENT_1_2_DESC"	"Clear the Battle of Red Cliffs and defeat Cao Cao's Warship."
+		"NEW_ACHIEVEMENT_1_3_NAME"	"Three-Star Grand Strategist"
+		"NEW_ACHIEVEMENT_1_3_DESC"	"Earn 3 stars on every campaign battle stage."
+		"NEW_ACHIEVEMENT_1_4_NAME"	"Unbroken Citadel"
+		"NEW_ACHIEVEMENT_1_4_DESC"	"Win any battle with 100% citadel durability intact."
+		"NEW_ACHIEVEMENT_1_5_NAME"	"Elemental Spark"
+		"NEW_ACHIEVEMENT_1_5_DESC"	"Trigger 10 elemental battlefield reactions."
+		"NEW_ACHIEVEMENT_1_6_NAME"	"Master of Elements"
+		"NEW_ACHIEVEMENT_1_6_DESC"	"Trigger 100 cumulative elemental reactions across campaigns."
+		"NEW_ACHIEVEMENT_1_7_NAME"	"Bond of Brotherhood"
+		"NEW_ACHIEVEMENT_1_7_DESC"	"Unleash your first Hero Synergy Combo Ultimate."
+		"NEW_ACHIEVEMENT_1_8_NAME"	"Synergy Virtuoso"
+		"NEW_ACHIEVEMENT_1_8_DESC"	"Unleash 10 cumulative Hero Synergy Combo Ultimates."
+		"NEW_ACHIEVEMENT_1_9_NAME"	"Vanquisher of Five Hundred"
+		"NEW_ACHIEVEMENT_1_9_DESC"	"Defeat 500 cumulative enemy troops."
+		"NEW_ACHIEVEMENT_1_10_NAME"	"Warlord Ascendant"
+		"NEW_ACHIEVEMENT_1_10_DESC"	"Destroy the eastern rival stronghold in Dual-Base Development Mode."
+		"NEW_ACHIEVEMENT_1_11_NAME"	"Master of Formations"
+		"NEW_ACHIEVEMENT_1_11_DESC"	"Deploy a classic Three Kingdoms battle formation in Development Mode."
+		"NEW_ACHIEVEMENT_1_12_NAME"	"Eagle-Eyed Recon"
+		"NEW_ACHIEVEMENT_1_12_DESC"	"Dispatch scouts or spies and obtain a verified enemy camp intel report."
+		"NEW_ACHIEVEMENT_1_13_NAME"	"Iron Counter-Intelligence"
+		"NEW_ACHIEVEMENT_1_13_DESC"	"Use patrolling Guard Hounds to expose and capture an enemy infiltrator."
+		"NEW_ACHIEVEMENT_1_14_NAME"	"Banner & Blade"
+		"NEW_ACHIEVEMENT_1_14_DESC"	"Plant a class rally war banner or customize troop quick commands."
+		"NEW_ACHIEVEMENT_1_15_NAME"	"Thunder of Xiaoyao Ford"
+		"NEW_ACHIEVEMENT_1_15_DESC"	"Achieve victory in the Historical Siege of Hefei."
+		"NEW_ACHIEVEMENT_1_16_NAME"	"Iron Ramparts of Chencang"
+		"NEW_ACHIEVEMENT_1_16_DESC"	"Achieve victory in the Historical Siege of Chencang."
+		"NEW_ACHIEVEMENT_1_17_NAME"	"Deluge of Fancheng"
+		"NEW_ACHIEVEMENT_1_17_DESC"	"Achieve victory in the Historical Siege of Fancheng."
+		"NEW_ACHIEVEMENT_1_18_NAME"	"Empty Fort Stratagem"
+		"NEW_ACHIEVEMENT_1_18_DESC"	"Turn back Sima Yi's army at Xicheng with the Empty Fort Stratagem."
+		"NEW_ACHIEVEMENT_1_19_NAME"	"Unyielding Vanguard"
+		"NEW_ACHIEVEMENT_1_19_DESC"	"Survive to Wave 10 or beyond in Endless Mode."
+		"NEW_ACHIEVEMENT_1_20_NAME"	"Trial of Warlords"
+		"NEW_ACHIEVEMENT_1_20_DESC"	"Complete the Boss Rush Warlord Trial."
+		"NEW_ACHIEVEMENT_1_21_NAME"	"Lightning Campaign"
+		"NEW_ACHIEVEMENT_1_21_DESC"	"Clear the Warlord Trial in under 150 seconds."
+		"NEW_ACHIEVEMENT_1_22_NAME"	"Imperial Armory Collector"
+		"NEW_ACHIEVEMENT_1_22_DESC"	"Collect at least 8 divine weapons or warhorse relics in the Armory."
+		"NEW_ACHIEVEMENT_1_23_NAME"	"Overlord Conqueror"
+		"NEW_ACHIEVEMENT_1_23_DESC"	"Win any battle on Overlord (Hard) difficulty."
+	}
+}
+
+"Achievements"
+{
+	"ACH_FIRST_VICTORY"
+	{
+		"name"			"ACH_FIRST_VICTORY"
+		"displayName"
+		{
+			"schinese"	"初战告捷"
+			"english"	"First Victory"
+		}
+		"description"
+		{
+			"schinese"	"在《烽火三国：阵防奇谋》中赢得首场战役胜利。"
+			"english"	"Win your first battle in Sanguo Frontline TD."
+		}
+		"hidden"		"0"
+	}
+	"ACH_HULAO_CLEAR"
+	{
+		"name"			"ACH_HULAO_CLEAR"
+		"displayName"
+		{
+			"schinese"	"虎牢关破"
+			"english"	"Hulao Pass Breached"
+		}
+		"description"
+		{
+			"schinese"	"在战役守城模式通关【虎牢关】。"
+			"english"	"Clear the Battle of Hulao Pass in Campaign Defense."
+		}
+		"hidden"		"0"
+	}
+	"ACH_CHIBI_CLEAR"
+	{
+		"name"			"ACH_CHIBI_CLEAR"
+		"displayName"
+		{
+			"schinese"	"赤壁焚舟"
+			"english"	"Flames of Red Cliffs"
+		}
+		"description"
+		{
+			"schinese"	"通关【赤壁之战】并击破曹操铁索连环大战船。"
+			"english"	"Clear the Battle of Red Cliffs and defeat Cao Cao's Warship."
+		}
+		"hidden"		"0"
+	}
+	"ACH_THREE_STARS_ALL"
+	{
+		"name"			"ACH_THREE_STARS_ALL"
+		"displayName"
+		{
+			"schinese"	"全图三星"
+			"english"	"Three-Star Grand Strategist"
+		}
+		"description"
+		{
+			"schinese"	"在所有经典战役关卡中均获得三星评价。"
+			"english"	"Earn 3 stars on every campaign battle stage."
+		}
+		"hidden"		"0"
+	}
+	"ACH_FLAWLESS_CITADEL"
+	{
+		"name"			"ACH_FLAWLESS_CITADEL"
+		"displayName"
+		{
+			"schinese"	"金汤不破"
+			"english"	"Unbroken Citadel"
+		}
+		"description"
+		{
+			"schinese"	"以主城 100% 满耐久赢得任意一场战役胜利。"
+			"english"	"Win any battle with 100% citadel durability intact."
+		}
+		"hidden"		"0"
+	}
+	"ACH_ELEMENTAL_SPARK"
+	{
+		"name"			"ACH_ELEMENTAL_SPARK"
+		"displayName"
+		{
+			"schinese"	"五行初鸣"
+			"english"	"Elemental Spark"
+		}
+		"description"
+		{
+			"schinese"	"累计触发 10 次火、风、水、雷战场元素反应。"
+			"english"	"Trigger 10 elemental battlefield reactions."
+		}
+		"hidden"		"0"
+	}
+	"ACH_ELEMENTAL_MASTER"
+	{
+		"name"			"ACH_ELEMENTAL_MASTER"
+		"displayName"
+		{
+			"schinese"	"天地奇谋"
+			"english"	"Master of Elements"
+		}
+		"description"
+		{
+			"schinese"	"累计触发 100 次火、风、水、雷元素连携反应。"
+			"english"	"Trigger 100 cumulative elemental reactions across campaigns."
+		}
+		"hidden"		"0"
+	}
+	"ACH_COMBO_DEBUT"
+	{
+		"name"			"ACH_COMBO_DEBUT"
+		"displayName"
+		{
+			"schinese"	"桃园齐心"
+			"english"	"Bond of Brotherhood"
+		}
+		"description"
+		{
+			"schinese"	"首次释放名将羁绊合击绝技。"
+			"english"	"Unleash your first Hero Synergy Combo Ultimate."
+		}
+		"hidden"		"0"
+	}
+	"ACH_COMBO_VIRTUOSO"
+	{
+		"name"			"ACH_COMBO_VIRTUOSO"
+		"displayName"
+		{
+			"schinese"	"合击宗师"
+			"english"	"Synergy Virtuoso"
+		}
+		"description"
+		{
+			"schinese"	"累计释放 10 次名将羁绊合击绝技。"
+			"english"	"Unleash 10 cumulative Hero Synergy Combo Ultimates."
+		}
+		"hidden"		"0"
+	}
+	"ACH_SLAYER_500"
+	{
+		"name"			"ACH_SLAYER_500"
+		"displayName"
+		{
+			"schinese"	"百战虎将"
+			"english"	"Vanquisher of Five Hundred"
+		}
+		"description"
+		{
+			"schinese"	"累计歼灭 500 名敌军将士。"
+			"english"	"Defeat 500 cumulative enemy troops."
+		}
+		"hidden"		"0"
+	}
+	"ACH_DEV_FIRST_WIN"
+	{
+		"name"			"ACH_DEV_FIRST_WIN"
+		"displayName"
+		{
+			"schinese"	"诸侯争霸"
+			"english"	"Warlord Ascendant"
+		}
+		"description"
+		{
+			"schinese"	"在 26 格诸侯双营发展模式中攻破东侧敌方大本营。"
+			"english"	"Destroy the eastern rival stronghold in Dual-Base Development Mode."
+		}
+		"hidden"		"0"
+	}
+	"ACH_CRANE_FLANK"
+	{
+		"name"			"ACH_CRANE_FLANK"
+		"displayName"
+		{
+			"schinese"	"奇阵破敌"
+			"english"	"Master of Formations"
+		}
+		"description"
+		{
+			"schinese"	"在发展模式中切换并运用经典三国战阵（鱼鳞/锋矢/鹤翼/聚兵）。"
+			"english"	"Deploy a classic Three Kingdoms battle formation in Development Mode."
+		}
+		"hidden"		"0"
+	}
+	"ACH_MASTER_SCOUT"
+	{
+		"name"			"ACH_MASTER_SCOUT"
+		"displayName"
+		{
+			"schinese"	"洞察秋毫"
+			"english"	"Eagle-Eyed Recon"
+		}
+		"description"
+		{
+			"schinese"	"派遣轻骑斥候或密探步兵侦察敌营，并成功核实东营真实军情。"
+			"english"	"Dispatch scouts or spies and obtain a verified enemy camp intel report."
+		}
+		"hidden"		"0"
+	}
+	"ACH_COUNTER_SPY"
+	{
+		"name"			"ACH_COUNTER_SPY"
+		"displayName"
+		{
+			"schinese"	"铜墙防谍"
+			"english"	"Iron Counter-Intelligence"
+		}
+		"description"
+		{
+			"schinese"	"部署营哨军犬识破并擒获潜入我营的敌方细作。"
+			"english"	"Use patrolling Guard Hounds to expose and capture an enemy infiltrator."
+		}
+		"hidden"		"0"
+	}
+	"ACH_MIXED_ARMS"
+	{
+		"name"			"ACH_MIXED_ARMS"
+		"displayName"
+		{
+			"schinese"	"旌旗立阵"
+			"english"	"Banner & Blade"
+		}
+		"description"
+		{
+			"schinese"	"在战场插立兵种集结战旗，或自定义分兵种快捷指挥方案。"
+			"english"	"Plant a class rally war banner or customize troop quick commands."
+		}
+		"hidden"		"0"
+	}
+	"ACH_SIEGE_HEFEI"
+	{
+		"name"			"ACH_SIEGE_HEFEI"
+		"displayName"
+		{
+			"schinese"	"逍遥津威"
+			"english"	"Thunder of Xiaoyao Ford"
+		}
+		"description"
+		{
+			"schinese"	"在历史名城攻防【合肥之战】中赢得胜利。"
+			"english"	"Achieve victory in the Historical Siege of Hefei."
+		}
+		"hidden"		"0"
+	}
+	"ACH_SIEGE_CHENCANG"
+	{
+		"name"			"ACH_SIEGE_CHENCANG"
+		"displayName"
+		{
+			"schinese"	"陈仓铁壁"
+			"english"	"Iron Ramparts of Chencang"
+		}
+		"description"
+		{
+			"schinese"	"在历史名城攻防【陈仓之战】中赢得胜利。"
+			"english"	"Achieve victory in the Historical Siege of Chencang."
+		}
+		"hidden"		"0"
+	}
+	"ACH_SIEGE_FANCHENG"
+	{
+		"name"			"ACH_SIEGE_FANCHENG"
+		"displayName"
+		{
+			"schinese"	"水淹七军"
+			"english"	"Deluge of Fancheng"
+		}
+		"description"
+		{
+			"schinese"	"在历史名城攻防【樊城之战】中赢得胜利。"
+			"english"	"Achieve victory in the Historical Siege of Fancheng."
+		}
+		"hidden"		"0"
+	}
+	"ACH_SIEGE_EMPTY_FORT"
+	{
+		"name"			"ACH_SIEGE_EMPTY_FORT"
+		"displayName"
+		{
+			"schinese"	"空城退敌"
+			"english"	"Empty Fort Stratagem"
+		}
+		"description"
+		{
+			"schinese"	"在【西城空城计】中令司马懿疑心拉满或成功击退魏军大阵。"
+			"english"	"Turn back Sima Yi's army at Xicheng with the Empty Fort Stratagem."
+		}
+		"hidden"		"1"
+	}
+	"ACH_ENDLESS_WAVE_10"
+	{
+		"name"			"ACH_ENDLESS_WAVE_10"
+		"displayName"
+		{
+			"schinese"	"烽火不息"
+			"english"	"Unyielding Vanguard"
+		}
+		"description"
+		{
+			"schinese"	"在无尽守城模式中坚守至第 10 波或以上。"
+			"english"	"Survive to Wave 10 or beyond in Endless Mode."
+		}
+		"hidden"		"0"
+	}
+	"ACH_TRIAL_CLEAR"
+	{
+		"name"			"ACH_TRIAL_CLEAR"
+		"displayName"
+		{
+			"schinese"	"群雄试炼"
+			"english"	"Trial of Warlords"
+		}
+		"description"
+		{
+			"schinese"	"通关【群雄试炼】首领连战模式。"
+			"english"	"Complete the Boss Rush Warlord Trial."
+		}
+		"hidden"		"0"
+	}
+	"ACH_TRIAL_SPEEDRUN"
+	{
+		"name"			"ACH_TRIAL_SPEEDRUN"
+		"displayName"
+		{
+			"schinese"	"兵贵神速"
+			"english"	"Lightning Campaign"
+		}
+		"description"
+		{
+			"schinese"	"在 150 秒内速通【群雄试炼】。"
+			"english"	"Clear the Warlord Trial in under 150 seconds."
+		}
+		"hidden"		"0"
+	}
+	"ACH_ARMORY_COLLECTOR"
+	{
+		"name"			"ACH_ARMORY_COLLECTOR"
+		"displayName"
+		{
+			"schinese"	"神兵盈库"
+			"english"	"Imperial Armory Collector"
+		}
+		"description"
+		{
+			"schinese"	"在神兵宝库中收藏至少 8 件传世神兵或绝世名驹。"
+			"english"	"Collect at least 8 divine weapons or warhorse relics in the Armory."
+		}
+		"hidden"		"0"
+	}
+	"ACH_OVERLORD_CONQUEROR"
+	{
+		"name"			"ACH_OVERLORD_CONQUEROR"
+		"displayName"
+		{
+			"schinese"	"霸主之巅"
+			"english"	"Overlord Conqueror"
+		}
+		"description"
+		{
+			"schinese"	"在最高难度【霸主】下赢得任意一场战役胜利。"
+			"english"	"Win any battle on Overlord (Hard) difficulty."
+		}
+		"hidden"		"0"
+	}
+}
