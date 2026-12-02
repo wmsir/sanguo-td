@@ -6,6 +6,11 @@ import {
   GrainOrb,
   HeroDef,
   HeroInstance,
+  RivalBaseBuildingSnap,
+  RivalBaseHeroSnap,
+  RivalBuildingInstance,
+  RivalHeroInstance,
+  SpyUnit,
   StatusEffect,
   TerrainType
 } from '../types';
@@ -3294,6 +3299,85 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     }
   }
 
+  // Enemy Level Strategy Buff VFX: Bronze-Gold Shield Halo (`shieldTimer`) & Charge Wind-Streaks (`chargeBuffTimer`)
+  if ((e.shieldTimer ?? 0) > 0) {
+    ctx.save();
+    const sPulse = 0.65 + 0.35 * Math.sin(time * 6.5 + e.uid);
+    const sr = e.isBoss ? 46 : isRam ? 36 : 27;
+    const scy = footY - spriteH * 0.48;
+
+    ctx.globalCompositeOperation = 'lighter';
+    const sg = ctx.createRadialGradient(e.x, scy, sr * 0.2, e.x, scy, sr * 1.15);
+    sg.addColorStop(0, 'rgba(255, 224, 128, 0.04)');
+    sg.addColorStop(0.7, `rgba(232, 182, 74, ${0.26 * sPulse})`);
+    sg.addColorStop(1, 'rgba(186, 126, 36, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(e.x, scy, sr * 1.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sculpted rotating bronze-gold octagonal shield ring
+    ctx.save();
+    ctx.translate(e.x, scy);
+    ctx.rotate(time * 1.2 + e.uid);
+    ctx.strokeStyle = `rgba(255, 218, 112, ${0.82 * sPulse})`;
+    ctx.lineWidth = e.isBoss ? 2.4 : 1.85;
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI * 2) / 8;
+      const vx = Math.cos(a) * sr;
+      const vy = Math.sin(a) * sr;
+      if (k === 0) ctx.moveTo(vx, vy);
+      else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+
+    // Crisp leading curved bronze shield arc on left (facing player fire)
+    ctx.strokeStyle = `rgba(255, 244, 186, ${0.88 * sPulse})`;
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(e.x - 4, scy, sr * 0.84, Math.PI * 0.65, Math.PI * 1.35);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if ((e.chargeBuffTimer ?? 0) > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const ccy = footY - spriteH * 0.45;
+    // Streaming amber-crimson speed wind-streaks flowing right behind leftward-charging enemy
+    for (let i = 0; i < 4; i++) {
+      const wp = (time * 3.8 + i * 0.25 + e.uid * 0.13) % 1;
+      const sy = ccy - 18 + i * 12 + Math.sin(time * 10 + i) * 2;
+      const xStart = e.x - 14 + wp * 16;
+      const len = (24 + (i % 2) * 14) * (e.isBoss ? 1.3 : 1);
+      const a = Math.sin(wp * Math.PI) * 0.82;
+      const wg = ctx.createLinearGradient(xStart, sy, xStart + len, sy);
+      wg.addColorStop(0, `rgba(255, 240, 172, ${a})`);
+      wg.addColorStop(0.55, `rgba(255, 146, 52, ${a * 0.72})`);
+      wg.addColorStop(1, 'rgba(255, 92, 36, 0)');
+      ctx.strokeStyle = wg;
+      ctx.lineWidth = i % 2 === 0 ? 2.2 : 1.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(xStart, sy);
+      ctx.quadraticCurveTo(xStart + len * 0.5, sy - 3, xStart + len, sy);
+      ctx.stroke();
+    }
+
+    // Leading aerodynamic charge slipstream arc ahead of unit
+    const coneA = 0.52 + 0.26 * Math.sin(time * 14 + e.uid);
+    ctx.strokeStyle = `rgba(255, 214, 118, ${coneA})`;
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.arc(e.x - 10, ccy, e.isBoss ? 34 : 22, Math.PI * 0.72, Math.PI * 1.28);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Elemental body visual cues (Burning flames / Rose Charm petals)
   const statusMap = e.statuses as Partial<Record<string, number>>;
   const charmTimer = statusMap.charm ?? 0;
@@ -5991,5 +6075,637 @@ export function drawLandFlameWave(
   }
 
   ctx.restore();
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// v2.7.0 Red-Alert Dual-Base: Rival Buildings, Rival Heroes & Stealth Spies
+// ---------------------------------------------------------------------------
+
+export type RivalBuildingRenderInput =
+  | RivalBuildingInstance
+  | (RivalBaseBuildingSnap & {
+      x: number;
+      y: number;
+      uid?: number;
+      hitFlash?: number;
+      disabledTimer?: number;
+    });
+
+export type RivalHeroRenderInput =
+  | RivalHeroInstance
+  | (RivalBaseHeroSnap & {
+      x: number;
+      y: number;
+      name?: string;
+      uid?: number;
+      hitFlash?: number;
+      disabledTimer?: number;
+      attackAnim?: number;
+      attackTimer?: number;
+      attackInterval?: number;
+    });
+
+/**
+ * Renders an eastern Enemy Development Base building (`RivalBuildingInstance`) either live
+ * (dark-crimson foundation pad, crimson enemy war pennant, rank badge, HP bar, cyan EMP arcs
+ * when sabotaged by a Spy) or as a semi-transparent cyan-slate tactical blueprint ghost when
+ * under Fog of War memory (`isGhost = true`).
+ */
+export function drawRivalBuildingSprite(
+  ctx: CanvasRenderingContext2D,
+  b: RivalBuildingRenderInput,
+  time: number,
+  isGhost = false
+): void {
+  const footY = b.y + 30;
+  const level = Math.max(1, Math.min(4, Number(b.level) || 1));
+  const seed = b.uid ?? b.row * 31 + b.col * 17;
+  const img = assets.get(`bld_${b.defId}` as AssetKey);
+  const scaleBoost = level >= 4 ? 1.12 : level === 3 ? 1.07 : level === 2 ? 1.03 : 1;
+
+  if (isGhost) {
+    // Fog-of-War Memory (`fog === 1`): semi-transparent cyan-slate tactical intel blueprint ghost
+    ctx.save();
+    ctx.fillStyle = 'rgba(18, 42, 54, 0.36)';
+    ctx.strokeStyle = 'rgba(126, 212, 232, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.ellipse(b.x, footY - 3, 40, 14.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (img) {
+      ctx.globalAlpha = 0.38;
+      drawBottomAnchoredSprite(ctx, img, b.x, footY, 84 * scaleBoost, 92 * scaleBoost, -1, 1, 0);
+      ctx.globalAlpha = 1;
+    }
+
+    // Subtle cyan holographic blueprint box frame around ghost silhouette
+    ctx.strokeStyle = 'rgba(120, 224, 242, 0.48)';
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([4, 4]);
+    ctx.strokeRect(b.x - 32, footY - 72, 64, 68);
+    ctx.setLineDash([]);
+
+    // Compact `情报` intel stamp badge
+    const tag = `情报·Lv.${level}`;
+    ctx.font = 'bold 9px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(tag).width + 10;
+    ctx.fillStyle = 'rgba(12, 32, 42, 0.86)';
+    ctx.beginPath();
+    ctx.roundRect(b.x - tw * 0.5, footY - 3, tw, 13, 4);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(120, 224, 242, 0.78)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#b4f0ff';
+    ctx.fillText(tag, b.x, footY + 3.8);
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+    return;
+  }
+
+  // Live Visible Rival Building (`fog === 2`): dark-crimson hostile pad + mirrored fortress art + crimson pennant
+  ctx.save();
+  const padGrad = ctx.createRadialGradient(b.x, footY - 2, 8, b.x, footY - 2, 45);
+  padGrad.addColorStop(0, 'rgba(84, 16, 20, 0.66)');
+  padGrad.addColorStop(0.65, 'rgba(64, 12, 16, 0.42)');
+  padGrad.addColorStop(1, 'rgba(42, 8, 10, 0)');
+  ctx.fillStyle = padGrad;
+  ctx.beginPath();
+  ctx.ellipse(b.x, footY - 2, 45, 16.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = level >= 3 ? 'rgba(255, 114, 108, 0.82)' : 'rgba(218, 62, 68, 0.72)';
+  ctx.lineWidth = level >= 3 ? 2.0 : 1.45;
+  ctx.beginPath();
+  ctx.ellipse(b.x, footY - 2.5, 39, 14.2, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  drawGroundShadow(ctx, b.x, footY, 39 + (level - 1) * 1.4, 14, 0.52);
+
+  let renderedH = 82;
+  const hitFlash = b.hitFlash ?? 0;
+  const disabledTimer = b.disabledTimer ?? 0;
+  const shakeX = hitFlash > 0 ? Math.sin(time * 48 + seed) * 1.8 : 0;
+
+  if (img) {
+    // Mirror horizontally (-1) so enemy towers/catapults face WEST toward the player!
+    const { drawH } = drawBottomAnchoredSprite(
+      ctx,
+      img,
+      b.x + shakeX,
+      footY,
+      84 * scaleBoost,
+      92 * scaleBoost,
+      -1,
+      1,
+      0
+    );
+    renderedH = drawH;
+
+    // Subtle crimson-lacquer enemy tint wash so hostile structures distinguish at a glance
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const rg = ctx.createRadialGradient(b.x, footY - renderedH * 0.46, 4, b.x, footY - renderedH * 0.46, 36);
+    rg.addColorStop(0, 'rgba(225, 42, 52, 0.16)');
+    rg.addColorStop(1, 'rgba(180, 18, 28, 0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(b.x, footY - renderedH * 0.46, 36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (hitFlash > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const fg = ctx.createRadialGradient(b.x, b.y, 4, b.x, b.y, 38);
+      fg.addColorStop(0, 'rgba(255, 200, 160, 0.56)');
+      fg.addColorStop(1, 'rgba(255, 80, 50, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Hostile Crimson War Pennant fluttering atop enemy structure
+  ctx.save();
+  const poleX = b.x - 22;
+  const poleY = footY - renderedH * 0.88;
+  ctx.fillStyle = '#361a18';
+  ctx.fillRect(poleX - 1, poleY, 2, 18);
+  drawFlutteringPennant(
+    ctx,
+    poleX - 0.5,
+    poleY + 1,
+    16,
+    8.5,
+    -1,
+    time,
+    seed * 1.5,
+    '#4a0c12',
+    '#d92632',
+    '#ffd678'
+  );
+  ctx.restore();
+
+  // Spy EMP / Sabotage Cyan Electric Arcs + `⚡瘫痪` Badge when disabledTimer > 0
+  if (disabledTimer > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const cy = footY - renderedH * 0.48;
+    for (let a = 0; a < 3; a++) {
+      const ang0 = time * 5.2 + a * 2.1 + seed;
+      const r0 = 26;
+      const x1 = b.x + Math.cos(ang0) * r0;
+      const y1 = cy + Math.sin(ang0) * (r0 * 0.72);
+      const x2 = b.x + Math.cos(ang0 + 1.5) * r0;
+      const y2 = cy + Math.sin(ang0 + 1.5) * (r0 * 0.72);
+      const mx = (x1 + x2) * 0.5 + Math.sin(time * 34 + a * 3) * 7;
+      const my = (y1 + y2) * 0.5 + Math.cos(time * 30 + a * 2) * 7;
+
+      ctx.strokeStyle = 'rgba(72, 232, 255, 0.86)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(mx, my);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(230, 252, 255, 0.92)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.save();
+    const empLabel = `⚡瘫痪 ${Math.ceil(disabledTimer)}s`;
+    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const ew = ctx.measureText(empLabel).width + 10;
+    const ey = footY - renderedH - 18;
+    ctx.fillStyle = 'rgba(8, 34, 48, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(b.x - ew * 0.5, ey - 7, ew, 14, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#62f2ff';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+    ctx.fillStyle = '#cbfaff';
+    ctx.fillText(empLabel, b.x, ey + 0.4);
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+  }
+
+  // Crimson Enemy Level Emblem (`敌·Lv.X`)
+  ctx.save();
+  const lvLabel = `敌·Lv.${level}`;
+  ctx.font = 'bold 9px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const lw = ctx.measureText(lvLabel).width + 9;
+  const ly = footY + 4.5;
+  ctx.fillStyle = 'rgba(54, 12, 16, 0.9)';
+  ctx.beginPath();
+  ctx.roundRect(b.x - lw * 0.5, ly - 6, lw, 12, 3.5);
+  ctx.fill();
+  ctx.strokeStyle = level >= 3 ? '#ff9668' : '#e84855';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.fillStyle = '#ffd2d6';
+  ctx.fillText(lvLabel, b.x, ly + 0.3);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+
+  // Enemy Building Crimson HP Bar
+  const hpPct = Math.max(0, Math.min(1, b.hp / Math.max(1, b.maxHp)));
+  const bw = 54;
+  const hpY = footY - renderedH - 6;
+  ctx.fillStyle = 'rgba(14, 6, 8, 0.88)';
+  ctx.fillRect(b.x - bw * 0.5 - 1, hpY, bw + 2, 6);
+  ctx.fillStyle = '#f0424e';
+  ctx.fillRect(b.x - bw * 0.5, hpY + 1, bw * hpPct, 4);
+}
+
+/**
+ * Renders an eastern Enemy Base Hero (`RivalHeroInstance`) facing WEST with a violet-crimson
+ * enemy warlord aura, enemy HP bar, `敌将·<名>` nameplate, and optional blueprint ghost mode.
+ */
+export function drawRivalHeroSprite(
+  ctx: CanvasRenderingContext2D,
+  h: RivalHeroRenderInput,
+  time: number,
+  isGhost = false
+): void {
+  const footY = h.y + 30;
+  const def = HERO_DEFS[h.defId];
+  const heroName = h.name ?? def?.name ?? h.defId;
+  const seed = h.uid ?? h.row * 37 + h.col * 19;
+  const img = assets.get(`hero_${h.defId}` as AssetKey);
+
+  if (isGhost) {
+    // Fog-of-War Memory (`fog === 1`): cyan-slate scouted hero intel silhouette
+    ctx.save();
+    ctx.fillStyle = 'rgba(24, 38, 52, 0.36)';
+    ctx.strokeStyle = 'rgba(148, 212, 240, 0.72)';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.ellipse(h.x, footY - 2, 28, 10.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (img) {
+      ctx.globalAlpha = 0.38;
+      drawBottomAnchoredSprite(ctx, img, h.x, footY, 88, 94, -1, 1, 0);
+      ctx.globalAlpha = 1;
+    }
+
+    const label = `情报·${heroName}`;
+    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(label).width + 10;
+    const by = Math.max(20, footY - 88);
+    ctx.fillStyle = 'rgba(14, 32, 44, 0.86)';
+    ctx.beginPath();
+    ctx.roundRect(h.x - tw * 0.5, by - 7, tw, 14, 4);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(128, 224, 244, 0.78)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#c4f2ff';
+    ctx.fillText(label, h.x, by + 0.4);
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+    return;
+  }
+
+  // Live Visible Rival Hero (`fog === 2`)
+  drawGroundShadow(ctx, h.x, footY, 27, 10, 0.48);
+
+  // Menacing Violet-Crimson Enemy Warlord Ground Aura (`紫红敌将光环`)
+  ctx.save();
+  const pulse = 0.62 + 0.38 * Math.sin(time * 5.2 + seed);
+  ctx.beginPath();
+  ctx.ellipse(h.x, footY - 2, 31, 11.5, 0, 0, Math.PI * 2);
+  const auraGrad = ctx.createRadialGradient(h.x, footY - 2, 4, h.x, footY - 2, 33);
+  auraGrad.addColorStop(0, 'rgba(186, 36, 128, 0.08)');
+  auraGrad.addColorStop(0.7, `rgba(196, 42, 116, ${0.34 * pulse})`);
+  auraGrad.addColorStop(1, 'rgba(255, 86, 124, 0.76)');
+  ctx.fillStyle = auraGrad;
+  ctx.fill();
+  ctx.strokeStyle = `rgba(240, 96, 168, ${0.86 * pulse})`;
+  ctx.lineWidth = 1.9;
+  ctx.stroke();
+  ctx.restore();
+
+  const attackAnim = h.attackAnim ?? 0;
+  const hitFlash = h.hitFlash ?? 0;
+  const disabledTimer = h.disabledTimer ?? 0;
+  const breath = Math.sin(time * 3.0 + seed);
+  const atkLungeX = attackAnim > 0 ? -Math.sin(Math.min(1, 1 - attackAnim / 0.4) * Math.PI) * 7.5 : 0;
+
+  if (img) {
+    drawBottomAnchoredSprite(
+      ctx,
+      img,
+      h.x + atkLungeX,
+      footY,
+      88,
+      96,
+      -(1 - breath * 0.01),
+      1 + breath * 0.018,
+      attackAnim > 0 ? -0.09 : 0
+    );
+
+    if (attackAnim > 0) {
+      drawHeroAttackWeaponOverlay(
+        ctx,
+        h.defId,
+        seed + 400000,
+        h.x,
+        h.y,
+        footY,
+        -1,
+        time,
+        h.attackTimer ?? 0,
+        h.attackInterval ?? 1.2,
+        attackAnim,
+        '#ff66a8'
+      );
+    }
+
+    if (hitFlash > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const fg = ctx.createRadialGradient(h.x, h.y - 6, 4, h.x, h.y - 6, 36);
+      fg.addColorStop(0, 'rgba(255, 190, 165, 0.56)');
+      fg.addColorStop(1, 'rgba(255, 65, 90, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(h.x, h.y - 6, 36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Cyan Spy Paralysis Arcs if disabled
+  if (disabledTimer > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = 'rgba(98, 240, 255, 0.85)';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.arc(h.x, footY - 42, 24 + Math.sin(time * 16) * 2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Enemy Hero Nameplate (`敌将·名`) & Crimson-Violet HP Bar
+  const barW = 58;
+  const bx = h.x - barW * 0.5;
+  const by = Math.max(24, footY - 94);
+  const hpPct = Math.max(0, Math.min(1, h.hp / Math.max(1, h.maxHp)));
+
+  ctx.save();
+  const label = disabledTimer > 0 ? `⚡敌将·${heroName}` : `敌将·${heroName}`;
+  ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  const tw = ctx.measureText(label).width + 10;
+  ctx.fillStyle = 'rgba(42, 10, 24, 0.9)';
+  ctx.beginPath();
+  ctx.roundRect(h.x - tw * 0.5, by - 15, tw, 14, 4);
+  ctx.fill();
+  ctx.strokeStyle = disabledTimer > 0 ? '#62f2ff' : '#f05a9a';
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+  ctx.fillStyle = disabledTimer > 0 ? '#ccf9ff' : '#ffc8df';
+  ctx.fillText(label, h.x, by - 4.8);
+
+  // Crimson-Violet HP Bar
+  ctx.fillStyle = 'rgba(14, 6, 10, 0.9)';
+  ctx.fillRect(bx - 1, by, barW + 2, 7.5);
+  ctx.strokeStyle = '#c44a7a';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(bx - 1, by, barW + 2, 7.5);
+  const hpGrad = ctx.createLinearGradient(bx, by, bx + barW, by);
+  hpGrad.addColorStop(0, '#c82046');
+  hpGrad.addColorStop(1, '#ff5c94');
+  ctx.fillStyle = hpGrad;
+  ctx.fillRect(bx, by + 1, barW * hpPct, 5.5);
+  ctx.restore();
+}
+
+/**
+ * Renders a stealthy Three Kingdoms night-infiltrator Spy (`暗青夜行斗笠潜行细作`)
+ * with semi-transparent cloaking, cyan qinggong footstep sonar ripples, and an amber
+ * circular detection warning arc (`👁 警戒`) when spotted near enemy watchtowers.
+ */
+export function drawSpySprite(
+  ctx: CanvasRenderingContext2D,
+  spy: SpyUnit,
+  time: number
+): void {
+  const footY = spy.y + 15;
+  const walkCycle = spy.phase * 1.45 + time * 8.5;
+  const strideSin = Math.sin(walkCycle);
+  const crouchBob = Math.abs(Math.sin(walkCycle)) * 2.2;
+
+  ctx.save();
+
+  // 1. Cyan Qinggong Light-Footwork Sonar Ripples (`青色轻功波纹`)
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 2; i++) {
+    const rp = (time * 1.35 + i * 0.5 + spy.uid * 0.13) % 1;
+    const rx = 10 + rp * 20;
+    const ry = 4 + rp * 7.5;
+    const ra = Math.sin(rp * Math.PI) * (spy.stealth ? 0.62 : 0.35);
+    ctx.strokeStyle = spy.infiltrated
+      ? `rgba(128, 255, 206, ${ra})`
+      : `rgba(76, 232, 245, ${ra})`;
+    ctx.lineWidth = 1.45 * (1 - rp * 0.4);
+    ctx.beginPath();
+    ctx.ellipse(spy.x, footY, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Subtle shadow & cloak transparency when stealthed
+  drawGroundShadow(ctx, spy.x, footY, 12, 4.5, spy.stealth ? 0.24 : 0.42);
+  ctx.globalAlpha = spy.stealth ? 0.62 + 0.08 * Math.sin(time * 6 + spy.uid) : 0.96;
+
+  ctx.save();
+  ctx.translate(spy.x, footY);
+
+  // 2. Swift Striding Night-Garb Legs
+  const drawSpyLeg = (hipX: number, swing: number, isFar: boolean) => {
+    const hipY = -14 - crouchBob * 0.5;
+    const kneeX = hipX + swing * 6.0;
+    const kneeY = -7.5 - Math.max(0, swing) * 2.4;
+    const footX = hipX + swing * 9.2;
+    const footPosY = Math.min(-0.8, -1.2 - Math.max(0, swing) * 3.8);
+    ctx.strokeStyle = isFar ? '#12222b' : '#1e3a47';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(hipX, hipY);
+    ctx.lineTo(kneeX, kneeY);
+    ctx.lineTo(footX, footPosY);
+    ctx.stroke();
+  };
+  drawSpyLeg(-1.5, -strideSin, true);
+  drawSpyLeg(1.5, strideSin, false);
+
+  // 3. Crouched Agile Torso + Fluttering Dark-Teal Night Cloak (`夜行衣披风`)
+  ctx.save();
+  ctx.translate(0, -14 - crouchBob);
+  ctx.rotate(0.24); // agile forward stealth lean
+
+  // Trailing wind-swept night cloak silhouette
+  const cloakFlutter = Math.sin(time * 12 + spy.uid) * 3.0;
+  const cloakGrad = ctx.createLinearGradient(-18, -12, 6, 4);
+  cloakGrad.addColorStop(0, '#0d1d26');
+  cloakGrad.addColorStop(0.55, '#193b4a');
+  cloakGrad.addColorStop(1, '#265c6e');
+  ctx.fillStyle = cloakGrad;
+  ctx.beginPath();
+  ctx.moveTo(-2, -13);
+  ctx.quadraticCurveTo(-13, -8 + cloakFlutter * 0.4, -20, -2 + cloakFlutter);
+  ctx.lineTo(-14, 3 + cloakFlutter * 0.5);
+  ctx.quadraticCurveTo(-6, 1, 3, -1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Fitted dark-indigo infiltrator tunic + cyan jade waist sash
+  ctx.fillStyle = '#183340';
+  ctx.beginPath();
+  ctx.roundRect(-4.5, -14, 9.6, 14.5, 3);
+  ctx.fill();
+  ctx.fillStyle = '#4de8f0';
+  ctx.fillRect(-4.5, -5.2, 9.6, 1.8);
+
+  // Glinting cyan-steel spy dagger / intel bamboo tube held forward
+  ctx.strokeStyle = '#9cf8ff';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(4, -7.5);
+  ctx.lineTo(13, -5.0);
+  ctx.stroke();
+
+  // Masked face & keen glowing cyan-amber eyes beneath bamboo hat
+  ctx.fillStyle = '#142026';
+  ctx.beginPath();
+  ctx.arc(1.2, -17.5, 4.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#8ef8ff';
+  ctx.beginPath();
+  ctx.arc(3.4, -17.6, 0.9, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 4. Iconic Wide Dark-Teal Bamboo Conical Hat (`暗青斗笠`)
+  const hatGrad = ctx.createLinearGradient(-13, -24, 13, -18);
+  hatGrad.addColorStop(0, '#2c5b69');
+  hatGrad.addColorStop(0.5, '#173642');
+  hatGrad.addColorStop(1, '#0b1c24');
+  ctx.fillStyle = hatGrad;
+  ctx.beginPath();
+  ctx.moveTo(-13.5, -18.8);
+  ctx.quadraticCurveTo(0.8, -26.5, 13.5, -18.8);
+  ctx.quadraticCurveTo(0.8, -16.8, -13.5, -18.8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(116, 236, 246, 0.65)';
+  ctx.lineWidth = 0.95;
+  ctx.stroke();
+
+  ctx.restore(); // torso
+  ctx.restore(); // local transform
+  ctx.globalAlpha = 1;
+
+  // 5. Overhead Compact Spy Tag / Urgent Amber Detection Arc (`👁 警戒`) when spotted by towers!
+  if (spy.detectionProgress > 0.02) {
+    const det = Math.max(0, Math.min(1, spy.detectionProgress));
+    const gy = footY - 46;
+    const gr = 10.5;
+
+    ctx.fillStyle = 'rgba(24, 12, 6, 0.88)';
+    ctx.beginPath();
+    ctx.arc(spy.x, gy, gr, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Background track
+    ctx.strokeStyle = 'rgba(255, 168, 66, 0.25)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(spy.x, gy, gr - 1.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Amber-to-crimson filling警戒 progress arc
+    ctx.strokeStyle = det > 0.7 ? '#ff4d4d' : '#ffad38';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(spy.x, gy, gr - 1.5, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * det);
+    ctx.stroke();
+
+    ctx.font = 'bold 10px "Segoe UI Emoji", "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffe599';
+    ctx.fillText('👁', spy.x, gy + 0.6);
+
+    const warnLabel = '👁 警戒';
+    ctx.font = 'bold 9px "Microsoft YaHei", sans-serif';
+    const ww = ctx.measureText(warnLabel).width + 8;
+    ctx.fillStyle = 'rgba(72, 24, 6, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(spy.x - ww * 0.5, gy - 23, ww, 13, 3.5);
+    ctx.fill();
+    ctx.strokeStyle = '#ff9c38';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#ffdf9e';
+    ctx.fillText(warnLabel, spy.x, gy - 16.2);
+    ctx.textBaseline = 'alphabetic';
+  } else {
+    const tag = spy.infiltrated ? '细作·潜入' : '细作·潜行';
+    ctx.font = 'bold 8.5px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(tag).width + 8;
+    const ty = footY - 40;
+    ctx.fillStyle = 'rgba(8, 28, 36, 0.84)';
+    ctx.beginPath();
+    ctx.roundRect(spy.x - tw * 0.5, ty - 6, tw, 12, 3.5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(98, 238, 248, 0.72)';
+    ctx.lineWidth = 0.95;
+    ctx.stroke();
+    ctx.fillStyle = '#b4f8ff';
+    ctx.fillText(tag, spy.x, ty + 0.3);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  // HP bar if spy took damage
+  if (spy.hp < spy.maxHp) {
+    const bw = 28;
+    ctx.fillStyle = 'rgba(0,0,0,0.82)';
+    ctx.fillRect(spy.x - bw * 0.5, footY - 31, bw, 4);
+    ctx.fillStyle = '#56f0e8';
+    ctx.fillRect(spy.x - bw * 0.5 + 0.5, footY - 30.5, (bw - 1) * Math.max(0, spy.hp / Math.max(1, spy.maxHp)), 3);
+  }
+
   ctx.restore();
 }

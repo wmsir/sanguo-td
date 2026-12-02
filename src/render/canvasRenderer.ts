@@ -5,16 +5,13 @@ import { sound } from '../engine/audio';
 import {
   CELL_H,
   CELL_W,
-  COLS,
-  ENEMY_FORTRESS_X,
   GameEngine,
   GRID_X,
   GRID_Y,
   PLAYER_CITADEL_X,
   ROWS,
   STAGE_H,
-  VIEW_W,
-  WORLD_W
+  VIEW_W
 } from '../engine/game';
 import { AssetKey, assets } from './assets';
 import {
@@ -26,8 +23,11 @@ import {
   drawHeroSprite,
   drawLandFlameWave,
   drawResourceOrb,
+  drawRivalBuildingSprite,
+  drawRivalHeroSprite,
   drawSiegeTacticVfx,
   drawSiegeWallEmbellishments,
+  drawSpySprite,
   drawStrategicOutpost,
   drawSupplyCrate,
   drawWastelandPlot
@@ -35,7 +35,7 @@ import {
 
 // Pre-seeded ambient dust & drifting battle embers across wide world
 const AMBIENT_MOTES = Array.from({ length: 42 }, (_, i) => ({
-  x: (i * 211) % WORLD_W,
+  x: (i * 211) % 3224,
   y: (i * 89) % STAGE_H,
   vx: 10 + (i % 5) * 4.5,
   vy: -4 - (i % 3) * 3,
@@ -43,30 +43,34 @@ const AMBIENT_MOTES = Array.from({ length: 42 }, (_, i) => ({
   isEmber: i % 3 === 0
 }));
 
-// Cached seamless 2080x560 stitched panoramas keyed per mapTheme+src:
-// Left Han Citadel strictly inside [0..212], Open Loess/Valley/River Battlefield across [212..1806] (ZERO wall overlap under col 0..14!),
-// Right Enemy Palisade strictly inside [1806..2080].
+// Cached seamless stitched panoramas keyed per mapTheme+worldW+enemyFortressX+src:
+// Supports both 15-col Classic (2080x560) and 26-col Red-Alert Dual-Base (3224x560) with ZERO internal seams!
 const cachedPanoramas = new Map<string, HTMLCanvasElement>();
 
-function getStitchedPanorama(mapImg: HTMLImageElement, cacheKey: string): HTMLCanvasElement {
-  const fullKey = `${cacheKey}|${mapImg.src}`;
+function getStitchedPanorama(
+  mapImg: HTMLImageElement,
+  cacheKey: string,
+  worldW: number,
+  enemyFortressX: number
+): HTMLCanvasElement {
+  const fullKey = `${cacheKey}|${worldW}|${enemyFortressX}|${mapImg.src}`;
   const hit = cachedPanoramas.get(fullKey);
   if (hit) return hit;
 
   const off = document.createElement('canvas');
-  off.width = WORLD_W;
+  off.width = worldW;
   off.height = STAGE_H;
   const octx = off.getContext('2d')!;
 
   const iw = mapImg.naturalWidth;
   const ih = mapImg.naturalHeight;
 
-  // 1. Draw Seamless Open Battlefield Band wider [160 .. 1860] underneath first!
-  // Alternating mirrored segments of the pure mid-field band [0.22..0.76] guarantee zero internal seams!
+  // 1. Seamless Open Battlefield Band [160 .. enemyFortressX + 56] underneath both feathered walls!
+  // Alternating mirrored segments of the pure mid-field band [0.22..0.76] guarantee zero internal seams at any width!
   const srcMidX = Math.round(iw * 0.22);
   const srcMidW = Math.round(iw * 0.54);
   const fieldStart = 160;
-  const fieldEnd = 1860;
+  const fieldEnd = Math.min(worldW, enemyFortressX + 56);
   const segW = 425;
   let segIdx = 0;
   for (let dx = fieldStart; dx < fieldEnd; dx += segW) {
@@ -83,7 +87,7 @@ function getStitchedPanorama(mapImg: HTMLImageElement, cacheKey: string): HTMLCa
     segIdx++;
   }
 
-  // 2. Alpha-Feathered Left Han Citadel Wall [0 .. 228] (solid wall 0..178, smooth 50px alpha feather 178..228 -> ZERO cut seam!)
+  // 2. Alpha-Feathered Left Han Citadel Wall [0 .. 228] (solid wall 0..178, smooth 50px alpha feather)
   const leftDstW = 228;
   const srcLeftW = Math.round(iw * 0.19);
   const leftTmp = document.createElement('canvas');
@@ -100,9 +104,9 @@ function getStitchedPanorama(mapImg: HTMLImageElement, cacheKey: string): HTMLCa
   lctx.fillRect(0, 0, leftDstW, STAGE_H);
   octx.drawImage(leftTmp, 0, 0);
 
-  // 3. Alpha-Feathered Right Enemy Palisade [1784 .. 2080] (smooth 52px alpha feather 1784..1836, solid palisade 1836..2080 -> ZERO cut seam!)
-  const rightDstX = 1784;
-  const rightDstW = WORLD_W - rightDstX; // 296px
+  // 3. Alpha-Feathered Right Enemy Palisade [enemyFortressX - 24 .. worldW] (smooth 52px alpha feather)
+  const rightDstX = Math.max(240, enemyFortressX - 24);
+  const rightDstW = Math.max(64, worldW - rightDstX);
   const srcRightX = Math.round(iw * 0.785);
   const rightTmp = document.createElement('canvas');
   rightTmp.width = rightDstW;
@@ -112,7 +116,7 @@ function getStitchedPanorama(mapImg: HTMLImageElement, cacheKey: string): HTMLCa
   rctx.globalCompositeOperation = 'destination-in';
   const rightFade = rctx.createLinearGradient(0, 0, rightDstW, 0);
   rightFade.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  rightFade.addColorStop(52 / rightDstW, 'rgba(0, 0, 0, 1)');
+  rightFade.addColorStop(Math.min(0.45, 52 / rightDstW), 'rgba(0, 0, 0, 1)');
   rightFade.addColorStop(1, 'rgba(0, 0, 0, 1)');
   rctx.fillStyle = rightFade;
   rctx.fillRect(0, 0, rightDstW, STAGE_H);
@@ -124,19 +128,39 @@ function getStitchedPanorama(mapImg: HTMLImageElement, cacheKey: string): HTMLCa
   contrastWash.addColorStop(0.5, 'rgba(20, 14, 9, 0.05)');
   contrastWash.addColorStop(1, 'rgba(14, 9, 6, 0.22)');
   octx.fillStyle = contrastWash;
-  octx.fillRect(0, 0, WORLD_W, STAGE_H);
+  octx.fillRect(0, 0, worldW, STAGE_H);
 
-  // Subtle strategic sector divider markers (Home | Mid Frontline | Enemy Outskirts)
+  // Strategic sector divider markers (Classic 15-col: [5, 10]; Dual-Base 26-col: [9, 17])
+  const isDualBase = worldW > 2400;
   octx.save();
-  octx.strokeStyle = 'rgba(255, 224, 155, 0.14)';
-  octx.lineWidth = 1.5;
+  octx.strokeStyle = isDualBase ? 'rgba(255, 220, 138, 0.22)' : 'rgba(255, 224, 155, 0.14)';
+  octx.lineWidth = isDualBase ? 1.8 : 1.5;
   octx.setLineDash([8, 8]);
-  for (const sectorCol of [5, 10]) {
+  for (const sectorCol of isDualBase ? [9, 17] : [5, 10]) {
     const sx = GRID_X + sectorCol * CELL_W;
     octx.beginPath();
     octx.moveTo(sx, GRID_Y);
     octx.lineTo(sx, GRID_Y + ROWS * CELL_H);
     octx.stroke();
+  }
+  octx.setLineDash([]);
+
+  // Soft parchment-gold sector headers on 26-col Dual-Base Development Map
+  if (isDualBase) {
+    const zones = [
+      { label: '西 · 我方基地', cx: GRID_X + 4.5 * CELL_W, color: 'rgba(144, 240, 186, 0.62)' },
+      { label: '中 · 战略争夺区', cx: GRID_X + 13 * CELL_W, color: 'rgba(255, 224, 136, 0.64)' },
+      { label: '东 · 敌方基地', cx: GRID_X + 21.5 * CELL_W, color: 'rgba(255, 150, 156, 0.62)' }
+    ];
+    octx.font = 'bold 12px "Microsoft YaHei", serif';
+    octx.textAlign = 'center';
+    for (const z of zones) {
+      octx.strokeStyle = 'rgba(12, 8, 5, 0.72)';
+      octx.lineWidth = 3;
+      octx.strokeText(z.label, z.cx, GRID_Y - 9);
+      octx.fillStyle = z.color;
+      octx.fillText(z.label, z.cx, GRID_Y - 9);
+    }
   }
   octx.restore();
 
@@ -172,36 +196,34 @@ export function renderGame(
   ctx.scale(game.cameraZoom, game.cameraZoom);
   ctx.translate(-game.cameraX, -game.cameraY);
 
-  // 1. Photorealistic 2.5D Wide Biome Panorama Base (2080x560 seamless Han Citadel -> 15-col Battlefield -> Enemy Fortress)
+  // 1. Photorealistic 2.5D Wide Biome Panorama Base (15-col 2080x560 or 26-col 3224x560 seamless Dual-Base!)
+  const worldW = game.worldW;
+  const enemyFortressX = game.enemyFortressX;
   const themeKey =
     game.selectedMapTheme === 'loess_pass'
       ? 'map_base'
       : (`map_${game.selectedMapTheme}` as AssetKey);
   const mapImg = assets.get(themeKey) ?? assets.get('map_base');
   if (mapImg) {
-    const pano = getStitchedPanorama(mapImg, game.selectedMapTheme);
-    const visX = Math.max(0, Math.min(WORLD_W, Math.floor(game.cameraX) - 2));
-    const visW = Math.min(WORLD_W - visX, Math.ceil(game.getVisibleWorldW()) + 6);
-    ctx.drawImage(pano, visX, 0, visW, STAGE_H, visX, 0, visW, STAGE_H);
+    const pano = getStitchedPanorama(mapImg, game.selectedMapTheme, worldW, enemyFortressX);
+    const visX = Math.max(0, Math.min(worldW, Math.floor(game.cameraX) - 2));
+    const visEnd = Math.min(worldW, Math.ceil(game.cameraX + game.getVisibleWorldW()) + 4);
+    const visW = Math.max(0, visEnd - visX);
+    if (visW > 0) {
+      ctx.drawImage(pano, visX, 0, visW, STAGE_H, visX, 0, visW, STAGE_H);
+    }
   } else {
-    const bg = ctx.createLinearGradient(0, 0, WORLD_W, STAGE_H);
+    const bg = ctx.createLinearGradient(0, 0, worldW, STAGE_H);
     bg.addColorStop(0, '#30251a');
     bg.addColorStop(0.5, '#3d3021');
     bg.addColorStop(1, '#261a16');
     ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, WORLD_W, STAGE_H);
+    ctx.fillRect(0, 0, worldW, STAGE_H);
   }
 
-  // Subtle carved top/bottom parchment border lines when zoomed out to grand strategic view
+  // Sculpted Antique Bronze Scroll Sandtable Frame & Coordinate Ticks when zoomed out (< 0.995x, down to 0.22x!)
   if (game.cameraZoom < 0.995) {
-    ctx.strokeStyle = 'rgba(184, 138, 62, 0.5)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, 1);
-    ctx.lineTo(WORLD_W, 1);
-    ctx.moveTo(0, STAGE_H - 1);
-    ctx.lineTo(WORLD_W, STAGE_H - 1);
-    ctx.stroke();
+    drawSandtableScrollFrame(ctx, game, worldW);
   }
 
   // 2. Photorealistic Special Terrain Tiles (Water Shoals, Oil Grass, Stone Highlands) + Tactical Grid Markers
@@ -221,7 +243,7 @@ export function renderGame(
   // 3a. Historical Siege City Gatehouse Plaque, Battlement Shields & Scenario Ambiance
   if (game.gameMode === 'siege') {
     const siegeInfo = game.getSiegeHudInfo();
-    const wallX = game.siegeRole === 'defender' ? PLAYER_CITADEL_X : ENEMY_FORTRESS_X;
+    const wallX = game.siegeRole === 'defender' ? PLAYER_CITADEL_X : enemyFortressX;
     drawSiegeWallEmbellishments(
       ctx,
       game.siegeScenarioId,
@@ -234,8 +256,9 @@ export function renderGame(
     );
   }
 
-  // 3b. Incoming Enemy Lane Warnings (2.4s tactical telegraph before spawns)
+  // 3b. Incoming Enemy Lane Warnings & Level Strategy Lane Formation Alert
   drawIncomingWarnings(ctx, game, timeSec);
+  drawStrategyLaneAlert(ctx, game, timeSec);
 
   // 4. Synergy Bond Energy Leylines & Multi-Hero Co-op Focus Fire Arcs
   drawSynergyLines(ctx, game, timeSec);
@@ -250,9 +273,10 @@ export function renderGame(
   drawRepositionPreview(ctx, game, timeSec);
   drawCommanderReticle(ctx, game, timeSec);
 
-  // 6. Depth-sorted 2.5D Entities (Buildings, Artisans, Heroes, Allies, Enemies)
+  // 6. Depth-sorted 2.5D Entities (Player Buildings/Heroes/Allies + Rival Base/Ghosts + Visible Enemies)
   type DrawItem = { y: number; fn: () => void };
   const items: DrawItem[] = [];
+  const fogActive = game.isFogActive();
 
   for (const b of game.buildings) {
     const isSel = game.inspect?.kind === 'building' && game.inspect.uid === b.uid;
@@ -268,6 +292,27 @@ export function renderGame(
         })
     });
   }
+  // Live visible Eastern Rival Base Buildings (`fog === 2`)
+  for (const rb of game.rivalBuildings) {
+    if (rb.hp <= 0) continue;
+    if (fogActive && game.getFogAtCell(rb.row, rb.col) < 2) continue;
+    items.push({
+      y: rb.y,
+      fn: () => drawRivalBuildingSprite(ctx, rb, timeSec, false)
+    });
+  }
+  // Scouted Blueprint Ghost Buildings in Fog Memory (`fog === 1`)
+  if (fogActive) {
+    for (const sb of game.scoutedRivalBuildings) {
+      if (game.getFogAtCell(sb.row, sb.col) !== 1) continue;
+      const center = game.cellCenter(sb.row, sb.col);
+      items.push({
+        y: center.y,
+        fn: () => drawRivalBuildingSprite(ctx, { ...sb, x: center.x, y: center.y }, timeSec, true)
+      });
+    }
+  }
+
   for (const art of game.artisans) {
     items.push({
       y: art.y + 0.5,
@@ -286,6 +331,27 @@ export function renderGame(
       fn: () => drawHeroSprite(ctx, h, timeSec, isSel, terrain, h.gearVisual, isSpeaking)
     });
   }
+  // Live visible Eastern Rival Base Heroes (`fog === 2`)
+  for (const rh of game.rivalHeroes) {
+    if (rh.hp <= 0) continue;
+    if (fogActive && game.getFogAtCell(rh.row, rh.col) < 2) continue;
+    items.push({
+      y: rh.y + 1,
+      fn: () => drawRivalHeroSprite(ctx, rh, timeSec, false)
+    });
+  }
+  // Scouted Blueprint Ghost Heroes in Fog Memory (`fog === 1`)
+  if (fogActive) {
+    for (const sh of game.scoutedRivalHeroes) {
+      if (game.getFogAtCell(sh.row, sh.col) !== 1) continue;
+      const center = game.cellCenter(sh.row, sh.col);
+      items.push({
+        y: center.y + 1,
+        fn: () => drawRivalHeroSprite(ctx, { ...sh, x: center.x, y: center.y }, timeSec, true)
+      });
+    }
+  }
+
   for (const a of game.allies) {
     items.push({
       y: a.y + 2,
@@ -293,6 +359,8 @@ export function renderGame(
     });
   }
   for (const e of game.enemies) {
+    // Strictly hide enemies shrouded inside unexplored/memory Fog of War (`fog < 2`)!
+    if (fogActive && game.getFogAtWorld(e.x, e.y) < 2) continue;
     items.push({
       y: e.y + 3,
       fn: () => drawEnemySprite(ctx, e, timeSec)
@@ -306,7 +374,7 @@ export function renderGame(
   // 6b. Tactical Full-Army Focus Target Reticle (🎯 全军集火)
   if (game.focusEnemyUid !== null) {
     const focused = game.enemies.find((e) => e.uid === game.focusEnemyUid && e.hp > 0);
-    if (focused) {
+    if (focused && (!fogActive || game.getFogAtWorld(focused.x, focused.y) >= 2)) {
       drawFocusTargetMarker(ctx, focused.x, focused.y, focused.isBoss, timeSec);
     }
   }
@@ -321,6 +389,18 @@ export function renderGame(
   for (const crate of game.crates) {
     if (!crate.collected) {
       drawSupplyCrate(ctx, crate, timeSec);
+    }
+  }
+
+  // 8b. Ink-Wash War Fog Layer + Spy Reconnaissance Scan Frame (Dual-Base Development Mode)
+  if (fogActive) {
+    drawFogOfWar(ctx, game, timeSec);
+  }
+
+  // 8c. Stealth Spies (`game.spies`) rendered crisp above Fog of War so player tracks infiltration!
+  for (const sp of game.spies) {
+    if (sp.hp > 0) {
+      drawSpySprite(ctx, sp, timeSec);
     }
   }
 
@@ -409,22 +489,296 @@ export function renderGame(
   ctx.restore();
 }
 
+function drawSandtableScrollFrame(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  worldW: number
+): void {
+  const invZ = 1 / Math.max(0.22, game.cameraZoom);
+  const strokeW = Math.min(8, Math.max(2, 2.0 * invZ));
+
+  ctx.save();
+  // Carved antique bronze outer scroll frame surrounding the full battlefield
+  ctx.strokeStyle = 'rgba(214, 168, 86, 0.72)';
+  ctx.lineWidth = strokeW;
+  ctx.strokeRect(0, 0, worldW, STAGE_H);
+
+  // Delicate inner champagne rule inset
+  ctx.strokeStyle = 'rgba(255, 232, 168, 0.32)';
+  ctx.lineWidth = Math.max(1, strokeW * 0.4);
+  ctx.strokeRect(strokeW * 1.4, strokeW * 1.4, worldW - strokeW * 2.8, STAGE_H - strokeW * 2.8);
+
+  // Left & Right scroll roller wood-and-bronze end bars
+  const rollerW = Math.min(26, Math.max(10, 10 * invZ * 0.55));
+  const rGradL = ctx.createLinearGradient(-rollerW, 0, 0, 0);
+  rGradL.addColorStop(0, '#3a2210');
+  rGradL.addColorStop(0.5, '#9e7236');
+  rGradL.addColorStop(1, '#2a180c');
+  ctx.fillStyle = rGradL;
+  ctx.fillRect(-rollerW, -4, rollerW, STAGE_H + 8);
+  ctx.fillRect(worldW, -4, rollerW, STAGE_H + 8);
+
+  // Top tactical coordinate ruler column ticks (1..gridCols)
+  const cols = game.gridCols;
+  const tickStep = cols > 18 && game.cameraZoom < 0.42 ? 2 : 1;
+  const fontSize = Math.min(28, Math.max(10, Math.round(10 * invZ * 0.75)));
+  ctx.font = `bold ${fontSize}px "Consolas", "Microsoft YaHei", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(242, 212, 146, 0.72)';
+  ctx.strokeStyle = 'rgba(214, 168, 86, 0.42)';
+  ctx.lineWidth = Math.max(1, 1.1 * invZ);
+
+  for (let c = 0; c < cols; c += tickStep) {
+    const cx = GRID_X + c * CELL_W + CELL_W * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(cx, 0);
+    ctx.lineTo(cx, Math.min(18, 7 * invZ));
+    ctx.stroke();
+    ctx.fillText(`${c + 1}`, cx, -Math.min(14, 6 * invZ));
+  }
+  ctx.restore();
+}
+
+function drawStrategyLaneAlert(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+  const row = game.activeStrategyLane;
+  if (row < 0 || row >= ROWS || game.activeStrategyAlertTimer <= 0) return;
+
+  const yTop = GRID_Y + row * CELL_H;
+  const cy = yTop + CELL_H * 0.5;
+  const xEnd = game.enemyFortressX;
+  const laneW = xEnd - GRID_X;
+  const pulse = 0.55 + 0.45 * Math.sin(time * 10);
+  const fade = Math.min(1, game.activeStrategyAlertTimer / 0.65);
+
+  ctx.save();
+  ctx.globalAlpha = fade;
+
+  // Warm pulsing amber-gold tactical corridor highlight across targeted lane
+  const bg = ctx.createLinearGradient(GRID_X, cy, xEnd, cy);
+  bg.addColorStop(0, `rgba(255, 176, 52, ${0.06 * pulse})`);
+  bg.addColorStop(0.55, `rgba(255, 168, 42, ${0.15 * pulse})`);
+  bg.addColorStop(1, `rgba(255, 118, 36, ${0.26 * pulse})`);
+  ctx.fillStyle = bg;
+  ctx.fillRect(GRID_X, yTop + 4, laneW, CELL_H - 8);
+
+  // Dashed amber corridor rails
+  ctx.strokeStyle = `rgba(255, 206, 92, ${0.62 * pulse})`;
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([10, 8]);
+  ctx.lineDashOffset = time * 48;
+  ctx.strokeRect(GRID_X + 2, yTop + 4, laneW - 4, CELL_H - 8);
+  ctx.setLineDash([]);
+
+  // 3 scrolling bold amber-gold leftward assault chevron arrows along the lane
+  for (let i = 0; i < 3; i++) {
+    const prog = (time * 0.58 + i / 3) % 1;
+    const ax = xEnd - 40 - prog * (laneW - 120);
+    const arrowA = Math.sin(prog * Math.PI) * 0.92;
+    ctx.save();
+    ctx.globalAlpha = fade * arrowA;
+    ctx.fillStyle = 'rgba(255, 178, 48, 0.92)';
+    ctx.strokeStyle = '#fff0b2';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(ax - 18, cy);
+    ctx.lineTo(ax + 6, cy - 15);
+    ctx.lineTo(ax - 1, cy);
+    ctx.lineTo(ax + 6, cy + 15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Crisp amber strategy formation alert banner near right approach
+  const label = `⚠ 敌军变阵 · 第 ${row + 1} 路突袭`;
+  ctx.font = 'bold 11.5px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(label).width + 18;
+  const tagX = Math.max(GRID_X + tw * 0.5 + 16, xEnd - 156);
+  ctx.fillStyle = 'rgba(66, 30, 8, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(tagX - tw * 0.5, cy - 11, tw, 22, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.fillStyle = '#fff2c2';
+  ctx.fillText(label, tagX, cy + 0.5);
+  ctx.textBaseline = 'alphabetic';
+
+  ctx.restore();
+}
+
+function drawFogOfWar(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+  const cols = game.gridCols;
+  const worldW = game.worldW;
+  const enemyFortressX = game.enemyFortressX;
+
+  ctx.save();
+
+  let eastUnexploredCount = 0;
+  let eastTotalCount = 0;
+
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < cols; c++) {
+      const fog = game.getFogAtCell(r, c);
+      if (c >= 17) {
+        eastTotalCount++;
+        if (fog === 0) eastUnexploredCount++;
+      }
+      if (fog === 2) continue;
+
+      const x = GRID_X + c * CELL_W;
+      const y = GRID_Y + r * CELL_H;
+
+      if (fog === 1) {
+        // Memory / Scouted Fog (`fog === 1`): soft translucent dark-slate mist keeping cyan blueprints legible
+        ctx.fillStyle = 'rgba(12, 17, 24, 0.36)';
+        ctx.fillRect(x, y, CELL_W + 0.5, CELL_H + 0.5);
+      } else {
+        // Unexplored Deep Ink-Wash Fog (`fog === 0`)
+        ctx.fillStyle = 'rgba(9, 11, 15, 0.84)';
+        ctx.fillRect(x, y, CELL_W + 0.5, CELL_H + 0.5);
+
+        // Soft drifting Three Kingdoms ink-cloud swirl (pure radial gradient, zero ctx.filter)
+        const driftX = Math.sin(time * 0.45 + r * 1.9 + c * 0.85) * 14;
+        const driftY = Math.cos(time * 0.38 + r * 1.3 + c * 1.1) * 8;
+        const cx = x + CELL_W * 0.5 + driftX;
+        const cy = y + CELL_H * 0.5 + driftY;
+        const cg = ctx.createRadialGradient(cx, cy, 6, cx, cy, CELL_W * 0.72);
+        cg.addColorStop(0, 'rgba(38, 44, 54, 0.34)');
+        cg.addColorStop(0.65, 'rgba(18, 22, 28, 0.2)');
+        cg.addColorStop(1, 'rgba(10, 12, 16, 0)');
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.arc(cx, cy, CELL_W * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Shroud eastern Enemy Fortress masonry when unrevealed (`spyRevealTimer <= 0` and col 25 unexplored)
+  const eastWallFog = game.spyRevealTimer > 0 ? 2 : game.getFogAtCell(2, cols - 1);
+  if (eastWallFog < 2) {
+    ctx.fillStyle = eastWallFog === 1 ? 'rgba(12, 17, 24, 0.34)' : 'rgba(9, 11, 15, 0.76)';
+    ctx.fillRect(enemyFortressX - 24, 0, worldW - (enemyFortressX - 24), STAGE_H - 76);
+  }
+
+  // Prompt over unexplored Eastern Enemy Base inviting player to dispatch a Spy (`[I]`)
+  if (game.spyRevealTimer <= 0 && eastTotalCount > 0 && eastUnexploredCount >= eastTotalCount * 0.45) {
+    const promptX = GRID_X + 21.5 * CELL_W;
+    const promptY = GRID_Y + ROWS * CELL_H * 0.5;
+    const pulse = 0.74 + 0.26 * Math.sin(time * 3.2);
+    const label = '☁ 未知敌营 · 派间谍 [I] 侦察';
+    ctx.font = 'bold 14px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const pw = ctx.measureText(label).width + 28;
+    const ph = 32;
+
+    ctx.fillStyle = 'rgba(10, 22, 30, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(promptX - pw * 0.5, promptY - ph * 0.5, pw, ph, 8);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(98, 234, 248, ${0.58 * pulse})`;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = `rgba(196, 248, 255, ${0.84 + 0.16 * pulse})`;
+    ctx.fillText(label, promptX, promptY + 0.5);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  // Active Full-Base Spy Recon Scanner Frame (`spyRevealTimer > 0`) framing cols 15..end!
+  if (game.spyRevealTimer > 0) {
+    const rx = GRID_X + 15 * CELL_W;
+    const ry = GRID_Y - 4;
+    const rw = enemyFortressX + 26 - rx;
+    const rh = ROWS * CELL_H + 8;
+    const pulse = 0.65 + 0.35 * Math.sin(time * 5.2);
+
+    ctx.save();
+    // Subtle cyan recon border + sweeping vertical radar beam
+    ctx.strokeStyle = `rgba(82, 242, 255, ${0.78 * pulse})`;
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([12, 6]);
+    ctx.lineDashOffset = -time * 34;
+    ctx.strokeRect(rx, ry, rw, rh);
+    ctx.setLineDash([]);
+
+    // Animated vertical cyan reconnaissance scan beam sweeping smoothly across eastern base
+    const scanT = (time * 0.45) % 1;
+    const scanX = rx + scanT * rw;
+    ctx.globalCompositeOperation = 'lighter';
+    const scanGrad = ctx.createLinearGradient(scanX - 42, 0, scanX + 42, 0);
+    scanGrad.addColorStop(0, 'rgba(72, 238, 255, 0)');
+    scanGrad.addColorStop(0.5, 'rgba(98, 246, 255, 0.18)');
+    scanGrad.addColorStop(1, 'rgba(72, 238, 255, 0)');
+    ctx.fillStyle = scanGrad;
+    ctx.fillRect(Math.max(rx, scanX - 42), ry, 84, rh);
+    ctx.restore();
+
+    // Crisp corner L-brackets
+    const L = 18;
+    ctx.strokeStyle = '#7cf8ff';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(rx, ry + L);
+    ctx.lineTo(rx, ry);
+    ctx.lineTo(rx + L, ry);
+    ctx.moveTo(rx + rw - L, ry);
+    ctx.lineTo(rx + rw, ry);
+    ctx.lineTo(rx + rw, ry + L);
+    ctx.moveTo(rx, ry + rh - L);
+    ctx.lineTo(rx, ry + rh);
+    ctx.lineTo(rx + L, ry + rh);
+    ctx.moveTo(rx + rw - L, ry + rh);
+    ctx.lineTo(rx + rw, ry + rh);
+    ctx.lineTo(rx + rw, ry + rh - L);
+    ctx.stroke();
+
+    // Glowing `🛰 间谍明视 · 剩余 Xs` Recon Pill centered at top of scanner frame
+    const reconLabel = `🛰 间谍全图明视 · 剩余 ${Math.ceil(game.spyRevealTimer)}s`;
+    ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const rwPill = ctx.measureText(reconLabel).width + 22;
+    const rpx = rx + rw * 0.5;
+    const rpy = ry + 14;
+    ctx.fillStyle = 'rgba(8, 36, 48, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(rpx - rwPill * 0.5, rpy - 11, rwPill, 22, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#6cf4ff';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#d4fcff';
+    ctx.fillText(reconLabel, rpx, rpy + 0.5);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  ctx.restore();
+}
+
 function drawIncomingWarnings(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
   const rows = game.getIncomingLaneWarnings();
   if (rows.length === 0) return;
+  const enemyFortressX = game.enemyFortressX;
   const pulse = 0.58 + 0.42 * Math.sin(time * 11);
   const slide = Math.sin(time * 8) * 5;
   ctx.save();
   for (const r of rows) {
     const cy = GRID_Y + r * CELL_H + CELL_H / 2;
-    const x = ENEMY_FORTRESS_X - 18 + slide;
+    const x = enemyFortressX - 18 + slide;
 
     // Subtle red danger lane wash telegraph near enemy camp edge
-    const laneGrad = ctx.createLinearGradient(ENEMY_FORTRESS_X - 150, cy, ENEMY_FORTRESS_X, cy);
+    const laneGrad = ctx.createLinearGradient(enemyFortressX - 150, cy, enemyFortressX, cy);
     laneGrad.addColorStop(0, 'rgba(235, 45, 45, 0)');
     laneGrad.addColorStop(1, `rgba(235, 45, 45, ${0.24 * pulse})`);
     ctx.fillStyle = laneGrad;
-    ctx.fillRect(ENEMY_FORTRESS_X - 150, GRID_Y + r * CELL_H + 6, 150, CELL_H - 12);
+    ctx.fillRect(enemyFortressX - 150, GRID_Y + r * CELL_H + 6, 150, CELL_H - 12);
 
     ctx.globalAlpha = pulse;
     ctx.fillStyle = 'rgba(215, 36, 42, 0.92)';
@@ -547,9 +901,11 @@ function drawGridAndTerrain(ctx: CanvasRenderingContext2D, game: GameEngine, tim
   const mountainImg = assets.get('terrain_mountain' as AssetKey);
   const placingMode = game.selection !== null;
 
+  const gridCols = game.gridCols;
   for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      const tile = game.tiles[r][c];
+    for (let c = 0; c < gridCols; c++) {
+      const tile = game.tiles[r]?.[c];
+      if (!tile) continue;
       const x = GRID_X + c * CELL_W;
       const y = GRID_Y + r * CELL_H;
 
@@ -769,6 +1125,9 @@ function drawTerrainTag(ctx: CanvasRenderingContext2D, x: number, y: number, tex
 }
 
 function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
+  const worldW = game.worldW;
+  const enemyFortressX = game.enemyFortressX;
+
   // Subtle flickering warm firelight on Left Han Citadel & Right Enemy Camp braziers
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
@@ -777,8 +1136,8 @@ function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, t
   const braziers = [
     { x: 158, y: 120, color: `rgba(255, 160, 50, ${flicker})` },
     { x: 158, y: 440, color: `rgba(255, 160, 50, ${flicker})` },
-    { x: ENEMY_FORTRESS_X + 62, y: 205, color: `rgba(255, 95, 35, ${flicker * 1.25})` },
-    { x: ENEMY_FORTRESS_X + 62, y: 345, color: `rgba(255, 95, 35, ${flicker * 1.25})` }
+    { x: enemyFortressX + 62, y: 205, color: `rgba(255, 95, 35, ${flicker * 1.25})` },
+    { x: enemyFortressX + 62, y: 345, color: `rgba(255, 95, 35, ${flicker * 1.25})` }
   ];
   for (const bz of braziers) {
     const g = ctx.createRadialGradient(bz.x, bz.y, 2, bz.x, bz.y, 44);
@@ -791,7 +1150,7 @@ function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, t
   }
   ctx.restore();
 
-  // Left Han Citadel Plaque (compact sculpted bronze badge at top-left edge)
+  // Left Han Citadel Plaque (compact sculpted bronze badge at bottom-left edge)
   ctx.save();
   const lpX = 12;
   const lpY = STAGE_H - 72;
@@ -820,9 +1179,9 @@ function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, t
   ctx.fillText(`${Math.round(game.ownHp)} / ${game.ownMaxHp}`, lpX + lpW / 2, lpY + 49);
 
   // Right Enemy Fortress Plaque
-  const rpX = ENEMY_FORTRESS_X + 14;
+  const rpX = enemyFortressX + 14;
   const rpY = STAGE_H - 72;
-  const rpW = WORLD_W - rpX - 12;
+  const rpW = worldW - rpX - 12;
   ctx.fillStyle = 'rgba(24, 10, 12, 0.86)';
   ctx.strokeStyle = '#c9404b';
   ctx.lineWidth = 1.8;
@@ -852,20 +1211,20 @@ function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, t
   if (game.isEnemyFortressShielded()) {
     ctx.save();
     const shieldPulse = 0.35 + 0.15 * Math.sin(time * 4.5);
-    const sg = ctx.createLinearGradient(ENEMY_FORTRESS_X - 18, 0, ENEMY_FORTRESS_X + 26, 0);
+    const sg = ctx.createLinearGradient(enemyFortressX - 18, 0, enemyFortressX + 26, 0);
     sg.addColorStop(0, 'rgba(90, 210, 255, 0)');
     sg.addColorStop(0.5, `rgba(110, 224, 255, ${shieldPulse})`);
     sg.addColorStop(1, 'rgba(90, 210, 255, 0.08)');
     ctx.fillStyle = sg;
-    ctx.fillRect(ENEMY_FORTRESS_X - 18, GRID_Y, 44, ROWS * CELL_H);
+    ctx.fillRect(enemyFortressX - 18, GRID_Y, 44, ROWS * CELL_H);
 
     ctx.strokeStyle = `rgba(140, 236, 255, ${shieldPulse + 0.3})`;
     ctx.lineWidth = 2.4;
     ctx.setLineDash([10, 6]);
     ctx.lineDashOffset = -time * 24;
     ctx.beginPath();
-    ctx.moveTo(ENEMY_FORTRESS_X - 4, GRID_Y + 6);
-    ctx.lineTo(ENEMY_FORTRESS_X - 4, GRID_Y + ROWS * CELL_H - 6);
+    ctx.moveTo(enemyFortressX - 4, GRID_Y + 6);
+    ctx.lineTo(enemyFortressX - 4, GRID_Y + ROWS * CELL_H - 6);
     ctx.stroke();
 
     ctx.setLineDash([]);
@@ -873,16 +1232,16 @@ function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, t
     ctx.strokeStyle = '#74dcff';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.roundRect(ENEMY_FORTRESS_X + 12, 64, WORLD_W - ENEMY_FORTRESS_X - 24, 42, 7);
+    ctx.roundRect(enemyFortressX + 12, 64, worldW - enemyFortressX - 24, 42, 7);
     ctx.fill();
     ctx.stroke();
     ctx.textAlign = 'center';
     ctx.fillStyle = '#a8ecff';
     ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
-    ctx.fillText('🛡 发育期铁盾 (-80%伤)', ENEMY_FORTRESS_X + (WORLD_W - ENEMY_FORTRESS_X) / 2, 82);
+    ctx.fillText('🛡 发育期铁盾 (-80%伤)', enemyFortressX + (worldW - enemyFortressX) / 2, 82);
     ctx.fillStyle = '#ffe08a';
     ctx.font = '10.5px "Microsoft YaHei", sans-serif';
-    ctx.fillText('晋升阶段 3 解除护盾', ENEMY_FORTRESS_X + (WORLD_W - ENEMY_FORTRESS_X) / 2, 99);
+    ctx.fillText('晋升阶段 3 解除护盾', enemyFortressX + (worldW - enemyFortressX) / 2, 99);
     ctx.restore();
   }
 
@@ -890,7 +1249,7 @@ function drawFortressOverlays(ctx: CanvasRenderingContext2D, game: GameEngine, t
   if (game.enemyFortressHp < game.enemyFortressMaxHp * 0.7) {
     for (let s = 0; s < 3; s++) {
       const ph = (time * 0.8 + s * 0.33) % 1;
-      const sx = ENEMY_FORTRESS_X + 55 + s * 28 + Math.sin(time * 2 + s) * 10;
+      const sx = enemyFortressX + 55 + s * 28 + Math.sin(time * 2 + s) * 10;
       const sy = 210 + s * 65 - ph * 85;
       ctx.fillStyle = `rgba(22, 18, 16, ${(1 - ph) * 0.45})`;
       ctx.beginPath();
@@ -947,11 +1306,13 @@ function drawCoopFocusLinks(ctx: CanvasRenderingContext2D, game: GameEngine, tim
   }
   if (byTarget.size === 0) return;
 
+  const fogActive = game.isFogActive();
   ctx.save();
   for (const [targetUid, attackers] of byTarget.entries()) {
     if (attackers.length < 2) continue;
     const enemy = game.enemies.find((e) => e.uid === targetUid && e.hp > 0);
     if (!enemy) continue;
+    if (fogActive && game.getFogAtWorld(enemy.x, enemy.y) < 2) continue;
 
     // 1. Graceful pale-gold translucent co-op assist arcs from each hero to the focused enemy
     ctx.save();
@@ -1189,7 +1550,7 @@ function drawCommanderReticle(ctx: CanvasRenderingContext2D, game: GameEngine, t
   const isArtillery = game.activeCommanderSkill === 'artillery';
   const radius = isArtillery ? 165 : 155;
   const color = isArtillery ? '#ff5940' : '#4ee09c';
-  const x = Math.max(GRID_X + 10, Math.min(ENEMY_FORTRESS_X + 26, game.hoverWorldPos.x));
+  const x = Math.max(GRID_X + 10, Math.min(game.enemyFortressX + 26, game.hoverWorldPos.x));
   const y = Math.max(GRID_Y + 20, Math.min(GRID_Y + ROWS * CELL_H - 20, game.hoverWorldPos.y));
   const pulse = 0.88 + 0.12 * Math.sin(time * 9);
 
@@ -1610,10 +1971,13 @@ function drawAtmosphere(
 
 function drawEdgePanHints(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
   const pulse = 0.45 + 0.25 * Math.sin(time * 4.5);
+  const fogActive = game.isFogActive();
   ctx.save();
   // Left edge scroll chevron when scrolled right
   if (game.cameraX > 12) {
-    const offscreenLeftThreat = game.enemies.some((e) => e.hp > 0 && e.x < game.cameraX + 12);
+    const offscreenLeftThreat = game.enemies.some(
+      (e) => e.hp > 0 && e.x < game.cameraX + 12 && (!fogActive || game.getFogAtWorld(e.x, e.y) >= 2)
+    );
     ctx.fillStyle = offscreenLeftThreat ? `rgba(220, 45, 45, ${0.72 + 0.2 * Math.sin(time * 12)})` : `rgba(20, 14, 9, ${pulse * 0.8})`;
     ctx.strokeStyle = offscreenLeftThreat ? '#ff9999' : 'rgba(247, 206, 104, 0.55)';
     ctx.lineWidth = 1.4;
@@ -1631,7 +1995,9 @@ function drawEdgePanHints(ctx: CanvasRenderingContext2D, game: GameEngine, time:
   const maxCamX = game.getMaxCameraX();
   if (game.cameraX < maxCamX - 12) {
     const visRight = game.cameraX + game.getVisibleWorldW();
-    const offscreenRightEnemies = game.enemies.filter((e) => e.hp > 0 && e.x > visRight - 12);
+    const offscreenRightEnemies = game.enemies.filter(
+      (e) => e.hp > 0 && e.x > visRight - 12 && (!fogActive || game.getFogAtWorld(e.x, e.y) >= 2)
+    );
     const hasRightAlert = offscreenRightEnemies.length > 0 || game.getIncomingLaneWarnings().length > 0;
     ctx.fillStyle = hasRightAlert ? `rgba(185, 38, 34, ${0.65 + 0.2 * Math.sin(time * 10)})` : `rgba(20, 14, 9, ${pulse * 0.8})`;
     ctx.strokeStyle = hasRightAlert ? '#ffd166' : 'rgba(247, 206, 104, 0.55)';
@@ -1731,7 +2097,9 @@ function drawEmoteBanner(ctx: CanvasRenderingContext2D, game: GameEngine): void 
   const bw = 274;
   const bh = 54;
   const slideOffset = (1 - easeOut) * (isSelf ? -90 : 90);
-  const bx = isSelf ? 24 + slideOffset : VIEW_W - bw - 24 + slideOffset;
+  // Shift rival emote pennant cleanly left of `#spy-intel-card` in dual-base mode across all viewports (1100..1440px)!
+  const rightMargin = !isSelf && game.isDualBaseMode() && game.spyIntel ? 396 : 24;
+  const bx = isSelf ? 24 + slideOffset : VIEW_W - bw - rightMargin + slideOffset;
   const by = 184;
 
   ctx.save();

@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v2.6 — 真实水陆行船物理、无遮挡轻薄 Boss 血条、史实守城模式（合肥/陈仓/樊城/西城）与 FWPT 通行证。"
+      content="烽火三国：阵防奇谋 手游触控版 v2.7 — 红警26格双基地迷雾间谍侦察、双指自由缩放0.22x~4x与展开雷达、关卡敌军兵法与阶梯难度。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -105,18 +105,40 @@
         <div id="stage-canvas-frame" class="stage-canvas-frame">
           <canvas id="game-canvas"></canvas>
 
-        <!-- Compact Top-Right Mini-Radar Strip + Smart Frontline Auto-Follow Camera -->
+        <!-- Expandable Top-Right Tactical Radar + Compact Zoom / Overview / Enemy-Base Strip -->
         <div id="minimap-dock" class="minimap-dock">
-          <canvas id="minimap-canvas"></canvas>
-          <button
-            id="btn-auto-follow"
-            class="auto-follow-btn active"
-            type="button"
-            aria-pressed="true"
-          >
-            <span class="af-icon">🎥</span>
-            <span id="auto-follow-label" class="af-label">跟焦</span>
-          </button>
+          <div class="minimap-main-row">
+            <canvas id="minimap-canvas"></canvas>
+            <div class="minimap-side-btns">
+              <button
+                id="btn-auto-follow"
+                class="auto-follow-btn active"
+                type="button"
+                aria-pressed="true"
+                aria-label="智能跟焦开关"
+              >
+                <span class="af-icon">🎥</span>
+                <span id="auto-follow-label" class="af-label">跟焦</span>
+              </button>
+              <button
+                id="btn-radar-expand"
+                class="radar-expand-btn"
+                type="button"
+                aria-expanded="false"
+                aria-label="展开或收起雷达"
+                title="展开/收起战术雷达"
+              >
+                ⛶
+              </button>
+            </div>
+          </div>
+          <div class="minimap-zoom-bar" role="group" aria-label="镜头缩放与战区跳转">
+            <button id="btn-zoom-out" class="mz-btn" type="button" aria-label="缩小视野" title="缩小">－</button>
+            <button id="btn-zoom-reset" class="mz-btn mz-pct" type="button" aria-label="重置缩放" title="重置 100%">100%</button>
+            <button id="btn-zoom-in" class="mz-btn" type="button" aria-label="放大视野" title="放大">＋</button>
+            <button id="btn-zoom-overview" class="mz-btn" type="button" aria-label="全景沙盘" title="全景沙盘">🗺</button>
+            <button id="btn-jump-enemy" class="mz-btn" type="button" aria-label="查看敌营" title="跳转敌营">🚩</button>
+          </div>
         </div>
 
         <!-- Development Mode Era Milestone Pill (Top-Center, zero overlap with Rival Bar & Top-Right Radar) -->
@@ -130,6 +152,9 @@
           </div>
           <button id="btn-dev-reclaim" class="dev-reclaim-btn hidden" type="button">
             🌱 开荒
+          </button>
+          <button id="btn-dev-spy" class="dev-spy-btn hidden" type="button" title="派出隐身间谍侦察敌营">
+            🕵 间谍
           </button>
           <button id="btn-dev-advance" class="dev-advance-btn hidden" type="button">
             ⬆ 晋升
@@ -155,8 +180,11 @@
           </div>
         </div>
 
-        <!-- Stage Top-Left Stack: Early Wave Call + Next Wave Brief, Reaction Streak & Active Stratagems -->
+        <!-- Stage Top-Left Stack: Stage Enemy Strategy Badge, Early Wave Call + Brief, Streak & Stratagems -->
         <div id="stage-top-left" class="stage-top-left">
+          <button id="strategy-pill" class="strategy-pill hidden" type="button" aria-label="当前关卡敌军兵法">
+            🐎 西凉铁骑奔袭
+          </button>
           <button id="btn-early-wave" class="early-wave-btn hidden" type="button">
             ⚡ 提前迎战 +45粮/+15钱
           </button>
@@ -178,6 +206,20 @@
             <span id="rival-hp-txt" class="rival-hp-num">1200</span>
           </div>
           <div id="rival-emotes" class="rival-emotes"></div>
+        </aside>
+
+        <!-- Compact Collapsible Spy Recon Intel Card (Development Dual-Base Mode) -->
+        <aside id="spy-intel-card" class="spy-intel-card hidden" role="status" aria-label="间谍敌营密报">
+          <div class="sic-head">
+            <span id="spy-intel-title" class="sic-title">🕵 敌营密报</span>
+            <button id="btn-spy-intel-close" class="sic-close" type="button" aria-label="收起密报">✕</button>
+          </div>
+          <div id="spy-intel-buildings" class="sic-buildings"></div>
+          <div id="spy-intel-weak" class="sic-weak"></div>
+          <div class="sic-actions">
+            <button id="btn-spy-view-base" class="sic-btn view" type="button">👁 看敌营</button>
+            <button id="btn-spy-raid-weak" class="sic-btn raid" type="button">⚔ 奇袭弱路</button>
+          </div>
         </aside>
 
         <!-- Left-Thumb Emergency Critical Hero Heal Pill (<=45% HP) + 1-Tap Ready Hero Ultimate Pills -->
@@ -328,7 +370,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Armory + Codex + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v2.6</span>
+              <span class="mobile-badge">📱 手游 v2.7</span>
               <h1 class="title-logo">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -344,11 +386,11 @@
             </div>
           </div>
 
-          <!-- Compact 3-Tier Difficulty Bar (Default Easy Mode!) -->
+          <!-- Compact 3-Tier Difficulty Bar (Casual / Iron-Blood Recommended / Overlord) -->
           <div class="title-diff-section">
             <div id="title-diff-strip" class="diff-strip" role="radiogroup" aria-label="游戏难度"></div>
             <div id="title-diff-desc" class="diff-desc-line">
-              🌿 简单上手：初始资源+35% · 3名工匠 · 自动拾取 · 升级-20%
+              ⚔ 铁血征战：各关敌军施展专属兵法，后期血攻倍增，考验阵型克制与间谍博弈！
             </div>
           </div>
 

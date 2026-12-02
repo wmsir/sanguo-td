@@ -66,6 +66,10 @@ hud.onAutoFollowToggle = (enabled) => {
   }
 };
 
+hud.onManualCameraAction = () => {
+  pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
+};
+
 // Pause auto-follow whenever the user taps or scrubs the Top-Right Mini-Radar
 minimapCanvas.addEventListener('pointerdown', () => {
   pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
@@ -246,17 +250,49 @@ window.addEventListener('pointercancel', () => {
   elDragGhost.classList.add('hidden');
 });
 
-// ==================== Battlefield Touch Pan + Swipe-to-Sweep Grain & Crates ====================
+// ==================== Battlefield 2D Touch Pan + Two-Finger Pinch Zoom (0.22x..4.00x) + Swipe-to-Sweep ====================
+const activeCanvasPointers = new Map<number, { clientX: number; clientY: number }>();
+
+let pinchState: {
+  prevDist: number;
+  prevMidX: number;
+  prevMidY: number;
+} | null = null;
+
 let panState: {
   pointerId: number;
   startClientX: number;
   startClientY: number;
-  startCameraX: number;
+  lastClientX: number;
+  lastClientY: number;
   lastWorldX: number;
   lastWorldY: number;
   moved: boolean;
   sweptAny: boolean;
 } | null = null;
+
+function clientToStageClamped(clientX: number, clientY: number): { x: number; y: number } {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return { x: VIEW_W / 2, y: STAGE_H / 2 };
+  }
+  const x = Math.max(0, Math.min(VIEW_W, ((clientX - rect.left) / rect.width) * VIEW_W));
+  const y = Math.max(0, Math.min(STAGE_H, ((clientY - rect.top) / rect.height) * STAGE_H));
+  return { x, y };
+}
+
+function getTwoPointerMetrics(): { dist: number; midX: number; midY: number } | null {
+  if (activeCanvasPointers.size < 2) return null;
+  const iter = activeCanvasPointers.values();
+  const a = iter.next().value;
+  const b = iter.next().value;
+  if (!a || !b) return null;
+  return {
+    dist: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY),
+    midX: (a.clientX + b.clientX) * 0.5,
+    midY: (a.clientY + b.clientY) * 0.5
+  };
+}
 
 // Double-tap on hero instant stance toggle
 let lastTapTime = 0;
@@ -287,8 +323,27 @@ canvas.addEventListener('pointerdown', (ev) => {
   game.hoverWorldPos = world;
   game.hoverCell = game.worldToCell(world.x, world.y);
 
-  // Immediate placement / commander skill aim / hero reposition on tap
+  // Track pointer for smooth two-finger pinch-to-zoom (0.22x..4.00x)
+  activeCanvasPointers.set(ev.pointerId, { clientX: ev.clientX, clientY: ev.clientY });
+  try {
+    canvas.setPointerCapture(ev.pointerId);
+  } catch {
+    // Ignore synthetic events
+  }
+
+  if (activeCanvasPointers.size >= 2) {
+    panState = null;
+    const m = getTwoPointerMetrics();
+    if (m) {
+      pinchState = { prevDist: Math.max(12, m.dist), prevMidX: m.midX, prevMidY: m.midY };
+      pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
+    }
+    return;
+  }
+
+  // Immediate placement / commander skill aim / hero reposition on single tap
   if (game.selection || game.activeCommanderSkill || game.repositionHeroUid !== null) {
+    activeCanvasPointers.delete(ev.pointerId);
     game.handleCanvasClick(world.x, world.y);
     pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
     return;
@@ -298,20 +353,51 @@ canvas.addEventListener('pointerdown', (ev) => {
     pointerId: ev.pointerId,
     startClientX: ev.clientX,
     startClientY: ev.clientY,
-    startCameraX: game.cameraX,
+    lastClientX: ev.clientX,
+    lastClientY: ev.clientY,
     lastWorldX: world.x,
     lastWorldY: world.y,
     moved: false,
     sweptAny: false
   };
-  try {
-    canvas.setPointerCapture(ev.pointerId);
-  } catch {
-    // Ignore synthetic events
-  }
 });
 
 canvas.addEventListener('pointermove', (ev) => {
+  if (activeCanvasPointers.has(ev.pointerId)) {
+    activeCanvasPointers.set(ev.pointerId, { clientX: ev.clientX, clientY: ev.clientY });
+  }
+
+  // Two-finger midpoint-anchored pinch zoom + 2D pan
+  if (activeCanvasPointers.size >= 2) {
+    const m = getTwoPointerMetrics();
+    if (m) {
+      if (!pinchState) {
+        pinchState = { prevDist: Math.max(12, m.dist), prevMidX: m.midX, prevMidY: m.midY };
+      } else {
+        const curDist = Math.max(12, m.dist);
+        const factor = Math.max(0.72, Math.min(1.38, curDist / Math.max(12, pinchState.prevDist)));
+        const stageMid = clientToStageClamped(m.midX, m.midY);
+        if (Math.abs(factor - 1) > 0.004) {
+          game.setZoomAt(game.targetZoom * factor, stageMid.x, stageMid.y, true);
+        }
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const z = Math.max(game.minZoom, game.cameraZoom);
+          const midDx = m.midX - pinchState.prevMidX;
+          const midDy = m.midY - pinchState.prevMidY;
+          if (Math.abs(midDx) > 0.5 || Math.abs(midDy) > 0.5) {
+            const dxWorld = -(midDx / rect.width) * (VIEW_W / z);
+            const dyWorld = -(midDy / rect.height) * (STAGE_H / z);
+            game.panCamera(dxWorld, true, dyWorld);
+          }
+        }
+        pinchState = { prevDist: curDist, prevMidX: m.midX, prevMidY: m.midY };
+        pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
+      }
+    }
+    return;
+  }
+
   const pos = clientToStage(ev.clientX, ev.clientY);
   let world: { x: number; y: number } | null = null;
   if (pos) {
@@ -324,9 +410,9 @@ canvas.addEventListener('pointermove', (ev) => {
   }
 
   if (panState && panState.pointerId === ev.pointerId) {
-    const dx = ev.clientX - panState.startClientX;
-    const dy = ev.clientY - panState.startClientY;
-    const moveDist = Math.hypot(dx, dy);
+    const totalDx = ev.clientX - panState.startClientX;
+    const totalDy = ev.clientY - panState.startClientY;
+    const moveDist = Math.hypot(totalDx, totalDy);
 
     if (!panState.moved && moveDist > 10) {
       panState.moved = true;
@@ -344,11 +430,15 @@ canvas.addEventListener('pointermove', (ev) => {
       panState.lastWorldY = world.y;
     }
 
-    // Smooth horizontal pan across battlefield (pauses Smart Auto-Follow for 5s!)
+    // Smooth zoom-aware 2D pan across battlefield (pauses Smart Auto-Follow for 5s!)
     if (panState.moved) {
       const rect = canvas.getBoundingClientRect();
-      const dxWorld = -(dx / Math.max(1, rect.width)) * VIEW_W;
-      game.setCameraX(panState.startCameraX + dxWorld, true);
+      const stepDx = ev.clientX - panState.lastClientX;
+      const stepDy = ev.clientY - panState.lastClientY;
+      const z = Math.max(game.minZoom, game.cameraZoom);
+      const dxWorld = -(stepDx / Math.max(1, rect.width)) * (VIEW_W / z);
+      const dyWorld = -(stepDy / Math.max(1, rect.height)) * (STAGE_H / z);
+      game.panCamera(dxWorld, true, dyWorld);
       pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
       // Update world anchor after camera shift for accurate next sweep segment
       if (pos) {
@@ -357,18 +447,31 @@ canvas.addEventListener('pointermove', (ev) => {
         panState.lastWorldY = updatedWorld.y;
       }
     }
+    panState.lastClientX = ev.clientX;
+    panState.lastClientY = ev.clientY;
   }
 });
 
 canvas.addEventListener('pointerup', (ev) => {
-  if (!panState || panState.pointerId !== ev.pointerId) return;
-  const { moved: wasMoved, sweptAny } = panState;
-  panState = null;
+  activeCanvasPointers.delete(ev.pointerId);
   try {
     canvas.releasePointerCapture(ev.pointerId);
   } catch {
     // Ignore
   }
+
+  if (pinchState) {
+    if (activeCanvasPointers.size < 2) {
+      pinchState = null;
+      pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
+    }
+    panState = null;
+    return;
+  }
+
+  if (!panState || panState.pointerId !== ev.pointerId) return;
+  const { moved: wasMoved, sweptAny } = panState;
+  panState = null;
 
   if (wasMoved || sweptAny) {
     if (wasMoved) pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
@@ -396,12 +499,14 @@ canvas.addEventListener('pointerup', (ev) => {
 
   const handled = game.handleCanvasClick(world.x, world.y);
   if (!handled) {
+    const z = Math.max(game.minZoom, game.cameraZoom);
+    const step = 320 / z;
     if (pos.x <= 42 && game.cameraX > 12) {
-      game.panCamera(-320);
+      game.panCamera(-step);
       pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
       sound.playClick();
     } else if (pos.x >= VIEW_W - 42 && game.cameraX < game.maxCameraX - 12) {
-      game.panCamera(320);
+      game.panCamera(step);
       pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
       sound.playClick();
     }
@@ -409,10 +514,25 @@ canvas.addEventListener('pointerup', (ev) => {
 });
 
 canvas.addEventListener('pointercancel', (ev) => {
+  activeCanvasPointers.delete(ev.pointerId);
+  if (activeCanvasPointers.size < 2) pinchState = null;
   if (panState && panState.pointerId === ev.pointerId) {
     panState = null;
   }
 });
+
+canvas.addEventListener(
+  'wheel',
+  (ev) => {
+    if (hud.isTitleVisible()) return;
+    ev.preventDefault();
+    const pos = clientToStageClamped(ev.clientX, ev.clientY);
+    const factor = ev.deltaY < 0 ? 1.14 : 1 / 1.14;
+    game.zoomBy(factor, pos.x, pos.y);
+    pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
+  },
+  { passive: false }
+);
 
 canvas.addEventListener('contextmenu', (ev) => {
   ev.preventDefault();
@@ -449,31 +569,37 @@ function loop(ts: number): void {
   lastTs = ts;
 
   try {
-    // Edge auto-pan while finger-dragging a card near left/right edge of stage
+    // Edge auto-pan while finger-dragging a card near left/right edge of stage (zoom-aware!)
     if (activeDrag?.dragging && activeDrag.lastStageX !== null && activeDrag.lastStageY !== null) {
+      const z = Math.max(game.minZoom, game.cameraZoom);
       if (activeDrag.lastStageX < 84) {
-        game.panCamera(-520 * dt);
+        game.panCamera((-520 / z) * dt);
         pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
-        game.hoverCell = game.worldToCell(activeDrag.lastStageX + game.cameraX, activeDrag.lastStageY);
+        const w = stageToWorld({ x: activeDrag.lastStageX, y: activeDrag.lastStageY });
+        game.hoverCell = game.worldToCell(w.x, w.y);
       } else if (activeDrag.lastStageX > VIEW_W - 84) {
-        game.panCamera(520 * dt);
+        game.panCamera((520 / z) * dt);
         pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
-        game.hoverCell = game.worldToCell(activeDrag.lastStageX + game.cameraX, activeDrag.lastStageY);
+        const w = stageToWorld({ x: activeDrag.lastStageX, y: activeDrag.lastStageY });
+        game.hoverCell = game.worldToCell(w.x, w.y);
       }
     }
 
-    // Smart Frontline Auto-Follow Camera (pauses 5s after manual pan, then smoothly resumes!)
+    // Smart Frontline Auto-Follow Camera (auto-pauses in overview or manual zoom so camera never fights player!)
+    const isManualZoom = game.isOverviewZoom() || Math.abs(game.targetZoom - 1.0) > 0.08;
     if (!hud.isTitleVisible()) {
       if (autoFollowPauseTimer > 0) {
         autoFollowPauseTimer = Math.max(0, autoFollowPauseTimer - dt);
         hud.setAutoFollowPausedSec(autoFollowPauseTimer);
       } else if (
         hud.prefs.autoFollow &&
+        !isManualZoom &&
         !game.paused &&
         !game.systemPaused &&
         game.outcome === 'playing' &&
         !activeDrag?.dragging &&
         !panState &&
+        !pinchState &&
         !game.selection &&
         !game.activeCommanderSkill &&
         game.repositionHeroUid === null &&

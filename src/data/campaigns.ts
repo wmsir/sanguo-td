@@ -17,12 +17,19 @@ export const CAMPAIGNS: CampaignDef[] = [
     id: 'hulao',
     index: 1,
     name: '第一关 · 虎牢关前哨',
-    subtitle: '初试锋芒：开阔平原驰骋冲锋，建粮仓与兵营反推敌营',
-    difficulty: '入门',
+    subtitle: '初试锋芒：开阔平原驰骋冲锋，防范西凉铁骑侦测薄弱战线变阵包抄！',
+    difficulty: '一星 · 初战',
     mapTheme: 'loess_pass',
-    startGrain: 240,
-    startIron: 100,
-    enemyFortressHp: 1400,
+    startGrain: 230,
+    startIron: 95,
+    enemyFortressHp: 1650,
+    stageHpMult: 1.05,
+    stageAtkMult: 1.04,
+    stageSpeedMult: 1.0,
+    enemyStrategy: 'flank_cavalry',
+    strategyName: '🐎 西凉铁骑奔袭',
+    strategyDesc: '敌军斥候每 13s 侦测我方防守最薄弱战线，前线骑兵自动切线包抄并获得冲锋加速！',
+    counterTip: '对策：每路至少设拒马或名将守口，用张飞/关羽固守断骑兵冲锋。',
     availableHeroes: ['liubei', 'guanyu', 'zhangfei', 'sunshangxiang'],
     terrainPreset: makeGrid([
       [1, 2, 'highland'],
@@ -75,12 +82,19 @@ export const CAMPAIGNS: CampaignDef[] = [
     id: 'bowang',
     index: 2,
     name: '第二关 · 博望坡火攻',
-    subtitle: '崇山险谷：山峰卡口架设弓箭抛石，诸葛亮【风】配周瑜【火】引燃火油阵！',
-    difficulty: '标准',
+    subtitle: '崇山险谷：曹军结盾掩护并齐射火箭烧毁拒马，速用风火连携破盾反烧！',
+    difficulty: '二星 · 进阶',
     mapTheme: 'mountain_valley',
-    startGrain: 250,
-    startIron: 110,
-    enemyFortressHp: 2000,
+    startGrain: 245,
+    startIron: 105,
+    enemyFortressHp: 2450,
+    stageHpMult: 1.32,
+    stageAtkMult: 1.26,
+    stageSpeedMult: 1.05,
+    enemyStrategy: 'shield_volley',
+    strategyName: '🛡 盾箭火雨压制',
+    strategyDesc: '曹军每 14s 结成「铁壁盾阵」(减免35%物理伤) 并齐射火箭灼烧我方前排建筑！',
+    counterTip: '对策：诸葛亮【风】+ 周瑜【火】引爆密林火海，元素伤害无视铁壁物理减伤！',
     availableHeroes: ['liubei', 'guanyu', 'zhangfei', 'sunshangxiang', 'zhugeliang', 'zhouyu', 'huangzhong'],
     terrainPreset: makeGrid([
       [1, 1, 'highland'],
@@ -130,15 +144,27 @@ export const CAMPAIGNS: CampaignDef[] = [
         ]
       },
       {
-        name: '第 3 波：独眼夏侯惇',
-        bossAnnouncement: '敌将【夏侯惇】杀入博望坡！请用风火连携灼烧破阵！',
+        name: '第 3 波：山道铁甲强推',
         spawns: [
-          { delay: 1.5, row: 0, kind: 'infantry', count: 4, spacing: 1.5 },
-          { delay: 3, row: 4, kind: 'archer', count: 4, spacing: 1.7 },
-          { delay: 8, row: 1, kind: 'ram', count: 1, spacing: 1.0 },
-          { delay: 11, row: 3, kind: 'cavalry', count: 3, spacing: 2.2 },
-          { delay: 14, row: 2, kind: 'boss_xiahoudun', count: 1, spacing: 1.0 },
-          { delay: 18, row: 2, kind: 'infantry', count: 4, spacing: 1.5 }
+          { delay: 1.5, row: 1, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 2.5, row: 3, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 5.5, row: 2, kind: 'cavalry', count: 4, spacing: 1.8 },
+          { delay: 8.5, row: 0, kind: 'archer', count: 4, spacing: 1.6 },
+          { delay: 11, row: 4, kind: 'archer', count: 4, spacing: 1.6 },
+          { delay: 14, row: 2, kind: 'infantry', count: 6, spacing: 1.2 }
+        ]
+      },
+      {
+        name: '第 4 波：独眼夏侯惇督阵',
+        bossAnnouncement: '敌将【夏侯惇】结盾杀入博望坡！请用风火连携灼烧破盾斩将！',
+        spawns: [
+          { delay: 1.2, row: 0, kind: 'infantry', count: 5, spacing: 1.3 },
+          { delay: 2.5, row: 4, kind: 'archer', count: 5, spacing: 1.5 },
+          { delay: 7, row: 1, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 9, row: 3, kind: 'cavalry', count: 4, spacing: 1.9 },
+          { delay: 12, row: 2, kind: 'boss_xiahoudun', count: 1, spacing: 1.0 },
+          { delay: 16, row: 2, kind: 'infantry', count: 5, spacing: 1.3 },
+          { delay: 19, row: 1, kind: 'archer', count: 4, spacing: 1.5 }
         ]
       }
     ]
@@ -147,12 +173,19 @@ export const CAMPAIGNS: CampaignDef[] = [
     id: 'changban',
     index: 3,
     name: '第三关 · 长坂坡突围',
-    subtitle: '长江水寨：敌骑涉水速度骤降65%！水雷感电与岸边精锐击溃曹仁！',
-    difficulty: '挑战',
+    subtitle: '江岸激战：曹仁【八门金锁】高额减伤并派双翼虎豹骑抄袭后排，极度考验破甲与机动调度！',
+    difficulty: '三星 · 险峻',
     mapTheme: 'yangtze_river',
-    startGrain: 270,
-    startIron: 125,
-    enemyFortressHp: 2600,
+    startGrain: 265,
+    startIron: 120,
+    enemyFortressHp: 3200,
+    stageHpMult: 1.6,
+    stageAtkMult: 1.48,
+    stageSpeedMult: 1.1,
+    enemyStrategy: 'pincer_armor',
+    strategyName: '⛓ 八门金锁·双翼钳击',
+    strategyDesc: '每 15s 激活「八门金锁」(重装减伤45%)，同时在 1/5 路奇袭虎豹精骑直插我方后排！',
+    counterTip: '对策：利用水雷感电与关羽/赵云破甲击碎金锁，高台远程与机动名将联防两翼！',
     availableHeroes: [
       'liubei',
       'guanyu',
@@ -209,15 +242,26 @@ export const CAMPAIGNS: CampaignDef[] = [
         ]
       },
       {
-        name: '第 3 波：曹仁八门金锁',
-        bossAnnouncement: '大将【曹仁】领铁骑冲车压境！利用水雷感电与破甲斩将破之！',
+        name: '第 3 波：虎豹双翼合围',
         spawns: [
-          { delay: 1.5, row: 0, kind: 'cavalry', count: 3, spacing: 1.9 },
-          { delay: 3, row: 4, kind: 'cavalry', count: 3, spacing: 1.9 },
-          { delay: 7, row: 2, kind: 'ram', count: 2, spacing: 4.5 },
-          { delay: 10, row: 1, kind: 'archer', count: 4, spacing: 1.6 },
-          { delay: 13, row: 2, kind: 'boss_caoren', count: 1, spacing: 1.0 },
-          { delay: 17, row: 3, kind: 'infantry', count: 5, spacing: 1.3 }
+          { delay: 1.2, row: 0, kind: 'cavalry', count: 4, spacing: 1.6 },
+          { delay: 2.2, row: 4, kind: 'cavalry', count: 4, spacing: 1.6 },
+          { delay: 5.5, row: 2, kind: 'ram', count: 2, spacing: 3.6 },
+          { delay: 8.5, row: 1, kind: 'archer', count: 5, spacing: 1.4 },
+          { delay: 11.5, row: 3, kind: 'infantry', count: 6, spacing: 1.2 }
+        ]
+      },
+      {
+        name: '第 4 波：曹仁八门金锁总攻',
+        bossAnnouncement: '大将【曹仁】携双冲车与铁骑总攻长坂坡！水雷破甲合体斩将！',
+        spawns: [
+          { delay: 1.2, row: 0, kind: 'cavalry', count: 4, spacing: 1.6 },
+          { delay: 2.4, row: 4, kind: 'cavalry', count: 4, spacing: 1.6 },
+          { delay: 6, row: 1, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 7.5, row: 3, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 10, row: 2, kind: 'boss_caoren', count: 1, spacing: 1.0 },
+          { delay: 13.5, row: 1, kind: 'archer', count: 5, spacing: 1.4 },
+          { delay: 16, row: 3, kind: 'infantry', count: 6, spacing: 1.1 }
         ]
       }
     ]
@@ -226,12 +270,19 @@ export const CAMPAIGNS: CampaignDef[] = [
     id: 'chibi',
     index: 4,
     name: '第四关 · 赤壁总攻',
-    subtitle: '长江天险：水雷增伤30%、周瑜火船顺水突进，合体大招焚毁曹军水师！',
-    difficulty: '史诗',
+    subtitle: '终极史诗决战：曹军连环水师铁索护航+舰炮轰击我方防线，唯有合体火攻水雷方能破敌！',
+    difficulty: '四星 · 史诗',
     mapTheme: 'yangtze_river',
-    startGrain: 300,
-    startIron: 140,
-    enemyFortressHp: 3400,
+    startGrain: 295,
+    startIron: 135,
+    enemyFortressHp: 4400,
+    stageHpMult: 1.92,
+    stageAtkMult: 1.72,
+    stageSpeedMult: 1.14,
+    enemyStrategy: 'naval_barrage',
+    strategyName: '⚓ 连环水师·舰炮齐射',
+    strategyDesc: '每 14s 启动「铁索连舟」(水域免控护盾) 并齐射 3 发舰炮轰击我方建筑与前排！',
+    counterTip: '对策：周瑜+诸葛亮【赤壁火船】与水雷感电对连环水师造成 +50% 破链爆发！',
     availableHeroes: [
       'liubei',
       'guanyu',
@@ -294,16 +345,39 @@ export const CAMPAIGNS: CampaignDef[] = [
         ]
       },
       {
-        name: '第 3 波：横槊赋诗·楼船大都督',
-        bossAnnouncement: '最终统帅【楼船曹操】亲临赤壁！合体技全开，焚毁敌营！',
+        name: '第 3 波：南岸先登与夏侯副将',
+        bossAnnouncement: '曹军先登副将【夏侯惇】率水陆并进强攻赤壁！',
         spawns: [
-          { delay: 1.5, row: 0, kind: 'ram', count: 1, spacing: 1.0 },
-          { delay: 2.5, row: 4, kind: 'ram', count: 1, spacing: 1.0 },
-          { delay: 5, row: 1, kind: 'cavalry', count: 4, spacing: 1.7 },
-          { delay: 7, row: 3, kind: 'cavalry', count: 4, spacing: 1.7 },
-          { delay: 11, row: 2, kind: 'boss_caocao_ship', count: 1, spacing: 1.0 },
-          { delay: 14, row: 1, kind: 'archer', count: 4, spacing: 1.6 },
-          { delay: 16, row: 3, kind: 'infantry', count: 6, spacing: 1.2 }
+          { delay: 1.2, row: 0, kind: 'cavalry', count: 4, spacing: 1.6 },
+          { delay: 2.5, row: 4, kind: 'cavalry', count: 4, spacing: 1.6 },
+          { delay: 6, row: 2, kind: 'ram', count: 2, spacing: 3.4 },
+          { delay: 9.5, row: 1, kind: 'boss_xiahoudun', count: 1, spacing: 1.0 },
+          { delay: 12.5, row: 3, kind: 'archer', count: 5, spacing: 1.4 }
+        ]
+      },
+      {
+        name: '第 4 波：铁索连舟重装压境',
+        spawns: [
+          { delay: 1.0, row: 0, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 2.0, row: 4, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 4.5, row: 1, kind: 'cavalry', count: 5, spacing: 1.5 },
+          { delay: 6.5, row: 3, kind: 'cavalry', count: 5, spacing: 1.5 },
+          { delay: 9.5, row: 2, kind: 'archer', count: 6, spacing: 1.3 },
+          { delay: 13, row: 2, kind: 'infantry', count: 7, spacing: 1.0 }
+        ]
+      },
+      {
+        name: '第 5 波：横槊赋诗·楼船大都督总决战',
+        bossAnnouncement: '终极统帅【楼船曹操】携曹仁护卫亲临赤壁！合体火攻全开，焚毁敌营！',
+        spawns: [
+          { delay: 1.2, row: 0, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 2.2, row: 4, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 4.5, row: 1, kind: 'cavalry', count: 5, spacing: 1.5 },
+          { delay: 6.5, row: 3, kind: 'cavalry', count: 5, spacing: 1.5 },
+          { delay: 9.5, row: 2, kind: 'boss_caocao_ship', count: 1, spacing: 1.0 },
+          { delay: 13.5, row: 0, kind: 'boss_caoren', count: 1, spacing: 1.0 },
+          { delay: 16, row: 1, kind: 'archer', count: 5, spacing: 1.4 },
+          { delay: 18, row: 3, kind: 'infantry', count: 7, spacing: 1.1 }
         ]
       }
     ]
@@ -312,12 +386,19 @@ export const CAMPAIGNS: CampaignDef[] = [
     id: 'sandbox',
     index: 5,
     name: '演武场 · 群雄会战',
-    subtitle: '全科技全名将畅玩：340粮160铁开局，山河齐备自由试验合体技！',
-    difficulty: '自由演武',
+    subtitle: '智将演武：敌军会实时洞察我方兵种比例并动态反制，自由检验最强阵容！',
+    difficulty: '演武 · 智斗',
     mapTheme: 'frontier_bastion',
     startGrain: 340,
     startIron: 160,
-    enemyFortressHp: 3000,
+    enemyFortressHp: 3600,
+    stageHpMult: 1.38,
+    stageAtkMult: 1.32,
+    stageSpeedMult: 1.06,
+    enemyStrategy: 'adaptive_counter',
+    strategyName: '🧠 智将动态反制',
+    strategyDesc: '敌军每 15s 分析我方阵型：远程多则出重盾冲车，近战多则齐射连弩与绕后轻骑！',
+    counterTip: '对策：均衡搭配前排盾将、远程输出与元素反应，勿单一兵种堆砌。',
     availableHeroes: [
       'liubei',
       'guanyu',
@@ -392,12 +473,19 @@ export const CAMPAIGNS: CampaignDef[] = [
     id: 'endless',
     index: 6,
     name: '无尽烽火 · 极限守关',
-    subtitle: '无限波次极限挑战！全12名将解锁，每波献策、每3波Boss压境，冲击最高波次纪录！',
-    difficulty: '无尽极限',
+    subtitle: '无限波次阶梯狂飙！每3波切换敌军兵法并降临强化Boss，挑战人类极限！',
+    difficulty: '无尽 · 修罗',
     mapTheme: 'frontier_bastion',
     startGrain: 300,
     startIron: 140,
-    enemyFortressHp: 4500,
+    enemyFortressHp: 5600,
+    stageHpMult: 1.28,
+    stageAtkMult: 1.24,
+    stageSpeedMult: 1.08,
+    enemyStrategy: 'adaptive_counter',
+    strategyName: '🔥 兵法轮转·越战越勇',
+    strategyDesc: '每 3 波轮换西凉奔袭→盾箭火雨→八门金锁→连环舰炮→智将反制，且敌军呈指数成长！',
+    counterTip: '对策：尽早升4阶建筑叠加光环，灵活利用合体技与军医保持全员满状态。',
     isEndless: true,
     availableHeroes: [
       'liubei',
@@ -449,6 +537,108 @@ export const CAMPAIGNS: CampaignDef[] = [
     ]
   }
 ];
+
+export const DEV_DUAL_BASE_COLS = 26;
+
+/**
+ * Generates a symmetrical 5 x 26 Red-Alert Dual-Base Theater of War terrain grid
+ * for Development Conquest Mode:
+ * - Cols 0..8: Player Home Base (buildable plains + highland anchors)
+ * - Cols 9..16: Contested Strategic Midfield (biome rivers / mountains / oil-grass + outposts)
+ * - Cols 17..25: Rival (AI or P2P) Home Base (symmetrical buildable base under Fog of War!)
+ */
+export function buildDevelopmentTerrain26(theme: MapTheme): TerrainType[][] {
+  const cols = DEV_DUAL_BASE_COLS;
+  const grid: TerrainType[][] = Array.from({ length: 5 }, () =>
+    Array.from({ length: cols }, () => 'plain' as TerrainType)
+  );
+  const set = (r: number, c: number, t: TerrainType) => {
+    if (grid[r] && grid[r][c] !== undefined) grid[r][c] = t;
+  };
+  const setSym = (r: number, c: number, t: TerrainType) => {
+    set(r, c, t);
+    set(r, cols - 1 - c, t);
+  };
+
+  if (theme === 'yangtze_river') {
+    // West & East shore defense highlands + oil grass
+    setSym(0, 2, 'highland');
+    setSym(4, 2, 'highland');
+    setSym(1, 6, 'grass_oil');
+    setSym(2, 6, 'grass_oil');
+    setSym(3, 6, 'grass_oil');
+    setSym(0, 7, 'highland');
+    setSym(4, 7, 'highland');
+    // Broad navigable Yangtze midfield channel (Rows 1..3, Cols 9..16)
+    for (let c = 9; c <= 16; c++) {
+      set(1, c, 'water');
+      set(2, c, 'water');
+      set(3, c, 'water');
+    }
+    set(0, 11, 'grass_oil');
+    set(0, 14, 'grass_oil');
+    set(4, 11, 'grass_oil');
+    set(4, 14, 'grass_oil');
+    set(0, 12, 'highland');
+    set(4, 13, 'highland');
+  } else if (theme === 'mountain_valley') {
+    setSym(1, 2, 'highland');
+    setSym(3, 2, 'highland');
+    setSym(0, 6, 'mountain');
+    setSym(4, 6, 'mountain');
+    setSym(1, 8, 'grass_oil');
+    setSym(2, 8, 'grass_oil');
+    setSym(3, 8, 'grass_oil');
+    // Midfield mountain canyon chokepoints & oil grass ambush zone
+    set(1, 10, 'mountain');
+    set(3, 10, 'mountain');
+    set(1, 15, 'mountain');
+    set(3, 15, 'mountain');
+    for (let c = 11; c <= 14; c++) {
+      set(1, c, 'grass_oil');
+      set(2, c, 'grass_oil');
+      set(3, c, 'grass_oil');
+    }
+    set(0, 12, 'highland');
+    set(4, 13, 'highland');
+  } else if (theme === 'loess_pass') {
+    // Open cavalry highway with flank highlands & central oil patches
+    setSym(1, 2, 'highland');
+    setSym(3, 2, 'highland');
+    setSym(0, 7, 'highland');
+    setSym(4, 7, 'highland');
+    set(2, 11, 'grass_oil');
+    set(1, 12, 'grass_oil');
+    set(2, 12, 'grass_oil');
+    set(3, 12, 'grass_oil');
+    set(2, 13, 'grass_oil');
+    set(1, 13, 'grass_oil');
+    set(3, 13, 'grass_oil');
+    set(2, 14, 'grass_oil');
+    set(0, 12, 'highland');
+    set(4, 13, 'highland');
+  } else {
+    // frontier_bastion: balanced mountains, central river ford, oil grass & highlands
+    setSym(0, 3, 'highland');
+    setSym(4, 3, 'highland');
+    setSym(0, 7, 'mountain');
+    setSym(4, 7, 'mountain');
+    set(1, 11, 'water');
+    set(2, 11, 'water');
+    set(3, 11, 'water');
+    set(1, 14, 'water');
+    set(2, 14, 'water');
+    set(3, 14, 'water');
+    set(0, 12, 'grass_oil');
+    set(2, 12, 'grass_oil');
+    set(4, 12, 'grass_oil');
+    set(0, 13, 'grass_oil');
+    set(2, 13, 'grass_oil');
+    set(4, 13, 'grass_oil');
+  }
+
+  return grid;
+}
 
 export const ALL_HERO_IDS: CampaignDef['availableHeroes'] = [
   'liubei',
@@ -629,12 +819,19 @@ export const TRIAL_CAMPAIGN: CampaignDef = {
   id: 'trial',
   index: 7,
   name: '神兵无双试炼 · 群雄 Boss 速通',
-  subtitle: '全12名将满阶速战！连续迎战四大名将 Boss，神兵掉率翻倍、海量铜钱精铁！',
-  difficulty: '神兵试炼',
+  subtitle: '全12名将满阶速战！连续迎战四大强化名将 Boss，神兵掉率翻倍、海量铜钱精铁！',
+  difficulty: '试炼 · 高危',
   mapTheme: 'frontier_bastion',
   startGrain: 420,
   startIron: 220,
-  enemyFortressHp: 3800,
+  enemyFortressHp: 4600,
+  stageHpMult: 1.55,
+  stageAtkMult: 1.45,
+  stageSpeedMult: 1.1,
+  enemyStrategy: 'siege_breach',
+  strategyName: '⚔ 群雄破阵连击',
+  strategyDesc: '四大名将 Boss 轮番开启狂暴破阵与重甲护盾，需高频集火与连携爆发速通！',
+  counterTip: '对策：点击敌方 Boss 锁定全军集火，攒满合体技一波斩杀！',
   unlockAllTech: true,
   availableHeroes: ALL_HERO_IDS,
   terrainPreset: makeGrid([

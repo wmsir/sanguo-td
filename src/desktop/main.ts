@@ -37,11 +37,11 @@ const minimap = new MinimapController(minimapCanvas, game);
 (window as unknown as { __fwptAuth?: typeof fwptAuth }).__fwptAuth = fwptAuth;
 void hud.initAuth();
 
-// Quick camera jump buttons in Red-Alert Sidebar Radar
+// Quick camera jump & tactical buttons in Red-Alert Sidebar Radar
 document.getElementById('btn-cam-home')?.addEventListener('click', (ev) => {
   ev.stopPropagation();
   sound.unlock();
-  game.setCameraX(0);
+  game.jumpToHomeBase();
   sound.playClick();
 });
 document.getElementById('btn-cam-mid')?.addEventListener('click', (ev) => {
@@ -53,8 +53,18 @@ document.getElementById('btn-cam-mid')?.addEventListener('click', (ev) => {
 document.getElementById('btn-cam-enemy')?.addEventListener('click', (ev) => {
   ev.stopPropagation();
   sound.unlock();
-  game.setCameraX(game.getMaxCameraX());
+  game.jumpToEnemyBase();
   sound.playClick();
+});
+document.getElementById('btn-cam-extra')?.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  sound.unlock();
+  if (game.isDualBaseMode()) {
+    game.deploySpy();
+  } else {
+    game.toggleOverviewZoom();
+    sound.playClick();
+  }
 });
 
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -470,7 +480,7 @@ canvas.addEventListener('contextmenu', (ev) => {
   ev.preventDefault();
 });
 
-// Mouse Wheel: Smooth Cursor-Anchored Zoom (0.82x..1.25x) | Shift+Wheel or Horizontal Trackpad Pans Camera
+// Mouse Wheel: Smooth Cursor-Anchored Free Zoom (0.22x..4.00x) | Shift+Wheel or Horizontal Trackpad Pans Camera
 canvas.addEventListener(
   'wheel',
   (ev) => {
@@ -480,13 +490,13 @@ canvas.addEventListener(
 
     if (ev.shiftKey || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) {
       const panDelta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
-      game.panCamera(panDelta * 1.15);
+      game.panCamera((panDelta * 1.15) / Math.max(0.25, game.cameraZoom));
       return;
     }
 
     const pos = clientToStage(ev.clientX, ev.clientY) ?? { x: VIEW_W / 2, y: STAGE_H / 2 };
-    const zoomFactor = ev.deltaY < 0 ? 1.09 : 0.92;
-    game.setZoomAt(game.targetZoom * zoomFactor, pos.x, pos.y);
+    const zoomFactor = ev.deltaY < 0 ? 1.14 : 1 / 1.14;
+    game.zoomBy(zoomFactor, pos.x, pos.y);
   },
   { passive: false }
 );
@@ -571,6 +581,14 @@ window.addEventListener('keydown', (ev) => {
   } else if (ev.key === '0') {
     game.resetZoom();
     sound.playClick();
+  } else if (ev.key === '+' || ev.key === '=' || ev.code === 'NumpadAdd') {
+    ev.preventDefault();
+    game.zoomBy(1.14);
+    sound.playClick();
+  } else if (ev.key === '-' || ev.key === '_' || ev.code === 'NumpadSubtract') {
+    ev.preventDefault();
+    game.zoomBy(1 / 1.14);
+    sound.playClick();
   } else if (ev.key === ' ') {
     ev.preventDefault();
     game.paused = !game.paused;
@@ -583,9 +601,14 @@ window.addEventListener('keydown', (ev) => {
   } else if (ev.key === 'r' || ev.key === 'R') {
     game.armCommanderSkill('reinforce');
   } else if (ev.key === 'm' || ev.key === 'M') {
-    if (game.inspect?.kind === 'hero') {
+    if (ev.shiftKey && game.inspect?.kind === 'hero') {
       game.startRepositionHero(game.inspect.uid);
+    } else {
+      game.toggleOverviewZoom();
+      sound.playClick();
     }
+  } else if (ev.key === 'i' || ev.key === 'I') {
+    game.deploySpy();
   } else if (ev.key === 'n' || ev.key === 'N') {
     game.callNextWaveEarly();
   } else if (ev.key === 'v' || ev.key === 'V') {
@@ -611,13 +634,13 @@ window.addEventListener('keydown', (ev) => {
         return;
       }
     }
-    game.setCameraX(0);
+    game.jumpToHomeBase();
     sound.playClick();
   } else if (ev.key === 'j' || ev.key === 'J') {
     game.centerCameraOnWorldX(game.getFrontlineWorldX());
     sound.playClick();
   } else if (ev.key === 'k' || ev.key === 'K') {
-    game.setCameraX(game.getMaxCameraX());
+    game.jumpToEnemyBase();
     sound.playClick();
   } else if (ev.key >= '1' && ev.key <= '9') {
     hud.selectSlotByIndex(Number(ev.key) - 1);
@@ -659,9 +682,9 @@ function loop(ts: number): void {
   lastTs = ts;
 
   try {
-    // Smooth 2D keyboard camera panning (works even while paused!)
+    // Smooth 2D keyboard camera panning (works even while paused, adapts to 0.22x..4.00x free zoom!)
     if (!hud.isTitleVisible()) {
-      const panSpeed = 820 / Math.max(0.75, game.cameraZoom);
+      const panSpeed = 820 / Math.max(0.28, game.cameraZoom);
       const panLeft = heldPanKeys.has('ArrowLeft') || heldPanKeys.has('KeyA');
       const panRight = heldPanKeys.has('ArrowRight') || heldPanKeys.has('KeyD');
       const panUp = heldPanKeys.has('ArrowUp') || heldPanKeys.has('KeyW');
@@ -675,12 +698,13 @@ function loop(ts: number): void {
 
     // Edge auto-pan when dragging a card near left/right edge of the stage
     if (activeDrag?.dragging && activeDrag.lastStageX !== null && activeDrag.lastStageY !== null) {
+      const edgePan = 560 / Math.max(0.35, game.cameraZoom);
       if (activeDrag.lastStageX < 92) {
-        game.panCamera(-560 * dt);
+        game.panCamera(-edgePan * dt);
         const w = stageToWorld({ x: activeDrag.lastStageX, y: activeDrag.lastStageY });
         game.hoverCell = game.worldToCell(w.x, w.y);
       } else if (activeDrag.lastStageX > VIEW_W - 92) {
-        game.panCamera(560 * dt);
+        game.panCamera(edgePan * dt);
         const w = stageToWorld({ x: activeDrag.lastStageX, y: activeDrag.lastStageY });
         game.hoverCell = game.worldToCell(w.x, w.y);
       }

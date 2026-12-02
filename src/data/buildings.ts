@@ -20,11 +20,15 @@ export interface DifficultyConfig {
   enemyHpMult: number;
   /** Enemy ATK multiplier */
   enemyAtkMult: number;
+  /** Enemy movement speed multiplier */
+  enemySpeedMult: number;
+  /** Enemy strategy cooldown multiplier (lower = enemy uses tactics more frequently) */
+  enemyTacticCdMult: number;
   /** Extra wave preparation buffer in seconds */
   prepBonusSec: number;
-  /** Upgrade grain/iron/coins cost multiplier (easy 0.8, normal 1.0, hard 1.15) */
+  /** Upgrade grain/iron/coins cost multiplier (easy 0.85, normal 1.0, hard 1.15) */
   upgradeCostMult: number;
-  /** Artisan crafting time multiplier (easy 0.65, normal 1.0, hard 1.15) */
+  /** Artisan crafting time multiplier */
   craftTimeMult: number;
   /** Passive trickle income multiplier */
   incomeMult: number;
@@ -37,60 +41,66 @@ export interface DifficultyConfig {
 export const DIFFICULTY_CONFIGS: Record<DifficultyMode, DifficultyConfig> = {
   easy: {
     id: 'easy',
-    label: '🌿 简单上手',
-    badge: '推荐',
-    shortLabel: '简单',
-    desc: '开局多粮+3名工匠，升级减费20%、施工提速35%，默认开启磁吸拾取，轻松畅玩！',
+    label: '🌿 休闲入门',
+    badge: '轻松',
+    shortLabel: '休闲',
+    desc: '开局多粮+3名工匠、敌军血攻微降、施工提速，适合熟悉地形与元素连携。',
     color: '#4ade80',
-    startResourceMult: 1.35,
-    startCoins: 80,
+    startResourceMult: 1.15,
+    startCoins: 65,
     startArtisans: 3,
-    enemyHpMult: 0.78,
-    enemyAtkMult: 0.8,
-    prepBonusSec: 4.5,
-    upgradeCostMult: 0.8,
-    craftTimeMult: 0.65,
-    incomeMult: 1.2,
+    enemyHpMult: 0.9,
+    enemyAtkMult: 0.9,
+    enemySpeedMult: 0.96,
+    enemyTacticCdMult: 1.25,
+    prepBonusSec: 2.5,
+    upgradeCostMult: 0.85,
+    craftTimeMult: 0.72,
+    incomeMult: 1.12,
     defaultAutoCollect: true,
     lootMult: 1.0
   },
   normal: {
     id: 'normal',
-    label: '⚔ 标准征战',
-    badge: '均衡',
-    shortLabel: '标准',
-    desc: '经典三国塔防节奏，2名工匠起步，策略布阵、升级进阶与手动拾取加成并重。',
+    label: '⚔ 铁血征战',
+    badge: '推荐',
+    shortLabel: '铁血',
+    desc: '高强度策略塔防：各关敌军施展专属兵法，后期血攻倍增，考验阵型克制与间谍博弈！',
     color: '#fbbf24',
     startResourceMult: 1.0,
     startCoins: 45,
     startArtisans: 2,
-    enemyHpMult: 1.0,
-    enemyAtkMult: 1.0,
+    enemyHpMult: 1.16,
+    enemyAtkMult: 1.15,
+    enemySpeedMult: 1.06,
+    enemyTacticCdMult: 1.0,
     prepBonusSec: 0,
     upgradeCostMult: 1.0,
     craftTimeMult: 1.0,
     incomeMult: 1.0,
-    defaultAutoCollect: false,
-    lootMult: 1.15
+    defaultAutoCollect: true,
+    lootMult: 1.25
   },
   hard: {
     id: 'hard',
-    label: '🔥 霸王硬核',
-    badge: '挑战',
-    shortLabel: '硬核',
-    desc: '敌军精锐强袭且升级费+15%，考验极限运营与元素合体，战后铜钱收益+35%！',
+    label: '🔥 霸王修罗',
+    badge: '硬核',
+    shortLabel: '修罗',
+    desc: '敌军精锐狂潮(+48%血/+42%攻/+14%移速)且兵法频发，通关铜钱收益+50%！',
     color: '#f87171',
-    startResourceMult: 0.9,
+    startResourceMult: 0.88,
     startCoins: 30,
     startArtisans: 2,
-    enemyHpMult: 1.28,
-    enemyAtkMult: 1.22,
-    prepBonusSec: -1.5,
+    enemyHpMult: 1.48,
+    enemyAtkMult: 1.42,
+    enemySpeedMult: 1.14,
+    enemyTacticCdMult: 0.78,
+    prepBonusSec: -2.0,
     upgradeCostMult: 1.15,
     craftTimeMult: 1.15,
     incomeMult: 0.95,
     defaultAutoCollect: false,
-    lootMult: 1.35
+    lootMult: 1.5
   }
 };
 

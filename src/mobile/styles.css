@@ -309,31 +309,56 @@ body {
   background: #1a120c;
 }
 
-/* ==================== Compact Top-Right Mini-Radar + Smart Auto-Follow ==================== */
+/* ==================== Expandable Top-Right Tactical Radar + Compact Zoom Strip ==================== */
 .minimap-dock {
   position: absolute;
   top: 5px;
   right: max(6px, env(safe-area-inset-right));
   display: flex;
-  align-items: center;
-  gap: 4px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
   padding: 3px 4px;
   background: var(--panel-glass);
   border: 1.5px solid var(--gold-dim);
   border-radius: 9px;
   box-shadow: inset 0 1px 0 rgba(255, 224, 155, 0.2), 0 5px 16px rgba(0, 0, 0, 0.78);
-  z-index: 16;
+  z-index: 18;
   pointer-events: auto;
 }
 
+.minimap-main-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
 #minimap-canvas {
-  width: clamp(134px, 21vw, 198px);
-  height: clamp(32px, 8.2vh, 44px);
+  width: clamp(144px, 22.5vw, 206px);
+  height: clamp(34px, 8.6vh, 46px);
   display: block;
   border: 1px solid #6b4f2a;
   border-radius: 5px;
   cursor: pointer;
   touch-action: none;
+  transition: width 0.16s ease, height 0.16s ease;
+}
+
+.minimap-dock.expanded {
+  z-index: 24;
+  border-color: #ffe066;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.88), 0 0 14px rgba(247, 206, 104, 0.28);
+}
+
+.minimap-dock.expanded #minimap-canvas {
+  width: clamp(210px, 27.5vw, 248px);
+  height: clamp(62px, 17vh, 84px);
+}
+
+.minimap-side-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .auto-follow-btn {
@@ -341,20 +366,86 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 1px;
-  min-width: 44px;
-  height: clamp(32px, 8.2vh, 44px);
-  padding: 2px 5px;
-  border-radius: 6px;
+  gap: 0;
+  min-width: 40px;
+  flex: 1;
+  padding: 1px 4px;
+  border-radius: 5px;
   border: 1px solid #695031;
   background: linear-gradient(180deg, #2d2016 0%, #19110b 100%);
   color: #bda88a;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 800;
   cursor: pointer;
-  line-height: 1.05;
+  line-height: 1.02;
   white-space: nowrap;
   transition: transform 0.08s ease, border-color 0.15s ease;
+}
+
+.radar-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 17px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid #755834;
+  background: linear-gradient(180deg, #372619 0%, #1d130c 100%);
+  color: #ffe28a;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.radar-expand-btn:active {
+  transform: scale(0.92);
+}
+
+.minimap-dock.expanded .radar-expand-btn {
+  height: 22px;
+  border-color: #ffe066;
+}
+
+.minimap-zoom-bar {
+  display: grid;
+  grid-template-columns: 26px 1fr 26px 26px 26px;
+  gap: 2px;
+  width: 100%;
+}
+
+.mz-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 3px;
+  border-radius: 5px;
+  border: 1px solid #6b4f2b;
+  background: linear-gradient(180deg, #2f2016 0%, #18100a 100%);
+  color: #f0dfbe;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.mz-btn:active {
+  transform: scale(0.92);
+}
+
+.mz-btn.mz-pct {
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: #ffe28a;
+}
+
+.mz-btn.active {
+  background: linear-gradient(180deg, #1d6443 0%, #0f3b26 100%);
+  border-color: #5ee69f;
+  color: #e4fff0;
 }
 
 .auto-follow-btn:active {
@@ -1176,17 +1267,18 @@ body {
 
 .stage-toast {
   position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: min(390px, 64vw);
-  text-align: center;
+  top: auto;
+  bottom: 56px;
+  left: max(10px, env(safe-area-inset-left));
+  transform: none;
+  max-width: min(340px, calc(100% - 245px));
+  text-align: left;
   background: rgba(18, 12, 8, 0.94);
   border: 1.5px solid var(--gold);
   color: var(--gold);
-  padding: 4px 12px;
-  border-radius: 16px;
-  font-size: 11px;
+  padding: 4px 11px;
+  border-radius: 14px;
+  font-size: 10.5px;
   font-weight: 700;
   line-height: 1.3;
   white-space: normal;
@@ -2569,10 +2661,6 @@ body {
 
 .dev-advance-btn:active {
   transform: scale(0.94);
-}
-
-#stage-wrap.dev-active .stage-toast {
-  top: 52px;
 }
 
 /* Title Screen v2.5: 5 Primary Flagship Modes + 4-Map / 4-Siege Selector + Armory Entry */
@@ -5163,10 +5251,6 @@ body {
   cursor: default;
 }
 
-#stage-wrap.siege-active .stage-toast {
-  top: 54px;
-}
-
 /* Compact 5-Mode Lobby & Siege Bar Fit on 667x375 & 844x390 */
 @media (max-width: 760px) {
   .mode-btn {
@@ -5341,5 +5425,244 @@ body {
   }
   .bhb-hp {
     font-size: 9.5px;
+  }
+}
+
+/* ==================== v2.7 Mobile Strategy Badge, Spy Recon Button & Collapsible Intel Card ==================== */
+
+#stage-wrap.pvp-active .stage-top-left {
+  top: 76px;
+}
+
+#stage-wrap.early-active .quick-skills {
+  top: 112px;
+}
+
+.strategy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(236px, 38vw);
+  padding: 3px 9px;
+  border-radius: 12px;
+  border: 1px solid #966b34;
+  background: linear-gradient(180deg, rgba(36, 23, 14, 0.92) 0%, rgba(18, 12, 8, 0.95) 100%);
+  color: #f6e2b3;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65);
+  transition: transform 0.08s ease, border-color 0.15s ease;
+}
+
+.strategy-pill:active {
+  transform: scale(0.95);
+}
+
+.strategy-pill.alerting {
+  border-color: #ff6b6b;
+  background: linear-gradient(90deg, rgba(146, 30, 22, 0.95) 0%, rgba(92, 24, 14, 0.96) 100%);
+  color: #fff3d6;
+  box-shadow: 0 0 12px rgba(255, 92, 72, 0.65);
+  animation: pulse-gold 0.85s infinite;
+}
+
+/* Development Mode Spy Recon Button inside #dev-era-bar */
+.dev-era-bar {
+  max-width: min(372px, calc(100% - 404px));
+}
+
+.dev-spy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 36px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  border: 1.5px solid #5df7e0;
+  background: linear-gradient(180deg, #165e68 0%, #0b343d 100%);
+  color: #e2fffa;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(56, 242, 216, 0.28);
+  transition: transform 0.08s ease;
+}
+
+.dev-spy-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.dev-spy-btn.revealing {
+  border-color: #8affbd;
+  background: linear-gradient(180deg, #1b785c 0%, #0e4635 100%);
+  box-shadow: 0 0 12px rgba(93, 247, 224, 0.55);
+  animation: pulse-gold 1.1s infinite;
+}
+
+.dev-spy-btn:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+
+/* Compact Collapsible Spy Recon Intel Card (below #rival-bar in Development Mode) */
+.spy-intel-card {
+  position: absolute;
+  top: 76px;
+  left: max(6px, env(safe-area-inset-left));
+  width: clamp(192px, 30vw, 246px);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 9px;
+  border: 1.5px solid #48e5cf;
+  background: linear-gradient(180deg, rgba(16, 36, 40, 0.95) 0%, rgba(9, 20, 24, 0.97) 100%);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.8), 0 0 12px rgba(56, 242, 216, 0.24);
+  z-index: 20;
+  pointer-events: auto;
+}
+
+.sic-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.sic-title {
+  font-size: 10.5px;
+  font-weight: 900;
+  color: #7dfce8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sic-close {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid #3c7d78;
+  background: rgba(10, 24, 28, 0.85);
+  color: #b7eae2;
+  font-size: 10px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sic-buildings {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #e4f8f5;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sic-weak {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #ffe28a;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sic-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.sic-btn {
+  min-height: 28px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid #48b8a8;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sic-btn:active {
+  transform: scale(0.94);
+}
+
+.sic-btn.view {
+  background: linear-gradient(180deg, #1b5c6e 0%, #0f3642 100%);
+  color: #defaff;
+}
+
+.sic-btn.raid {
+  background: linear-gradient(180deg, #a83322 0%, #631b10 100%);
+  border-color: #ff9c80;
+  color: #fff2eb;
+}
+
+/* Campaign Modal Enemy Strategy Tag */
+.camp-strategy-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: #ffd980;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(94, 42, 16, 0.45);
+  border: 1px solid rgba(214, 146, 58, 0.45);
+  line-height: 1.3;
+}
+
+.camp-strategy-tag span {
+  font-weight: 600;
+  color: #dfd0b8;
+}
+
+/* Zero-overlap clearance when Expanded Radar is open on 844x390 & 667x375 */
+#stage-wrap.radar-expanded .dev-era-bar,
+#stage-wrap.radar-expanded .siege-bar {
+  left: 238px;
+  transform: none;
+  max-width: calc(100% - 548px);
+}
+
+@media (max-width: 760px) {
+  .dev-era-bar {
+    gap: 4px;
+    padding: 3px 6px;
+    max-width: calc(100% - 394px);
+  }
+  .dev-reclaim-btn,
+  .dev-spy-btn {
+    padding: 3px 6px;
+    font-size: 9.5px;
+  }
+  .siege-bar {
+    max-width: calc(100% - 394px);
+  }
+  /* On 667x375 narrow phones, drop expanded radar cleanly below top era/siege bar (top: 52px) & above thumb cluster! */
+  #stage-wrap.radar-expanded .dev-era-bar,
+  #stage-wrap.radar-expanded .siege-bar {
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 394px);
+  }
+  .minimap-dock.expanded {
+    top: 52px;
+  }
+  .minimap-dock.expanded #minimap-canvas {
+    width: clamp(192px, 32vw, 224px);
+    height: clamp(52px, 14vh, 64px);
   }
 }

@@ -112,6 +112,10 @@ export class MobileHudManager {
   private lastDevEraKey = '';
   private lastSiegeHudKey = '';
   private lastBossHudKey = '';
+  private lastZoomUiKey = '';
+  private lastStrategyKey = '__dirty__';
+  private lastSpyIntelKey = '__dirty__';
+  private spyIntelDismissedAt = -1;
   private lastAutoSiegeKey = '';
   private lastTutorialKey = '';
   private lastEarlyKey = '';
@@ -160,16 +164,24 @@ export class MobileHudManager {
   private elBtnSpeed = document.getElementById('btn-speed') as HTMLButtonElement;
   private elBtnPause = document.getElementById('btn-pause') as HTMLButtonElement;
 
-  // Mini-Radar Auto-Follow Toggle
+  // Expandable Tactical Radar & Zoom Toolbar refs
+  private elMinimapDock = document.getElementById('minimap-dock')!;
   private elBtnAutoFollow = document.getElementById('btn-auto-follow') as HTMLButtonElement;
   private elAutoFollowLabel = document.getElementById('auto-follow-label')!;
+  private elBtnRadarExpand = document.getElementById('btn-radar-expand') as HTMLButtonElement;
+  private elBtnZoomOut = document.getElementById('btn-zoom-out') as HTMLButtonElement;
+  private elBtnZoomReset = document.getElementById('btn-zoom-reset') as HTMLButtonElement;
+  private elBtnZoomIn = document.getElementById('btn-zoom-in') as HTMLButtonElement;
+  private elBtnZoomOverview = document.getElementById('btn-zoom-overview') as HTMLButtonElement;
+  private elBtnJumpEnemy = document.getElementById('btn-jump-enemy') as HTMLButtonElement;
 
-  // Development Era Milestone HUD
+  // Development Era Milestone HUD (+ Spy Recon Button)
   private elDevEraBar = document.getElementById('dev-era-bar')!;
   private elDevEraBadge = document.getElementById('dev-era-badge')!;
   private elDevEraMap = document.getElementById('dev-era-map')!;
   private elDevEraGoal = document.getElementById('dev-era-goal')!;
   private elBtnDevReclaim = document.getElementById('btn-dev-reclaim') as HTMLButtonElement;
+  private elBtnDevSpy = document.getElementById('btn-dev-spy') as HTMLButtonElement;
   private elBtnDevAdvance = document.getElementById('btn-dev-advance') as HTMLButtonElement;
 
   // Historical Siege Compact Top-Center HUD (#siege-bar)
@@ -253,7 +265,15 @@ export class MobileHudManager {
   private elMpPingBadge = document.getElementById('mp-ping-badge')!;
   private elBtnMpDisconnect = document.getElementById('btn-mp-disconnect') as HTMLButtonElement;
 
-  // Stage Overlays + Hero Quick Heal + Voice Subtitle
+  // Stage Overlays + Strategy Badge + Spy Intel Card + Hero Quick Heal + Voice Subtitle
+  private elStrategyPill = document.getElementById('strategy-pill') as HTMLButtonElement;
+  private elSpyIntelCard = document.getElementById('spy-intel-card')!;
+  private elSpyIntelTitle = document.getElementById('spy-intel-title')!;
+  private elBtnSpyIntelClose = document.getElementById('btn-spy-intel-close') as HTMLButtonElement;
+  private elSpyIntelBuildings = document.getElementById('spy-intel-buildings')!;
+  private elSpyIntelWeak = document.getElementById('spy-intel-weak')!;
+  private elBtnSpyViewBase = document.getElementById('btn-spy-view-base') as HTMLButtonElement;
+  private elBtnSpyRaidWeak = document.getElementById('btn-spy-raid-weak') as HTMLButtonElement;
   private elTutorialBar = document.getElementById('tutorial-bar')!;
   private elTutBadge = document.getElementById('tut-step-badge')!;
   private elTutDots = document.getElementById('tut-dots')!;
@@ -388,6 +408,7 @@ export class MobileHudManager {
   onStartCardDrag?: (ev: PointerEvent, kind: 'building' | 'hero', id: BuildingId | HeroId) => void;
   onAutoFollowToggle?: (enabled: boolean) => void;
   onPowerSaveToggle?: (enabled: boolean) => void;
+  onManualCameraAction?: () => void;
 
   constructor(private game: GameEngine) {
     this.selectedMapTheme = this.game.selectedMapTheme || 'frontier_bastion';
@@ -431,7 +452,14 @@ export class MobileHudManager {
     this.game.onExitToTitle = () => {
       this.hideAllModals();
       this.switchTab('buildings');
+      this.elMinimapDock.classList.remove('expanded');
+      this.stageWrap.classList.remove('radar-expanded');
+      this.elBtnRadarExpand.setAttribute('aria-expanded', 'false');
+      this.elBtnRadarExpand.textContent = '⛶';
       this.lastQuickKey = '__dirty__';
+      this.lastStrategyKey = '__dirty__';
+      this.lastSpyIntelKey = '__dirty__';
+      this.spyIntelDismissedAt = -1;
       this.elQuickSkills.innerHTML = '';
       this.elTitleScreen.classList.remove('hidden');
       this.buildTitleCampaignCards();
@@ -694,7 +722,7 @@ export class MobileHudManager {
         btn.type = 'button';
         btn.className = `diff-chip diff-${cfg.id}`;
         btn.dataset.diff = cfg.id;
-        const recHtml = cfg.id === 'easy' ? '<span class="diff-rec">推荐</span>' : '';
+        const recHtml = cfg.id === 'normal' ? `<span class="diff-rec">${cfg.badge}</span>` : '';
         btn.innerHTML = `<span>${cfg.label}</span>${recHtml}`;
         btn.addEventListener('click', () => {
           sound.unlock();
@@ -1247,6 +1275,11 @@ export class MobileHudManager {
     this.syncRaidLaneUi();
     this.lastDeckKey = '';
     this.lastQuickKey = '__dirty__';
+    this.lastStrategyKey = '__dirty__';
+    this.lastSpyIntelKey = '__dirty__';
+    if (resetTab) {
+      this.spyIntelDismissedAt = -1;
+    }
     this.lastDevEraKey = '';
     this.lastSiegeHudKey = '';
     this.lastEarlyKey = '';
@@ -1476,12 +1509,16 @@ export class MobileHudManager {
       this.elInspector,
       document.getElementById('thumb-cluster')!,
       this.elRivalBar,
+      this.elSpyIntelCard,
       this.elDevEraBar,
       this.elSiegeBar,
       this.elTutorialBar,
       this.elBtnQuickHeal,
       this.elPvpRaidBar,
-      this.elBtnEarlyWave
+      this.elStrategyPill,
+      this.elBtnEarlyWave,
+      this.elBtnRadarExpand,
+      this.elMinimapDock.querySelector<HTMLElement>('.minimap-zoom-bar')!
     ]) {
       el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
     }
@@ -1719,7 +1756,7 @@ export class MobileHudManager {
       sound.sfxUiClick();
     });
 
-    // Development Mode One-Tap Reclaim & Era Advance Buttons
+    // Development Mode One-Tap Reclaim, Spy Recon & Era Advance Buttons
     this.elBtnDevReclaim.addEventListener('click', () => {
       sound.unlock();
       if (this.game.reclaimNextWasteland()) {
@@ -1727,10 +1764,99 @@ export class MobileHudManager {
         this.lastInspKey = '';
       }
     });
+    this.elBtnDevSpy.addEventListener('click', () => {
+      sound.unlock();
+      if (this.game.deploySpy()) {
+        this.lastDevEraKey = '';
+        this.spyIntelDismissedAt = -1;
+      }
+    });
     this.elBtnDevAdvance.addEventListener('click', () => {
       sound.unlock();
       this.game.advanceDevelopmentEra();
       this.lastDevEraKey = '';
+    });
+
+    // Stage Strategy Badge Tap -> Show Counter Tip Toast
+    this.elStrategyPill.addEventListener('click', () => {
+      sound.unlock();
+      const st = this.game.getActiveStrategy();
+      this.game.showToast(
+        `${st.name}（${st.difficultyLabel} ×${st.stagePowerMult}）：${st.counterTip}`,
+        4.0
+      );
+      sound.sfxUiClick();
+    });
+
+    // Collapsible Spy Recon Intel Card Actions
+    this.elBtnSpyIntelClose.addEventListener('click', () => {
+      sound.unlock();
+      this.spyIntelDismissedAt = this.game.spyIntel?.updatedAtSec ?? Date.now();
+      this.elSpyIntelCard.classList.add('hidden');
+      this.lastSpyIntelKey = '__dirty__';
+      sound.sfxUiClick();
+    });
+    this.elBtnSpyViewBase.addEventListener('click', () => {
+      sound.unlock();
+      this.game.jumpToEnemyBase();
+      this.onManualCameraAction?.();
+      sound.sfxUiClick();
+    });
+    this.elBtnSpyRaidWeak.addEventListener('click', () => {
+      sound.unlock();
+      const intel = this.game.spyIntel;
+      if (intel) {
+        this.game.setPvpRaidLane(intel.weakestRow);
+        this.lastRaidLane = -99;
+        this.syncRaidLaneUi();
+        this.switchTab('raids');
+        this.game.showToast(
+          `🎯 已锁定敌方最薄弱的第 ${intel.weakestRow + 1} 路，点下方奇袭卡发兵！`,
+          2.6
+        );
+      }
+      sound.sfxUiClick();
+    });
+
+    // Expandable Tactical Radar & Compact Zoom / Overview / Jump-Enemy Strip
+    this.elBtnRadarExpand.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      sound.unlock();
+      const expanded = this.elMinimapDock.classList.toggle('expanded');
+      this.stageWrap.classList.toggle('radar-expanded', expanded);
+      this.elBtnRadarExpand.setAttribute('aria-expanded', String(expanded));
+      this.elBtnRadarExpand.textContent = expanded ? '收' : '⛶';
+      sound.sfxUiClick();
+    });
+    this.elBtnZoomOut.addEventListener('click', () => {
+      sound.unlock();
+      this.game.zoomBy(1 / 1.25);
+      this.onManualCameraAction?.();
+      sound.sfxUiClick();
+    });
+    this.elBtnZoomReset.addEventListener('click', () => {
+      sound.unlock();
+      this.game.resetZoom();
+      this.onManualCameraAction?.();
+      sound.sfxUiClick();
+    });
+    this.elBtnZoomIn.addEventListener('click', () => {
+      sound.unlock();
+      this.game.zoomBy(1.25);
+      this.onManualCameraAction?.();
+      sound.sfxUiClick();
+    });
+    this.elBtnZoomOverview.addEventListener('click', () => {
+      sound.unlock();
+      this.game.toggleOverviewZoom();
+      this.onManualCameraAction?.();
+      sound.sfxUiClick();
+    });
+    this.elBtnJumpEnemy.addEventListener('click', () => {
+      sound.unlock();
+      this.game.jumpToEnemyBase();
+      this.onManualCameraAction?.();
+      sound.sfxUiClick();
     });
 
     // Top HUD & Stage Controls
@@ -2390,7 +2516,7 @@ export class MobileHudManager {
 
     if (t.wins === 0 && t.kills === 0 && bestEndless === 0 && devWins === 0 && bestTrial === null) {
       this.elTitleRecord.textContent =
-        '首次出征 · 默认【🌿简单上手】3工匠+自动拾取 · 12位名将中文配音 · 国库赠200铜钱！';
+        '首次出征 · 三阶难度自由切换 · 红警26格双基地迷雾间谍 · 12位名将中文配音 · 国库赠200铜钱！';
     } else {
       const devTag = devWins > 0 ? ` · <span>发展胜 ${devWins}</span>` : '';
       const endlessTag = bestEndless > 0 ? ` · <span>无尽 第${bestEndless}波</span>` : '';
@@ -2416,12 +2542,16 @@ export class MobileHudManager {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `camp-card${this.game.campaign.id === c.id ? ' current' : ''}`;
+      const stratHtml = c.strategyName
+        ? `<div class="camp-strategy-tag">${c.strategyName}${c.counterTip ? ` · <span>${c.counterTip}</span>` : ''}</div>`
+        : '';
       btn.innerHTML = `
         <div class="camp-head-row">
           <div class="camp-title">${c.name}</div>
           <span class="camp-stars">${starStr}</span>
         </div>
         <span class="camp-badge"><span class="camp-map-tag">${mapDef.icon} ${mapDef.shortName}</span>${badgeText} · 🎵${bgmName}</span>
+        ${stratHtml}
         <div class="camp-sub">${c.subtitle}</div>
       `;
       btn.addEventListener('click', () => {
@@ -2745,10 +2875,13 @@ export class MobileHudManager {
     this.elEnemyBar.style.width = `${Math.max(0, (this.game.enemyFortressHp / this.game.enemyFortressMaxHp) * 100)}%`;
     this.elEnemyTxt.textContent = String(Math.round(this.game.enemyFortressHp));
 
-    // Development Mode Era HUD, Historical Siege HUD, Non-Occluding Top Boss HUD, Easy Tutorial & Quick Heal
+    // Development Mode Era HUD, Historical Siege HUD, Non-Occluding Top Boss HUD, Zoom/Strategy/Spy & Quick Heal
     this.updateDevelopmentEraHud();
     this.updateSiegeHud();
     this.updateBossHudBar();
+    this.updateZoomToolbar();
+    this.updateStrategyPill();
+    this.updateSpyIntelCard();
     this.updateTutorialHud();
     this.updateQuickHealPill();
 
@@ -2950,7 +3083,11 @@ export class MobileHudManager {
     const info = this.game.getDevelopmentEraInfo();
     const mapDef = MAP_THEME_DEFS[this.game.selectedMapTheme] ?? MAP_THEME_DEFS.frontier_bastion;
     const remWaste = this.game.getRemainingWastelandCount();
-    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${mapDef.id}|${remWaste}`;
+    const dualBase = this.game.isDualBaseMode();
+    const spyChk = dualBase ? this.game.canDeploySpy() : null;
+    const spyCd = Math.max(0, Math.ceil(this.game.spyCooldown));
+    const spyRev = Math.max(0, Math.ceil(this.game.spyRevealTimer));
+    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${mapDef.id}|${remWaste}|${dualBase ? 1 : 0}|${spyChk?.ok ? 1 : 0}|${spyCd}|${spyRev}`;
     if (key === this.lastDevEraKey) return;
     this.lastDevEraKey = key;
 
@@ -2962,7 +3099,98 @@ export class MobileHudManager {
     if (remWaste > 0) {
       this.elBtnDevReclaim.textContent = `🌱 开荒(${remWaste})`;
     }
+    this.elBtnDevSpy.classList.toggle('hidden', !dualBase);
+    if (dualBase && spyChk) {
+      this.elBtnDevSpy.classList.toggle('revealing', spyRev > 0);
+      if (spyRev > 0) {
+        this.elBtnDevSpy.disabled = !spyChk.ok;
+        this.elBtnDevSpy.textContent = `🛰 ${spyRev}s`;
+        this.elBtnDevSpy.title = `敌营明视中（剩余 ${spyRev}s），可再次派遣细作`;
+      } else if (spyCd > 0) {
+        this.elBtnDevSpy.disabled = true;
+        this.elBtnDevSpy.textContent = `🕵 ${spyCd}s`;
+        this.elBtnDevSpy.title = `细作整备冷却中 (${spyCd}s)`;
+      } else {
+        this.elBtnDevSpy.disabled = !spyChk.ok;
+        this.elBtnDevSpy.textContent = '🕵 间谍';
+        this.elBtnDevSpy.title = spyChk.ok
+          ? `派出隐身间谍侦察敌营 (${spyChk.grainCost}粮/${spyChk.ironCost}铁)`
+          : spyChk.reason ?? '资源不足';
+      }
+    }
     this.elBtnDevAdvance.classList.toggle('hidden', !info.canAdvance);
+  }
+
+  private updateZoomToolbar(): void {
+    const pct = Math.round(this.game.targetZoom * 100);
+    const isOv = this.game.isOverviewZoom();
+    const isDual = this.game.isDualBaseMode();
+    const key = `${pct}|${isOv ? 1 : 0}|${isDual ? 1 : 0}`;
+    if (key === this.lastZoomUiKey) return;
+    this.lastZoomUiKey = key;
+
+    this.elBtnZoomReset.textContent = `${pct}%`;
+    this.elBtnZoomReset.classList.toggle('active', pct !== 100 && !isOv);
+    this.elBtnZoomOverview.classList.toggle('active', isOv);
+    this.elBtnJumpEnemy.title = isDual ? '跳转26格东侧敌方基地' : '跳转敌方大营';
+  }
+
+  private updateStrategyPill(): void {
+    const hide =
+      this.isTitleVisible() ||
+      this.game.outcome !== 'playing' ||
+      !this.elSpyIntelCard.classList.contains('hidden');
+    if (hide) {
+      if (!this.elStrategyPill.classList.contains('hidden')) {
+        this.elStrategyPill.classList.add('hidden');
+        this.lastStrategyKey = '__dirty__';
+      }
+      return;
+    }
+
+    const st = this.game.getActiveStrategy();
+    const alerting = st.activeAlertTimer > 0 && Boolean(st.activeAlertText);
+    const key = `${st.id}|${st.name}|${st.stagePowerMult}|${st.difficultyLabel}|${alerting ? st.activeAlertText : ''}`;
+    if (key === this.lastStrategyKey) return;
+    this.lastStrategyKey = key;
+
+    this.elStrategyPill.classList.remove('hidden');
+    this.elStrategyPill.classList.toggle('alerting', alerting);
+    this.elStrategyPill.title = `${st.desc} ${st.counterTip}`;
+    this.elStrategyPill.textContent = alerting
+      ? `⚠ ${st.activeAlertText}`
+      : `${st.name} · ×${st.stagePowerMult}`;
+  }
+
+  private updateSpyIntelCard(): void {
+    const intel =
+      !this.isTitleVisible() &&
+      this.game.outcome === 'playing' &&
+      this.game.isDualBaseMode() &&
+      this.game.spyIntel
+        ? this.game.spyIntel
+        : null;
+
+    if (!intel || intel.updatedAtSec === this.spyIntelDismissedAt) {
+      if (!this.elSpyIntelCard.classList.contains('hidden')) {
+        this.elSpyIntelCard.classList.add('hidden');
+        this.lastSpyIntelKey = '__dirty__';
+      }
+      return;
+    }
+
+    const key = `${intel.updatedAtSec}|${intel.rivalEra}|${intel.rivalTech}|${intel.granaries}|${intel.foundries}|${intel.barracks}|${intel.towers}|${intel.barricades}|${intel.weakestRow}|${intel.heroes.length}|${intel.sabotageText}`;
+    if (key === this.lastSpyIntelKey) return;
+    this.lastSpyIntelKey = key;
+
+    this.elSpyIntelCard.classList.remove('hidden');
+    this.elSpyIntelTitle.textContent = `🕵 敌营密报 · 阶段${intel.rivalEra} T${intel.rivalTech}`;
+    const heroStr =
+      intel.heroes.length > 0
+        ? ` · 敌将:${intel.heroes.map((h) => h.name).slice(0, 3).join('/')}`
+        : '';
+    this.elSpyIntelBuildings.textContent = `🌾${intel.granaries} ⚒${intel.foundries} ⛺${intel.barracks} 🏹${intel.towers} 🛡${intel.barricades}${heroStr}`;
+    this.elSpyIntelWeak.textContent = `🎯 最薄弱：第${intel.weakestRow + 1}路${intel.sabotageText ? ` · ${intel.sabotageText}` : ''}`;
   }
 
   private updateSiegeHud(): void {

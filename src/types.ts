@@ -147,6 +147,27 @@ export interface WaveDef {
   bossAnnouncement?: string;
 }
 
+export type EnemyStrategyId =
+  | 'flank_cavalry'
+  | 'shield_volley'
+  | 'pincer_armor'
+  | 'naval_barrage'
+  | 'adaptive_counter'
+  | 'siege_breach'
+  | 'red_alert_rival';
+
+export interface ActiveStrategyInfo {
+  id: EnemyStrategyId;
+  name: string;
+  desc: string;
+  counterTip: string;
+  cooldownSec: number;
+  activeAlertText: string;
+  activeAlertTimer: number;
+  difficultyLabel: string;
+  stagePowerMult: number;
+}
+
 export interface CampaignDef {
   id: string;
   index: number;
@@ -160,6 +181,13 @@ export interface CampaignDef {
   availableHeroes: HeroId[];
   unlockAllTech?: boolean;
   isEndless?: boolean;
+  stageHpMult?: number;
+  stageAtkMult?: number;
+  stageSpeedMult?: number;
+  enemyStrategy?: EnemyStrategyId;
+  strategyName?: string;
+  strategyDesc?: string;
+  counterTip?: string;
   terrainPreset: TerrainType[][];
   waves: WaveDef[];
 }
@@ -324,6 +352,115 @@ export interface EnemyInstance {
   anchoredAtShore?: boolean;
   disembarkTimer?: number;
   isLandVariant?: boolean;
+  shieldTimer?: number;
+  flankTargetRow?: number | null;
+  chargeBuffTimer?: number;
+  stunImmuneTimer?: number;
+}
+
+export type FogLevel = 0 | 1 | 2; // 0 = unexplored, 1 = scouted snapshot, 2 = live visible
+
+export interface RivalBuildingInstance {
+  uid: number;
+  defId: BuildingId;
+  row: number;
+  col: number;
+  x: number;
+  y: number;
+  level: BuildingTier;
+  hp: number;
+  maxHp: number;
+  actionTimer: number;
+  hitFlash: number;
+  disabledTimer: number;
+  attackAnim?: number;
+}
+
+export interface RivalHeroInstance {
+  uid: number;
+  defId: HeroId;
+  name: string;
+  row: number;
+  col: number;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  rangePx: number;
+  attackTimer: number;
+  attackInterval: number;
+  hitFlash: number;
+  disabledTimer: number;
+  attackAnim?: number;
+}
+
+export interface RivalBaseBuildingSnap {
+  defId: BuildingId;
+  row: number;
+  col: number;
+  level: BuildingTier;
+  hp: number;
+  maxHp: number;
+}
+
+export interface RivalBaseHeroSnap {
+  defId: HeroId;
+  row: number;
+  col: number;
+  hp: number;
+  maxHp: number;
+}
+
+export interface RivalBaseSnapshot {
+  buildings: RivalBaseBuildingSnap[];
+  heroes: RivalBaseHeroSnap[];
+}
+
+export interface SpyUnit {
+  uid: number;
+  row: number;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  stealth: boolean;
+  detectionProgress: number; // 0..1
+  infiltrated: boolean;
+  lifeTimer: number;
+  phase: number;
+}
+
+export interface SpyIntelReport {
+  updatedAtSec: number;
+  expiresAtSec: number;
+  rivalEra: 1 | 2 | 3;
+  rivalTech: 1 | 2 | 3;
+  rivalCitadelHp: number;
+  rivalCitadelMaxHp: number;
+  granaries: number;
+  foundries: number;
+  barracks: number;
+  towers: number;
+  barricades: number;
+  heroes: Array<{ defId: HeroId; name: string; row: number }>;
+  weakestRow: number;
+  strongestRow: number;
+  sabotageText: string;
+  scoutedCount: number;
+}
+
+export interface RadarPing {
+  id: number;
+  x: number;
+  y: number;
+  color: string;
+  label: string;
+  age: number;
+  maxAge: number;
 }
 
 export interface Projectile {
@@ -372,7 +509,7 @@ export interface BattleLogEntry {
   id: number;
   timeStr: string;
   text: string;
-  kind: 'info' | 'combat' | 'boss' | 'reaction' | 'combo' | 'outpost' | 'pvp' | 'dev';
+  kind: 'info' | 'combat' | 'boss' | 'reaction' | 'combo' | 'outpost' | 'pvp' | 'dev' | 'spy' | 'tactic';
 }
 
 export type ReactionKind = 'wildfire' | 'electro' | 'steam' | 'vortex';

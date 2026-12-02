@@ -149,7 +149,7 @@ function createDefaultSave(): SaveData {
   return {
     version: 1,
     tutorialDone: false,
-    difficulty: 'easy',
+    difficulty: 'normal',
     autoCollect: true,
     lastCampaignId: 'hulao',
     bestEndlessWave: 0,
@@ -936,7 +936,7 @@ class SaveStore {
     const leftoverCoins = Math.max(0, Math.floor(input.leftoverCoins || 0));
     const foundryBonus = Math.max(0, Number(input.foundryDropBonusPct) || 0);
     const diffMode = input.difficulty ?? this.data.difficulty;
-    const lootMult = diffMode === 'hard' ? 1.35 : diffMode === 'normal' ? 1.15 : 1.0;
+    const lootMult = diffMode === 'hard' ? 1.5 : diffMode === 'normal' ? 1.25 : 1.0;
 
     const modeBonus =
       input.mode === 'trial'

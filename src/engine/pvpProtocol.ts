@@ -4,9 +4,9 @@ import {
   isSiegeRole,
   isSiegeScenarioId
 } from '../data/siegeScenarios';
-import type { EnemyKind } from '../types';
+import type { EnemyKind, RivalBaseSnapshot } from '../types';
 
-export type { SiegeRole, SiegeScenarioId };
+export type { RivalBaseSnapshot, SiegeRole, SiegeScenarioId };
 
 /**
  * Battle mode selector:
@@ -472,6 +472,8 @@ export interface PeerStateSync {
   siegeScenarioId?: SiegeScenarioId;
   /** Optional Historical Siege role chosen by the room host */
   siegeHostRole?: SiegeRole;
+  /** Optional rival base layout snapshot for Development Mode Red-Alert Dual-Base P2P sync */
+  baseSnapshot?: RivalBaseSnapshot;
 }
 
 export const PVP_ARENA_CONFIG = {
@@ -696,6 +698,14 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
   const validSiegeScenario =
     obj.siegeScenarioId === undefined || isSiegeScenarioId(obj.siegeScenarioId);
   const validSiegeRole = obj.siegeHostRole === undefined || isSiegeRole(obj.siegeHostRole);
+  const rawBaseSnapshot = obj.baseSnapshot;
+  const validBaseSnapshot =
+    rawBaseSnapshot === undefined ||
+    (typeof rawBaseSnapshot === 'object' &&
+      rawBaseSnapshot !== null &&
+      !Array.isArray(rawBaseSnapshot) &&
+      Array.isArray((rawBaseSnapshot as Record<string, unknown>).buildings) &&
+      Array.isArray((rawBaseSnapshot as Record<string, unknown>).heroes));
   return (
     typeof obj.citadelHp === 'number' &&
     typeof obj.citadelMaxHp === 'number' &&
@@ -711,7 +721,8 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     validMapTheme &&
     validMaxTier &&
     validSiegeScenario &&
-    validSiegeRole
+    validSiegeRole &&
+    validBaseSnapshot
   );
 }
 
@@ -838,11 +849,11 @@ export class PvpAiCommander {
 
   private applyModeInitialState(): void {
     if (this.modeVariant === 'development') {
-      this.grain = 120;
-      this.iron = 20;
+      this.grain = this.difficulty === 'hard' ? 145 : 125;
+      this.iron = this.difficulty === 'hard' ? 32 : 22;
       this.heroCount = 0;
       this.buildingCount = 1;
-      this.raidDecisionTimer = this.difficulty === 'hard' ? 22 : 28;
+      this.raidDecisionTimer = this.difficulty === 'hard' ? 18.5 : 24.5;
       return;
     }
     if (this.modeVariant === 'siege') {
@@ -1099,7 +1110,9 @@ export class PvpAiCommander {
       return { commands: out, state: this.getState() };
     }
 
-    const paceMult = this.difficulty === 'hard' ? 1.2 : 1.0;
+    const isDev = this.modeVariant === 'development';
+    const isHard = this.difficulty === 'hard';
+    const paceMult = isHard ? (isDev ? 1.32 : 1.26) : isDev ? 1.08 : 1.0;
     this.elapsedSec += dt;
     this.emoteCooldown = Math.max(0, this.emoteCooldown - dt);
 
@@ -1125,14 +1138,16 @@ export class PvpAiCommander {
     this.iron += baseIronRate * dt;
 
     // Simulated macro growth (buildings, heroes, tech tier)
-    const targetBuildings = Math.min(14, 2 + Math.floor(this.elapsedSec / 11));
+    const buildingStepSec = isDev ? (isHard ? 8.5 : 10) : isHard ? 10 : 11;
+    const targetBuildings = Math.min(14, (isDev ? 1 : 2) + Math.floor(this.elapsedSec / buildingStepSec));
     if (targetBuildings > this.buildingCount && this.grain >= 90) {
       this.buildingCount++;
       this.grain -= 55;
       this.score += 35;
     }
 
-    const targetHeroes = Math.min(6, 1 + Math.floor(this.elapsedSec / 24));
+    const heroStepSec = isHard ? 20 : 24;
+    const targetHeroes = Math.min(6, (isDev ? 0 : 1) + Math.floor(this.elapsedSec / heroStepSec));
     if (targetHeroes > this.heroCount && this.grain >= 130 && this.iron >= 45) {
       this.heroCount++;
       this.grain -= 95;
@@ -1140,13 +1155,15 @@ export class PvpAiCommander {
       this.score += 80;
     }
 
-    if (this.techLevel === 1 && this.elapsedSec >= 38 && this.grain >= 170 && this.iron >= 75) {
+    const tech2Sec = isHard ? 34 : 38;
+    const tech3Sec = isHard ? 78 : 88;
+    if (this.techLevel === 1 && this.elapsedSec >= tech2Sec && this.grain >= 170 && this.iron >= 75) {
       this.techLevel = 2;
       this.developmentEra = 2;
       this.grain -= 140;
       this.iron -= 60;
       this.score += 150;
-    } else if (this.techLevel === 2 && this.elapsedSec >= 88 && this.grain >= 260 && this.iron >= 120) {
+    } else if (this.techLevel === 2 && this.elapsedSec >= tech3Sec && this.grain >= 260 && this.iron >= 120) {
       this.techLevel = 3;
       this.developmentEra = 3;
       this.grain -= 210;
@@ -1241,17 +1258,22 @@ export class PvpAiCommander {
         const baseWait =
           this.modeVariant === 'siege'
             ? this.siegeAiRole === 'attacker'
-              ? this.difficulty === 'hard'
-                ? 7.5
+              ? isHard
+                ? 7.2
                 : 10.0
-              : this.difficulty === 'hard'
-              ? 10.5
+              : isHard
+              ? 10.0
               : 14.0
-            : this.difficulty === 'hard'
-            ? 8.5
-            : 11.5;
-        const lateSpeedup = Math.min(3.5, this.elapsedSec / 45);
-        this.raidDecisionTimer = Math.max(5.5, baseWait - lateSpeedup + Math.random() * 3.0);
+            : isDev
+            ? isHard
+              ? 7.8
+              : 10.5
+            : isHard
+            ? 7.8
+            : 11.2;
+        const lateSpeedup = Math.min(3.8, this.elapsedSec / 42);
+        const minWait = isHard ? 4.8 : 5.5;
+        this.raidDecisionTimer = Math.max(minWait, baseWait - lateSpeedup + Math.random() * 2.8);
       } else {
         this.raidDecisionTimer = 3.0;
       }
@@ -1346,8 +1368,9 @@ export class PvpAiCommander {
     });
 
     if (ready.length === 0) return null;
-    // Prefer higher-impact unit 65% of the time, else vary for unpredictability
-    if (Math.random() < 0.65) {
+    // Prefer higher-impact unit 65% (75% on hard) of the time, else vary for unpredictability
+    const topPickChance = this.difficulty === 'hard' ? 0.75 : 0.65;
+    if (Math.random() < topPickChance) {
       return ready[0];
     }
     return ready[Math.floor(Math.random() * ready.length)];
