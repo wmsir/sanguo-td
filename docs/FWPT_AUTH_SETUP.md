@@ -1,14 +1,47 @@
-# 三国前线塔防 · FWPT OneID 2.0 统一通行证配置与热开关手册
+# 三国前线塔防 · FWPT OneID 2.0 统一通行证两步一键上线手册
 
-本游戏内置标准 **OAuth2 / OIDC + PKCE (`S256`)** 统一通行证客户端，无缝对接 `https://fwpt.cn/auth`（`wmsir/auth` FWPT OneID 2.0），并支持**免改代码、10 秒随时开启或关闭登录注册**。默认配置下 `authEnabled: false`（零打扰纯游客畅玩，零外部网络请求）。
+`wmsir/auth` **`v0.2.0`** 已原生内置 **`sanguo-td` 预设客户端** 与 **严格白名单 CORS 中间件**（自动放行 `https://wmsir.github.io`、`https://fwpt.cn`、Tauri 桌面端及本地回环来源，支持 `https://wmsir.github.io/sanguo-td/` 安全登出回跳）。
+
+现在启用通行证登录/注册只需 **两步、零手工 SQL、零改 Nginx**，且可随时在 10 秒内免编译热关闭！
 
 ---
 
-## 一、10 秒随时开启 / 关闭登录注册（三种开关）
+## 一、两步一键上线（推荐）
 
-### 方式 1：GitHub 网页直接编辑 `public/config.json`（推荐 · 30 秒免编译热开关）
+### Step 1：在 `fwpt.cn` 服务器升级 `wmsir/auth` 到 `v0.2.0`（自动注册客户端 + 自带 CORS）
 
-在仓库网页直接打开 `public/config.json` 修改 1 行并提交，GitHub Pages 自动同步（前端以 `cache: 'no-store'` 实时读取）：
+在 `fwpt.cn` 服务器上直接下载 `v0.2.0` 静态 Linux 二进制替换并重启服务即可（启动时自动写入/更新 `sanguo-td` 预设客户端并开启跨站白名单 CORS）：
+
+```bash
+# 1. 下载 v0.2.0 二进制与校验文件
+curl -fL -o /tmp/fwpt-auth-linux-amd64 \
+  https://github.com/wmsir/auth/releases/download/v0.2.0/fwpt-auth-linux-amd64
+curl -fL -o /tmp/SHA256SUMS.txt \
+  https://github.com/wmsir/auth/releases/download/v0.2.0/SHA256SUMS.txt
+
+# 2. 校验 SHA256
+(cd /tmp && sha256sum -c SHA256SUMS.txt)
+
+# 3. 备份旧版、替换并重启（按您的实际安装路径与 systemd 服务名微调）
+chmod +x /tmp/fwpt-auth-linux-amd64
+sudo cp /usr/local/bin/fwpt-auth /usr/local/bin/fwpt-auth.bak.$(date +%Y%m%d%H%M)
+sudo mv /tmp/fwpt-auth-linux-amd64 /usr/local/bin/fwpt-auth
+sudo systemctl restart fwpt-auth
+
+# 4. 验收：确认客户端列表包含 sanguo-td 且对 wmsir.github.io 返回 CORS 头
+curl -i -H "Origin: https://wmsir.github.io" https://fwpt.cn/auth/health
+curl -s https://fwpt.cn/auth/clients | grep sanguo-td
+```
+
+> **内置能力**：
+> - 自动注册 `client_id = "sanguo-td"`（三国赤金主题，放行 GitHub Pages PC/移动端、`fwpt.cn/sanguo-td/`、`localhost:*/`、`127.0.0.1:*/` 与 `tauri://localhost/`）。
+> - 如需追加自定义域名 CORS，仅需设置环境变量 `AUTH_CORS_ORIGINS=https://your-domain.com`（逗号分隔）并重启，无需改动 Nginx。
+
+---
+
+### Step 2：在 GitHub 网页把 `public/config.json` 的 `authEnabled` 改为 `true`
+
+直接打开仓库的 [`public/config.json`](../public/config.json)，将第 2 行改为 `true` 并提交（30 秒内 GitHub Pages 热生效；**随时改回 `false` 即可秒关登录入口**）：
 
 ```json
 {
@@ -27,59 +60,58 @@
 
 | 字段 | 说明 | 推荐值 |
 | --- | --- | --- |
-| `authEnabled` | **总开关**：`false` 完全隐藏登录入口（纯游客）；`true` 显示「通行证登录 / 账号中心」 | `false` / `true` |
-| `authMode` | `"optional"` 可选登录（支持游客）；`"required"` 进大厅自动弹出登录门禁 | `"optional"` |
-| `allowRegister` | 是否在 UI 中提示支持注册新通行证 | `true` |
+| `authEnabled` | **热总开关**：`false` 完全隐藏登录入口（纯游客、零外部请求）；`true` 显示「通行证登录 / 账号中心」 | `false` / `true` |
+| `authMode` | `"optional"` 可选登录（默认推荐，支持游客）；`"required"` 进大厅自动弹出登录门禁 | `"optional"` |
+| `allowRegister` | 是否在界面显示支持注册新通行证 | `true` |
 | `allowGuest` | 当 `authMode` 为 `"required"` 时，是否仍保留「游客继续游玩」按钮 | `true` |
 | `authBaseUrl` | FWPT OneID 认证中心根地址（末尾不带 `/`） | `"https://fwpt.cn/auth"` |
 | `clientId` | 在 `fwpt.cn` 注册的客户端 ID | `"sanguo-td"` |
-| `redirectUri` | 留空 `""` 时自动使用当前页面的 `origin + pathname`（自动兼容 PC `/` 与手机 `/mobile.html`） | `""` |
-
-### 方式 2：浏览器 URL 参数即时调试（零改动 · 立即生效）
-
-无需修改 `public/config.json`，直接在浏览器地址栏追加查询参数即可测试（优先级最高）：
-
-- **开启可选登录**：`https://wmsir.github.io/sanguo-td/?auth=on`（移动端：`mobile.html?auth=on`）
-- **开启强制门禁模式**：`https://wmsir.github.io/sanguo-td/?auth=required`
-- **强制临时关闭登录**：`https://wmsir.github.io/sanguo-td/?auth=off`
-- **指定测试 Client ID**：`?auth=on&auth_client=sanguo-td`
-
-### 方式 3：`fwpt.cn` 服务端总闸（MySQL 一行即时停用）
-
-如需从服务端全局立即停用或重新启用 `sanguo-td` 的登录授权：
-
-```sql
--- 立即停用 sanguo-td 授权
-UPDATE auth_client_app SET enabled = 0 WHERE client_id = 'sanguo-td';
-
--- 重新启用 sanguo-td 授权
-UPDATE auth_client_app SET enabled = 1 WHERE client_id = 'sanguo-td';
-```
+| `redirectUri` | 留空 `""` 自动取当前页面 `origin + pathname`（自动兼容 PC `/` 与手机 `/mobile.html`） | `""` |
 
 ---
 
-## 二、在 `fwpt.cn` 激活 `sanguo-td` 客户端
+## 二、10 秒随时开关 / 即时调试方式
 
-### 1. MySQL 现成激活 SQL（直接复制到 `fwpt.cn` 数据库执行）
+除修改 `public/config.json` 外，还支持以下两种零编译开关：
 
-以下 SQL 注册公开 PKCE 客户端 `sanguo-td`，配置三国赤金主题登录页样式，并放行 GitHub Pages（PC + 移动端）、同源 `fwpt.cn` 以及本地开发调试回调地址：
+1. **浏览器 URL 参数即时调试（不改线上配置）**：
+   - 开启可选登录：`https://wmsir.github.io/sanguo-td/?auth=on`（手机端：`mobile.html?auth=on`）
+   - 开启强制门禁：`https://wmsir.github.io/sanguo-td/?auth=required`
+   - 临时强制关闭：`https://wmsir.github.io/sanguo-td/?auth=off`
+2. **`fwpt.cn` 服务端全局总闸（MySQL 一行即时停用/恢复）**：
+   ```sql
+   -- 立即全局停用 sanguo-td 登录授权
+   UPDATE auth_client_app SET enabled = 0 WHERE client_id = 'sanguo-td';
+
+   -- 恢复启用
+   UPDATE auth_client_app SET enabled = 1 WHERE client_id = 'sanguo-td';
+   ```
+
+---
+
+## 三、账号隔离存档与 `SGTD1:` 备份码说明
+
+- **游客存档键**：`sanguo_frontline_td_save_v1`（100% 兼容 v1.0–v2.4 全部历史进度）。
+- **通行证独立存档键**：`sanguo_frontline_td_save_v1_u_<sanitizedSub>`。
+- **首次登录无损合并**：游客登录 FWPT 通行证时，自动对关卡最高星级、国库铜钱/精铁、12 件神兵并集、无尽最高波次、试炼最快用时执行**无损合并**；退出后自动切回游客槽位。
+- **跨设备备份码 (`SGTD1:...`)**：在账号中心可一键复制或粘贴恢复完整神兵与战绩。
+
+---
+
+## 附录：备用方案（如暂不升级 `wmsir/auth v0.2.0`，手动 SQL + Nginx 配置）
+
+<details>
+<summary>展开查看旧版 v0.1.0 手动注册 SQL 与 Nginx CORS 片段</summary>
+
+### A. 手动注册 `sanguo-td` SQL（仅旧版 `v0.1.0` 需要）
 
 ```sql
 INSERT INTO auth_client_app (
-  client_id,
-  client_name,
-  client_type,
-  redirect_uris,
-  post_logout_redirect_uris,
-  allowed_scopes,
-  template_config,
-  enabled,
-  created_at,
-  updated_at
+  client_id, app_name, redirect_uris, allowed_scopes,
+  access_ttl_sec, refresh_ttl_sec, template_config, enabled
 ) VALUES (
   'sanguo-td',
-  '三国前线塔防 · Sanguo TD',
-  'public',
+  '烽火三国：阵防奇谋',
   JSON_ARRAY(
     'https://wmsir.github.io/sanguo-td/',
     'https://wmsir.github.io/sanguo-td/index.html',
@@ -87,143 +119,66 @@ INSERT INTO auth_client_app (
     'https://fwpt.cn/sanguo-td/',
     'https://fwpt.cn/sanguo-td/index.html',
     'https://fwpt.cn/sanguo-td/mobile.html',
-    'http://localhost:4173/',
-    'http://localhost:4173/mobile.html',
-    'http://localhost:5173/',
-    'http://localhost:5173/mobile.html',
-    'http://127.0.0.1:4173/',
-    'http://127.0.0.1:4173/mobile.html'
+    'https://fwpt.cn/sanguo-td/callback',
+    'http://localhost:*/',
+    'http://localhost:*/index.html',
+    'http://localhost:*/mobile.html',
+    'http://127.0.0.1:*/',
+    'http://127.0.0.1:*/index.html',
+    'http://127.0.0.1:*/mobile.html',
+    'tauri://localhost/',
+    'http://tauri.localhost/',
+    'https://localhost/'
   ),
-  JSON_ARRAY(
-    'https://wmsir.github.io/sanguo-td/',
-    'https://wmsir.github.io/sanguo-td/mobile.html',
-    'https://fwpt.cn/sanguo-td/',
-    'https://fwpt.cn/sanguo-td/mobile.html',
-    'http://localhost:4173/',
-    'http://localhost:5173/'
-  ),
-  'openid profile offline_access',
+  JSON_ARRAY('openid', 'profile', 'email', 'offline_access'),
+  900,
+  2592000,
   JSON_OBJECT(
-    'title', '三国前线塔防 · 通行证',
-    'subtitle', '登临中军帅帐 · 同步神兵军库与征战纪录',
-    'primaryColor', '#c9972c',
-    'accentColor', '#9e2622',
-    'bgColor', '#16110d',
-    'theme', 'dark'
+    'app_name', '烽火三国：阵防奇谋',
+    'slogan', '写实2.5D三国塔防 · 全平台账号云端通行',
+    'brand_color', '#B91C1C',
+    'brand_grad', 'linear-gradient(135deg,#7F1D1D 0%,#B91C1C 52%,#D97706 100%)',
+    'icon_key', 'gamepad',
+    'auth_methods', JSON_ARRAY('password', 'phone_code', 'email_code'),
+    'allow_register', true,
+    'footer_links', JSON_ARRAY(
+      JSON_OBJECT('label', 'PC网页版', 'href', 'https://wmsir.github.io/sanguo-td/'),
+      JSON_OBJECT('label', '手机触屏版', 'href', 'https://wmsir.github.io/sanguo-td/mobile.html')
+    )
   ),
-  1,
-  NOW(),
-  NOW()
+  1
 )
 ON DUPLICATE KEY UPDATE
-  client_name = VALUES(client_name),
+  app_name = VALUES(app_name),
   redirect_uris = VALUES(redirect_uris),
-  post_logout_redirect_uris = VALUES(post_logout_redirect_uris),
   allowed_scopes = VALUES(allowed_scopes),
   template_config = VALUES(template_config),
-  enabled = 1,
-  updated_at = NOW();
+  enabled = 1;
 ```
 
-> **提示**：如您的 `auth_client_app` 表字段名（例如 `grant_types`、`pkce_required`、`status`）略有差异，请先执行 `DESC auth_client_app;` 对照列名微调即可。
-
-### 2. Go 预设客户端代码片段（`wmsir/auth/internal/store/store.go`）
-
-如果希望将 `sanguo-td` 固化到 `wmsir/auth` 的默认种子客户端列表中，可参考以下结构加入预设切片：
-
-```go
-{
-    ClientID:   "sanguo-td",
-    ClientName: "三国前线塔防 · Sanguo TD",
-    ClientType: "public", // 纯前端 SPA + PKCE (S256)，无需 client_secret
-    RedirectURIs: []string{
-        "https://wmsir.github.io/sanguo-td/",
-        "https://wmsir.github.io/sanguo-td/index.html",
-        "https://wmsir.github.io/sanguo-td/mobile.html",
-        "https://fwpt.cn/sanguo-td/",
-        "https://fwpt.cn/sanguo-td/index.html",
-        "https://fwpt.cn/sanguo-td/mobile.html",
-        "http://localhost:4173/",
-        "http://localhost:4173/mobile.html",
-        "http://localhost:5173/",
-        "http://localhost:5173/mobile.html",
-    },
-    PostLogoutRedirectURIs: []string{
-        "https://wmsir.github.io/sanguo-td/",
-        "https://wmsir.github.io/sanguo-td/mobile.html",
-        "https://fwpt.cn/sanguo-td/",
-        "https://fwpt.cn/sanguo-td/mobile.html",
-    },
-    AllowedScopes: "openid profile offline_access",
-    TemplateConfig: map[string]any{
-        "title":        "三国前线塔防 · 通行证",
-        "subtitle":     "登临中军帅帐 · 同步神兵军库与征战纪录",
-        "primaryColor": "#c9972c",
-        "accentColor":  "#9e2622",
-        "bgColor":      "#16110d",
-        "theme":        "dark",
-    },
-    Enabled: true,
-},
-```
-
----
-
-## 三、跨站部署（`wmsir.github.io` 调 `fwpt.cn/auth`）Nginx CORS 放行配置
-
-当游戏部署在 GitHub Pages（`https://wmsir.github.io/sanguo-td/`）调用 `https://fwpt.cn/auth` 的令牌与用户信息接口时，请在 `fwpt.cn` 的 Nginx `server` 块中放行以下 4 个端点（`/auth/token`、`/auth/userinfo`、`/auth/health`、`/auth/clients`）：
+### B. 手动 Nginx CORS 放行片段（仅旧版 `v0.1.0` 需要，`v0.2.0` 已内置）
 
 ```nginx
-# 仅放行可信来源（GitHub Pages；如需本地联调可补充 http://localhost:4173）
 map $http_origin $sanguo_cors_origin {
     default "";
     "https://wmsir.github.io" "https://wmsir.github.io";
-    # 本地联调时可临时取消下一行注释：
-    # "~^http://(localhost|127\.0\.0\.1):(4173|5173)$" $http_origin;
 }
 
-server {
-    listen 443 ssl http2;
-    server_name fwpt.cn;
-
-    # 放行 FWPT OneID 2.0 跨站接口
-    location ~ ^/auth/(token|userinfo|health|clients)$ {
-        if ($request_method = 'OPTIONS') {
-            add_header 'Access-Control-Allow-Origin' $sanguo_cors_origin always;
-            add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
-            add_header 'Access-Control-Allow-Headers' 'Authorization, Content-Type, Accept' always;
-            add_header 'Access-Control-Max-Age' 86400 always;
-            add_header 'Vary' 'Origin' always;
-            return 204;
-        }
-
+location ~ ^/auth/(token|userinfo|health|clients)$ {
+    if ($request_method = 'OPTIONS') {
         add_header 'Access-Control-Allow-Origin' $sanguo_cors_origin always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
-        add_header 'Access-Control-Allow-Headers' 'Authorization, Content-Type, Accept' always;
+        add_header 'Access-Control-Allow-Headers' 'Authorization, Content-Type' always;
+        add_header 'Access-Control-Max-Age' 600 always;
         add_header 'Vary' 'Origin' always;
-
-        proxy_pass http://127.0.0.1:8080; # 替换为您的 wmsir/auth 上游地址
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        return 204;
     }
+    add_header 'Access-Control-Allow-Origin' $sanguo_cors_origin always;
+    add_header 'Access-Control-Allow-Methods' 'GET, POST, OPTIONS' always;
+    add_header 'Access-Control-Allow-Headers' 'Authorization, Content-Type' always;
+    add_header 'Vary' 'Origin' always;
+    proxy_pass http://127.0.0.1:8092;
 }
 ```
 
-修改后执行重载：
-
-```bash
-nginx -t && systemctl reload nginx
-```
-
-> **同源免 CORS 方案**：若您将 `dist/` 静态文件直接托管在 `https://fwpt.cn/sanguo-td/` 下，与 `https://fwpt.cn/auth` 完全同源，无需任何 CORS 配置且登出时自动联动 SSO 退出！
-
----
-
-## 四、账号隔离存档与备份码说明
-
-- **游客存档键**：`sanguo_frontline_td_save_v1`（与 v1.0–v2.3 历史存档 100% 兼容）。
-- **通行证独立存档键**：`sanguo_frontline_td_save_v1_u_<sanitizedSub>`。
-- **首次登录无损合并**：当玩家从游客登录 FWPT 通行证时，系统自动对关卡最高星级、国库铜钱/精铁、已拥有 12 件神兵并集、无尽最高波次、试炼最快用时进行**无损并集合并**，绝不覆盖丢失进度；退出账号后自动切回游客槽位。
-- **跨设备存档备份码 (`SGTD1:...`)**：在账号中心可一键复制 `SGTD1:` 备份码，在手机/PC 任意另一端粘贴即可无损恢复与合并全部神兵与纪录。
+</details>
