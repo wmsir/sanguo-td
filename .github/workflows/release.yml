@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.5.0)'
+        description: 'Release tag (e.g. v2.8.0)'
         required: false
-        default: 'v2.5.0'
+        default: 'v2.8.0'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.8.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.8.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.8.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -169,6 +169,41 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Configure Gradle Maven Central mirror (avoid HTTP 429)
+        run: |
+          INIT_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$INIT_DIR"
+          cat << 'EOF' > "$INIT_DIR/maven-mirror.gradle"
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+          def gcsMavenCentral = "https://maven-central.storage-download.googleapis.com/maven2"
+
+          def rewriteCentral = { repos ->
+              repos.all { repo ->
+                  if (repo instanceof MavenArtifactRepository) {
+                      def u = repo.url?.toString() ?: ""
+                      if (u.startsWith("https://repo.maven.apache.org/maven2") ||
+                          u.startsWith("https://repo1.maven.org/maven2")) {
+                          repo.setUrl(gcsMavenCentral)
+                      }
+                  }
+              }
+          }
+
+          gradle.settingsEvaluated { settings ->
+              rewriteCentral(settings.pluginManagement.repositories)
+              rewriteCentral(settings.dependencyResolutionManagement.repositories)
+          }
+
+          allprojects {
+              buildscript {
+                  rewriteCentral(repositories)
+              }
+              rewriteCentral(repositories)
+          }
+          EOF
+          echo "Installed Gradle mirror script at $INIT_DIR/maven-mirror.gradle"
       - name: Build dist-mobile & scaffold Capacitor Android
         run: |
           npm ci --no-audit --no-fund
@@ -202,10 +237,20 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          for attempt in 1 2 3; do
+            echo "Gradle assembleRelease attempt ${attempt}/3"
+            if ./gradlew assembleRelease --no-daemon; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Gradle failed on attempt ${attempt}; retrying in 15s..."
+              sleep 15
+            fi
+          done
+          exit 1
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.8.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -263,7 +308,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.8.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -314,13 +359,13 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v2.8.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
           ## ⚔️ 烽火三国：阵防奇谋 (Sanguo Frontline TD) __TAG__ 全端旗舰版
 
-          单仓双目录架构（**PC 端游红警指挥部** × **手机触控专属版**），共享 100% 战斗引擎、12 位写实名将、8 大合体技与 **PC / 手机跨端 WebRTC P2P 实时 1v1 联机**！
+          单仓双目录架构（**PC 端游三国战术指挥部** × **手机触控专属版**），共享 100% 战斗引擎、12 位写实名将、8 大合体技与 **PC / 手机跨端 WebRTC P2P 实时 1v1 联机**！
 
           ### 🖥 PC 端游版（Windows & macOS 独立原生桌面客户端 · Tauri v2）
 
@@ -340,6 +385,26 @@ jobs:
           - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### 🪨 v2.8.0 写实飞石质感 × 斥候密探反间谍 × 实景沙盘舆图 × 全量三国化
+
+          - **🪨 写实多面体花岗岩巨石 & 实体弹道 & 地表弹坑留痕**：
+            - 抛石车弹丸升级为 9–11 边不规则立体多面体巨石：Lv.1 为纯正灰褐自然花岗岩（左上受光棱面 + 岩纹裂隙 + 斑点颗粒 + 抛物线近大远小透视 + 投石兜内静置待发原石）；Lv.2–3 为炭黑裹火烧石；Lv.4 为黑曜岩熔核陨石；砸地迸裂旋转多边形碎岩并留下渐隐地表弹坑/焦痕！
+            - 箭矢、火箭、狙击羽箭、旋风刃、雷球、冰锥与刀光全部实体化重绘，新增鼠标语义光标、建筑/抛石车/高地加成实时预览、`Shift+左键` 连续建造、双击设施快捷升级/名将放技与点击波纹反馈！
+          - **🐎 轻骑斥候 × 🗡 密探步兵 × 🐕 营哨军犬 × 🎭 疑兵草人假营**：
+            - 发展模式内置双线侦察与反间谍对抗：**`🐎 轻骑斥候`**（`C` 键，高速破雾、绕脱军犬，但易被未识破疑兵草人迷惑返回「待核实情报」）；**`🗡 密探步兵`**（`I` 键，潜行识破假营、偷粮截铁瘫痪敌塔 7.5 秒，但被敌方巡逻军犬嗅探捕获时会触发 **`⛓ 密探被擒`** 甚至被敌方反灌 **`⚠ 伪报诱敌`** 假情报！）；**`🐕 营哨军犬`**（`B` 键，我方巡逻反间，缉拿敌军密探立获军资赏金）。
+          - **🗺 右上角实景航空沙盘舆图**：
+            - 彻底取代抽象色块与科幻扫描线，直接无缝拼接战区航拍全景地貌，微缩绘制河道岸滩、立体山峰投影、林地高地、城阙战旗、各类建筑剪影、斥候/军犬/草人标记、流动墨云战争迷雾与青铜指南罗盘，配合清晰白色 2D 视口框一键点击/拖拽纵览 26 格双营全域！
+          - **📜 全游戏彻底清除非三国现代用语**：全仓界面、代码、文档与发布说明 100% 回归三国古风兵法语境。
+
+          ### ⚔️ v2.7.0 阶梯递增策略难度 × 26 格双营发展对抗 × 超宽无级缩放
+
+          - **六大差异化敌军战法 × 递进难度曲线**：不同关卡搭载独立战术 AI（侧翼铁骑包抄、盾阵齐射、钳形重甲、水师压迫、自适应反制、重械破城），关卡越往后节奏与压迫力阶梯式升级！
+          - **26 格（3224px）双营发展对抗 × 战争迷雾**：我方西营与敌方东营各拥完整城防与经济纵深，支持 `0.22x–4.00x` 超宽自由缩放与 2D 实景舆图联动巡视。
+
+          ### ⚓ v2.6.0 真实水陆模拟 × 顶置战旗防遮挡
+
+          - **无水不行舟真实物理约束**：战船与楼船严格受限于真实水域航道，无水地图及纯陆路绝不开行船只；顶置 Boss 战旗自动贴合视口上沿，零遮挡核心战区。
 
           ### 🏯 v2.5.0 史实守城旗舰模式（PvC 单人 × 非对称跨端 PvP）
 
@@ -395,8 +460,8 @@ jobs:
 
           ### ✨ 全端架构核心特性
 
-          - **PC 端游专属体验**：经典红警右侧战术指挥栏（高精度大尺寸战术雷达 + 双列建造/名将/奇袭生产面板 + 实时战报日志）、鼠标滚轮无级缩放（`0.82x–1.25x`）、左键拉框多选名将与编队控制、右键/中键拖屏、全单位/地形悬停属性卡片与 `Tab` 实时名将 DPS 统计面板！
-          - **手机端触控专属体验**：精简高对比度顶部信息栏、右上角紧凑迷你雷达 + `🎥 自动跟焦` 智能前线追踪、拖拽卡牌上移 `54px` 拇指防遮挡预览、滑屏一键收粮/开宝箱、点击单位就近弹出上下文快捷按钮，以及省电降帧模式！
+          - **PC 端游专属体验**：三国右侧战术指挥栏（实景航空沙盘舆图 + 双列建造/名将/侦察奇袭生产面板 + 实时战报日志）、鼠标滚轮超宽无级缩放（`0.22x–4.00x`）、左键拉框多选名将与编队控制、右键/中键拖屏、全单位/地形悬停属性卡片与 `Tab` 实时名将 DPS 统计面板！
+          - **手机端触控专属体验**：精简高对比度顶部信息栏、右上角实景迷你舆图（点击放大）+ `🎥 自动跟焦` 智能前线追踪、拖拽卡牌防遮挡预览、滑屏一键收粮/开宝箱、点击单位就近弹出上下文快捷按钮，以及省电降帧模式！
           - **全端跨平台 WebRTC P2P 联机**：Windows / macOS / 浏览器 / Android / iOS 全部共用同一 `SG-XXXX` 房间协议，电脑与手机随时跨端 1v1 / 发展模式实时直连！
           EOF
           sed -i "s/__TAG__/${TAG}/g" release-notes.md
