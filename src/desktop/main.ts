@@ -4,6 +4,7 @@ import { HERO_DEFS } from '../data/heroes';
 import { sound } from '../engine/audio';
 import { GameEngine, STAGE_H, VIEW_W } from '../engine/game';
 import { saveStore } from '../engine/storage';
+import { fwptAuth } from '../net/fwptAuth';
 import { assets } from '../render/assets';
 import { renderGame } from '../render/canvasRenderer';
 import { MinimapController } from '../render/minimap';
@@ -30,6 +31,10 @@ const elDragGhostLabel = document.getElementById('drag-ghost-label')!;
 const game = new GameEngine(saveStore.data.lastCampaignId || 'hulao');
 const hud = new HudManager(game);
 const minimap = new MinimapController(minimapCanvas, game);
+
+// Initialize FWPT OneID 2.0 runtime config & auth session (0 network calls when disabled)
+(window as unknown as { __fwptAuth?: typeof fwptAuth }).__fwptAuth = fwptAuth;
+void hud.initAuth();
 
 // Quick camera jump buttons in Red-Alert Sidebar Radar
 document.getElementById('btn-cam-home')?.addEventListener('click', (ev) => {

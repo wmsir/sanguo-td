@@ -1,0 +1,12 @@
+{
+  "authEnabled": false,
+  "authMode": "optional",
+  "allowRegister": true,
+  "allowGuest": true,
+  "provider": "fwpt-oneid",
+  "authBaseUrl": "https://fwpt.cn/auth",
+  "clientId": "sanguo-td",
+  "scope": "openid profile offline_access",
+  "redirectUri": "",
+  "postLogoutRedirectUri": ""
+}

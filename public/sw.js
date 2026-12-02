@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sanguo-td-v2.3.0';
+const CACHE_NAME = 'sanguo-td-v2.4.0';
 const CORE_URLS = ['./', './index.html', './manifest.json', './icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
@@ -19,6 +19,14 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  try {
+    const reqUrl = new URL(event.request.url);
+    if (reqUrl.pathname.endsWith('/config.json') || reqUrl.origin !== self.location.origin) {
+      return;
+    }
+  } catch {
+    // ignore malformed URL
+  }
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const network = fetch(event.request)

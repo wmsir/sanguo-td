@@ -34,6 +34,7 @@ import {
   RAID_LIST
 } from '../engine/pvpProtocol';
 import { saveStore } from '../engine/storage';
+import { AuthStatus, fwptAuth } from '../net/fwptAuth';
 import { ConnectionStatus, MultiplayerManager } from '../net/p2p';
 import { assets } from '../render/assets';
 import { BuildingId, ComboId, HeroId, MapTheme } from '../types';
@@ -255,6 +256,30 @@ export class HudManager {
   private elTitleDiffBar = document.getElementById('title-difficulty-bar')!;
   private elTitleDiffDesc = document.getElementById('title-diff-desc')!;
   private elTitleAudio = document.getElementById('btn-title-audio') as HTMLButtonElement;
+  private elBtnTitleAccount = document.getElementById('btn-title-account') as HTMLButtonElement;
+  private elTitleAccountLabel = document.getElementById('title-account-label')!;
+  private elModalAccount = document.getElementById('modal-account')!;
+  private elCloseAccount = document.getElementById('close-account') as HTMLButtonElement;
+  private elAccountHealthBadge = document.getElementById('account-health-badge')!;
+  private elAccountError = document.getElementById('account-error')!;
+  private elAccountGuestView = document.getElementById('account-guest-view')!;
+  private elAccountUserView = document.getElementById('account-user-view')!;
+  private elBtnAccountLogin = document.getElementById('btn-account-login') as HTMLButtonElement;
+  private elBtnAccountGuest = document.getElementById('btn-account-guest') as HTMLButtonElement;
+  private elAccountUserAvatar = document.getElementById('account-user-avatar')!;
+  private elAccountUserName = document.getElementById('account-user-name')!;
+  private elAccountUserRole = document.getElementById('account-user-role')!;
+  private elAccountUserSub = document.getElementById('account-user-sub')!;
+  private elAccountUserProgress = document.getElementById('account-user-progress')!;
+  private elBtnAccountRefresh = document.getElementById('btn-account-refresh') as HTMLButtonElement;
+  private elBtnAccountLogout = document.getElementById('btn-account-logout') as HTMLButtonElement;
+  private elBtnBackupExport = document.getElementById('btn-backup-export') as HTMLButtonElement;
+  private elBtnBackupCopy = document.getElementById('btn-backup-copy') as HTMLButtonElement;
+  private elAccountBackupInput = document.getElementById('account-backup-input') as HTMLInputElement;
+  private elBtnBackupImport = document.getElementById('btn-backup-import') as HTMLButtonElement;
+  private elAccountBackupMsg = document.getElementById('account-backup-msg')!;
+  private elAccountSwitchHint = document.getElementById('account-switch-hint')!;
+  private authInitialized = false;
   private elShowcaseTabs = document.getElementById('showcase-tabs')!;
   private elShowcaseBgmHint = document.getElementById('showcase-bgm-hint')!;
   private elShowcaseGrid = document.getElementById('title-showcase-grid')!;
@@ -295,6 +320,7 @@ export class HudManager {
   constructor(private game: GameEngine) {
     this.bindStaticControls();
     this.bindArmoryControls();
+    this.bindAccountControls();
     this.bindMultiplayer();
     this.buildMpMapSelector();
     this.buildRivalEmotes();
@@ -418,6 +444,15 @@ export class HudManager {
   }
 
   closeTopModal(): boolean {
+    if (!this.elModalAccount.classList.contains('hidden')) {
+      if (this.isAccountGateLocked()) {
+        return true;
+      }
+      this.elModalAccount.classList.add('hidden');
+      this.syncSystemPause();
+      sound.playClick();
+      return true;
+    }
     const modals = [
       this.elModalPause,
       this.elModalArmory,
@@ -656,6 +691,7 @@ export class HudManager {
   private syncSystemPause(): void {
     const anyBlockingModal =
       !this.elTitleScreen.classList.contains('hidden') ||
+      !this.elModalAccount.classList.contains('hidden') ||
       !this.elModalPause.classList.contains('hidden') ||
       !this.elModalCamp.classList.contains('hidden') ||
       !this.elModalCodex.classList.contains('hidden') ||
@@ -670,6 +706,7 @@ export class HudManager {
 
   private hideAllOverlaysForBattle(): void {
     this.elTitleScreen.classList.add('hidden');
+    this.elModalAccount.classList.add('hidden');
     this.elModalPause.classList.add('hidden');
     this.elModalCamp.classList.add('hidden');
     this.elModalSettings.classList.add('hidden');
@@ -1584,6 +1621,241 @@ export class HudManager {
     }
   }
 
+  async initAuth(): Promise<void> {
+    if (this.authInitialized) return;
+    this.authInitialized = true;
+
+    fwptAuth.subscribe((status) => {
+      this.applyAuthStatus(status);
+    });
+
+    saveStore.subscribe(() => {
+      this.updateTitleRecord();
+      this.renderTitleShowcase();
+      this.buildCampaignList();
+      if (!this.elModalArmory.classList.contains('hidden')) {
+        this.renderArmory();
+      }
+      if (!this.elModalAccount.classList.contains('hidden')) {
+        this.renderAccountModal(fwptAuth.getStatus());
+      }
+    });
+
+    const status = await fwptAuth.init();
+    this.applyAuthStatus(status);
+
+    if (status.enabled && status.mode === 'required' && !status.authenticated && this.isTitleVisible()) {
+      this.openAccountModal();
+    }
+  }
+
+  private bindAccountControls(): void {
+    this.elBtnTitleAccount.addEventListener('click', () => {
+      sound.unlock();
+      sound.playClick();
+      this.openAccountModal();
+    });
+
+    this.elCloseAccount.addEventListener('click', () => {
+      this.closeAccountModal();
+    });
+
+    this.elBtnAccountGuest.addEventListener('click', () => {
+      sound.unlock();
+      this.closeAccountModal();
+    });
+
+    this.elBtnAccountLogin.addEventListener('click', () => {
+      sound.unlock();
+      sound.playClick();
+      this.elBtnAccountLogin.disabled = true;
+      void fwptAuth.startLogin().finally(() => {
+        this.elBtnAccountLogin.disabled = false;
+      });
+    });
+
+    this.elBtnAccountRefresh.addEventListener('click', () => {
+      sound.unlock();
+      sound.playClick();
+      this.elBtnAccountRefresh.disabled = true;
+      void (async () => {
+        await fwptAuth.checkHealth();
+        if (fwptAuth.getStatus().authenticated) {
+          await fwptAuth.refreshUserInfo();
+        }
+        this.renderAccountModal(fwptAuth.getStatus());
+      })().finally(() => {
+        this.elBtnAccountRefresh.disabled = false;
+      });
+    });
+
+    this.elBtnAccountLogout.addEventListener('click', () => {
+      sound.unlock();
+      sound.playClick();
+      void fwptAuth.logout({ ssoRedirect: true }).then(() => {
+        this.renderAccountModal(fwptAuth.getStatus());
+        this.showBackupMsg(true, '✅ 已退出 FWPT 通行证，切换回本地游客存档槽。');
+      });
+    });
+
+    this.elBtnBackupExport.addEventListener('click', () => {
+      sound.unlock();
+      sound.playClick();
+      const code = saveStore.exportBackupCode();
+      this.elAccountBackupInput.value = code;
+      this.elBtnBackupCopy.classList.remove('hidden');
+      try {
+        void navigator.clipboard?.writeText(code);
+      } catch {
+        // Ignore clipboard denial on non-HTTPS previews
+      }
+      this.showBackupMsg(true, `✅ 已生成存档备份码（${code.length} 字符，已尝试复制到剪贴板）！`);
+    });
+
+    this.elBtnBackupCopy.addEventListener('click', () => {
+      sound.unlock();
+      sound.playClick();
+      const code = this.elAccountBackupInput.value.trim();
+      if (!code) return;
+      try {
+        void navigator.clipboard?.writeText(code);
+        this.showBackupMsg(true, '📋 已复制存档备份码到剪贴板！');
+      } catch {
+        this.elAccountBackupInput.select();
+        this.showBackupMsg(true, '请按 Ctrl+C 复制输入框中的备份码。');
+      }
+    });
+
+    this.elBtnBackupImport.addEventListener('click', () => {
+      sound.unlock();
+      const raw = this.elAccountBackupInput.value.trim();
+      if (!raw) {
+        this.showBackupMsg(false, '请先粘贴 SGTD1:... 存档备份码后再点击导入。');
+        return;
+      }
+      const res = saveStore.importBackupCode(raw);
+      if (res.ok) {
+        sound.playBuild();
+        this.game.refreshDeployedHeroGear();
+        this.updateTitleRecord();
+        this.renderTitleShowcase();
+        this.buildCampaignList();
+        this.renderAccountModal(fwptAuth.getStatus());
+        this.showBackupMsg(true, `✅ ${res.message}`);
+      } else {
+        sound.playClick();
+        this.showBackupMsg(false, `⚠ ${res.message}`);
+      }
+    });
+  }
+
+  private isAccountGateLocked(): boolean {
+    const st = fwptAuth.getStatus();
+    return st.enabled && st.mode === 'required' && !st.authenticated && !st.allowGuest;
+  }
+
+  private openAccountModal(): void {
+    const status = fwptAuth.getStatus();
+    this.elAccountBackupMsg.classList.add('hidden');
+    this.renderAccountModal(status);
+    this.elModalAccount.classList.remove('hidden');
+    this.syncSystemPause();
+    if (status.enabled && status.health === 'unknown') {
+      void fwptAuth.checkHealth();
+    }
+  }
+
+  private closeAccountModal(): void {
+    if (this.isAccountGateLocked()) return;
+    this.elModalAccount.classList.add('hidden');
+    this.syncSystemPause();
+    sound.playClick();
+  }
+
+  private showBackupMsg(ok: boolean, text: string): void {
+    this.elAccountBackupMsg.textContent = text;
+    this.elAccountBackupMsg.className = `account-backup-msg ${ok ? 'ok' : 'err'}`;
+  }
+
+  private applyAuthStatus(status: AuthStatus): void {
+    this.game.setLocalCommanderName(status.authenticated && status.user ? status.user.name : null);
+
+    // Strictly hidden when authEnabled === false (0 UI disturbance)
+    this.elBtnTitleAccount.classList.toggle('hidden', !status.enabled);
+    if (status.enabled) {
+      this.elBtnTitleAccount.classList.toggle('logged-in', status.authenticated);
+      this.elTitleAccountLabel.textContent =
+        status.authenticated && status.user ? `👤 ${status.user.name}` : '👤 通行证登录';
+    }
+
+    this.updateTitleRecord();
+    if (!this.elModalAccount.classList.contains('hidden')) {
+      this.renderAccountModal(status);
+    }
+  }
+
+  private renderAccountModal(status: AuthStatus): void {
+    // Health badge
+    if (!status.enabled) {
+      this.elAccountHealthBadge.textContent = '⚪ 未开启';
+      this.elAccountHealthBadge.className = 'account-health-badge';
+    } else if (status.health === 'online') {
+      this.elAccountHealthBadge.textContent = '🟢 在线';
+      this.elAccountHealthBadge.className = 'account-health-badge online';
+    } else if (status.health === 'unreachable') {
+      this.elAccountHealthBadge.textContent = '🟡 待服务端放行';
+      this.elAccountHealthBadge.className = 'account-health-badge unreachable';
+    } else {
+      this.elAccountHealthBadge.textContent = '🟡 检测中...';
+      this.elAccountHealthBadge.className = 'account-health-badge';
+    }
+
+    // Error banner
+    if (status.lastError) {
+      this.elAccountError.textContent = `⚠ ${status.lastError}`;
+      this.elAccountError.classList.remove('hidden');
+    } else {
+      this.elAccountError.classList.add('hidden');
+    }
+
+    // Close button & guest button respect required + !allowGuest hard gate
+    const hardGate = status.enabled && status.mode === 'required' && !status.authenticated && !status.allowGuest;
+    this.elCloseAccount.classList.toggle('hidden', hardGate);
+    this.elBtnAccountGuest.classList.toggle('hidden', hardGate);
+
+    const loggedIn = Boolean(status.authenticated && status.user);
+    this.elAccountGuestView.classList.toggle('hidden', loggedIn);
+    this.elAccountUserView.classList.toggle('hidden', !loggedIn);
+
+    this.elBtnAccountLogin.textContent = status.allowRegister
+      ? '🔐 前往 FWPT 登录 / 注册'
+      : '🔐 前往 FWPT 登录';
+
+    if (loggedIn && status.user) {
+      const u = status.user;
+      this.elAccountUserAvatar.textContent = (u.name.trim()[0] || '将').toUpperCase();
+      this.elAccountUserName.textContent = u.name;
+      this.elAccountUserRole.textContent = u.role ? u.role : 'FWPT 通行证';
+      this.elAccountUserSub.textContent = `ID: ${u.sub}${u.email ? ` · ${u.email}` : ''}`;
+
+      const starCampaigns = CAMPAIGNS.filter((c) => !c.isEndless);
+      const totalStars = starCampaigns.reduce((acc, c) => acc + saveStore.getRecord(c.id).stars, 0);
+      const { coins, refinedIron } = saveStore.data.treasury;
+      const owned = saveStore.data.ownedGear.length;
+      this.elAccountUserProgress.textContent = `⭐ ${totalStars}/${starCampaigns.length * 3} · 💰 ${coins} · 🔩 ${refinedIron} · ⚔ ${owned}/${GEAR_LIST.length}`;
+    }
+
+    const srcMap: Record<string, string> = {
+      default: '默认配置',
+      config: 'config.json',
+      url: 'URL 参数',
+      local: '本地覆写'
+    };
+    const srcTxt = srcMap[status.config.overrideSource] ?? status.config.overrideSource;
+    const modeTxt = status.mode === 'required' ? '强制门禁' : '可选登录';
+    this.elAccountSwitchHint.textContent = `开关来源：${srcTxt} · 模式：${modeTxt} · client_id: ${status.config.clientId} · ${status.config.authBaseUrl}`;
+  }
+
   private switchMpTab(tab: 'ai' | 'online'): void {
     this.elMpTabAi.classList.toggle('active', tab === 'ai');
     this.elMpTabOnline.classList.toggle('active', tab === 'online');
@@ -1668,7 +1940,7 @@ export class HudManager {
       const rivalName = isHost ? '好友统帅 (客)' : '房主统帅 (主)';
       this.mp.sendCommand({
         type: 'ready',
-        playerName: isHost ? '房主统帅' : '好友统帅',
+        playerName: this.game.localCommanderName || (isHost ? '房主统帅' : '好友统帅'),
         modeVariant: this.mpVariant,
         mapTheme: this.mpMapTheme,
         sentAt: Date.now()

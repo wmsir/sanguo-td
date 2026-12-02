@@ -61,6 +61,7 @@ function assertValidMp3(fullPath, label) {
 const requiredSharedAssets = [
   'manifest.json',
   'sw.js',
+  'config.json',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/icon-1024.png',
@@ -98,6 +99,8 @@ const sharedV21Hooks = [
   'modal-multiplayer',
   'modal-armory',
   'modal-pause',
+  'modal-account',
+  'btn-title-account',
   'voice-subtitle',
   'btn-quick-heal',
   'btn-title-audio',
@@ -243,10 +246,28 @@ for (const rel of requiredHeroVoiceAssets) {
 }
 assert(fs.existsSync(path.join(DIST_MOBILE, 'manifest.json')), 'dist-mobile/ missing manifest.json');
 
-console.log('5/5 Validating PWA manifest, Capacitor config, and Tauri v2 desktop config & icons...');
+console.log('5/5 Validating PWA manifest, runtime config.json, Capacitor config, and Tauri v2 desktop config & icons...');
 const manifest = JSON.parse(fs.readFileSync(path.join(DIST_WEB, 'manifest.json'), 'utf8'));
 assert(manifest.orientation === 'landscape', 'manifest orientation must be landscape');
 assert(Array.isArray(manifest.icons) && manifest.icons.length >= 2, 'manifest icons incomplete');
+
+for (const [label, dir] of [
+  ['dist/config.json', DIST_WEB],
+  ['dist-desktop/config.json', DIST_DESKTOP],
+  ['dist-mobile/config.json', DIST_MOBILE]
+]) {
+  const cfgPath = path.join(dir, 'config.json');
+  assert(fs.existsSync(cfgPath), `Missing runtime hot-toggle config: ${label}`);
+  const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+  assert(typeof cfg.authEnabled === 'boolean', `${label} missing boolean authEnabled`);
+  assert(cfg.provider === 'fwpt-oneid', `${label} provider must be "fwpt-oneid"`);
+  assert(cfg.clientId === 'sanguo-td', `${label} clientId must be "sanguo-td"`);
+  assert(typeof cfg.authBaseUrl === 'string' && cfg.authBaseUrl.startsWith('https://'), `${label} invalid authBaseUrl`);
+}
+
+const swText = fs.readFileSync(path.join(DIST_WEB, 'sw.js'), 'utf8');
+assert(swText.includes('/config.json'), 'dist/sw.js must bypass caching for runtime /config.json');
+assert(fs.existsSync(path.join(ROOT, 'docs/FWPT_AUTH_SETUP.md')), 'Missing docs/FWPT_AUTH_SETUP.md');
 
 const capConf = JSON.parse(fs.readFileSync(path.join(ROOT, 'capacitor.config.json'), 'utf8'));
 assert(capConf.webDir === 'dist-mobile', `capacitor.config.json webDir must be "dist-mobile" (got "${capConf.webDir}")`);
@@ -285,5 +306,5 @@ assert(
 );
 
 console.log(
-  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files incl. 12 hero voices + dist-desktop/ + dist-mobile/ + v2.3 hooks + Tauri v2 & Capacitor configs verified)!`
+  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files incl. config.json & 12 hero voices + dist-desktop/ + dist-mobile/ + v2.4 auth/v2.3 hooks + Tauri v2 & Capacitor configs verified)!`
 );

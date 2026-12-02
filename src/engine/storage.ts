@@ -102,7 +102,39 @@ export interface BattleLootSummary {
 }
 
 const STORAGE_KEY = 'sanguo_frontline_td_save_v1';
+const BACKUP_CODE_PREFIX = 'SGTD1:';
 const ALL_SLOTS: readonly GearSlot[] = ['weapon', 'armor', 'relic'];
+
+function sanitizeAccountSub(accountId: string): string {
+  return accountId
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 64);
+}
+
+function getStorageKeyForAccount(accountId: string | null): string {
+  if (!accountId) return STORAGE_KEY;
+  const clean = sanitizeAccountSub(accountId);
+  return clean ? `${STORAGE_KEY}_u_${clean}` : STORAGE_KEY;
+}
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToUtf8(b64: string): string {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
 
 function createDefaultSave(): SaveData {
   return {
@@ -169,83 +201,302 @@ function sanitizeEquippedGear(raw: unknown, ownedGear: string[]): EquippedGearMa
   return out;
 }
 
-class SaveStore {
-  data: SaveData;
+function sanitizeRecords(raw: unknown): Record<string, CampaignRecord> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, CampaignRecord> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object') continue;
+    const rec = val as Record<string, unknown>;
+    const rawStars = Math.max(0, Math.min(3, Math.floor(Number(rec.stars) || 0))) as 0 | 1 | 2 | 3;
+    const rawBestTime =
+      typeof rec.bestTimeSec === 'number' && Number.isFinite(rec.bestTimeSec) && rec.bestTimeSec > 0
+        ? Math.round(rec.bestTimeSec)
+        : null;
+    out[key] = {
+      stars: rawStars,
+      bestTimeSec: rawBestTime,
+      bestReactions: Math.max(0, Math.floor(Number(rec.bestReactions) || 0)),
+      clears: Math.max(0, Math.floor(Number(rec.clears) || 0))
+    };
+  }
+  return out;
+}
 
-  constructor() {
-    this.data = this.load();
+function parseSaveJson(raw: string): SaveData | null {
+  try {
+    const parsed = JSON.parse(raw) as Partial<SaveData>;
+    if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) return null;
+    const base = createDefaultSave();
+    const ownedGear = sanitizeOwnedGear(parsed.ownedGear);
+    const equippedGear = sanitizeEquippedGear(parsed.equippedGear, ownedGear);
+
+    const rawCoins = parsed.treasury?.coins;
+    const rawIron = parsed.treasury?.refinedIron;
+
+    return {
+      version: 1,
+      tutorialDone: Boolean(parsed.tutorialDone),
+      difficulty: isDifficultyMode(parsed.difficulty) ? parsed.difficulty : base.difficulty,
+      autoCollect:
+        typeof parsed.autoCollect === 'boolean' ? parsed.autoCollect : base.autoCollect,
+      lastCampaignId:
+        typeof parsed.lastCampaignId === 'string' ? parsed.lastCampaignId : base.lastCampaignId,
+      bestEndlessWave: Math.max(0, Math.floor(Number(parsed.bestEndlessWave) || 0)),
+      bestTrialTimeSec:
+        typeof parsed.bestTrialTimeSec === 'number' &&
+        Number.isFinite(parsed.bestTrialTimeSec) &&
+        parsed.bestTrialTimeSec > 0
+          ? Math.round(parsed.bestTrialTimeSec)
+          : null,
+      records: sanitizeRecords(parsed.records),
+      totals: {
+        wins: Math.max(0, Math.floor(Number(parsed.totals?.wins) || 0)),
+        kills: Math.max(0, Math.floor(Number(parsed.totals?.kills) || 0)),
+        reactions: Math.max(0, Math.floor(Number(parsed.totals?.reactions) || 0)),
+        combos: Math.max(0, Math.floor(Number(parsed.totals?.combos) || 0))
+      },
+      audio: {
+        sfxMuted: Boolean(parsed.audio?.sfxMuted),
+        bgmMuted: Boolean(parsed.audio?.bgmMuted),
+        volume:
+          typeof parsed.audio?.volume === 'number' && Number.isFinite(parsed.audio.volume)
+            ? Math.max(0, Math.min(1, parsed.audio.volume))
+            : 0.75
+      },
+      treasury: {
+        coins:
+          typeof rawCoins === 'number' && Number.isFinite(rawCoins)
+            ? Math.max(0, Math.floor(rawCoins))
+            : base.treasury.coins,
+        refinedIron:
+          typeof rawIron === 'number' && Number.isFinite(rawIron)
+            ? Math.max(0, Math.floor(rawIron))
+            : base.treasury.refinedIron
+      },
+      ownedGear,
+      equippedGear,
+      devWins: Math.max(0, Math.floor(Number(parsed.devWins) || 0)),
+      trialBestScore: Math.max(0, Math.floor(Number(parsed.trialBestScore) || 0))
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Losslessly merges `incoming` into `target` (taking max stars, max treasury,
+ * union of owned relics, max endless wave, and fastest trial clear time).
+ */
+function mergeSaveData(target: SaveData, incoming: SaveData): SaveData {
+  const mergedRecords: Record<string, CampaignRecord> = {};
+  const campKeys = new Set([...Object.keys(target.records), ...Object.keys(incoming.records)]);
+  for (const k of campKeys) {
+    const a = target.records[k];
+    const b = incoming.records[k];
+    if (a && !b) {
+      mergedRecords[k] = { ...a };
+    } else if (!a && b) {
+      mergedRecords[k] = { ...b };
+    } else if (a && b) {
+      const bestTimeSec =
+        a.bestTimeSec !== null && b.bestTimeSec !== null
+          ? Math.min(a.bestTimeSec, b.bestTimeSec)
+          : a.bestTimeSec ?? b.bestTimeSec;
+      mergedRecords[k] = {
+        stars: Math.max(a.stars, b.stars) as 0 | 1 | 2 | 3,
+        bestTimeSec,
+        bestReactions: Math.max(a.bestReactions, b.bestReactions),
+        clears: Math.max(a.clears, b.clears)
+      };
+    }
   }
 
-  private load(): SaveData {
+  const ownedGear = sanitizeOwnedGear([...target.ownedGear, ...incoming.ownedGear]);
+
+  // Preserve target's equipped relics first, then fill open hero slots from incoming without duplicating relics
+  const combinedRawEquip: Record<string, Record<string, string>> = {};
+  for (const [heroKey, slots] of Object.entries(target.equippedGear)) {
+    if (slots) combinedRawEquip[heroKey] = { ...slots } as Record<string, string>;
+  }
+  for (const [heroKey, slots] of Object.entries(incoming.equippedGear)) {
+    if (!slots) continue;
+    const dst = combinedRawEquip[heroKey] ?? {};
+    for (const slot of ALL_SLOTS) {
+      const gid = slots[slot];
+      if (!dst[slot] && gid) {
+        dst[slot] = gid;
+      }
+    }
+    combinedRawEquip[heroKey] = dst;
+  }
+  const equippedGear = sanitizeEquippedGear(combinedRawEquip, ownedGear);
+
+  const bestTrialTimeSec =
+    target.bestTrialTimeSec !== null && incoming.bestTrialTimeSec !== null
+      ? Math.min(target.bestTrialTimeSec, incoming.bestTrialTimeSec)
+      : target.bestTrialTimeSec ?? incoming.bestTrialTimeSec;
+
+  return {
+    version: 1,
+    tutorialDone: target.tutorialDone || incoming.tutorialDone,
+    difficulty: target.difficulty,
+    autoCollect: target.autoCollect,
+    lastCampaignId: target.lastCampaignId || incoming.lastCampaignId,
+    bestEndlessWave: Math.max(target.bestEndlessWave, incoming.bestEndlessWave),
+    bestTrialTimeSec,
+    records: mergedRecords,
+    totals: {
+      wins: Math.max(target.totals.wins, incoming.totals.wins),
+      kills: Math.max(target.totals.kills, incoming.totals.kills),
+      reactions: Math.max(target.totals.reactions, incoming.totals.reactions),
+      combos: Math.max(target.totals.combos, incoming.totals.combos)
+    },
+    audio: { ...target.audio },
+    treasury: {
+      coins: Math.max(target.treasury.coins, incoming.treasury.coins),
+      refinedIron: Math.max(target.treasury.refinedIron, incoming.treasury.refinedIron)
+    },
+    ownedGear,
+    equippedGear,
+    devWins: Math.max(target.devWins, incoming.devWins),
+    trialBestScore: Math.max(target.trialBestScore, incoming.trialBestScore)
+  };
+}
+
+class SaveStore {
+  data: SaveData;
+  private activeAccountId: string | null = null;
+  private listeners = new Set<() => void>();
+
+  constructor() {
+    this.data = this.loadFromKey(STORAGE_KEY) ?? createDefaultSave();
+  }
+
+  private getActiveStorageKey(): string {
+    return getStorageKeyForAccount(this.activeAccountId);
+  }
+
+  private loadFromKey(key: string): SaveData | null {
     try {
       if (typeof window === 'undefined' || !window.localStorage) {
-        return createDefaultSave();
+        return null;
       }
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return createDefaultSave();
-      const parsed = JSON.parse(raw) as Partial<SaveData>;
-      if (!parsed || parsed.version !== 1) return createDefaultSave();
-      const base = createDefaultSave();
-      const ownedGear = sanitizeOwnedGear(parsed.ownedGear);
-      const equippedGear = sanitizeEquippedGear(parsed.equippedGear, ownedGear);
+      const raw = window.localStorage.getItem(key);
+      if (!raw) return null;
+      return parseSaveJson(raw);
+    } catch {
+      return null;
+    }
+  }
 
-      const rawCoins = parsed.treasury?.coins;
-      const rawIron = parsed.treasury?.refinedIron;
+  private notifyListeners(): void {
+    for (const fn of this.listeners) {
+      try {
+        fn();
+      } catch {
+        // Isolate subscriber errors
+      }
+    }
+  }
 
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  getActiveAccountId(): string | null {
+    return this.activeAccountId;
+  }
+
+  /**
+   * Switches persistence slot to an account-isolated key (`sanguo_frontline_td_save_v1_u_<subHash>`)
+   * or back to the default guest slot when `accountId` is `null`.
+   * When `opts.mergeGuest` is true, losslessly unions guest progress into the account slot.
+   */
+  switchAccount(accountId: string | null, opts?: { mergeGuest?: boolean }): void {
+    const normalizedId = accountId && accountId.trim().length > 0 ? accountId.trim() : null;
+    const prevId = this.activeAccountId;
+
+    // Persist current slot before switching
+    this.save();
+
+    const nextKey = getStorageKeyForAccount(normalizedId);
+    const existing = this.loadFromKey(nextKey);
+    let nextData: SaveData;
+
+    if (normalizedId !== null && opts?.mergeGuest) {
+      const guestData = this.loadFromKey(STORAGE_KEY);
+      if (existing && guestData) {
+        nextData = mergeSaveData(existing, guestData);
+      } else if (!existing && guestData) {
+        nextData = mergeSaveData(createDefaultSave(), guestData);
+      } else {
+        nextData = existing ?? createDefaultSave();
+      }
+    } else {
+      nextData = existing ?? createDefaultSave();
+    }
+
+    this.activeAccountId = normalizedId;
+    this.data = nextData;
+
+    if (normalizedId !== null && (opts?.mergeGuest || !existing)) {
+      this.save();
+    } else if (prevId !== normalizedId) {
+      this.save();
+    }
+    this.notifyListeners();
+  }
+
+  /**
+   * Exports the active save slot as a portable `SGTD1:<base64>` backup code.
+   */
+  exportBackupCode(): string {
+    const json = JSON.stringify(this.data);
+    return `${BACKUP_CODE_PREFIX}${utf8ToBase64(json)}`;
+  }
+
+  /**
+   * Validates and losslessly merges a `SGTD1:<base64>` backup code into the active save slot.
+   */
+  importBackupCode(code: string): { ok: boolean; message: string } {
+    const trimmed = typeof code === 'string' ? code.trim() : '';
+    if (!trimmed.startsWith(BACKUP_CODE_PREFIX)) {
       return {
-        version: 1,
-        tutorialDone: Boolean(parsed.tutorialDone),
-        difficulty: isDifficultyMode(parsed.difficulty) ? parsed.difficulty : base.difficulty,
-        autoCollect:
-          typeof parsed.autoCollect === 'boolean' ? parsed.autoCollect : base.autoCollect,
-        lastCampaignId:
-          typeof parsed.lastCampaignId === 'string' ? parsed.lastCampaignId : base.lastCampaignId,
-        bestEndlessWave: Math.max(0, Math.floor(Number(parsed.bestEndlessWave) || 0)),
-        bestTrialTimeSec:
-          typeof parsed.bestTrialTimeSec === 'number' &&
-          Number.isFinite(parsed.bestTrialTimeSec) &&
-          parsed.bestTrialTimeSec > 0
-            ? Math.round(parsed.bestTrialTimeSec)
-            : null,
-        records: parsed.records && typeof parsed.records === 'object' ? parsed.records : {},
-        totals: {
-          wins: Number(parsed.totals?.wins) || 0,
-          kills: Number(parsed.totals?.kills) || 0,
-          reactions: Number(parsed.totals?.reactions) || 0,
-          combos: Number(parsed.totals?.combos) || 0
-        },
-        audio: {
-          sfxMuted: Boolean(parsed.audio?.sfxMuted),
-          bgmMuted: Boolean(parsed.audio?.bgmMuted),
-          volume:
-            typeof parsed.audio?.volume === 'number'
-              ? Math.max(0, Math.min(1, parsed.audio.volume))
-              : 0.75
-        },
-        treasury: {
-          coins:
-            typeof rawCoins === 'number' && Number.isFinite(rawCoins)
-              ? Math.max(0, Math.floor(rawCoins))
-              : base.treasury.coins,
-          refinedIron:
-            typeof rawIron === 'number' && Number.isFinite(rawIron)
-              ? Math.max(0, Math.floor(rawIron))
-              : base.treasury.refinedIron
-        },
-        ownedGear,
-        equippedGear,
-        devWins: Math.max(0, Math.floor(Number(parsed.devWins) || 0)),
-        trialBestScore: Math.max(0, Math.floor(Number(parsed.trialBestScore) || 0))
+        ok: false,
+        message: '备份码格式错误：请粘贴以 SGTD1: 开头的完整存档备份码'
+      };
+    }
+
+    const payload = trimmed.slice(BACKUP_CODE_PREFIX.length).replace(/\s+/g, '');
+    if (!payload) {
+      return { ok: false, message: '备份码内容为空，请重新复制后再试' };
+    }
+
+    try {
+      const json = base64ToUtf8(payload);
+      const parsed = parseSaveJson(json);
+      if (!parsed) {
+        return { ok: false, message: '存档备份码校验失败或版本不兼容，未修改当前进度' };
+      }
+      this.data = mergeSaveData(this.data, parsed);
+      this.save();
+      this.notifyListeners();
+      return {
+        ok: true,
+        message: `存档备份恢复成功！当前神兵 ${this.data.ownedGear.length}/12，国库铜钱 ${this.data.treasury.coins}。`
       };
     } catch {
-      return createDefaultSave();
+      return { ok: false, message: '备份码解码失败，请确认未截断或夹杂多余字符' };
     }
   }
 
   save(): void {
     try {
       if (typeof window === 'undefined' || !window.localStorage) return;
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+      window.localStorage.setItem(this.getActiveStorageKey(), JSON.stringify(this.data));
     } catch {
       // Ignore storage quota or private browsing errors
     }

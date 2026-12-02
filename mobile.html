@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v2.3 — 提前迎战赏金、快捷升阶、一键开荒、1v1奇袭精准选路与军令表情、全军集火与战后MVP结算。"
+      content="烽火三国：阵防奇谋 手游触控版 v2.4 — FWPT OneID 2.0 通行证账号体系与存档备份码、提前迎战赏金、快捷升阶、一键开荒与 1v1 奇袭精准选路。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -283,13 +283,16 @@
       <section id="title-screen" class="title-screen">
         <div class="title-backdrop"></div>
         <div class="title-content">
-          <!-- Top Utility Bar: Badge + Logo + Armory + Codex + Audio + PC Switch -->
+          <!-- Top Utility Bar: Badge + Logo + Account + Armory + Codex + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v2.3</span>
+              <span class="mobile-badge">📱 手游 v2.4</span>
               <h1 class="title-logo">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
+              <button id="btn-title-account" class="title-tool-btn account hidden" type="button" aria-label="FWPT 通行证账号">
+                <span id="title-account-label">👤 通行证登录</span>
+              </button>
               <button id="btn-title-armory" class="title-tool-btn armory" type="button">
                 ⚔ 军库 <span id="title-armory-badge" class="armory-pill-tag">💰200</span>
               </button>
@@ -618,6 +621,82 @@
             <button id="close-codex" class="btn-close-modal" type="button">✕</button>
           </div>
           <div id="codex-body" class="codex-body"></div>
+        </div>
+      </div>
+
+      <!-- FWPT OneID 2.0 Unified Account & Save Backup Modal -->
+      <div id="modal-account" class="modal hidden">
+        <div class="modal-card account-card">
+          <div class="modal-head">
+            <h2>🛡 FWPT 统一通行证 (OneID 2.0)</h2>
+            <button id="close-account" class="btn-close-modal" type="button" aria-label="关闭账号中心">✕</button>
+          </div>
+
+          <div class="acc-status-row">
+            <span id="account-health-badge" class="acc-health-badge unknown">⏳ 检测通行证服务...</span>
+            <span id="account-mode-tag" class="acc-mode-tag">可选登录 · 支持游客</span>
+          </div>
+
+          <div id="account-notice" class="acc-notice hidden" role="status"></div>
+
+          <!-- Logged-Out / Guest View -->
+          <div id="account-guest-view" class="acc-section">
+            <p class="acc-intro">
+              使用 <strong>FWPT 统一通行证</strong>登录，自动按账号隔离保存关卡星级、国库神兵与试炼纪录，首次登录无损合并当前游客进度！
+            </p>
+            <div class="acc-cta-row">
+              <button id="btn-account-login" class="btn-gold acc-primary-btn" type="button">
+                🔐 前往 FWPT 登录 / 注册
+              </button>
+              <button id="btn-account-guest" class="btn-secondary acc-guest-btn" type="button">
+                🎮 游客继续游玩
+              </button>
+              <button id="btn-account-ping" class="btn-hud acc-ping-btn" type="button" aria-label="检测服务连通性">
+                🔄 检测
+              </button>
+            </div>
+          </div>
+
+          <!-- Logged-In Profile View -->
+          <div id="account-user-view" class="acc-section hidden">
+            <div class="acc-profile-card">
+              <div id="account-avatar" class="acc-avatar">将</div>
+              <div class="acc-profile-meta">
+                <div class="acc-profile-top">
+                  <strong id="account-user-name" class="acc-user-name">主帅</strong>
+                  <span id="account-user-role" class="acc-role-badge">统帅</span>
+                </div>
+                <div id="account-user-sub" class="acc-user-sub">通行证 ID：--</div>
+              </div>
+            </div>
+            <div id="account-progress-summary" class="acc-progress-strip"></div>
+            <div class="acc-cta-row">
+              <button id="btn-account-refresh" class="btn-secondary" type="button">🔄 刷新状态</button>
+              <button id="btn-account-logout" class="btn-danger-outline" type="button">🚪 退出 FWPT 账号</button>
+            </div>
+          </div>
+
+          <!-- Collapsible Local Save Backup Code Export/Import & Toggle Meta -->
+          <details id="account-backup-details" class="acc-backup-details" open>
+            <summary>📦 本地存档备份码导出 / 导入与开关状态</summary>
+            <div class="acc-backup-body">
+              <div class="acc-backup-actions">
+                <button id="btn-backup-export" class="btn-gold-outline acc-sm-btn" type="button">📤 生成并复制备份码</button>
+                <button id="btn-backup-import" class="btn-primary acc-sm-btn" type="button">📥 导入合并存档</button>
+              </div>
+              <textarea
+                id="account-backup-input"
+                class="acc-backup-input"
+                rows="2"
+                placeholder="导出后可复制到其他设备；或粘贴 SGTD1:... 备份码点击导入无损合并"
+                spellcheck="false"
+              ></textarea>
+              <div id="account-backup-msg" class="acc-backup-msg hidden" role="status"></div>
+              <div id="account-config-meta" class="acc-config-meta">
+                客户端 sanguo-td · 开关支持 config.json / URL ?auth=on|off|required 热切换
+              </div>
+            </div>
+          </details>
         </div>
       </div>
 

@@ -383,10 +383,10 @@
       <section id="title-screen" class="title-screen">
         <div class="title-backdrop"></div>
         <div class="title-content">
-          <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Armory, Codex & Music Toggle -->
+          <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Armory, Codex & Music Toggle -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v2.3</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v2.4</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill active" data-diff="easy">🌿 简单上手 <small>推荐</small></button>
                 <button class="diff-pill" data-diff="normal">⚔ 标准征战</button>
@@ -394,6 +394,13 @@
               </div>
             </div>
             <div class="title-topbar-right">
+              <button
+                id="btn-title-account"
+                class="btn-title-account compact hidden"
+                title="FWPT 统一通行证 (OneID 2.0) 账号登录与云端档位管理"
+              >
+                <span id="title-account-label">👤 通行证登录</span>
+              </button>
               <button id="btn-title-armory" class="btn-title-armory compact">
                 ⚔ 军库神兵 <span id="title-armory-badge" class="armory-pill-badge">💰 200 · 2/12</span>
               </button>
@@ -462,6 +469,84 @@
           <div id="title-record" class="title-record"></div>
         </div>
       </section>
+
+      <!-- FWPT OneID 2.0 Unified Passport Account Modal -->
+      <div id="modal-account" class="modal hidden">
+        <div class="modal-card account-card">
+          <div class="modal-head">
+            <h2>🛡 FWPT 统一通行证 · 账号中心</h2>
+            <button id="close-account" class="btn-close-modal" aria-label="关闭账号中心">✕</button>
+          </div>
+
+          <div class="account-status-row">
+            <span class="account-provider-tag">FWPT OneID 2.0 · OAuth2 PKCE</span>
+            <span id="account-health-badge" class="account-health-badge">⚪ 待检测</span>
+          </div>
+
+          <div id="account-error" class="account-error hidden"></div>
+
+          <!-- Logged-Out Guest View -->
+          <div id="account-guest-view" class="account-view">
+            <p class="account-intro">
+              登录 <b>FWPT 统一通行证 (OneID 2.0)</b> 即可开启独立账号战绩存档、首次登录自动无损合并当前游客进度，并在 1v1 联机对战中自动同步您的主帅名号。
+            </p>
+            <div class="account-cta-stack">
+              <button id="btn-account-login" class="btn-title-primary account-primary-btn">
+                🔐 前往 FWPT 登录 / 注册
+              </button>
+              <button id="btn-account-guest" class="btn-secondary account-guest-btn">
+                🎮 游客继续游玩
+              </button>
+            </div>
+          </div>
+
+          <!-- Logged-In Authenticated View -->
+          <div id="account-user-view" class="account-view hidden">
+            <div class="account-profile-box">
+              <div id="account-user-avatar" class="account-avatar-crest">将</div>
+              <div class="account-profile-meta">
+                <div class="account-name-row">
+                  <strong id="account-user-name">主帅</strong>
+                  <span id="account-user-role" class="account-role-pill">通行证会员</span>
+                </div>
+                <div id="account-user-sub" class="account-sub-id">ID: --</div>
+                <div id="account-user-progress" class="account-progress-line">⭐ 0 · 💰 200 · ⚔ 2/12</div>
+              </div>
+            </div>
+            <div class="account-user-actions">
+              <button id="btn-account-refresh" class="btn-hud btn-gold-outline">🔄 刷新状态</button>
+              <button id="btn-account-logout" class="btn-danger-outline">🚪 退出 FWPT 账号</button>
+            </div>
+          </div>
+
+          <!-- Local Save Backup Code Export / Import (Available in both modes) -->
+          <div class="account-backup-box">
+            <div class="account-backup-head">
+              <span>📦 本地存档备份码（跨设备无损迁档）</span>
+              <div class="account-backup-head-btns">
+                <button id="btn-backup-export" class="btn-hud btn-gold-outline">📤 导出备份码</button>
+                <button id="btn-backup-copy" class="btn-hud hidden">📋 复制</button>
+              </div>
+            </div>
+            <div class="account-backup-row">
+              <input
+                id="account-backup-input"
+                class="account-backup-input"
+                type="text"
+                placeholder="导出或粘贴 SGTD1:... 存档备份码，导入自动无损合并"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button id="btn-backup-import" class="btn-gold account-import-btn">📥 导入合并</button>
+            </div>
+            <div id="account-backup-msg" class="account-backup-msg hidden"></div>
+          </div>
+
+          <div id="account-switch-hint" class="account-switch-hint">
+            认证状态：待加载 · 支持 public/config.json 与 URL ?auth=on|required|off 热开关
+          </div>
+        </div>
+      </div>
 
       <!-- Three Kingdoms Divine Armory & Forge Modal -->
       <div id="modal-armory" class="modal hidden">

@@ -4370,3 +4370,366 @@ body {
     font-size: 9.5px;
   }
 }
+
+/* ==================== v2.4 FWPT OneID 2.0 Account Pill & Compact Landscape Modal ==================== */
+
+.title-tool-btn.account {
+  border-color: #6bd6ff;
+  background: linear-gradient(180deg, #1b4f66 0%, #102d3c 100%);
+  color: #e4f8ff;
+  max-width: 136px;
+}
+
+.title-tool-btn.account.logged-in {
+  border-color: #6df29c;
+  background: linear-gradient(180deg, #1b6140 0%, #0f3825 100%);
+  color: #e9fff2;
+  box-shadow: 0 0 10px rgba(78, 224, 156, 0.28);
+}
+
+#title-account-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-card {
+  width: min(500px, 94vw);
+  max-height: 92dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.acc-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.acc-health-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 12px;
+  font-size: 10.5px;
+  font-weight: 800;
+  border: 1px solid #7d623b;
+  background: rgba(24, 18, 12, 0.85);
+  color: #dfd0b4;
+}
+
+.acc-health-badge.online {
+  border-color: #5ee69f;
+  background: rgba(18, 78, 48, 0.85);
+  color: #c8ffe1;
+}
+
+.acc-health-badge.unreachable {
+  border-color: #f4b942;
+  background: rgba(98, 62, 16, 0.85);
+  color: #ffe7a8;
+}
+
+.acc-mode-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(15, 10, 7, 0.72);
+  border: 1px solid #594127;
+}
+
+.acc-notice {
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid #d4893b;
+  background: rgba(96, 46, 14, 0.72);
+  color: #ffe8c2;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.acc-notice.error {
+  border-color: #e05a5a;
+  background: rgba(112, 24, 24, 0.78);
+  color: #ffdede;
+}
+
+.acc-notice.ok {
+  border-color: #5ee69f;
+  background: rgba(18, 78, 48, 0.78);
+  color: #d6ffea;
+}
+
+.acc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.acc-intro {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #e6d8c0;
+}
+
+.acc-intro strong {
+  color: var(--gold);
+}
+
+.acc-cta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.acc-primary-btn {
+  flex: 1 1 180px;
+  min-height: 38px;
+  font-size: 12px;
+}
+
+.acc-guest-btn {
+  min-height: 38px;
+  font-size: 11.5px;
+}
+
+.acc-ping-btn {
+  min-height: 38px;
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+.acc-profile-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--gold-dim);
+  background: linear-gradient(90deg, rgba(56, 38, 18, 0.85) 0%, rgba(22, 15, 10, 0.92) 100%);
+}
+
+.acc-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, #b87c24 0%, #6d410d 100%);
+  border: 2px solid #ffe066;
+  color: #fff8e2;
+  font-size: 17px;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.acc-profile-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.acc-profile-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.acc-user-name {
+  font-size: 14px;
+  color: var(--gold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acc-role-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(34, 114, 72, 0.8);
+  border: 1px solid #6df29c;
+  color: #d6ffea;
+}
+
+.acc-user-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-family: ui-monospace, "Consolas", monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acc-progress-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(12, 8, 5, 0.72);
+  border: 1px solid #594127;
+  font-size: 11px;
+  color: #e6d6bc;
+}
+
+.acc-progress-strip b {
+  color: var(--gold);
+}
+
+.acc-backup-details {
+  border-radius: 9px;
+  border: 1px solid #5e4427;
+  background: rgba(12, 8, 6, 0.68);
+  padding: 6px 9px;
+}
+
+.acc-backup-details summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 800;
+  color: #ebd5ad;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.acc-backup-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.acc-backup-details summary::after {
+  content: '▾';
+  color: var(--gold);
+  font-size: 11px;
+}
+
+.acc-backup-details[open] summary::after {
+  content: '▴';
+}
+
+.acc-backup-body {
+  margin-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.acc-backup-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.acc-sm-btn {
+  min-height: 36px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  background: linear-gradient(180deg, #3c291b 0%, #22160e 100%);
+  border: 1px solid var(--gold-dim);
+  color: var(--gold);
+}
+
+.acc-backup-actions .btn-primary.acc-sm-btn {
+  background: linear-gradient(180deg, #c63629 0%, #831d15 100%);
+  border-color: #ffd166;
+  color: #fff8e6;
+}
+
+.acc-backup-input {
+  width: 100%;
+  resize: vertical;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid #6e502d;
+  background: #120c08;
+  color: #f6e7c8;
+  font-family: ui-monospace, "Consolas", monospace;
+  font-size: 10.5px;
+  line-height: 1.35;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.acc-backup-input:focus {
+  outline: none;
+  border-color: #6bd6ff;
+}
+
+.acc-backup-msg {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #a9ffd4;
+}
+
+.acc-backup-msg.err {
+  color: #ff9c9c;
+}
+
+.acc-config-meta {
+  font-size: 9.5px;
+  color: #a8957a;
+  line-height: 1.35;
+  word-break: break-all;
+}
+
+/* Title Top Bar Compact Guarantee at 667x375 & 844x390 when #btn-title-account is active */
+@media (max-width: 760px) {
+  .title-top-row {
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+  .title-brand-wrap {
+    gap: 4px;
+    flex-shrink: 1;
+  }
+  .mobile-badge {
+    padding: 2px 6px;
+    font-size: 9.5px;
+  }
+  .title-logo {
+    font-size: 15.5px;
+    letter-spacing: 0.8px;
+    white-space: nowrap;
+  }
+  .title-top-tools {
+    gap: 3px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+  .title-tool-btn {
+    min-height: 30px;
+    padding: 2px 6px;
+    font-size: 10px;
+    gap: 3px;
+  }
+  .title-tool-btn.account {
+    max-width: 96px;
+  }
+  .desktop-switch-link {
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+}

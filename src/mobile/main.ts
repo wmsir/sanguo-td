@@ -4,6 +4,7 @@ import { HERO_DEFS } from '../data/heroes';
 import { sound } from '../engine/audio';
 import { GameEngine, STAGE_H, VIEW_W } from '../engine/game';
 import { saveStore } from '../engine/storage';
+import { fwptAuth } from '../net/fwptAuth';
 import { assets } from '../render/assets';
 import { renderGame } from '../render/canvasRenderer';
 import { MinimapController } from '../render/minimap';
@@ -44,6 +45,9 @@ const elDragGhostLabel = document.getElementById('drag-ghost-label')!;
 const game = new GameEngine(saveStore.data.lastCampaignId || 'hulao');
 const hud = new MobileHudManager(game);
 const minimap = new MinimapController(minimapCanvas, game);
+
+(window as unknown as { __fwptAuth?: typeof fwptAuth }).__fwptAuth = fwptAuth;
+void fwptAuth.init();
 
 // Smart Frontline Auto-Follow state (ON by default on mobile!)
 let autoFollowPauseTimer = 0;

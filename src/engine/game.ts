@@ -262,6 +262,7 @@ export class GameEngine {
   focusEnemyUid: number | null = null;
   focusTimer = 0;
   pvpRaidLane = -1; // -1 = random, 0..4 = exact lane 1..5
+  localCommanderName: string | null = null;
   activeEmoteBanner: EmoteBannerState | null = null;
   private heroBattleStats = new Map<HeroId, { damageDealt: number; kills: number }>();
   private pendingAiEmote: { emoteId: PvpEmoteId; timer: number } | null = null;
@@ -1775,7 +1776,9 @@ export class GameEngine {
       activeEnemies: this.enemies.length,
       outcome: this.outcome,
       elapsedSec: Number(this.elapsedTotal.toFixed(1)),
-      commanderName: this.pvpMode === 'pvp_host' ? '房主统帅' : this.pvpMode === 'pvp_guest' ? '挑战统帅' : '汉军统帅',
+      commanderName:
+        this.localCommanderName ||
+        (this.pvpMode === 'pvp_host' ? '房主统帅' : this.pvpMode === 'pvp_guest' ? '挑战统帅' : '汉军统帅'),
       modeVariant: this.gameMode === 'development' ? 'development' : 'skirmish',
       developmentEra: this.developmentEra,
       mapTheme: this.selectedMapTheme,
@@ -1789,6 +1792,11 @@ export class GameEngine {
       return { ok: false, reason: '需发展至阶段2' };
     }
     return canAffordRaid(raidId, this.grain, this.iron, this.techLevel, this.raidCooldowns[raidId] ?? 0);
+  }
+
+  setLocalCommanderName(name: string | null): void {
+    const cleaned = typeof name === 'string' ? name.trim().slice(0, 16) : '';
+    this.localCommanderName = cleaned.length > 0 ? cleaned : null;
   }
 
   setPvpRaidLane(row: number): void {
@@ -1873,7 +1881,7 @@ export class GameEngine {
     this.activeEmotePopup = { from: 'self', text: def.text, color: def.color, timer: 3.0 };
     this.activeEmoteBanner = {
       from: 'self',
-      senderName: '我军主帅',
+      senderName: this.localCommanderName || '我军主帅',
       icon,
       text: def.text,
       color: def.color,
