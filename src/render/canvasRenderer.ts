@@ -20,11 +20,11 @@ import { AssetKey, assets } from './assets';
 import {
   drawAllySprite,
   drawArtisanSprite,
-  drawBossHudBar,
   drawBuildingSprite,
   drawEnemySprite,
   drawFocusTargetMarker,
   drawHeroSprite,
+  drawLandFlameWave,
   drawResourceOrb,
   drawSiegeTacticVfx,
   drawSiegeWallEmbellishments,
@@ -384,31 +384,7 @@ export function renderGame(
     drawSiegeTacticVfx(ctx, game.siegeTacticVfx.kind, progress, screenWallX, VIEW_W, STAGE_H, timeSec);
   }
 
-  // 10d. Epic Top-Center Boss War-Banner HUD Bar (👑)
-  const activeBoss = game.outcome === 'playing' ? game.getActiveBoss() : null;
-  if (activeBoss) {
-    const bossTopY =
-      game.gameMode === 'development' || game.gameMode === 'siege' ? 60 : 46;
-    const bossSubtitle = game.campaign.isEndless
-      ? `无尽第${game.endlessWaveNum}波`
-      : game.gameMode === 'trial'
-      ? `试炼 ${Math.min(game.trialBossesTotal, game.bossesKilled + 1)}/${game.trialBossesTotal}`
-      : undefined;
-    drawBossHudBar(
-      ctx,
-      VIEW_W,
-      {
-        uid: activeBoss.uid,
-        name: activeBoss.name,
-        hp: activeBoss.hp,
-        maxHp: activeBoss.maxHp,
-        statuses: activeBoss.statuses,
-        subtitle: bossSubtitle
-      },
-      timeSec,
-      bossTopY
-    );
-  }
+  // Note (v2.6.0): Boss HP Bar is now rendered in dedicated zero-occlusion DOM `#boss-hud-bar` above `<canvas>`!
 
   // 10e. Three Kingdoms PvP Military Order Emote Banner (军令令旗弹幕)
   if (game.activeEmoteBanner && game.activeEmoteBanner.timer > 0) {
@@ -1274,6 +1250,10 @@ function drawCommanderReticle(ctx: CanvasRenderingContext2D, game: GameEngine, t
 
 function drawProjectiles(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
   for (const p of game.projectiles) {
+    if (p.kind === 'flame_wave') {
+      drawLandFlameWave(ctx, p.x, p.y, Math.atan2(p.vy, p.vx), time, p.uid);
+      continue;
+    }
     ctx.save();
     ctx.translate(p.x, p.y);
     if (p.kind === 'fireboat') {

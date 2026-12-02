@@ -105,12 +105,13 @@ export class MobileHudManager {
   private lastComboKey = '';
   private lastInspKey = '';
   private lastRatesKey = '';
-  private lastQuickKey = '';
+  private lastQuickKey = '__dirty__';
   private lastQuickHealKey = '';
   private lastStratKey = '';
   private lastEmoteKey = '';
   private lastDevEraKey = '';
   private lastSiegeHudKey = '';
+  private lastBossHudKey = '';
   private lastAutoSiegeKey = '';
   private lastTutorialKey = '';
   private lastEarlyKey = '';
@@ -129,6 +130,14 @@ export class MobileHudManager {
   // Stage / Canvas refs
   private canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   private stageWrap = document.getElementById('stage-wrap') as HTMLElement;
+  private stageCanvasFrame = document.getElementById('stage-canvas-frame') as HTMLElement;
+  private elBossHudBar = document.getElementById('boss-hud-bar')!;
+  private elBhbName = document.getElementById('bhb-name')!;
+  private elBhbAnchor = document.getElementById('bhb-anchor')!;
+  private elBhbFocus = document.getElementById('bhb-focus')!;
+  private elBhbFill = document.getElementById('bhb-fill')!;
+  private elBhbHp = document.getElementById('bhb-hp')!;
+  private elBhbStatuses = document.getElementById('bhb-statuses')!;
 
   // Top HUD refs
   private elGrain = document.getElementById('hud-grain')!;
@@ -422,6 +431,8 @@ export class MobileHudManager {
     this.game.onExitToTitle = () => {
       this.hideAllModals();
       this.switchTab('buildings');
+      this.lastQuickKey = '__dirty__';
+      this.elQuickSkills.innerHTML = '';
       this.elTitleScreen.classList.remove('hidden');
       this.buildTitleCampaignCards();
       this.buildSiegeScenarioCards();
@@ -1235,6 +1246,7 @@ export class MobileHudManager {
     this.lastRaidLane = -99;
     this.syncRaidLaneUi();
     this.lastDeckKey = '';
+    this.lastQuickKey = '__dirty__';
     this.lastDevEraKey = '';
     this.lastSiegeHudKey = '';
     this.lastEarlyKey = '';
@@ -1535,7 +1547,16 @@ export class MobileHudManager {
       }
     });
 
-    // In-Battle Historical Siege Bar Actions (Tactic & Wall Fortify)
+    // In-Battle Historical Siege Bar Actions (Tactic & Wall Fortify) & Top Boss Bar Focus Click
+    this.elBossHudBar.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    this.elBossHudBar.addEventListener('click', () => {
+      sound.unlock();
+      const boss = this.game.getActiveBoss();
+      if (boss) {
+        this.game.setFocusEnemy(this.game.focusEnemyUid === boss.uid ? null : boss.uid);
+        this.lastBossHudKey = '';
+      }
+    });
     this.elBtnSiegeTactic.addEventListener('click', () => {
       sound.unlock();
       if (this.game.castSiegeTactic()) {
@@ -2420,7 +2441,8 @@ export class MobileHudManager {
           <li><b>💊 军医急救</b>：点击负伤名将或左侧【💊急治】按钮，耗少许粮钱在 2.6s 内回复 <b>55% 最大生命</b>并驱散灼烧/破甲！</li>
           <li><b>🏥 第0列城防医馆</b>：将残血名将【📍换位】至最左侧第0列，<b>0费用持续回复 +8% HP/秒</b>；阵亡后休养 16 秒即可重返战阵。</li>
           <li><b>⚔ 多将合力集火</b>：多名将射程重叠锁定同一敌军时自动跨路协战并触发 <b>×1.15 / ×1.25 合力增伤</b>！</li>
-          <li><b>🎯 全军集火与提前迎战</b>：点击任意存活敌军可标记 <b>10秒全军集火目标</b>；备战期点【⚡提前迎战】立即出波并赢取额外粮钱赏金！</li>
+          <li><b>🎯 全军集火与提前迎战</b>：点击任意存活敌军或顶部【👑Boss血条】可标记 <b>10秒全军集火目标</b>；备战期点【⚡提前迎战】立即出波并赢取额外粮钱赏金！</li>
+          <li><b>🌊 真实水域规则</b>：楼船与东吴火船仅限水域（江河航道）航行，无水陆地自动切换陆战统帅/烈焰火轮；楼船抵岸后于水际线泊岸炮击并派兵登陆，火船撞岸即刻爆燃并引燃油草！</li>
         </ul>
       </div>
       <div class="codex-sec">
@@ -2466,6 +2488,12 @@ export class MobileHudManager {
   }
 
   syncModals(): void {
+    if (this.isTitleVisible()) {
+      this.elModalStrat.classList.add('hidden');
+      this.elModalResult.classList.add('hidden');
+      return;
+    }
+
     if (this.game.awaitingStratagem && this.game.stratagemChoices.length > 0) {
       this.elStratChoices.innerHTML = '';
       for (const s of this.game.stratagemChoices) {
@@ -2717,9 +2745,10 @@ export class MobileHudManager {
     this.elEnemyBar.style.width = `${Math.max(0, (this.game.enemyFortressHp / this.game.enemyFortressMaxHp) * 100)}%`;
     this.elEnemyTxt.textContent = String(Math.round(this.game.enemyFortressHp));
 
-    // Development Mode Era HUD, Historical Siege HUD, Easy Tutorial & Emergency Critical Hero Heal Pill
+    // Development Mode Era HUD, Historical Siege HUD, Non-Occluding Top Boss HUD, Easy Tutorial & Quick Heal
     this.updateDevelopmentEraHud();
     this.updateSiegeHud();
+    this.updateBossHudBar();
     this.updateTutorialHud();
     this.updateQuickHealPill();
 
@@ -3007,8 +3036,51 @@ export class MobileHudManager {
     }
   }
 
+  private updateBossHudBar(): void {
+    const boss =
+      !this.isTitleVisible() && this.game.outcome === 'playing' ? this.game.getActiveBoss() : null;
+    if (!boss) {
+      if (!this.elBossHudBar.classList.contains('hidden')) {
+        this.elBossHudBar.classList.add('hidden');
+        this.lastBossHudKey = '';
+      }
+      return;
+    }
+
+    const hpCur = Math.max(0, Math.ceil(boss.hp));
+    const hpMax = Math.max(1, Math.round(boss.maxHp));
+    const hpPct = Math.max(0, Math.min(100, (boss.hp / hpMax) * 100));
+    const anchored = Boolean(boss.anchoredAtShore && !boss.isLandVariant);
+    const focused = this.game.focusEnemyUid === boss.uid;
+
+    let statusIcons = '';
+    if (boss.statuses.fire > 0.05) statusIcons += '🔥';
+    if (boss.statuses.water > 0.05) statusIcons += '💧';
+    if (boss.statuses.lightning > 0.05) statusIcons += '⚡';
+    if (boss.statuses.wind > 0.05) statusIcons += '🌪';
+    if (boss.statuses.armorBreak > 0.05) statusIcons += '💔';
+    if (boss.stunTimer > 0.05) statusIcons += '💫';
+    if (boss.statuses.charm > 0.05) statusIcons += '💕';
+
+    const key = `${boss.uid}|${boss.name}|${hpCur}|${hpMax}|${anchored ? 1 : 0}|${focused ? 1 : 0}|${statusIcons}`;
+    if (key === this.lastBossHudKey) return;
+    this.lastBossHudKey = key;
+
+    this.elBossHudBar.classList.remove('hidden');
+    this.elBossHudBar.classList.toggle('focused', focused);
+    this.elBhbName.textContent = boss.name;
+    this.elBhbAnchor.classList.toggle('hidden', !anchored);
+    this.elBhbFocus.classList.toggle('hidden', !focused);
+    this.elBhbFill.style.width = `${hpPct.toFixed(1)}%`;
+    this.elBhbHp.textContent = `${hpCur}/${hpMax}`;
+    this.elBhbStatuses.textContent = statusIcons;
+  }
+
   private updateQuickSkills(): void {
-    const readyHeroes = this.game.heroes.filter((h) => h.rage >= 100);
+    const readyHeroes =
+      !this.isTitleVisible() && this.game.outcome === 'playing'
+        ? this.game.heroes.filter((h) => h.rage >= 100)
+        : [];
     const sig = readyHeroes.map((h) => `${h.uid}:${h.defId}`).join('|');
     if (sig === this.lastQuickKey) return;
     this.lastQuickKey = sig;
@@ -3031,8 +3103,9 @@ export class MobileHudManager {
       btn.addEventListener('click', () => {
         sound.unlock();
         this.game.triggerHeroSkill(h.uid);
-        this.lastQuickKey = '';
+        this.lastQuickKey = '__dirty__';
         this.lastInspKey = '';
+        this.updateQuickSkills();
       });
       this.elQuickSkills.appendChild(btn);
     }
@@ -3279,7 +3352,7 @@ export class MobileHudManager {
 
   private positionContextualPill(worldX: number, worldY: number): void {
     const cRect = this.canvas.getBoundingClientRect();
-    const sRect = this.stageWrap.getBoundingClientRect();
+    const sRect = this.stageCanvasFrame.getBoundingClientRect();
     if (cRect.width <= 0 || sRect.width <= 0) return;
 
     const sx = (worldX - this.game.cameraX) * this.game.cameraZoom;

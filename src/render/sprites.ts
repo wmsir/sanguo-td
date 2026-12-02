@@ -2923,21 +2923,38 @@ export function drawAllySprite(ctx: CanvasRenderingContext2D, a: AllyUnit, time:
 }
 
 export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance, time: number): void {
-  const isShip = e.kind === 'boss_caocao_ship';
+  const isLandVariant = Boolean((e as { isLandVariant?: boolean }).isLandVariant);
+  const anchoredAtShore = Boolean((e as { anchoredAtShore?: boolean }).anchoredAtShore);
+  const isCaocaoLandBoss = e.kind === 'boss_caocao_ship' && isLandVariant;
+  const isShip = e.kind === 'boss_caocao_ship' && !isLandVariant;
   const isCavalry = e.kind === 'cavalry';
   const isRam = e.kind === 'ram';
   const footY = e.y + (e.isBoss ? 32 : isRam ? 26 : 20);
-  const shadowRx = isShip ? 52 : e.isBoss ? 32 : isRam ? 36 : isCavalry ? 27 : 16;
+  const shadowRx = isShip ? 52 : isCaocaoLandBoss ? 36 : e.isBoss ? 32 : isRam ? 36 : isCavalry ? 27 : 16;
   drawGroundShadow(ctx, e.x, footY, shadowRx, shadowRx * 0.36, isCavalry ? 0.42 : 0.48);
 
-  // Boss sinister crimson warlord ring
+  // Boss sinister crimson warlord ring (or dark-gold Wei imperial aura on land-campaign Cao Cao)
   if (e.isBoss) {
     ctx.save();
     ctx.beginPath();
     ctx.ellipse(e.x, footY - 2, shadowRx * 1.05, shadowRx * 0.36, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 68, 88, 0.85)';
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = isCaocaoLandBoss ? 'rgba(255, 202, 82, 0.92)' : 'rgba(255, 68, 88, 0.85)';
+    ctx.lineWidth = isCaocaoLandBoss ? 2.6 : 2.4;
     ctx.stroke();
+
+    if (isCaocaoLandBoss) {
+      // Imperial dark-gold Wei Warlord ground aura wash + rotating dragon-compass notches
+      ctx.globalCompositeOperation = 'lighter';
+      const bp = 0.24 + 0.14 * Math.sin(time * 5.8 + e.uid);
+      const wg = ctx.createRadialGradient(e.x, footY - 2, 5, e.x, footY - 2, 46);
+      wg.addColorStop(0, `rgba(255, 224, 120, ${bp * 0.65})`);
+      wg.addColorStop(0.55, `rgba(218, 52, 42, ${bp * 0.85})`);
+      wg.addColorStop(1, 'rgba(150, 18, 22, 0)');
+      ctx.fillStyle = wg;
+      ctx.beginPath();
+      ctx.ellipse(e.x, footY - 2, 46, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -2946,6 +2963,9 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
   if (isShip) {
     spriteH = 128;
     maxW = 148;
+  } else if (isCaocaoLandBoss) {
+    spriteH = 116;
+    maxW = 108;
   } else if (e.isBoss) {
     spriteH = 104;
     maxW = 112;
@@ -2957,7 +2977,7 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     maxW = 94;
   }
 
-  const isMoving = e.blockedByUid === null && e.stunTimer <= 0;
+  const isMoving = e.blockedByUid === null && e.stunTimer <= 0 && !anchoredAtShore;
   const isStunned = e.stunTimer > 0;
 
   // 1. Route Enemy Tiger-Leopard Cavalry through true 4-beat articulated galloping black warhorse renderer!
@@ -2993,7 +3013,7 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       isStunned,
       hitFlash: e.hitFlash
     });
-  } else if (!isShip) {
+  } else if (!isShip && !isCaocaoLandBoss) {
     // 3. Route ALL humanoid enemies & land Bosses through articulated striding-leg + 3-stage weapon slash/bow renderer!
     const isArcher = e.kind === 'archer';
     const assetKey = (e.isBoss ? e.kind : `enemy_${e.kind}`) as AssetKey;
@@ -3044,17 +3064,170 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     if (res.moveAmp > 0.15) {
       drawFootDustPuffs(ctx, e.x, footY, res.stridePhase, -1, res.moveAmp, e.uid, e.isBoss ? 1.2 : 0.85);
     }
+  } else if (isCaocaoLandBoss) {
+    // 4a. Land-Campaign Supreme Commander Cao Cao (`魏武曹操·亲征`, ZERO wooden boat on dry land!)
+    const footTrack = sampleFootMotion(e.uid, e.x, e.y, time, isMoving, isStunned, 7.6);
+    const atk = isStunned
+      ? { lungeX: 0, tilt: 0, scaleX: 1, scaleY: 1, strikeGlow: 0 }
+      : computeAttackMotion(e.attackTimer, e.attackInterval, -1, e.blockedByUid !== null, 'hero_melee', e.attackAnim);
+    const stunJitter = isStunned ? Math.sin(time * 34 + e.uid) * 1.4 : 0;
+
+    if (footTrack.moveAmp > 0.15) {
+      drawMarchStrideShadows(ctx, e.x, footY, footTrack.stridePhase, footTrack.moveAmp, 9.5);
+      drawFootDustPuffs(ctx, e.x, footY, footTrack.stridePhase, -1, footTrack.moveAmp, e.uid, 1.25);
+    }
+
+    // Fluttering dark-gold & crimson Wei Dragon Battle Banner rising behind commander's shoulder
+    ctx.save();
+    const poleX = e.x + 22;
+    const poleTopY = footY - 114;
+    ctx.fillStyle = '#3b2414';
+    ctx.fillRect(poleX - 1.3, poleTopY, 2.6, 86);
+    ctx.fillStyle = '#ffe078';
+    ctx.beginPath();
+    ctx.arc(poleX, poleTopY - 1, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    drawFlutteringPennant(
+      ctx,
+      poleX + 1.2,
+      poleTopY + 2,
+      30,
+      15,
+      1,
+      time,
+      e.uid * 1.7,
+      '#2c1218',
+      '#a82026',
+      '#ffe278'
+    );
+    ctx.restore();
+
+    // Subtle dark-gold sovereign conqueror backdrop glow + rising embers
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const auraPulse = 0.2 + 0.1 * Math.sin(time * 5.2 + e.uid);
+    const ag = ctx.createRadialGradient(e.x, footY - 56, 6, e.x, footY - 56, 46);
+    ag.addColorStop(0, `rgba(255, 218, 108, ${auraPulse * 0.75})`);
+    ag.addColorStop(0.58, `rgba(196, 46, 38, ${auraPulse * 0.65})`);
+    ag.addColorStop(1, 'rgba(120, 14, 18, 0)');
+    ctx.fillStyle = ag;
+    ctx.beginPath();
+    ctx.arc(e.x, footY - 56, 46, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let m = 0; m < 4; m++) {
+      const mp = (time * 1.25 + m * 0.25 + e.uid * 0.13) % 1;
+      const mx = e.x + Math.sin(time * 3.4 + m * 2.1 + e.uid) * 24;
+      const my = footY - 14 - mp * 88;
+      ctx.fillStyle = m % 2 === 0 ? `rgba(255, 232, 134, ${Math.sin(mp * Math.PI) * 0.85})` : `rgba(255, 96, 54, ${Math.sin(mp * Math.PI) * 0.78})`;
+      ctx.beginPath();
+      ctx.arc(mx, my, 1.9 * (1 - mp * 0.35), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Mirror realistic `hero_caocao` (fallback `boss_caoren`) facing LEFT at Boss warlord stature (`108×116`)
+    const caocaoImg = assets.get('hero_caocao') ?? assets.get('boss_caoren');
+    if (caocaoImg) {
+      const isHeroArt = caocaoImg === assets.get('hero_caocao');
+      const breath = Math.sin(time * 3.4 + e.uid);
+      const strideBob =
+        footTrack.moveAmp > 0.1 ? Math.abs(Math.sin(footTrack.stridePhase)) * 3.2 * footTrack.moveAmp : 0;
+      const marchTilt = footTrack.moveAmp * Math.cos(footTrack.stridePhase) * 0.032;
+      drawBottomAnchoredSprite(
+        ctx,
+        caocaoImg,
+        e.x + atk.lungeX + stunJitter,
+        footY - strideBob,
+        spriteH,
+        maxW,
+        (isHeroArt ? -1 : 1) * (1 - breath * 0.012) * atk.scaleX,
+        (1 + breath * 0.02) * atk.scaleY,
+        marchTilt + atk.tilt
+      );
+    }
+
+    // Conqueror's golden saber slash overlay facing LEFT when attacking
+    drawHeroAttackWeaponOverlay(
+      ctx,
+      'caocao',
+      e.uid,
+      e.x,
+      e.y,
+      footY,
+      -1,
+      time,
+      e.attackTimer,
+      e.attackInterval,
+      e.attackAnim,
+      '#ffd452'
+    );
+
+    if (e.hitFlash > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const fg = ctx.createRadialGradient(e.x, e.y - 12, 2, e.x, e.y - 12, 42);
+      fg.addColorStop(0, 'rgba(255, 224, 175, 0.58)');
+      fg.addColorStop(1, 'rgba(255, 90, 55, 0)');
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y - 12, 42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   } else {
-    // 4. Cao Cao Giant Warship (`boss_caocao_ship`): gentle water-bobbing hull + volley recoil
+    // 4b. True Waterborne Cao Cao Giant Warship (`boss_caocao_ship`): buoyant wave-bob + shore anchor ripples!
     const atk = isStunned
       ? { lungeX: 0, tilt: 0, scaleX: 1, scaleY: 1, strikeGlow: 0 }
       : computeAttackMotion(e.attackTimer, e.attackInterval, -1, e.blockedByUid !== null, 'crossbow', e.attackAnim);
     const stunJitter = isStunned ? Math.sin(time * 34 + e.uid) * 1.4 : 0;
     const img = assets.get('boss_caocao_ship');
 
+    // Waterline foam ripples beneath hull (anchored expanding shore-foam rings vs sailing wake)
+    ctx.save();
+    if (anchoredAtShore) {
+      // Staggered white-foam & pale-aqua shore-anchoring water wave rings lapping around moored hull
+      for (let rIdx = 0; rIdx < 2; rIdx++) {
+        const rp = (time * 0.78 + rIdx * 0.5 + e.uid * 0.11) % 1;
+        const rx = 44 + rp * 26;
+        const ry = 13 + rp * 8;
+        const ra = Math.sin(rp * Math.PI) * 0.68;
+        ctx.strokeStyle = rIdx === 0 ? `rgba(226, 250, 255, ${ra})` : `rgba(146, 224, 250, ${ra * 0.85})`;
+        ctx.lineWidth = 2.0 - rp * 0.9;
+        ctx.beginPath();
+        ctx.ellipse(e.x, footY - 3, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Subtle bow shoreline splash froth on left prow
+      const splashA = 0.42 + 0.24 * Math.sin(time * 4.8 + e.uid);
+      ctx.fillStyle = `rgba(230, 252, 255, ${splashA})`;
+      ctx.beginPath();
+      ctx.ellipse(e.x - 42, footY - 2, 11, 3.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Gentle sailing stern wake foam lines while navigating river channel
+      for (let wIdx = 0; wIdx < 2; wIdx++) {
+        const wp = (time * 1.15 + wIdx * 0.5) % 1;
+        const wx = e.x + 24 + wp * 34;
+        const wa = (1 - wp) * 0.48;
+        ctx.strokeStyle = `rgba(216, 246, 255, ${wa})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(wx, footY - 9 - wp * 4);
+        ctx.quadraticCurveTo(wx + 8, footY - 2, wx, footY + 5 + wp * 4);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
     if (img) {
-      const bobY = Math.sin(time * 2.4 + e.uid) * 2.4;
-      const sway = Math.cos(time * 2.0 + e.uid) * 0.015;
+      // Gentle buoyant wave bobbing (calm & organic when moored at shoreline)
+      const bobY = anchoredAtShore
+        ? Math.sin(time * 2.1 + e.uid) * 2.8
+        : Math.sin(time * 2.4 + e.uid) * 2.4;
+      const sway = anchoredAtShore
+        ? Math.cos(time * 1.7 + e.uid) * 0.02
+        : Math.cos(time * 2.0 + e.uid) * 0.015;
       drawBottomAnchoredSprite(
         ctx,
         img,
@@ -3066,6 +3239,22 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
         atk.scaleY,
         sway + atk.tilt
       );
+
+      // Subtle bow naval cannon muzzle flash when firing artillery volleys
+      if ((e.attackAnim ?? 0) > 0.16 && !isStunned) {
+        const flashA = Math.min(1, ((e.attackAnim ?? 0) - 0.16) / 0.22);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const mg = ctx.createRadialGradient(e.x - 52, footY - 46, 2, e.x - 52, footY - 46, 20);
+        mg.addColorStop(0, `rgba(255, 248, 195, ${0.88 * flashA})`);
+        mg.addColorStop(0.5, `rgba(255, 146, 48, ${0.52 * flashA})`);
+        mg.addColorStop(1, 'rgba(220, 48, 16, 0)');
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.arc(e.x - 52, footY - 46, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
 
       if (e.hitFlash > 0) {
         ctx.save();
@@ -3079,6 +3268,29 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
         ctx.fill();
         ctx.restore();
       }
+    }
+
+    // Compact bow naval anchor badge (`⚓ 泊岸炮击`) when anchored at shoreline
+    if (anchoredAtShore) {
+      ctx.save();
+      const tagX = e.x - 36;
+      const tagY = footY - 24 + Math.sin(time * 3.8 + e.uid) * 1.4;
+      const tagText = '⚓ 泊岸炮击';
+      ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(tagText).width + 10;
+      ctx.fillStyle = 'rgba(14, 28, 46, 0.9)';
+      ctx.beginPath();
+      ctx.roundRect(tagX - tw * 0.5, tagY - 7, tw, 14, 4);
+      ctx.fill();
+      ctx.strokeStyle = '#ffd166';
+      ctx.lineWidth = 1.15;
+      ctx.stroke();
+      ctx.fillStyle = '#e4f6ff';
+      ctx.fillText(tagText, tagX, tagY + 0.4);
+      ctx.textBaseline = 'alphabetic';
+      ctx.restore();
     }
   }
 
@@ -5631,5 +5843,153 @@ export function drawSiegeTacticVfx(
     }
   }
 
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------------------
+// v2.6.0 Land-Campaign Blazing Fire-Wheel & Surging Flame Wave (`flame_wave`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Renders Zhou Yu / Wu Combo land-terrain fire attack (`flame_wave`):
+ * a roaring spinning blazing war-wheel with surging flame-wave wake & flying embers
+ * (ZERO wooden boat on dry land!). Pure high-speed Canvas 2D with zero `ctx.filter`.
+ */
+export function drawLandFlameWave(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angle: number,
+  time: number,
+  uid: number
+): void {
+  const flicker = 0.84 + 0.16 * Math.sin(time * 24 + uid * 2.3);
+  const waveSway = Math.sin(time * 18 + uid * 1.7) * 4.2;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+
+  // Subtle scorched ground heat glow beneath rolling flame wheel
+  ctx.fillStyle = 'rgba(32, 10, 4, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(-6, 9, 24, 6.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // 1. Surging Trailing Flame Wave Plume (`冲锋火浪拖尾`)
+  const plumeGrad = ctx.createLinearGradient(-50, 0, 18, 0);
+  plumeGrad.addColorStop(0, 'rgba(180, 20, 8, 0)');
+  plumeGrad.addColorStop(0.32, `rgba(235, 68, 18, ${0.56 * flicker})`);
+  plumeGrad.addColorStop(0.72, `rgba(255, 162, 42, ${0.8 * flicker})`);
+  plumeGrad.addColorStop(1, `rgba(255, 248, 194, ${0.92 * flicker})`);
+  ctx.fillStyle = plumeGrad;
+  ctx.beginPath();
+  ctx.moveTo(16, 0);
+  ctx.quadraticCurveTo(2, -16 - waveSway * 0.35, -26, -11 + waveSway * 0.5);
+  ctx.quadraticCurveTo(-40, -6 + waveSway * 0.8, -52, waveSway * 0.6);
+  ctx.quadraticCurveTo(-40, 6 + waveSway * 0.8, -26, 11 - waveSway * 0.4);
+  ctx.quadraticCurveTo(2, 16 - waveSway * 0.35, 16, 0);
+  ctx.closePath();
+  ctx.fill();
+
+  // Inner incandescent white-gold flame core tongue
+  const coreGrad = ctx.createLinearGradient(-28, 0, 14, 0);
+  coreGrad.addColorStop(0, 'rgba(255, 130, 28, 0)');
+  coreGrad.addColorStop(0.6, `rgba(255, 224, 118, ${0.76 * flicker})`);
+  coreGrad.addColorStop(1, `rgba(255, 255, 232, ${0.95 * flicker})`);
+  ctx.fillStyle = coreGrad;
+  ctx.beginPath();
+  ctx.moveTo(13, 0);
+  ctx.quadraticCurveTo(0, -8.5, -28, waveSway * 0.4);
+  ctx.quadraticCurveTo(0, 8.5, 13, 0);
+  ctx.closePath();
+  ctx.fill();
+
+  // 2. Leading Crescent Heat-Wave Shockfront slicing forward
+  ctx.strokeStyle = `rgba(255, 236, 152, ${0.86 * flicker})`;
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(4, 0, 17, -0.82, 0.82);
+  ctx.stroke();
+
+  ctx.strokeStyle = `rgba(255, 128, 36, ${0.58 * flicker})`;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(8, 0, 20, -0.68, 0.68);
+  ctx.stroke();
+
+  // 3. Spinning Blazing War Fire-Wheel (`滚滚烈焰火轮`)
+  const wheelR = 13.5;
+  const rot = time * 15 + uid * 1.1;
+
+  // Radiant fire-wheel bloom
+  const wheelHalo = ctx.createRadialGradient(0, 0, 2, 0, 0, wheelR * 2.1);
+  wheelHalo.addColorStop(0, `rgba(255, 250, 204, ${0.86 * flicker})`);
+  wheelHalo.addColorStop(0.42, `rgba(255, 148, 36, ${0.58 * flicker})`);
+  wheelHalo.addColorStop(1, 'rgba(210, 32, 10, 0)');
+  ctx.fillStyle = wheelHalo;
+  ctx.beginPath();
+  ctx.arc(0, 0, wheelR * 2.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 6 swirling blazing flame-spokes & molten rim
+  ctx.save();
+  ctx.rotate(rot);
+  for (let s = 0; s < 6; s++) {
+    const a = (s * Math.PI * 2) / 6;
+    const x1 = Math.cos(a) * wheelR;
+    const y1 = Math.sin(a) * wheelR;
+    const cx = Math.cos(a + 0.45) * (wheelR * 0.66);
+    const cy = Math.sin(a + 0.45) * (wheelR * 0.66);
+
+    ctx.strokeStyle = s % 2 === 0 ? 'rgba(255, 238, 150, 0.92)' : 'rgba(255, 138, 36, 0.88)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(cx, cy, x1, y1);
+    ctx.stroke();
+
+    // Sweeping outer flame lick off rim
+    const tx = Math.cos(a - 0.35) * (wheelR + 5.5);
+    const ty = Math.sin(a - 0.35) * (wheelR + 5.5);
+    ctx.strokeStyle = 'rgba(255, 110, 26, 0.78)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+  }
+
+  // Molten forged-iron fire-wheel ring & incandescent hub
+  ctx.strokeStyle = '#ffcf5c';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.arc(0, 0, wheelR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#fff9d6';
+  ctx.beginPath();
+  ctx.arc(0, 0, 4.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 4. Flying Molten Sparks & Embers streaming backward (`飞溅火星`)
+  for (let i = 0; i < 7; i++) {
+    const sp = (time * 3.4 + i * 0.143 + uid * 0.19) % 1;
+    const sx = 6 - sp * 54;
+    const spread = ((i % 2 === 0 ? 1 : -1) * (4 + (i % 3) * 4.5)) * (0.4 + sp * 0.9);
+    const sy = spread + Math.sin(time * 16 + i * 2.3) * 2.2;
+    const sa = Math.sin(sp * Math.PI) * 0.95;
+    ctx.fillStyle = i % 2 === 0 ? `rgba(255, 246, 178, ${sa})` : `rgba(255, 128, 36, ${sa})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 2.0 * (1 - sp * 0.45), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
   ctx.restore();
 }

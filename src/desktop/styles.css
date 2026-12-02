@@ -286,11 +286,38 @@ body {
   min-width: 0;
   min-height: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 6px;
+  flex-direction: column;
+  padding: 0;
   overflow: hidden;
   background: radial-gradient(circle at 50% 50%, #231810 0%, #0d0906 100%);
+}
+
+.stage-top-bar {
+  flex-shrink: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  padding: 4px 8px;
+  background: linear-gradient(180deg, rgba(24, 15, 10, 0.96) 0%, rgba(13, 9, 6, 0.94) 100%);
+  border-bottom: 1px solid rgba(184, 138, 62, 0.38);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.52);
+  z-index: 19;
+}
+
+.stage-canvas-frame {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 6px 6px;
+  overflow: hidden;
 }
 
 #game-canvas {
@@ -1389,9 +1416,10 @@ body {
 
 .stage-toast {
   position: absolute;
-  top: 52px;
+  top: 12px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: min(500px, calc(100% - 260px));
   background: rgba(18, 12, 8, 0.94);
   border: 1px solid var(--gold);
   color: var(--gold);
@@ -1399,6 +1427,11 @@ body {
   border-radius: 20px;
   font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.72);
   z-index: 22;
@@ -1482,13 +1515,16 @@ body {
 }
 
 .quick-skills {
-  position: absolute;
-  left: 12px;
-  top: 78px;
+  position: relative;
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
-  z-index: 16;
+  pointer-events: none;
+}
+
+.quick-skills button {
+  pointer-events: auto;
 }
 
 .quick-skill-btn {
@@ -2718,21 +2754,19 @@ body {
   }
 }
 
-/* Development Mode Era Milestone Banner */
+/* Development Mode Era Milestone Banner (in-flow inside #stage-top-bar) */
 .dev-era-banner {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
-  border-radius: 20px;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 11px;
+  border-radius: 18px;
   background: linear-gradient(180deg, rgba(20, 44, 30, 0.94) 0%, rgba(11, 24, 17, 0.96) 100%);
   border: 1.5px solid #6df29c;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.78), 0 0 14px rgba(78, 224, 156, 0.25);
-  z-index: 17;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), 0 0 12px rgba(78, 224, 156, 0.22);
   white-space: nowrap;
 }
 
@@ -3647,7 +3681,13 @@ body {
 .quick-skills-list {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
+  pointer-events: none;
+}
+
+.quick-skills-list:empty {
+  display: none;
 }
 
 .quick-heal-btn {
@@ -4652,19 +4692,17 @@ body {
 }
 
 .siege-banner {
-  position: absolute;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 4px 11px;
-  border-radius: 20px;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 10px;
+  border-radius: 18px;
   background: linear-gradient(180deg, rgba(44, 24, 14, 0.95) 0%, rgba(20, 12, 8, 0.96) 100%);
   border: 1.5px solid #ffd166;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.78), 0 0 14px rgba(255, 209, 102, 0.24);
-  z-index: 17;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), 0 0 12px rgba(255, 209, 102, 0.22);
   white-space: nowrap;
 }
 
@@ -4758,6 +4796,132 @@ body {
 
 .siege-fortify-btn.ready:hover {
   filter: brightness(1.14);
+}
+
+/* ==================== Zero-Occlusion Dedicated Boss HUD Bar (inside #stage-top-bar) ==================== */
+.boss-hud-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 460px;
+  min-width: 240px;
+  max-width: 560px;
+  height: 28px;
+  padding: 2px 11px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(66, 17, 17, 0.96) 0%, rgba(28, 9, 9, 0.98) 100%);
+  border: 1.5px solid #e2a43b;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 224, 155, 0.22);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.boss-hud-bar:hover {
+  border-color: #ffe066;
+  filter: brightness(1.07);
+}
+
+.boss-hud-bar.enraged {
+  border-color: #ff4d4d;
+  animation: boss-enrage-pulse 0.95s ease-in-out infinite;
+}
+
+@keyframes boss-enrage-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 8px rgba(255, 64, 64, 0.45), inset 0 1px 0 rgba(255, 200, 140, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(255, 72, 48, 0.82), inset 0 1px 0 rgba(255, 232, 160, 0.45);
+  }
+}
+
+.bhb-crest {
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.bhb-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #ffe6a3;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  max-width: 175px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.bhb-anchor {
+  font-size: 10px;
+  font-weight: 800;
+  color: #b8f5ff;
+  padding: 1px 6px;
+  border-radius: 9px;
+  background: rgba(12, 54, 78, 0.92);
+  border: 1px solid #59d5ff;
+  line-height: 1.25;
+  flex-shrink: 0;
+}
+
+.bhb-track {
+  position: relative;
+  flex: 1;
+  min-width: 82px;
+  height: 11px;
+  border-radius: 6px;
+  background: rgba(10, 5, 5, 0.94);
+  border: 1px solid rgba(255, 204, 102, 0.48);
+  overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.88);
+}
+
+.bhb-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent calc(10% - 1px),
+    rgba(12, 6, 5, 0.56) calc(10% - 1px),
+    rgba(12, 6, 5, 0.56) 10%
+  );
+}
+
+.bhb-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #8b1313 0%, #e03124 55%, #ff9b26 92%, #ffe066 100%);
+  box-shadow: 0 0 8px rgba(255, 92, 51, 0.55);
+  transition: width 0.14s ease-out;
+}
+
+.boss-hud-bar.enraged .bhb-fill {
+  background: linear-gradient(90deg, #a60a14 0%, #ff2a2a 60%, #ffb703 100%);
+}
+
+.bhb-hp {
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fff3d6;
+  flex-shrink: 0;
+}
+
+.bhb-statuses {
+  font-size: 11px;
+  letter-spacing: 1px;
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 210, 128, 0.28);
+  flex-shrink: 0;
 }
 
 /* ==================== Responsive Desktop Top HUD & Stage Breakpoints (MUST stay at bottom!) ==================== */
@@ -4924,13 +5088,27 @@ body {
 
   .dev-era-banner,
   .siege-banner {
-    top: 8px;
-    left: 10px;
-    transform: none;
-    max-width: calc(100% - 252px);
-    padding: 4px 9px;
+    max-width: 100%;
+    padding: 3px 8px;
     gap: 5px;
     overflow: hidden;
+  }
+
+  .boss-hud-bar {
+    flex: 1 1 280px;
+    min-width: 210px;
+    height: 26px;
+    padding: 2px 8px;
+    gap: 5px;
+  }
+
+  .bhb-name {
+    font-size: 10.5px;
+    max-width: 130px;
+  }
+
+  .bhb-hp {
+    font-size: 10px;
   }
 
   .siege-city-badge,
@@ -4984,7 +5162,7 @@ body {
   }
 
   .stage-top-left {
-    top: 44px;
+    top: 10px;
   }
 }
 

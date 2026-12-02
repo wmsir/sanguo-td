@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v2.5 — 史实守城模式（合肥/陈仓/樊城/西城，支持PvC与非对称PvP攻守）、FWPT通行证、提前迎战赏金与1v1奇袭选路。"
+      content="烽火三国：阵防奇谋 手游触控版 v2.6 — 真实水陆行船物理、无遮挡轻薄 Boss 血条、史实守城模式（合肥/陈仓/樊城/西城）与 FWPT 通行证。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -81,7 +81,29 @@
 
       <!-- Middle Battlefield Stage -->
       <main id="stage-wrap">
-        <canvas id="game-canvas"></canvas>
+        <!-- Non-Occluding Dedicated Top Bar Row (collapses to 0px when hidden; sits strictly ABOVE canvas -> 0px Row-0 occlusion!) -->
+        <div id="stage-top-bar" class="stage-top-bar">
+          <div id="boss-hud-bar" class="boss-hud-bar hidden" role="button" tabindex="0" aria-label="Boss 血条与点击集火">
+            <div class="bhb-left">
+              <span class="bhb-crown">👑</span>
+              <span id="bhb-name" class="bhb-name">楼船曹操</span>
+              <span id="bhb-anchor" class="bhb-anchor hidden">⚓泊岸</span>
+              <span id="bhb-focus" class="bhb-focus hidden">🎯集火</span>
+            </div>
+            <div class="bhb-track">
+              <div id="bhb-fill" class="bhb-fill"></div>
+              <div class="bhb-segments" aria-hidden="true"></div>
+            </div>
+            <div class="bhb-right">
+              <span id="bhb-hp" class="bhb-hp">2400/2400</span>
+              <span id="bhb-statuses" class="bhb-statuses"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dedicated Canvas & Overlays Frame (auto-resizes cleanly below #stage-top-bar!) -->
+        <div id="stage-canvas-frame" class="stage-canvas-frame">
+          <canvas id="game-canvas"></canvas>
 
         <!-- Compact Top-Right Mini-Radar Strip + Smart Frontline Auto-Follow Camera -->
         <div id="minimap-dock" class="minimap-dock">
@@ -270,6 +292,7 @@
 
         <!-- Stage Toast -->
         <div id="stage-toast" class="stage-toast hidden"></div>
+        </div>
       </main>
 
       <!-- Bottom Thumb-Friendly Portrait Card Dock -->
@@ -305,7 +328,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Armory + Codex + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v2.5</span>
+              <span class="mobile-badge">📱 手游 v2.6</span>
               <h1 class="title-logo">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">

@@ -111,53 +111,69 @@
       <div id="workspace" class="workspace">
         <!-- Left Battlefield Stage (Full Height, ~80%+ Width on Desktop) -->
         <main id="stage-wrap">
-          <canvas id="game-canvas"></canvas>
-
-          <!-- Stage Top-Left Stack: Trial Timer, Early Wave Call + Preview, Reaction Streak & Active Stratagems -->
-          <div id="stage-top-left" class="stage-top-left">
-            <div id="trial-timer-pill" class="trial-timer-pill hidden" title="神兵无双试炼实时速通计时与斩将进度">
-              ⏱ 00:00 · Boss 0/4
+          <!-- Dedicated Non-Battlefield Top Status Bar (0px Row-0 Canvas Occlusion!) -->
+          <div id="stage-top-bar" class="stage-top-bar hidden">
+            <!-- Development Mode Era Milestone Banner -->
+            <div id="dev-era-banner" class="dev-era-banner hidden">
+              <span id="dev-era-badge" class="dev-era-badge">🌾 发展阶段 1/3 · 拓荒开垦</span>
+              <span id="dev-era-goal" class="dev-era-goal">点击荒地开垦 (0/3) · 升至主营 T2</span>
+              <span id="dev-era-rival" class="dev-era-rival hidden">对手 E1</span>
+              <button id="btn-dev-reclaim" class="dev-reclaim-btn hidden" title="一键开垦最近一块荒地，转化为高产沃土良田">🌱 一键开荒</button>
+              <button id="btn-dev-advance" class="dev-era-btn hidden" title="达成里程碑，点击立即晋升下一发展阶段！">⬆ 晋升阶段</button>
             </div>
-            <button id="btn-early-wave" class="early-wave-btn hidden" title="提前召唤下一波敌军，立即获得粮草与钱财赏赐 (快捷键 N)">
-              ⚡ 提前迎战 (+30粮/+15钱) [N]
-            </button>
-            <div id="wave-preview-pill" class="wave-preview-pill hidden">
-              <div id="wave-preview-head" class="wp-head">🔭 下波敌情</div>
-              <div id="wave-preview-tip" class="wp-tip"></div>
+
+            <!-- Historical Siege Mode Banner -->
+            <div id="siege-banner" class="siege-banner hidden">
+              <span id="siege-city-badge" class="siege-city-badge">🏯 合肥 · 守城</span>
+              <span id="siege-timer-txt" class="siege-timer-txt">⏳ 03:00</span>
+              <span id="siege-suspicion-pill" class="siege-suspicion-pill hidden">🎵 疑虑 0%</span>
+              <button id="btn-siege-tactic" class="siege-tactic-btn" title="释放当前史实战役专属秘计 (快捷键 V)">⚡ 八百破十万 [V]</button>
+              <button id="btn-siege-fortify" class="siege-fortify-btn hidden" title="消耗粮铁与空闲工匠加固城墙（回血+18%并永久提升护甲减伤）">🔨 固城 0/3</button>
             </div>
-            <div id="streak-badge" class="streak-badge hidden">🔥 连携 ×2</div>
-            <div id="stratagem-strip" class="stratagem-strip hidden"></div>
-          </div>
 
-          <!-- Development Mode Era Milestone Banner (Top-Center of Stage) -->
-          <div id="dev-era-banner" class="dev-era-banner hidden">
-            <span id="dev-era-badge" class="dev-era-badge">🌾 发展阶段 1/3 · 拓荒开垦</span>
-            <span id="dev-era-goal" class="dev-era-goal">点击荒地开垦 (0/3) · 升至主营 T2</span>
-            <span id="dev-era-rival" class="dev-era-rival hidden">对手 E1</span>
-            <button id="btn-dev-reclaim" class="dev-reclaim-btn hidden" title="一键开垦最近一块荒地，转化为高产沃土良田">🌱 一键开荒</button>
-            <button id="btn-dev-advance" class="dev-era-btn hidden" title="达成里程碑，点击立即晋升下一发展阶段！">⬆ 晋升阶段</button>
-          </div>
-
-          <!-- Historical Siege Mode Banner (Top-Center of Stage) -->
-          <div id="siege-banner" class="siege-banner hidden">
-            <span id="siege-city-badge" class="siege-city-badge">🏯 合肥 · 守城</span>
-            <span id="siege-timer-txt" class="siege-timer-txt">⏳ 03:00</span>
-            <span id="siege-suspicion-pill" class="siege-suspicion-pill hidden">🎵 疑虑 0%</span>
-            <button id="btn-siege-tactic" class="siege-tactic-btn" title="释放当前史实战役专属秘计 (快捷键 V)">⚡ 八百破十万 [V]</button>
-            <button id="btn-siege-fortify" class="siege-fortify-btn hidden" title="消耗粮铁与空闲工匠加固城墙（回血+18%并永久提升护甲减伤）">🔨 固城 0/3</button>
-          </div>
-
-          <!-- 1-Tap Critical Hero Emergency Heal + Ready Hero Ultimate Skill Pills -->
-          <div id="quick-left-stack" class="quick-skills">
-            <button id="btn-quick-heal" class="quick-heal-btn hidden" title="一键派军医急救当前最危急的名将">
-              <img id="quick-heal-avatar" alt="" />
-              <div class="qs-text">
-                <b id="quick-heal-name">💊 急治名将</b>
-                <span id="quick-heal-sub">点击军医急救</span>
+            <!-- Zero-Occlusion Dedicated Boss HP Bar -->
+            <div id="boss-hud-bar" class="boss-hud-bar hidden" aria-live="polite">
+              <span class="bhb-crest">👑</span>
+              <span id="bhb-name" class="bhb-name">猛将华雄</span>
+              <span id="bhb-anchor" class="bhb-anchor hidden">⚓泊岸</span>
+              <div class="bhb-track">
+                <div id="bhb-fill" class="bhb-fill"></div>
               </div>
-            </button>
-            <div id="quick-skills" class="quick-skills-list"></div>
+              <span id="bhb-hp" class="bhb-hp">1450/1450</span>
+              <span id="bhb-statuses" class="bhb-statuses"></span>
+            </div>
           </div>
+
+          <!-- Battlefield Canvas Frame (Canvas + Overlay HUD strictly below #stage-top-bar) -->
+          <div id="stage-canvas-frame" class="stage-canvas-frame">
+            <canvas id="game-canvas"></canvas>
+
+            <!-- Stage Top-Left Stack: Trial Timer, Early Wave Call + Preview, Reaction Streak, Stratagems & Quick Skills -->
+            <div id="stage-top-left" class="stage-top-left">
+              <div id="trial-timer-pill" class="trial-timer-pill hidden" title="神兵无双试炼实时速通计时与斩将进度">
+                ⏱ 00:00 · Boss 0/4
+              </div>
+              <button id="btn-early-wave" class="early-wave-btn hidden" title="提前召唤下一波敌军，立即获得粮草与钱财赏赐 (快捷键 N)">
+                ⚡ 提前迎战 (+30粮/+15钱) [N]
+              </button>
+              <div id="wave-preview-pill" class="wave-preview-pill hidden">
+                <div id="wave-preview-head" class="wp-head">🔭 下波敌情</div>
+                <div id="wave-preview-tip" class="wp-tip"></div>
+              </div>
+              <div id="streak-badge" class="streak-badge hidden">🔥 连携 ×2</div>
+              <div id="stratagem-strip" class="stratagem-strip hidden"></div>
+              <!-- 1-Tap Critical Hero Emergency Heal + Ready Hero Ultimate Skill Pills (in-flow below wave preview) -->
+              <div id="quick-left-stack" class="quick-skills">
+                <button id="btn-quick-heal" class="quick-heal-btn hidden" title="一键派军医急救当前最危急的名将">
+                  <img id="quick-heal-avatar" alt="" />
+                  <div class="qs-text">
+                    <b id="quick-heal-name">💊 急治名将</b>
+                    <span id="quick-heal-sub">点击军医急救</span>
+                  </div>
+                </button>
+                <div id="quick-skills" class="quick-skills-list"></div>
+              </div>
+            </div>
 
           <!-- 1v1 PvP Rival Status & Quick Emotes Bar (top-right of stage) -->
           <aside id="rival-bar" class="rival-bar hidden">
@@ -283,6 +299,7 @@
               <span id="voice-sub-line" class="voice-sub-line">「插标卖首尔！看我青龙偃月，一刀斩将！」</span>
             </div>
           </div>
+          </div>
         </main>
 
         <!-- Right Classic Red-Alert Carved-Bronze Command Sidebar -->
@@ -395,7 +412,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Armory, Codex & Music Toggle -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v2.5</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v2.6</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill active" data-diff="easy">🌿 简单上手 <small>推荐</small></button>
                 <button class="diff-pill" data-diff="normal">⚔ 标准征战</button>

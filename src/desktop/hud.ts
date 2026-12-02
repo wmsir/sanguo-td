@@ -73,8 +73,8 @@ export class HudManager {
   private lastComboKey = '';
   private lastInspKey = '';
   private lastRatesKey = '';
-  private lastQuickKey = '';
-  private lastStratKey = '';
+  private lastQuickKey = '__init__';
+  private lastStratKey = '__init__';
   private lastEmoteKey = '';
   private lastSquadKey = '';
   private lastGroupCountsKey = '';
@@ -88,6 +88,7 @@ export class HudManager {
   private lastAutoUpKey = '';
   private lastRaidLaneKey = '';
   private lastSiegeKey = '';
+  private lastBossHudKey = '';
   private siegeScenarioId: SiegeScenarioId = 'hefei_215';
   private siegeRole: SiegeRole = 'defender';
   private siegePlayKind: 'pvc' | 'pvp' = 'pvc';
@@ -184,6 +185,15 @@ export class HudManager {
   private elMpStatusText = document.getElementById('mp-status-text')!;
   private elMpPingBadge = document.getElementById('mp-ping-badge')!;
   private elBtnMpDisconnect = document.getElementById('btn-mp-disconnect') as HTMLButtonElement;
+
+  // Zero-Occlusion Stage Top Bar & Dedicated Boss HUD Bar
+  private elStageTopBar = document.getElementById('stage-top-bar')!;
+  private elBossHudBar = document.getElementById('boss-hud-bar')!;
+  private elBhbName = document.getElementById('bhb-name')!;
+  private elBhbAnchor = document.getElementById('bhb-anchor')!;
+  private elBhbFill = document.getElementById('bhb-fill')!;
+  private elBhbHp = document.getElementById('bhb-hp')!;
+  private elBhbStatuses = document.getElementById('bhb-statuses')!;
 
   // Development Era Milestone Banner
   private elDevEraBanner = document.getElementById('dev-era-banner')!;
@@ -372,6 +382,13 @@ export class HudManager {
     this.game.onExitToTitle = () => {
       this.hideAllOverlaysForBattle();
       this.hideVoiceSubtitle();
+      this.lastQuickKey = '__dirty__';
+      this.elQuickSkills.innerHTML = '';
+      this.lastQuickHealKey = '__dirty__';
+      this.elBtnQuickHeal.classList.add('hidden');
+      this.lastStratKey = '__dirty__';
+      this.elStratStrip.innerHTML = '';
+      this.elStratStrip.classList.add('hidden');
       this.elTitleScreen.classList.remove('hidden');
       this.renderTitleShowcase();
       this.updateTitleRecord();
@@ -745,6 +762,10 @@ export class HudManager {
     this.elModalMp.classList.add('hidden');
     this.elModalArmory.classList.add('hidden');
     this.elModalResult.classList.add('hidden');
+    this.lastQuickKey = '__dirty__';
+    this.lastQuickHealKey = '__dirty__';
+    this.lastStratKey = '__dirty__';
+    this.lastBossHudKey = '__dirty__';
   }
 
   private enterBattle(campaignId?: string): void {
@@ -993,6 +1014,14 @@ export class HudManager {
       this.game.fortifySiegeWall();
       this.lastSiegeKey = '';
     });
+    this.elBossHudBar.addEventListener('click', () => {
+      const boss = this.game.getActiveBoss();
+      if (!boss) return;
+      sound.unlock();
+      this.game.focusEnemyUid = boss.uid;
+      this.game.setCameraX(boss.x - 640);
+      sound.playClick();
+    });
     document.getElementById('btn-title-dev')!.addEventListener('click', () => {
       this.openMultiplayerModal('ai', 'development');
     });
@@ -1097,7 +1126,7 @@ export class HudManager {
       sound.unlock();
       this.game.triggerSelectedHeroesSkills();
       this.lastSquadKey = '';
-      this.lastQuickKey = '';
+      this.lastQuickKey = '__dirty__';
     });
     document.getElementById('btn-sq-clear')!.addEventListener('click', () => {
       this.game.clearSquadSelection();
@@ -2584,7 +2613,7 @@ export class HudManager {
         <ul>
           <li><b>🐎 开阔平原</b>：骑兵、突击赵云/吕布 <b>移速 +25%、冲锋伤害 +20%</b>！</li>
           <li><b>⛰ 崇山险峰</b>：仅限远程名将/箭塔/抛石车驻守（<b>射程 +2.0格、伤害 +20%、免疫近战</b>），敌军无法直行被迫绕道形成天然卡口！</li>
-          <li><b>🌊 江水浅滩</b>：硬克制骑兵（<b>移速 -65%、攻速 -45%、攻击 -40%</b>，骑将不可直接水中布阵），冲车移速 -45%；<b>水/雷兵器 +30% 伤</b>；普通火攻 -25%，唯独<b>周瑜火船顺水 +25% 速/伤</b>！</li>
+          <li><b>🌊 江水浅滩（真实水域规则）</b>：硬克制骑兵（<b>移速 -65%、攻速 -45%、攻击 -40%</b>，骑将不可直接水中布阵），冲车移速 -45%；<b>水/雷兵器 +30% 伤</b>；普通火攻 -25%，唯独<b>周瑜火船顺水 +25% 速/伤</b>！<b>楼船与火船仅能在水域航行</b>：无水陆地自动切换陆战统帅/烈焰火轮，曹操旗舰抵岸自动锚泊炮击并分批派水师登陆！</li>
           <li><b>🔥 密林油草</b>：火系伤害 <b>+35%</b> 并引燃扩散火海，骑兵林间移速 -20%。</li>
           <li><b>▲ 石砌高台</b>：远程 <b>+1.8格射程/+20%伤</b>；近战守将高地 <b>-15% 承伤</b>。</li>
           <li><b>🌱 发展沃土</b>：发展模式点击开垦荒地得 +45粮/+15铁 并化为沃土，粮仓/工坊产速 <b>+35%</b>！</li>
@@ -2603,6 +2632,12 @@ export class HudManager {
   }
 
   syncModals(): void {
+    if (this.isTitleVisible()) {
+      this.elModalStrat.classList.add('hidden');
+      this.elModalResult.classList.add('hidden');
+      return;
+    }
+
     if (this.game.awaitingStratagem && this.game.stratagemChoices.length > 0) {
       this.elStratChoices.innerHTML = '';
       for (const s of this.game.stratagemChoices) {
@@ -3034,6 +3069,8 @@ export class HudManager {
 
     this.updateDevelopmentBanner();
     this.updateSiegeBanner();
+    this.updateBossHudBar();
+    this.syncStageTopBarVisibility();
     this.syncTutorialBanner();
     this.updateQuickHeal();
     this.updateQuickSkills();
@@ -3130,6 +3167,61 @@ export class HudManager {
         this.elBtnSiegeFortify.title = `消耗 ${info.fortifyGrain}粮/${info.fortifyIron}铁 + 1空闲工匠，城墙回血+18%并永久提升城墙护甲！`;
       }
     }
+  }
+
+  private updateBossHudBar(): void {
+    const boss =
+      !this.isTitleVisible() && this.game.outcome === 'playing'
+        ? this.game.getActiveBoss()
+        : null;
+    if (!boss) {
+      if (this.lastBossHudKey !== 'hidden') {
+        this.lastBossHudKey = 'hidden';
+        this.elBossHudBar.classList.add('hidden');
+        this.elBossHudBar.classList.remove('enraged');
+      }
+      return;
+    }
+
+    const hpCur = Math.max(0, Math.ceil(boss.hp));
+    const hpMax = Math.max(1, Math.ceil(boss.maxHp));
+    const hpPct = Math.max(0, Math.min(100, (boss.hp / hpMax) * 100));
+    const enraged = hpPct < 30;
+    const anchored = Boolean(boss.anchoredAtShore);
+    const subtitle = this.game.campaign.isEndless
+      ? ` · 无尽第${this.game.endlessWaveNum}波`
+      : this.game.gameMode === 'trial'
+      ? ` · 试炼 ${Math.min(this.game.trialBossesTotal, this.game.bossesKilled + 1)}/${this.game.trialBossesTotal}`
+      : '';
+
+    let statusIcons = '';
+    if (boss.statuses.fire > 0.1) statusIcons += '🔥';
+    if (boss.statuses.lightning > 0.1) statusIcons += '⚡';
+    if (boss.statuses.water > 0.1) statusIcons += '💧';
+    if (boss.statuses.wind > 0.1) statusIcons += '🌪';
+    if (boss.statuses.armorBreak > 0.1) statusIcons += '🛡';
+    if (boss.statuses.charm > 0.1) statusIcons += '💖';
+
+    const key = `${boss.uid}|${boss.name}|${hpCur}|${hpMax}|${anchored}|${enraged}|${statusIcons}|${subtitle}`;
+    if (key === this.lastBossHudKey) return;
+    this.lastBossHudKey = key;
+
+    this.elBossHudBar.classList.remove('hidden');
+    this.elBossHudBar.classList.toggle('enraged', enraged);
+    this.elBhbName.textContent = `${boss.name}${subtitle}`;
+    this.elBhbAnchor.classList.toggle('hidden', !anchored);
+    this.elBhbFill.style.width = `${hpPct.toFixed(1)}%`;
+    this.elBhbHp.textContent = `${hpCur}/${hpMax}`;
+    this.elBhbStatuses.textContent = statusIcons;
+    this.elBhbStatuses.classList.toggle('hidden', statusIcons.length === 0);
+  }
+
+  private syncStageTopBarVisibility(): void {
+    const anyVisible =
+      !this.elDevEraBanner.classList.contains('hidden') ||
+      !this.elSiegeBanner.classList.contains('hidden') ||
+      !this.elBossHudBar.classList.contains('hidden');
+    this.elStageTopBar.classList.toggle('hidden', !anyVisible);
   }
 
   private updateSquadUi(): void {
@@ -3270,7 +3362,10 @@ export class HudManager {
   }
 
   private updateQuickSkills(): void {
-    const readyHeroes = this.game.heroes.filter((h) => h.rage >= 100);
+    const readyHeroes =
+      this.isTitleVisible() || this.game.outcome !== 'playing'
+        ? []
+        : this.game.heroes.filter((h) => h.rage >= 100);
     const sig = readyHeroes.map((h) => `${h.uid}:${h.defId}`).join('|');
     if (sig === this.lastQuickKey) return;
     this.lastQuickKey = sig;
@@ -3292,7 +3387,7 @@ export class HudManager {
       btn.addEventListener('click', () => {
         sound.unlock();
         this.game.triggerHeroSkill(h.uid);
-        this.lastQuickKey = '';
+        this.lastQuickKey = '__dirty__';
         this.lastInspKey = '';
       });
       this.elQuickSkills.appendChild(btn);
@@ -3300,7 +3395,7 @@ export class HudManager {
   }
 
   private updateStratagemStrip(): void {
-    const ids = Array.from(this.game.pickedStratagems);
+    const ids = this.isTitleVisible() ? [] : Array.from(this.game.pickedStratagems);
     const sig = ids.join('|');
     if (sig === this.lastStratKey) return;
     this.lastStratKey = sig;

@@ -247,32 +247,29 @@ export const CAMPAIGNS: CampaignDef[] = [
       'lubu'
     ],
     terrainPreset: makeGrid([
+      // West Bank Han/Wu Land Defense & Oil-Grass Shoreline (cols 0..5)
       [0, 1, 'highland'],
       [2, 1, 'highland'],
       [4, 1, 'highland'],
-      [1, 3, 'water'],
-      [2, 3, 'water'],
-      [3, 3, 'water'],
-      [0, 5, 'grass_oil'],
+      [0, 4, 'grass_oil'],
+      [1, 4, 'grass_oil'],
+      [2, 4, 'grass_oil'],
+      [3, 4, 'grass_oil'],
+      [4, 4, 'grass_oil'],
+      [0, 5, 'highland'],
       [1, 5, 'grass_oil'],
       [2, 5, 'grass_oil'],
       [3, 5, 'grass_oil'],
-      [4, 5, 'grass_oil'],
-      [1, 6, 'grass_oil'],
-      [2, 6, 'grass_oil'],
-      [3, 6, 'grass_oil'],
+      [4, 5, 'highland'],
+      // Continuous Navigable Yangtze Main Channel (Rows 1, 2, 3 cols 6..14 -> Cao Cao Battleship sails from east!)
+      [1, 6, 'water'], [1, 7, 'water'], [1, 8, 'water'], [1, 9, 'water'], [1, 10, 'water'], [1, 11, 'water'], [1, 12, 'water'], [1, 13, 'water'], [1, 14, 'water'],
+      [2, 6, 'water'], [2, 7, 'water'], [2, 8, 'water'], [2, 9, 'water'], [2, 10, 'water'], [2, 11, 'water'], [2, 12, 'water'], [2, 13, 'water'], [2, 14, 'water'],
+      [3, 6, 'water'], [3, 7, 'water'], [3, 8, 'water'], [3, 9, 'water'], [3, 10, 'water'], [3, 11, 'water'], [3, 12, 'water'], [3, 13, 'water'], [3, 14, 'water'],
+      // North/South Bank Flanks (Rows 0 & 4)
       [0, 8, 'highland'],
-      [2, 8, 'highland'],
       [4, 8, 'highland'],
-      [0, 10, 'water'],
-      [1, 10, 'water'],
-      [2, 10, 'water'],
-      [3, 10, 'water'],
-      [4, 10, 'water'],
-      [1, 12, 'grass_oil'],
-      [2, 12, 'grass_oil'],
-      [3, 12, 'grass_oil'],
-      [2, 13, 'grass_oil']
+      [0, 11, 'grass_oil'],
+      [4, 11, 'grass_oil']
     ]),
     waves: [
       {
@@ -544,28 +541,28 @@ export const MAP_THEME_DEFS: Record<MapTheme, MapThemeDef> = {
     name: '赤壁江河 · 水师天险',
     shortName: '赤壁江河',
     icon: '🌊',
-    desc: '宽阔江水严重克制骑兵(-65%移速/-40%攻)，水雷兵器+30%伤，周瑜火船顺水+25%速/伤！',
+    desc: '贯通长江主航道：楼船与火船仅限水域航行，无水改陆战，楼船抵岸锚泊炮击并派兵登陆！',
     terrainPreset: makeGrid([
       [0, 1, 'highland'],
+      [2, 1, 'highland'],
       [4, 1, 'highland'],
-      [0, 4, 'water'],
-      [1, 4, 'water'],
-      [2, 4, 'water'],
-      [3, 4, 'water'],
-      [4, 4, 'water'],
-      [1, 6, 'grass_oil'],
-      [2, 6, 'grass_oil'],
-      [3, 6, 'grass_oil'],
+      [0, 4, 'grass_oil'],
+      [1, 4, 'grass_oil'],
+      [2, 4, 'grass_oil'],
+      [3, 4, 'grass_oil'],
+      [4, 4, 'grass_oil'],
+      [0, 5, 'highland'],
+      [1, 5, 'grass_oil'],
+      [2, 5, 'grass_oil'],
+      [3, 5, 'grass_oil'],
+      [4, 5, 'highland'],
+      [1, 6, 'water'], [1, 7, 'water'], [1, 8, 'water'], [1, 9, 'water'], [1, 10, 'water'], [1, 11, 'water'], [1, 12, 'water'], [1, 13, 'water'], [1, 14, 'water'],
+      [2, 6, 'water'], [2, 7, 'water'], [2, 8, 'water'], [2, 9, 'water'], [2, 10, 'water'], [2, 11, 'water'], [2, 12, 'water'], [2, 13, 'water'], [2, 14, 'water'],
+      [3, 6, 'water'], [3, 7, 'water'], [3, 8, 'water'], [3, 9, 'water'], [3, 10, 'water'], [3, 11, 'water'], [3, 12, 'water'], [3, 13, 'water'], [3, 14, 'water'],
       [0, 8, 'highland'],
       [4, 8, 'highland'],
-      [0, 10, 'water'],
-      [1, 10, 'water'],
-      [2, 10, 'water'],
-      [3, 10, 'water'],
-      [4, 10, 'water'],
-      [1, 12, 'grass_oil'],
-      [2, 12, 'grass_oil'],
-      [3, 12, 'grass_oil']
+      [0, 11, 'grass_oil'],
+      [4, 11, 'grass_oil']
     ])
   },
   frontier_bastion: {
@@ -609,9 +606,9 @@ export const TERRAIN_META: Record<
     icon: '🌊',
     badge: '克制骑兵 · 水雷增伤',
     rules: [
+      '🌊 真实水域规则：楼船与东吴火船仅能在水域航行；无水陆地自动切换陆战统帅/烈焰火轮，楼船抵岸自动锚泊炮击并派兵登陆！',
       '骑兵 / 突击赵云 / 吕布涉水：移速 -65%、攻速 -45%、攻击 -40%（骑将不可直接部署于水中）',
-      '重装冲车移速 -45%；水/雷系攻击伤害 +30%',
-      '普通火系伤害 -25%，唯独周瑜【火船】顺水速度 +25%、伤害 +25%！'
+      '重装冲车移速 -45%；水/雷系攻击伤害 +30%；火船顺水速度 +25%、撞岸立刻爆燃！'
     ]
   },
   grass_oil: {

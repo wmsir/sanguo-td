@@ -270,11 +270,29 @@ body {
   color: #f6e2bc;
 }
 
-/* ==================== Middle Battlefield Stage ==================== */
+/* ==================== Middle Battlefield Stage (Flex Column: Zero-Occlusion Top Bar + Canvas Frame) ==================== */
 #stage-wrap {
   position: relative;
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.stage-top-bar {
+  flex-shrink: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  z-index: 21;
+}
+
+.stage-canvas-frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1158,24 +1176,23 @@ body {
 
 .stage-toast {
   position: absolute;
-  top: 8px;
+  top: 10px;
   left: 50%;
   transform: translateX(-50%);
-  max-width: min(360px, 52vw);
+  max-width: min(390px, 64vw);
   text-align: center;
   background: rgba(18, 12, 8, 0.94);
   border: 1.5px solid var(--gold);
   color: var(--gold);
   padding: 4px 12px;
-  border-radius: 18px;
+  border-radius: 16px;
   font-size: 11px;
   font-weight: 700;
+  line-height: 1.3;
+  white-space: normal;
   pointer-events: none;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.78);
-  z-index: 24;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  z-index: 30;
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.72);
 }
 
 .tutorial-bar {
@@ -4056,7 +4073,7 @@ body {
 /* ==================== v2.3 Mobile Tactical Sync: Early Wave Brief, Quick Upgrade, Reclaim, PvP Lane/Emotes & MVP ==================== */
 
 #stage-wrap.early-active .quick-skills {
-  top: 84px;
+  top: 94px;
 }
 
 /* Next-Wave Intel Brief Pill (directly below #btn-early-wave) */
@@ -5189,5 +5206,140 @@ body {
   }
   .mp-siege-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ==================== v2.6 Mobile Zero-Occlusion Top Boss HUD Bar (#boss-hud-bar) ==================== */
+
+.boss-hud-bar {
+  width: 100%;
+  height: 24px;
+  padding: 0 max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: linear-gradient(90deg, rgba(44, 12, 10, 0.96) 0%, rgba(74, 18, 14, 0.98) 50%, rgba(44, 12, 10, 0.96) 100%);
+  border-bottom: 1.5px solid #e6b84c;
+  box-shadow: inset 0 1px 0 rgba(255, 224, 155, 0.2), 0 2px 8px rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.boss-hud-bar.focused {
+  border-bottom-color: #ff6b6b;
+  box-shadow: inset 0 0 0 1px rgba(255, 110, 110, 0.45), 0 2px 10px rgba(255, 70, 70, 0.45);
+}
+
+.bhb-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.bhb-crown {
+  font-size: 11px;
+  line-height: 1;
+}
+
+.bhb-name {
+  font-size: 11px;
+  font-weight: 900;
+  color: #ffe38f;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.bhb-anchor {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(16, 78, 108, 0.9);
+  border: 1px solid #6bd6ff;
+  color: #e0f8ff;
+  white-space: nowrap;
+}
+
+.bhb-focus {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(164, 24, 24, 0.92);
+  border: 1px solid #ff9494;
+  color: #fff;
+  white-space: nowrap;
+}
+
+.bhb-track {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+  height: 10px;
+  border-radius: 5px;
+  background: #140908;
+  border: 1px solid #a87634;
+  overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+.bhb-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #a81c16 0%, #e03c28 55%, #ff9f43 100%);
+  transition: width 0.12s linear;
+}
+
+.bhb-segments {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0,
+    transparent calc(10% - 1px),
+    rgba(16, 8, 6, 0.55) calc(10% - 1px),
+    rgba(16, 8, 6, 0.55) 10%
+  );
+  pointer-events: none;
+}
+
+.bhb-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.bhb-hp {
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff1cf;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bhb-statuses {
+  font-size: 10.5px;
+  line-height: 1;
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+
+@media (max-height: 440px) {
+  .boss-hud-bar {
+    height: 22px;
+    gap: 5px;
+  }
+  .bhb-name {
+    font-size: 10.5px;
+  }
+  .bhb-track {
+    height: 9px;
+  }
+  .bhb-hp {
+    font-size: 9.5px;
   }
 }

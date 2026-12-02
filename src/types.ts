@@ -321,6 +321,9 @@ export interface EnemyInstance {
   blockedByUid: number | null;
   bossSkillTimer: number;
   attackAnim?: number;
+  anchoredAtShore?: boolean;
+  disembarkTimer?: number;
+  isLandVariant?: boolean;
 }
 
 export interface Projectile {
@@ -334,6 +337,7 @@ export interface Projectile {
     | 'lightning_orb'
     | 'water_wave'
     | 'fireboat'
+    | 'flame_wave'
     | 'sword_beam'
     | 'frost_bolt'
     | 'petal_ribbon'

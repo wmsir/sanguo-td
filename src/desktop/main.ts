@@ -23,6 +23,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
 const stageWrap = document.getElementById('stage-wrap') as HTMLElement;
+const stageCanvasFrame = (document.getElementById('stage-canvas-frame') as HTMLElement | null) ?? stageWrap;
 const ctx = canvas.getContext('2d')!;
 const elDragGhost = document.getElementById('drag-ghost')!;
 const elDragGhostImg = document.getElementById('drag-ghost-img') as HTMLImageElement;
@@ -59,9 +60,9 @@ document.getElementById('btn-cam-enemy')?.addEventListener('click', (ev) => {
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
 function resizeCanvas(): void {
-  const rect = stageWrap.getBoundingClientRect();
+  const rect = stageCanvasFrame.getBoundingClientRect();
   const availW = Math.max(320, rect.width - 12);
-  const availH = Math.max(180, rect.height - 12);
+  const availH = Math.max(180, rect.height - 10);
   const aspect = VIEW_W / STAGE_H;
 
   let cssW = availW;
@@ -76,6 +77,10 @@ function resizeCanvas(): void {
   canvas.style.height = `${Math.floor(cssH)}px`;
   canvas.width = Math.round(VIEW_W * dpr);
   canvas.height = Math.round(STAGE_H * dpr);
+}
+
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => resizeCanvas()).observe(stageCanvasFrame);
 }
 
 function clientToStage(clientX: number, clientY: number): { x: number; y: number } | null {

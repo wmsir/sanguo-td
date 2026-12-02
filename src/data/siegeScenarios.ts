@@ -70,6 +70,16 @@ function makeSiegeGrid(overrides: Array<[number, number, TerrainType]>): Terrain
   return grid;
 }
 
+function waterChannel(rows: number[], colStart: number, colEnd: number): Array<[number, number, TerrainType]> {
+  const out: Array<[number, number, TerrainType]> = [];
+  for (const r of rows) {
+    for (let c = colStart; c <= colEnd; c++) {
+      out.push([r, c, 'water']);
+    }
+  }
+  return out;
+}
+
 export const SIEGE_SCENARIOS: Record<SiegeScenarioId, SiegeScenarioDef> = {
   hefei_215: {
     id: 'hefei_215',
@@ -85,20 +95,20 @@ export const SIEGE_SCENARIOS: Record<SiegeScenarioId, SiegeScenarioDef> = {
     mapTheme: 'frontier_bastion',
     bgmTheme: 'frontier_bastion',
     terrainPreset: makeSiegeGrid([
+      // Hefei west shore battlements & ambush oil-grass
       [1, 1, 'highland'],
       [3, 1, 'highland'],
       [2, 4, 'grass_oil'],
       [1, 5, 'grass_oil'],
       [3, 5, 'grass_oil'],
-      [0, 8, 'water'],
-      [1, 8, 'water'],
-      [3, 8, 'water'],
-      [4, 8, 'water'],
-      [0, 9, 'water'],
-      [4, 9, 'water'],
-      [2, 10, 'highland'],
-      [1, 12, 'grass_oil'],
-      [3, 12, 'grass_oil']
+      // Flank bluffs & oil-grass along land approaches (Rows 0 & 4)
+      [0, 8, 'highland'],
+      [4, 8, 'highland'],
+      [0, 11, 'grass_oil'],
+      [4, 11, 'grass_oil'],
+      // Continuous Xiaoyao Jin ferry channel (Row 2 cols 7..14 + eastern ferry mouth cols 11..14)
+      ...waterChannel([2], 7, 14),
+      ...waterChannel([1, 3], 11, 14)
     ]),
     surviveDurationSec: 180,
     citadelHp: 1250,
@@ -162,14 +172,15 @@ export const SIEGE_SCENARIOS: Record<SiegeScenarioId, SiegeScenarioDef> = {
       },
       {
         name: '第 5 波：孙权亲临总攻',
-        bossAnnouncement: '十万吴军水陆总攻！死守逍遥津至倒计时归零即获大捷！',
+        bossAnnouncement: '东吴水师楼船顺逍遥津水道抵岸，两翼铁骑夹击！死守合肥即获大捷！',
         spawns: [
-          { delay: 1.5, row: 2, kind: 'cavalry', count: 4, spacing: 1.9 },
-          { delay: 5, row: 1, kind: 'ram', count: 1, spacing: 1.0 },
-          { delay: 7, row: 3, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 1.5, row: 0, kind: 'cavalry', count: 3, spacing: 1.9 },
+          { delay: 4.5, row: 4, kind: 'cavalry', count: 3, spacing: 1.9 },
+          { delay: 6, row: 1, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 8, row: 3, kind: 'ram', count: 1, spacing: 1.0 },
           { delay: 11, row: 2, kind: 'boss_caocao_ship', count: 1, spacing: 1.0 },
           { delay: 14, row: 0, kind: 'archer', count: 4, spacing: 1.6 },
-          { delay: 16, row: 4, kind: 'cavalry', count: 3, spacing: 2.0 }
+          { delay: 16, row: 4, kind: 'archer', count: 4, spacing: 1.6 }
         ]
       }
     ]
@@ -294,25 +305,18 @@ export const SIEGE_SCENARIOS: Record<SiegeScenarioId, SiegeScenarioDef> = {
     mapTheme: 'yangtze_river',
     bgmTheme: 'yangtze_river',
     terrainPreset: makeSiegeGrid([
+      // Fancheng west shore dikes & shoreline fire traps (cols 0..5 dry land)
       [0, 1, 'highland'],
       [4, 1, 'highland'],
       [2, 2, 'highland'],
-      [0, 4, 'water'],
-      [1, 4, 'water'],
-      [2, 4, 'water'],
-      [3, 4, 'water'],
-      [4, 4, 'water'],
-      [1, 5, 'water'],
-      [2, 5, 'water'],
-      [3, 5, 'water'],
-      [2, 7, 'highland'],
-      [0, 9, 'water'],
-      [1, 9, 'water'],
-      [3, 9, 'water'],
-      [4, 9, 'water'],
-      [2, 11, 'grass_oil'],
-      [1, 12, 'grass_oil'],
-      [3, 12, 'grass_oil']
+      [1, 5, 'grass_oil'],
+      [3, 5, 'grass_oil'],
+      // Continuous navigable Han River floodway from eastern naval camp (col 14) to Fancheng shore (col 6)
+      ...waterChannel([1, 2, 3], 6, 14),
+      // Flooded outer flank shoals & eastern embankment oil-grass
+      ...waterChannel([0, 4], 8, 10),
+      [0, 12, 'grass_oil'],
+      [4, 12, 'grass_oil']
     ]),
     surviveDurationSec: 200,
     citadelHp: 1350,

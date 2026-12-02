@@ -1429,10 +1429,19 @@ export class GameEngine {
 
   exitToTitle(): void {
     this.onDisconnectMultiplayer?.();
+    this.outcome = 'playing';
+    this.pvpOutcomeReason = '';
     this.paused = false;
     this.systemPaused = true;
     this.awaitingStratagem = false;
     this.stratagemChoices = [];
+    this.pendingSpawns = [];
+    this.enemies = [];
+    this.projectiles = [];
+    this.allies = [];
+    this.orbs = [];
+    this.crates = [];
+    this.vfx.clear();
     this.selection = null;
     this.inspect = null;
     this.repositionHeroUid = null;
@@ -2837,7 +2846,7 @@ export class GameEngine {
       boss_huaxiong: '华雄',
       boss_xiahoudun: '夏侯惇',
       boss_caoren: '曹仁',
-      boss_caocao_ship: '曹操战船'
+      boss_caocao_ship: this.findNavigableWaterRow(2) !== null ? '楼船曹操' : '魏武曹操'
     };
 
     for (const sp of wave.spawns) {
@@ -4029,23 +4038,27 @@ export class GameEngine {
         sound.playFire();
         this.vfx.triggerShake(5, 0.25);
         const zTarget = this.findNearestEnemy(h.x, h.y, 760, ROWS);
+        const targetRow = zTarget ? zTarget.row : h.row;
         const zAng = zTarget
           ? Math.max(-0.55, Math.min(0.55, Math.atan2(zTarget.y - h.y, Math.max(40, zTarget.x - h.x))))
           : 0;
+        const waterStartX = this.findWaterLaunchX(h.row, h.x + 20);
+        const useBoat = waterStartX !== null;
         this.projectiles.push({
           uid: this.nextUid++,
           fromEnemy: false,
-          kind: 'fireboat',
-          row: zTarget ? zTarget.row : h.row,
-          x: h.x + 20,
+          kind: useBoat ? 'fireboat' : 'flame_wave',
+          row: useBoat ? h.row : targetRow,
+          x: useBoat ? waterStartX : h.x + 20,
           y: h.y,
-          vx: Math.cos(zAng) * 360,
-          vy: Math.sin(zAng) * 360,
+          vx: Math.cos(useBoat ? 0 : zAng) * 360,
+          vy: Math.sin(useBoat ? 0 : zAng) * 360,
           dmg: Math.round(190 * skillMult),
           splashRadius: 72,
           pierce: 99,
           hitIds: new Set(),
           applyStatus: 'fire',
+          sourceHeroUid: h.uid,
           siegeMult: 1.5,
           life: 5.2,
           color: '#ff6622'
@@ -4269,12 +4282,36 @@ export class GameEngine {
         }
         for (const r of [1, 2, 3]) {
           const cy = GRID_Y + r * CELL_H + CELL_H / 2;
+          const waterStartX = this.findRowWaterEntryX(r);
+          const useBoat = waterStartX !== null;
+          if (useBoat && waterStartX > GRID_X + CELL_W * 1.5) {
+            // West bank dry-land fire wave sweeps ashore and fades cleanly at the shoreline
+            const shoreDist = Math.max(80, waterStartX - (GRID_X + 40));
+            this.projectiles.push({
+              uid: this.nextUid++,
+              fromEnemy: false,
+              kind: 'flame_wave',
+              row: r,
+              x: GRID_X + 40,
+              y: cy,
+              vx: 410,
+              vy: 0,
+              dmg: Math.round(220 * mult),
+              splashRadius: 76,
+              pierce: 99,
+              hitIds: new Set(),
+              applyStatus: 'fire',
+              siegeMult: 1.3,
+              life: Math.max(0.35, shoreDist / 410),
+              color: '#ff6622'
+            });
+          }
           this.projectiles.push({
             uid: this.nextUid++,
             fromEnemy: false,
-            kind: 'fireboat',
+            kind: useBoat ? 'fireboat' : 'flame_wave',
             row: r,
-            x: GRID_X + 40,
+            x: useBoat ? waterStartX : GRID_X + 40,
             y: cy,
             vx: 410,
             vy: 0,
@@ -4368,15 +4405,38 @@ export class GameEngine {
         break;
       }
       case 'jiangdong': {
-        // 3-lane fireboats + 6 bouncing sky-lightning chakrams!
+        // 3-lane fireboats (water) / blazing fire-wheels (land) + 5 bouncing sky-lightning chakrams!
         for (const r of [1, 2, 3]) {
           const cy = GRID_Y + r * CELL_H + CELL_H / 2;
+          const waterStartX = this.findRowWaterEntryX(r);
+          const useBoat = waterStartX !== null;
+          if (useBoat && waterStartX > GRID_X + CELL_W * 1.5) {
+            const shoreDist = Math.max(80, waterStartX - (GRID_X + 40));
+            this.projectiles.push({
+              uid: this.nextUid++,
+              fromEnemy: false,
+              kind: 'flame_wave',
+              row: r,
+              x: GRID_X + 40,
+              y: cy,
+              vx: 430,
+              vy: 0,
+              dmg: Math.round(195 * mult),
+              splashRadius: 72,
+              pierce: 99,
+              hitIds: new Set(),
+              applyStatus: 'fire',
+              siegeMult: 1.25,
+              life: Math.max(0.35, shoreDist / 430),
+              color: '#ff6d2e'
+            });
+          }
           this.projectiles.push({
             uid: this.nextUid++,
             fromEnemy: false,
-            kind: 'fireboat',
+            kind: useBoat ? 'fireboat' : 'flame_wave',
             row: r,
-            x: GRID_X + 40,
+            x: useBoat ? waterStartX : GRID_X + 40,
             y: cy,
             vx: 430,
             vy: 0,
@@ -4936,8 +4996,119 @@ export class GameEngine {
     });
   }
 
+  isWaterAtWorld(row: number, x: number): boolean {
+    const r = Math.max(0, Math.min(ROWS - 1, Math.floor(row)));
+    if (x >= GRID_X + COLS * CELL_W) {
+      return this.tiles[r]?.[COLS - 1]?.terrain === 'water';
+    }
+    if (x < GRID_X) return false;
+    const col = Math.floor((x - GRID_X) / CELL_W);
+    return this.tiles[r]?.[col]?.terrain === 'water';
+  }
+
+  findNavigableWaterRow(preferredRow: number): number | null {
+    const hasEastWaterway = (r: number): boolean => {
+      if (this.tiles[r]?.[COLS - 1]?.terrain !== 'water') return false;
+      let waterCnt = 0;
+      for (let c = Math.max(0, COLS - 5); c < COLS; c++) {
+        if (this.tiles[r]?.[c]?.terrain === 'water') waterCnt++;
+      }
+      return waterCnt >= 2;
+    };
+    const pref = Math.max(0, Math.min(ROWS - 1, Math.floor(preferredRow)));
+    if (hasEastWaterway(pref)) return pref;
+    const order = [0, 1, 2, 3, 4].sort((a, b) => Math.abs(a - pref) - Math.abs(b - pref));
+    for (const r of order) {
+      if (hasEastWaterway(r)) return r;
+    }
+    return null;
+  }
+
+  private findWaterLaunchX(row: number, x: number): number | null {
+    const r = Math.max(0, Math.min(ROWS - 1, Math.floor(row)));
+    if (this.isWaterAtWorld(r, x)) return x;
+    const probeOffsets = [CELL_W * 0.5, CELL_W * 1.0, CELL_W * 1.5];
+    for (const off of probeOffsets) {
+      const px = x + off;
+      if (this.isWaterAtWorld(r, px)) {
+        const col = Math.max(0, Math.min(COLS - 1, Math.floor((px - GRID_X) / CELL_W)));
+        return Math.max(x, GRID_X + col * CELL_W + 10);
+      }
+    }
+    return null;
+  }
+
+  hasWaterAhead(row: number, x: number): boolean {
+    return this.findWaterLaunchX(row, x) !== null;
+  }
+
+  private findRowWaterEntryX(row: number): number | null {
+    const r = Math.max(0, Math.min(ROWS - 1, Math.floor(row)));
+    for (let c = 0; c < COLS - 1; c++) {
+      if (this.tiles[r]?.[c]?.terrain === 'water' && this.tiles[r]?.[c + 1]?.terrain === 'water') {
+        return GRID_X + c * CELL_W + 16;
+      }
+    }
+    return null;
+  }
+
+  private spawnDisembarkUnit(kind: 'infantry' | 'archer', row: number, x: number, y: number): void {
+    const r = Math.max(0, Math.min(ROWS - 1, Math.floor(row)));
+    const waveScale = this.campaign.isEndless
+      ? 1 + (this.endlessWaveNum - 1) * 0.14
+      : 1 + this.currentWaveIdx * 0.16;
+    const diffCfg = getDifficultyConfig(this.difficulty);
+    const isArc = kind === 'archer';
+    const hp = Math.max(10, Math.round((isArc ? 125 : 175) * waveScale * diffCfg.enemyHpMult));
+    const atk = Math.max(4, Math.round((isArc ? 15 : 18) * (1 + this.currentWaveIdx * 0.1) * diffCfg.enemyAtkMult));
+    this.enemies.push({
+      uid: this.nextUid++,
+      kind,
+      name: isArc ? '登岸连弩手' : '登岸曹军锐卒',
+      isBoss: false,
+      row: r,
+      x: Math.max(GRID_X + 20, Math.min(ENEMY_FORTRESS_X - 20, x)),
+      y: Math.max(GRID_Y + 18, Math.min(GRID_Y + ROWS * CELL_H - 18, y)),
+      hp,
+      maxHp: hp,
+      atk,
+      speed: isArc ? 30 : 34,
+      rangePx: isArc ? 230 : 36,
+      attackTimer: 0.4,
+      attackInterval: isArc ? 1.45 : 1.05,
+      statuses: { wind: 0, fire: 0, water: 2.5, lightning: 0, armorBreak: 0, charm: 0 },
+      stunTimer: 0,
+      hitFlash: 0,
+      grainReward: isArc ? 10 : 12,
+      ironReward: isArc ? 4 : 4,
+      fortressDmg: isArc ? 55 : 65,
+      blockedByUid: null,
+      bossSkillTimer: 6,
+      attackAnim: 0
+    });
+  }
+
   private spawnEnemy(kind: EnemyKind, row: number): void {
-    const r = row >= 0 && row < ROWS ? row : Math.floor(Math.random() * ROWS);
+    let r = row >= 0 && row < ROWS ? row : Math.floor(Math.random() * ROWS);
+    let isLandVariant = false;
+    let nameOverride: string | null = null;
+    let rangeOverride: number | null = null;
+    let speedOverride: number | null = null;
+
+    if (kind === 'boss_caocao_ship') {
+      const waterRow = this.findNavigableWaterRow(r);
+      if (waterRow === null) {
+        // Pure land map -> Land Warlord variant (ZERO wooden ship on dry ground!)
+        isLandVariant = true;
+        nameOverride = '魏武曹操·亲征';
+        rangeOverride = 145;
+        speedOverride = 24;
+      } else {
+        // Navigable river channel -> spawn strictly in the water lane!
+        r = waterRow;
+      }
+    }
+
     const cy = GRID_Y + r * CELL_H + CELL_H / 2;
     const waveScale = this.campaign.isEndless
       ? 1 + (this.endlessWaveNum - 1) * 0.14
@@ -4965,7 +5136,7 @@ export class GameEngine {
     this.enemies.push({
       uid: this.nextUid++,
       kind,
-      name: sp.name,
+      name: nameOverride ?? sp.name,
       isBoss: sp.isBoss,
       row: r,
       x: ENEMY_SPAWN_X,
@@ -4973,8 +5144,8 @@ export class GameEngine {
       hp,
       maxHp: hp,
       atk,
-      speed: sp.speed,
-      rangePx: sp.range,
+      speed: speedOverride ?? sp.speed,
+      rangePx: rangeOverride ?? sp.range,
       attackTimer: 0.4,
       attackInterval: sp.interval,
       statuses: { wind: 0, fire: 0, water: 0, lightning: 0, armorBreak: 0, charm: 0 },
@@ -4985,7 +5156,10 @@ export class GameEngine {
       fortressDmg: sp.fortDmg,
       blockedByUid: null,
       bossSkillTimer: 5.5,
-      attackAnim: 0
+      attackAnim: 0,
+      isLandVariant: kind === 'boss_caocao_ship' ? isLandVariant : undefined,
+      anchoredAtShore: kind === 'boss_caocao_ship' && !isLandVariant ? false : undefined,
+      disembarkTimer: kind === 'boss_caocao_ship' && !isLandVariant ? 4.2 : undefined
     });
   }
 
@@ -6730,6 +6904,35 @@ export class GameEngine {
 
       if (e.stunTimer > 0) continue;
 
+      // Waterborne Battleship Shoreline Anchoring & Amphibious Disembarkation Physics
+      if (e.kind === 'boss_caocao_ship' && !e.isLandVariant) {
+        const bowAheadIsWater = this.isWaterAtWorld(e.row, e.x - 32);
+        if (!bowAheadIsWater) {
+          if (!e.anchoredAtShore) {
+            e.anchoredAtShore = true;
+            e.rangePx = Math.max(e.rangePx, 380);
+            e.disembarkTimer = Math.min(e.disembarkTimer ?? 5.5, 2.0);
+            this.vfx.addWave(e.x, e.y + 8, 66, '#8ee7ff', 0.45);
+            this.vfx.addText(e.x, e.y - 38, '⚓ 抵岸抛锚 · 舰炮轰击!', '#ffe08a', 14);
+            this.showToast('⚓ 【楼船曹操】抵岸抛锚，于江面炮击并派遣精兵抢滩！', 3.0);
+            this.logEvent('boss', '⚓ 【楼船曹操】抵岸抛锚，开启远程舰炮轰击并持续派遣精兵抢滩登陆！');
+          }
+          e.disembarkTimer = (e.disembarkTimer ?? 5.5) - dt;
+          if (e.disembarkTimer <= 0) {
+            e.disembarkTimer = 5.5;
+            if (this.enemies.length < 48) {
+              const landX = e.x - 42;
+              this.spawnDisembarkUnit('infantry', e.row, landX, e.y - 12);
+              this.spawnDisembarkUnit('archer', e.row, landX + 6, e.y + 12);
+              this.vfx.addWave(landX, e.y, 44, '#7ad8ff', 0.36);
+              this.vfx.addText(landX, e.y - 26, '⚓ 精兵抢滩登陆!', '#a8ecff', 12);
+            }
+          }
+        } else {
+          e.anchoredAtShore = false;
+        }
+      }
+
       // Find blocker / target within rangePx on same row respecting blockCount for melee enemies
       const eTerrain = cell ? this.tiles[cell.row]?.[cell.col]?.terrain ?? 'plain' : 'plain';
       const target = this.findEnemyTarget(e, blockLoad);
@@ -6756,8 +6959,8 @@ export class GameEngine {
               pierce: 1,
               hitIds: new Set(),
               siegeMult: 1,
-              life: 1.2,
-              color: '#ff7070'
+              life: e.anchoredAtShore ? 1.8 : 1.2,
+              color: e.anchoredAtShore ? '#ffb347' : '#ff7070'
             });
           } else {
             this.applyEnemyMeleeHit(e, target, eTerrain);
@@ -6765,6 +6968,10 @@ export class GameEngine {
         }
       } else {
         e.blockedByUid = null;
+        // Anchored waterborne ship holds strictly at the shoreline — never sails onto dry land!
+        if (e.kind === 'boss_caocao_ship' && !e.isLandVariant && e.anchoredAtShore) {
+          continue;
+        }
         // March left with real Terrain x Unit speed modifiers
         let speedMult = 1;
         if (this.siegeGuqinSlowTimer > 0) speedMult *= 0.45;
@@ -7097,13 +7304,53 @@ export class GameEngine {
         continue;
       }
 
-      // Fireboat ignites grass_oil tiles along its path even if no enemy stands on them
+      // Fireboat strictly stays on water: hitting dry shoreline triggers massive shore detonation!
       if (p.kind === 'fireboat') {
+        const fc = this.worldToCell(p.x, p.y);
+        if (fc && this.tiles[fc.row]?.[fc.col]?.terrain !== 'water') {
+          const detonateRadius = 110;
+          this.vfx.addWave(p.x, p.y, detonateRadius, '#ff7722', 0.42);
+          this.vfx.burst(p.x, p.y, '#ff9438', 22, 145, 4.6);
+          this.vfx.triggerShake(5, 0.24);
+          this.vfx.addText(p.x, p.y - 26, '💥 火船撞岸爆燃!', '#ffb347', 14);
+          sound.playExplosion();
+          for (const e of this.enemies) {
+            if (e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= detonateRadius) {
+              this.damageEnemy(
+                e,
+                Math.round(p.dmg * 1.15),
+                false,
+                undefined,
+                '#ff8833',
+                p.sourceHeroUid,
+                'fireboat'
+              );
+              this.applyStatus(e, 'fire', 6.0);
+            }
+          }
+          for (let tr = 0; tr < ROWS; tr++) {
+            for (let tc = 0; tc < COLS; tc++) {
+              const t = this.tiles[tr][tc];
+              if (t.terrain === 'grass_oil') {
+                const pos = this.cellCenter(tr, tc);
+                if (Math.hypot(pos.x - p.x, pos.y - p.y) <= detonateRadius + 30) {
+                  t.burningTimer = Math.max(t.burningTimer, 9.5);
+                }
+              }
+            }
+          }
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+      }
+
+      // Land Flame Wave ignites grass_oil tiles along its scorching path
+      if (p.kind === 'flame_wave') {
         const fc = this.worldToCell(p.x, p.y);
         if (fc) {
           const ft = this.tiles[fc.row]?.[fc.col];
           if (ft && ft.terrain === 'grass_oil') {
-            ft.burningTimer = Math.max(ft.burningTimer, this.isComboPassiveActive('chibi') ? 11 : 6.5);
+            ft.burningTimer = Math.max(ft.burningTimer, this.isComboPassiveActive('chibi') ? 11 : 7.0);
           }
         }
       }
@@ -7165,7 +7412,12 @@ export class GameEngine {
       for (const e of this.enemies) {
         if (e.hp <= 0 || p.hitIds.has(e.uid)) continue;
         const hitDist =
-          p.kind === 'fireboat' || p.kind === 'water_wave' || p.kind === 'meteor_arrow' ? 42 : 28;
+          p.kind === 'fireboat' ||
+          p.kind === 'flame_wave' ||
+          p.kind === 'water_wave' ||
+          p.kind === 'meteor_arrow'
+            ? 42
+            : 28;
         if (Math.hypot(e.x - p.x, e.y - p.y) <= hitDist) {
           p.hitIds.add(e.uid);
           const ignoreArmor = p.kind === 'meteor_arrow';
@@ -7173,7 +7425,7 @@ export class GameEngine {
           const projElem: 'fire' | 'fireboat' | 'water' | 'lightning' | 'wind' | 'physical' =
             p.kind === 'fireboat'
               ? 'fireboat'
-              : p.kind === 'fire_arrow' || p.applyStatus === 'fire'
+              : p.kind === 'flame_wave' || p.kind === 'fire_arrow' || p.applyStatus === 'fire'
               ? 'fire'
               : p.kind === 'water_wave' || p.kind === 'frost_bolt' || p.applyStatus === 'water'
               ? 'water'
@@ -7182,7 +7434,12 @@ export class GameEngine {
               : p.kind === 'wind_blade' || p.applyStatus === 'wind'
               ? 'wind'
               : 'physical';
-          if (p.splashRadius > 0 && p.kind !== 'fireboat' && p.kind !== 'water_wave') {
+          if (
+            p.splashRadius > 0 &&
+            p.kind !== 'fireboat' &&
+            p.kind !== 'flame_wave' &&
+            p.kind !== 'water_wave'
+          ) {
             this.vfx.addWave(p.x, p.y, p.splashRadius, p.color, 0.28);
             if (p.kind === 'meteor_arrow') {
               this.vfx.triggerShake(5, 0.22);

@@ -119,6 +119,14 @@ const sharedV21Hooks = [
   'btn-siege-tactic',
   'btn-siege-fortify',
   'siege-suspicion-pill',
+  'stage-top-bar',
+  'stage-canvas-frame',
+  'boss-hud-bar',
+  'bhb-name',
+  'bhb-anchor',
+  'bhb-fill',
+  'bhb-hp',
+  'bhb-statuses',
   'dev-era-badge',
   'result-loot',
   'result-mvp',
@@ -322,5 +330,5 @@ assert(
 );
 
 console.log(
-  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files incl. config.json & 12 hero voices + dist-desktop/ + dist-mobile/ + v2.5 siege/v2.4 auth hooks + Tauri v2 & Capacitor configs verified)!`
+  `✅ ALL CHECKS PASSED (${requiredWebFiles.length} dist/ files incl. config.json & 12 hero voices + dist-desktop/ + dist-mobile/ + v2.6 zero-occlusion boss HUD & water/land hooks + Tauri v2 & Capacitor configs verified)!`
 );

@@ -36,7 +36,7 @@ function triggerHaptic(ms: number): void {
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
-const stageWrap = document.getElementById('stage-wrap') as HTMLElement;
+const stageCanvasFrame = document.getElementById('stage-canvas-frame') as HTMLElement;
 const ctx = canvas.getContext('2d')!;
 const elDragGhost = document.getElementById('drag-ghost')!;
 const elDragGhostImg = document.getElementById('drag-ghost-img') as HTMLImageElement;
@@ -85,9 +85,9 @@ function getMobileDpr(): number {
 }
 
 function resizeCanvas(): void {
-  const rect = stageWrap.getBoundingClientRect();
+  const rect = stageCanvasFrame.getBoundingClientRect();
   const availW = Math.max(300, rect.width - 4);
-  const availH = Math.max(150, rect.height - 4);
+  const availH = Math.max(120, rect.height - 4);
   const aspect = VIEW_W / STAGE_H;
 
   let cssW = availW;
@@ -102,6 +102,11 @@ function resizeCanvas(): void {
   canvas.style.height = `${Math.floor(cssH)}px`;
   canvas.width = Math.round(VIEW_W * dpr);
   canvas.height = Math.round(STAGE_H * dpr);
+}
+
+if (typeof ResizeObserver !== 'undefined') {
+  const ro = new ResizeObserver(() => resizeCanvas());
+  ro.observe(stageCanvasFrame);
 }
 
 hud.onPowerSaveToggle = () => {
