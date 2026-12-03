@@ -8,7 +8,8 @@ import {
   ROWS,
   STAGE_H
 } from '../engine/game';
-import { BuildingId, MapTheme, TroopClassId } from '../types';
+import { getLocale } from '../i18n';
+import { BuildingId, DevGeneratedMap, MapTheme, TroopClassId, VoidTerrainKind } from '../types';
 import { AssetKey, assets } from './assets';
 
 type MiniBuildingFaction = 'player' | 'enemy' | 'ghost';
@@ -35,6 +36,7 @@ export class MinimapController {
   private lastH = 0;
   private dpr = 1;
   private baseCache = new Map<string, HTMLCanvasElement>();
+  private carvedCache = new Map<string, HTMLCanvasElement>();
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -135,7 +137,8 @@ export class MinimapController {
         return;
       }
 
-      if (this.game.isDualBaseMode() && pos.worldX >= GRID_X + 10 * CELL_W) {
+      const eastScoutThresholdX = GRID_X + Math.floor(this.game.gridCols * 0.42) * CELL_W;
+      if (this.game.isDualBaseMode() && pos.worldX >= eastScoutThresholdX) {
         if (ev.shiftKey) {
           this.game.deployScout('scout_infantry', pos.row);
         } else if (this.game.canDeployScout('scout_cavalry').ok) {
@@ -274,6 +277,408 @@ export class MinimapController {
     }
     this.baseCache.set(key, off);
     return off;
+  }
+
+  /** Deterministic fast 2D hash in [0, 1) for organic cartographic relief without flicker */
+  private hash2d(r: number, c: number, seed: number, salt = 0): number {
+    let h = Math.imul(r + 17, 374761393) ^ Math.imul(c + 31, 668265263) ^ Math.imul(seed + salt, 2246822519);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  /**
+   * 离屏缓存非矩形三国古战图雕琢沙盘层：
+   * 1) 古驰道（蜿蜒军道）与河道石拱桥/浮桥
+   * 2) 险峻绝壁山脉（层叠山脊+左上受光面+等高线）、深水大江湾（深青水纹+浅沙岸线）、密林深涧（重墨松林树冠）
+   * 3) 可通行区与天然险阻交界处的有机山崖/岸线轮廓勾边，一眼打破死板矩形感！
+   */
+  private getCarvedCartographyCanvas(
+    devMap: DevGeneratedMap,
+    worldW: number,
+    outW: number,
+    outH: number,
+    colorblind: boolean
+  ): HTMLCanvasElement {
+    const cw = Math.max(220, Math.round(outW * this.dpr));
+    const ch = Math.max(72, Math.round(outH * this.dpr));
+    const key = `${devMap.archetype}|${devMap.seed}|${worldW}|${cw}x${ch}|${colorblind ? 1 : 0}`;
+    const hit = this.carvedCache.get(key);
+    if (hit) return hit;
+
+    const off = document.createElement('canvas');
+    off.width = cw;
+    off.height = ch;
+    const octx = off.getContext('2d')!;
+    octx.save();
+    octx.scale(this.dpr, this.dpr);
+
+    const sx = outW / worldW;
+    const sy = outH / STAGE_H;
+    const cols = devMap.gridCols;
+    const cellPxW = CELL_W * sx;
+    const cellPxH = CELL_H * sy;
+
+    const isVoidAt = (r: number, c: number): boolean => {
+      if (r < 0 || r >= ROWS || c < 0 || c >= cols) return false;
+      return devMap.playableMask[r]?.[c] === false;
+    };
+
+    // 1. 蜿蜒古驰道（军道主干与辅道，先于绝壁罩层绘制，自然贴合谷道与桥头）
+    for (let sIdx = devMap.roads.length - 1; sIdx >= 0; sIdx--) {
+      const seg = devMap.roads[sIdx];
+      if (!seg.points || seg.points.length < 2) continue;
+      const pts = seg.points.map((pt) => ({
+        x: (GRID_X + (pt.col + 0.5) * CELL_W) * sx,
+        y: (GRID_Y + (pt.row + 0.5) * CELL_H) * sy
+      }));
+
+      const traceSpline = () => {
+        octx.beginPath();
+        octx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length - 1; i++) {
+          const midX = (pts[i].x + pts[i + 1].x) * 0.5;
+          const midY = (pts[i].y + pts[i + 1].y) * 0.5;
+          octx.quadraticCurveTo(pts[i].x, pts[i].y, midX, midY);
+        }
+        const last = pts[pts.length - 1];
+        octx.lineTo(last.x, last.y);
+      };
+
+      octx.save();
+      octx.lineCap = 'round';
+      octx.lineJoin = 'round';
+      // 暗土路缘压边
+      traceSpline();
+      octx.strokeStyle = 'rgba(34, 22, 12, 0.72)';
+      octx.lineWidth = seg.isPrimary ? 3.4 : 2.3;
+      octx.stroke();
+
+      // 暖赭象牙古驰道面
+      traceSpline();
+      octx.strokeStyle = colorblind
+        ? seg.isPrimary
+          ? 'rgba(244, 232, 198, 0.86)'
+          : 'rgba(218, 206, 174, 0.65)'
+        : seg.isPrimary
+        ? 'rgba(232, 200, 134, 0.84)'
+        : 'rgba(202, 170, 114, 0.64)';
+      octx.lineWidth = seg.isPrimary ? 1.85 : 1.15;
+      if (!seg.isPrimary) octx.setLineDash([2.8, 1.8]);
+      octx.stroke();
+      octx.setLineDash([]);
+      octx.restore();
+    }
+
+    // 2. 古渡石拱桥 / 木浮桥微缩标记
+    for (const br of devMap.bridges) {
+      const bx = (GRID_X + br.col * CELL_W) * sx;
+      const by = (GRID_Y + (br.row + 0.5) * CELL_H) * sy;
+      const bw = Math.max(4.5, cellPxW + 1.2);
+      const bh = Math.max(3.2, Math.min(5.2, cellPxH * 0.34));
+      octx.save();
+      // 桥墩河面暗影
+      octx.fillStyle = 'rgba(10, 16, 20, 0.65)';
+      octx.fillRect(bx - 0.5, by - bh * 0.5 + 1.1, bw, bh);
+      // 棕金桥面木板
+      octx.fillStyle = '#c48a42';
+      octx.fillRect(bx - 0.5, by - bh * 0.5, bw, bh);
+      // 上下双栏杆金线
+      octx.strokeStyle = colorblind ? '#ffffff' : '#ffe39c';
+      octx.lineWidth = 0.85;
+      octx.beginPath();
+      octx.moveTo(bx - 0.6, by - bh * 0.5);
+      octx.lineTo(bx + bw - 0.4, by - bh * 0.5);
+      octx.moveTo(bx - 0.6, by + bh * 0.5);
+      octx.lineTo(bx + bw - 0.4, by + bh * 0.5);
+      octx.stroke();
+      octx.restore();
+    }
+
+    // 3. 雕琢非矩形天然险阻地形（绝壁 / 深水大江湾 / 密林深涧）
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!isVoidAt(r, c)) continue;
+        const kind: VoidTerrainKind = devMap.voidKinds[r]?.[c] ?? 'cliff';
+        const rawX = (GRID_X + c * CELL_W) * sx;
+        const rawY = (GRID_Y + r * CELL_H) * sy;
+        // 顶部 row 0 / 底部 row 4 延伸至舆图画布边缘，彻底打破矩形边框
+        const topY = r === 0 ? 0 : rawY - 0.6;
+        const botY = r === ROWS - 1 ? outH : rawY + cellPxH + 0.6;
+        const leftX = c === 0 ? Math.max(0, rawX - 3) : rawX - 0.5;
+        const rightX = c === cols - 1 ? Math.min(outW, rawX + cellPxW + 3) : rawX + cellPxW + 0.5;
+        const rx = leftX;
+        const ry = topY;
+        const rw = rightX - leftX;
+        const rh = botY - topY;
+        const h1 = this.hash2d(r, c, devMap.seed, 11);
+        const h2 = this.hash2d(r, c, devMap.seed, 29);
+
+        if (kind === 'deep_water') {
+          const wg = octx.createLinearGradient(rx, ry, rx, ry + rh);
+          wg.addColorStop(0, '#0a1e30');
+          wg.addColorStop(0.5, '#11354f');
+          wg.addColorStop(1, '#0b2538');
+          octx.fillStyle = wg;
+          octx.fillRect(rx, ry, rw, rh);
+
+          // 江湾涡流微弧
+          octx.strokeStyle = 'rgba(116, 202, 236, 0.28)';
+          octx.lineWidth = 0.7;
+          octx.beginPath();
+          octx.arc(
+            rx + rw * (0.35 + h1 * 0.3),
+            ry + rh * (0.35 + h2 * 0.3),
+            Math.max(2.2, Math.min(rw, rh) * 0.34),
+            0.2 + h1 * 1.4,
+            2.1 + h1 * 1.4
+          );
+          octx.stroke();
+
+          // 临岸浅黄沙洲过渡带
+          octx.fillStyle = 'rgba(214, 188, 134, 0.52)';
+          const rim = Math.max(1.2, Math.min(2.2, cellPxW * 0.2));
+          if (r > 0 && !isVoidAt(r - 1, c)) octx.fillRect(rx, rawY, rw, rim);
+          if (r < ROWS - 1 && !isVoidAt(r + 1, c)) octx.fillRect(rx, rawY + cellPxH - rim, rw, rim);
+          if (c > 0 && !isVoidAt(r, c - 1)) octx.fillRect(rawX, ry, rim, rh);
+          if (c < cols - 1 && !isVoidAt(r, c + 1)) octx.fillRect(rawX + cellPxW - rim, ry, rim, rh);
+        } else if (kind === 'ravine') {
+          const rg = octx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+          rg.addColorStop(0, '#0e1d14');
+          rg.addColorStop(0.55, '#162c1e');
+          rg.addColorStop(1, '#0b1610');
+          octx.fillStyle = rg;
+          octx.fillRect(rx, ry, rw, rh);
+
+          // 密林深涧古松树冠集群（3~4 棵微缩深碧松冠 + 西北亮尖）
+          const treeCount = 3 + (h1 > 0.5 ? 1 : 0);
+          for (let t = 0; t < treeCount; t++) {
+            const tx = rx + rw * (0.18 + this.hash2d(r, c, devMap.seed, 40 + t * 3) * 0.64);
+            const ty = ry + rh * (0.2 + this.hash2d(r, c, devMap.seed, 60 + t * 3) * 0.62);
+            const tr = Math.max(1.8, Math.min(rw, rh) * (0.24 + this.hash2d(r, c, devMap.seed, 80 + t) * 0.14));
+            octx.fillStyle = 'rgba(7, 14, 9, 0.68)';
+            octx.beginPath();
+            octx.arc(tx + 0.7, ty + 0.8, tr, 0, Math.PI * 2);
+            octx.fill();
+            octx.fillStyle = t % 2 === 0 ? '#1f422b' : '#2a5638';
+            octx.beginPath();
+            octx.arc(tx, ty, tr, 0, Math.PI * 2);
+            octx.fill();
+            octx.fillStyle = 'rgba(128, 190, 126, 0.34)';
+            octx.beginPath();
+            octx.arc(tx - tr * 0.28, ty - tr * 0.28, tr * 0.44, 0, Math.PI * 2);
+            octx.fill();
+          }
+        } else {
+          // 险峻绝壁山脉：黑褐岩基 + 层叠山脊受光棱面 + 细腻等高线
+          const cg = octx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+          cg.addColorStop(0, '#2a231c');
+          cg.addColorStop(0.5, '#1d1813');
+          cg.addColorStop(1, '#120e0b');
+          octx.fillStyle = cg;
+          octx.fillRect(rx, ry, rw, rh);
+
+          // 等高线椭圆纹
+          octx.strokeStyle = 'rgba(212, 182, 128, 0.22)';
+          octx.lineWidth = 0.6;
+          octx.beginPath();
+          octx.ellipse(
+            rx + rw * (0.48 + (h1 - 0.5) * 0.18),
+            ry + rh * (0.52 + (h2 - 0.5) * 0.18),
+            rw * 0.42,
+            rh * 0.34,
+            (h1 - 0.5) * 0.5,
+            0,
+            Math.PI * 2
+          );
+          octx.stroke();
+
+          // 2.5D 微缩山峰棱脊（西北受光浅赭 + 东南峭壁阴影）
+          const peakX = rx + rw * (0.36 + h1 * 0.28);
+          const peakY = ry + rh * (0.16 + h2 * 0.24);
+          const baseY = ry + rh * 0.88;
+          octx.fillStyle = 'rgba(10, 7, 5, 0.72)';
+          octx.beginPath();
+          octx.moveTo(peakX, peakY);
+          octx.lineTo(rx + rw * 0.94, baseY);
+          octx.lineTo(peakX - rw * 0.06, baseY);
+          octx.closePath();
+          octx.fill();
+
+          octx.fillStyle = 'rgba(154, 134, 102, 0.68)';
+          octx.beginPath();
+          octx.moveTo(peakX, peakY);
+          octx.lineTo(peakX - rw * 0.04, baseY);
+          octx.lineTo(rx + rw * 0.08, baseY);
+          octx.closePath();
+          octx.fill();
+
+          // 脊线微亮高光
+          octx.strokeStyle = 'rgba(232, 208, 162, 0.42)';
+          octx.lineWidth = 0.65;
+          octx.beginPath();
+          octx.moveTo(peakX, peakY);
+          octx.lineTo(rx + rw * 0.14, baseY * 0.96);
+          octx.stroke();
+        }
+      }
+    }
+
+    // 4. 有机山崖 / 江岸轮廓边界线（突出非矩形古战图剪影）
+    const strokeBoundaryEdge = (
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      voidKind: VoidTerrainKind,
+      bendDirX: number,
+      bendDirY: number,
+      hashVal: number
+    ) => {
+      const mx = (x1 + x2) * 0.5 + bendDirX * (0.8 + hashVal * 1.1);
+      const my = (y1 + y2) * 0.5 + bendDirY * (0.8 + hashVal * 1.1);
+      // 外侧暗影压深立体感
+      octx.strokeStyle = 'rgba(8, 5, 3, 0.78)';
+      octx.lineWidth = 2.1;
+      octx.beginPath();
+      octx.moveTo(x1, y1);
+      octx.quadraticCurveTo(mx, my, x2, y2);
+      octx.stroke();
+
+      // 岸线 / 崖缘亮边
+      octx.strokeStyle =
+        voidKind === 'deep_water'
+          ? colorblind
+            ? 'rgba(186, 230, 253, 0.9)'
+            : 'rgba(226, 208, 158, 0.85)'
+          : voidKind === 'ravine'
+          ? 'rgba(148, 196, 134, 0.78)'
+          : colorblind
+          ? 'rgba(248, 250, 252, 0.82)'
+          : 'rgba(218, 186, 128, 0.82)';
+      octx.lineWidth = 1.05;
+      octx.beginPath();
+      octx.moveTo(x1, y1);
+      octx.quadraticCurveTo(mx, my, x2, y2);
+      octx.stroke();
+    };
+
+    octx.save();
+    octx.lineCap = 'round';
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!isVoidAt(r, c)) continue;
+        const kind: VoidTerrainKind = devMap.voidKinds[r]?.[c] ?? 'cliff';
+        const tx = (GRID_X + c * CELL_W) * sx;
+        const ty = (GRID_Y + r * CELL_H) * sy;
+        const hv = this.hash2d(r, c, devMap.seed, 97);
+
+        if (r > 0 && !isVoidAt(r - 1, c)) {
+          strokeBoundaryEdge(tx, ty, tx + cellPxW, ty, kind, 0, -1, hv);
+        }
+        if (r < ROWS - 1 && !isVoidAt(r + 1, c)) {
+          strokeBoundaryEdge(tx, ty + cellPxH, tx + cellPxW, ty + cellPxH, kind, 0, 1, hv);
+        }
+        if (c > 0 && !isVoidAt(r, c - 1)) {
+          strokeBoundaryEdge(tx, ty, tx, ty + cellPxH, kind, -1, 0, hv);
+        }
+        if (c < cols - 1 && !isVoidAt(r, c + 1)) {
+          strokeBoundaryEdge(tx + cellPxW, ty, tx + cellPxW, ty + cellPxH, kind, 1, 0, hv);
+        }
+      }
+    }
+    octx.restore();
+
+    octx.restore();
+
+    if (this.carvedCache.size >= 6) {
+      const oldestKey = this.carvedCache.keys().next().value;
+      if (oldestKey) this.carvedCache.delete(oldestKey);
+    }
+    this.carvedCache.set(key, off);
+    return off;
+  }
+
+  /** 绘制三国古战图微缩地标印记（最多 3 处、严守迷雾规则与防重叠间距） */
+  private drawCartographicLandmarks(
+    ctx: CanvasRenderingContext2D,
+    devMap: DevGeneratedMap,
+    sx: number,
+    sy: number,
+    w: number,
+    h: number,
+    fogActive: boolean
+  ): void {
+    if (!devMap.landmarks || devMap.landmarks.length === 0 || w < 145) return;
+
+    const priority: Record<string, number> = {
+      pass: 0,
+      ford: 1,
+      peak: 2,
+      basin: 3,
+      camp: 4
+    };
+    const isEn = getLocale() === 'en-US';
+    const sorted = [...devMap.landmarks].sort(
+      (a, b) => (priority[a.kind] ?? 5) - (priority[b.kind] ?? 5)
+    );
+
+    const picked: Array<{ x: number; y: number; text: string; isPeakOrFord: boolean }> = [];
+    const minSpacingX = Math.max(46, w * 0.24);
+    const maxLabels = w < 195 ? 2 : 3;
+
+    for (const lm of sorted) {
+      if (picked.length >= maxLabels) break;
+      // 严守战争迷雾：未探明区域绝不泄露地标文字
+      if (fogActive && this.game.getFogAtCell(lm.row, lm.col) === 0) continue;
+
+      const rawX = (GRID_X + (lm.col + 0.5) * CELL_W) * sx;
+      const rawY = (GRID_Y + (lm.row + 0.5) * CELL_H) * sy;
+      // 避开左右城垣、顶部战区字标与右下罗盘
+      const lx = Math.max(28, Math.min(w - 30, rawX));
+      const ly = Math.max(20, Math.min(h - 13, rawY + (lm.row <= 1 ? 6 : -5)));
+      if (lx > w - 42 && ly > h - 22) continue;
+
+      if (picked.some((p) => Math.abs(p.x - lx) < minSpacingX && Math.abs(p.y - ly) < 16)) {
+        continue;
+      }
+
+      const rawLabel = isEn ? lm.nameEn : lm.nameZh;
+      const text = isEn && rawLabel.length > 13 ? rawLabel.slice(0, 12) : rawLabel;
+      picked.push({
+        x: lx,
+        y: ly,
+        text,
+        isPeakOrFord: lm.kind === 'pass' || lm.kind === 'ford'
+      });
+    }
+
+    if (picked.length === 0) return;
+
+    ctx.save();
+    const fontPx = h >= 80 ? 8 : 7;
+    ctx.font = `700 ${fontPx}px "KaiTi", "STKaiti", "Noto Serif SC", "Microsoft YaHei", serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+
+    for (const item of picked) {
+      // 微缩朱印菱钉
+      ctx.fillStyle = item.isPeakOrFord ? 'rgba(230, 82, 68, 0.92)' : 'rgba(226, 186, 102, 0.88)';
+      ctx.beginPath();
+      ctx.moveTo(item.x, item.y - 6.8);
+      ctx.lineTo(item.x + 1.8, item.y - 5.0);
+      ctx.lineTo(item.x, item.y - 3.2);
+      ctx.lineTo(item.x - 1.8, item.y - 5.0);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(12, 8, 4, 0.92)';
+      ctx.lineWidth = 2.2;
+      ctx.strokeText(item.text, item.x, item.y);
+      ctx.fillStyle = 'rgba(248, 224, 162, 0.92)';
+      ctx.fillText(item.text, item.x, item.y);
+    }
+    ctx.restore();
   }
 
   /** 绘制微缩古风城池城垛、双角楼、飘动旌旗与细窄耐久条 */
@@ -654,6 +1059,7 @@ export class MinimapController {
     const dualBase = this.game.isDualBaseMode();
     const fogActive = this.game.isFogActive();
     const cb = Boolean(this.game.displaySettings?.colorblindMode);
+    const devMap = this.game.activeDevMap;
 
     const sx = w / worldW;
     const sy = h / STAGE_H;
@@ -689,7 +1095,7 @@ export class MinimapController {
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < gridCols; c++) {
         const tile = this.game.tiles[r]?.[c];
-        if (!tile) continue;
+        if (!tile || tile.playable === false) continue;
         const tx = (GRID_X + c * CELL_W) * sx;
         const ty = (GRID_Y + r * CELL_H) * sy;
         const tw = CELL_W * sx;
@@ -829,6 +1235,35 @@ export class MinimapController {
       }
     }
 
+    // 2a. 非矩形三国古战图雕琢层（蜿蜒古驰道 + 古渡桥梁 + 绝壁/深水湾/密林深涧 + 有机轮廓边界）
+    if (devMap) {
+      const carved = this.getCarvedCartographyCanvas(devMap, worldW, w, h, cb);
+      ctx.drawImage(carved, 0, 0, carved.width, carved.height, 0, 0, w, h);
+
+      // 深水大江湾轻微波光动效
+      const cellPxW = CELL_W * sx;
+      const cellPxH = CELL_H * sy;
+      ctx.save();
+      ctx.lineWidth = 0.7;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < gridCols; c++) {
+          if (devMap.playableMask[r]?.[c] !== false || devMap.voidKinds[r]?.[c] !== 'deep_water') {
+            continue;
+          }
+          const tx = (GRID_X + c * CELL_W) * sx;
+          const ty = (GRID_Y + r * CELL_H) * sy;
+          const shift = ((timeSec * 6.5 + c * 3.7 + r * 2.9) % Math.max(4, cellPxW));
+          const alpha = 0.16 + 0.14 * Math.sin(timeSec * 2.6 + c + r * 1.4);
+          ctx.strokeStyle = `rgba(176, 232, 255, ${alpha})`;
+          ctx.beginPath();
+          ctx.moveTo(tx + shift * 0.4, ty + cellPxH * 0.48);
+          ctx.lineTo(tx + Math.min(cellPxW - 0.8, shift * 0.4 + cellPxW * 0.38), ty + cellPxH * 0.48);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
     // 2b. 敌军变阵战线柔光警示带
     if (this.game.activeStrategyLane >= 0 && this.game.activeStrategyAlertTimer > 0) {
       const ly = (GRID_Y + this.game.activeStrategyLane * CELL_H) * sy;
@@ -838,18 +1273,33 @@ export class MinimapController {
       ctx.fillRect(GRID_X * sx, ly, (enemyFortressX - GRID_X) * sx, lh);
     }
 
-    // 3. 极淡帛书战线与战区标线
+    // 3. 极淡帛书战线与战区标线（仅在可通行战区绘出，严禁越界绘至绝壁/江湾上）
     ctx.strokeStyle = 'rgba(244, 214, 152, 0.10)';
     ctx.lineWidth = 0.55;
     for (let r = 1; r < ROWS; r++) {
       const ly = (GRID_Y + r * CELL_H) * sy;
-      ctx.beginPath();
-      ctx.moveTo(GRID_X * sx, ly);
-      ctx.lineTo(enemyFortressX * sx, ly);
-      ctx.stroke();
+      if (devMap) {
+        for (let c = 0; c < gridCols; c++) {
+          if (devMap.playableMask[r - 1]?.[c] === false || devMap.playableMask[r]?.[c] === false) {
+            continue;
+          }
+          const lx1 = (GRID_X + c * CELL_W) * sx;
+          ctx.beginPath();
+          ctx.moveTo(lx1, ly);
+          ctx.lineTo(lx1 + CELL_W * sx, ly);
+          ctx.stroke();
+        }
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(GRID_X * sx, ly);
+        ctx.lineTo(enemyFortressX * sx, ly);
+        ctx.stroke();
+      }
     }
 
-    const sectorCols = dualBase ? [9, 16] : [5, 10];
+    const midStart = dualBase ? Math.max(7, Math.floor(gridCols * 0.35)) : 5;
+    const eastStart = dualBase ? Math.max(midStart + 4, this.game.getRivalCampStartCol()) : 10;
+    const sectorCols = [midStart, eastStart];
     ctx.save();
     ctx.setLineDash([2.5, 2.5]);
     ctx.lineWidth = 0.85;
@@ -901,25 +1351,30 @@ export class MinimapController {
           const ty = (GRID_Y + r * CELL_H) * sy;
           const tw = CELL_W * sx;
           const th = CELL_H * sy;
+          const isCarvedVoid = devMap?.playableMask[r]?.[c] === false;
           if (fog === 0) {
-            ctx.fillStyle = 'rgba(15, 13, 12, 0.76)';
+            // 天然绝壁/深水湾轻覆烟岚以保留非矩形山河轮廓，可通行敌营保持厚重暗墨迷雾严防泄密
+            ctx.fillStyle = isCarvedVoid ? 'rgba(15, 13, 12, 0.34)' : 'rgba(15, 13, 12, 0.78)';
             ctx.fillRect(tx - 0.2, ty - 0.2, tw + 0.5, th + 0.5);
-            // 古风墨云轻卷层次
-            const drift = Math.sin(timeSec * 0.8 + c * 0.7 + r * 1.4) * 0.9;
-            ctx.fillStyle = 'rgba(34, 29, 25, 0.45)';
-            ctx.beginPath();
-            ctx.arc(tx + tw * 0.45 + drift, ty + th * 0.48, Math.max(tw, th) * 0.48, 0, Math.PI * 2);
-            ctx.fill();
+            if (!isCarvedVoid) {
+              // 古风墨云轻卷层次
+              const drift = Math.sin(timeSec * 0.8 + c * 0.7 + r * 1.4) * 0.9;
+              ctx.fillStyle = 'rgba(34, 29, 25, 0.45)';
+              ctx.beginPath();
+              ctx.arc(tx + tw * 0.45 + drift, ty + th * 0.48, Math.max(tw, th) * 0.48, 0, Math.PI * 2);
+              ctx.fill();
+            }
           } else {
             // 记忆区轻淡烟岚
-            ctx.fillStyle = 'rgba(20, 18, 16, 0.38)';
+            ctx.fillStyle = isCarvedVoid ? 'rgba(20, 18, 16, 0.16)' : 'rgba(20, 18, 16, 0.38)';
             ctx.fillRect(tx - 0.1, ty - 0.1, tw + 0.3, th + 0.3);
           }
         }
       }
       // 密探全图明视期间：东营绘制翠金军情视界框
       if (this.game.spyRevealTimer > 0) {
-        const rx = (GRID_X + 15 * CELL_W) * sx;
+        const revealStartCol = Math.max(0, this.game.getRivalCampStartCol() - 2);
+        const rx = (GRID_X + revealStartCol * CELL_W) * sx;
         const rw = Math.max(10, w - rx - 2);
         const pulse = 0.58 + 0.32 * Math.sin(timeSec * 7);
         ctx.strokeStyle = `rgba(116, 236, 206, ${pulse})`;
@@ -1460,11 +1915,15 @@ export class MinimapController {
       }
     }
 
+    // 17b. 古战图微缩地标印记（仅显于已探明区，清晰呈现剑门险隘/白马古渡/祁山主峰等）
+    if (devMap) {
+      this.drawCartographicLandmarks(ctx, devMap, sx, sy, w, h, fogActive);
+    }
+
     // 18. 顶部古风舆图分区标字（西·我营 / 中场 / 东·敌营）
     const compact = w < 195;
     const labelFontPx = h >= 78 ? 9.5 : 8;
     const labelY = h >= 78 ? 10.5 : 8.5;
-    const [midStart, eastStart] = dualBase ? [9, 16] : [5, 10];
     const zones: Array<{ text: string; cx: number; color: string }> = [
       {
         text: compact ? '我营' : '西·我营',

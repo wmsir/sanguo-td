@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.0.0)'
+        description: 'Release tag (e.g. v3.1.0)'
         required: false
-        default: 'v3.0.0'
+        default: 'v3.1.0'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.1.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.1.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.1.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -250,7 +250,7 @@ jobs:
           exit 1
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.1.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -308,7 +308,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.1.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -359,7 +359,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.0.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.1.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -385,6 +385,15 @@ jobs:
           - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### 🗺 v3.1.0 发展模式随机非矩形历史古战场地形（六大三国地貌 × 流场寻路 × 动态河山沙盘）
+
+          - **🎲 六大非矩形三国历史古战图（程序化随机生成 · 每局全新地貌）**：
+            - 发展争霸模式告别固定 26 格矩形战场，升级为 **22~28 列动态宽度非矩形历史战区**：**⛰ 剑阁葫芦峡**（三路狭谷要隘）、**🌊 官渡曲水渡**（黄河 S 曲双渡桥）、**🏔 祁山双峰道**（中央绝壁分南北两翼）、**🔥 汉中斜谷道**（斜向山道破对称）、**⚓ 赤壁江洲营**（大江深湾与江心沙洲）、**🌲 夷陵连营谷**（三折密林深涧火攻口袋）！
+            - 每局默认自动掷骰生成全新地貌与 `#XXXX` 十六进制图号种子，亦可在大厅与联机房自由选择指定古战图或点击 **`🎲 换图号` / `🎲 重开随机新地形`** 一键刷新；跨端 WebRTC P2P 联机自动同步图号与古战图地貌！
+          - **🌉 真实自然边界 × 蜿蜒驰道与古渡石桥 × BFS 智能流场寻路**：
+            - 绝壁崖岸、深水江湾与密林深涧雕琢真实不规则战区轮廓，悬停卡片实时展示险壁/深水/密林与 **🌉 古渡桥道（全军过桥 +8% 移速）** 战术规则；
+            - 全军步骑斥候与敌营 AI 升级为流场智能寻路，自动绕壁避水、抢占桥头要隘；右侧航空沙盘舆图与顶栏实时标注当前古战图名称、中英双语地标与 `#XXXX` 图号。
 
           ### 🏆 v3.0.0 Steam 商业发行黄金版（24 项功勋成就 × 4 轨混音 × 中英双语 × 无障碍 × 自动云存档）
 

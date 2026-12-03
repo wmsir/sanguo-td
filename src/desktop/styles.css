@@ -452,7 +452,15 @@ body {
   letter-spacing: 0.3px;
 }
 
+#radar-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .radar-zoom-tag {
+  flex-shrink: 0;
   font-family: ui-monospace, "Consolas", monospace;
   font-size: 10px;
   padding: 1px 5px;
@@ -6912,6 +6920,185 @@ body.colorblind-mode .rival-bar {
   border-color: #ff922b;
 }
 
+/* ==================== v3.1.0 Development Mode Procedural Non-Rectangular Historical War Map Selector & Live Badges ==================== */
+.dev-map-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(24, 42, 30, 0.88) 0%, rgba(14, 24, 18, 0.94) 100%);
+  border: 1px solid rgba(109, 242, 156, 0.42);
+}
+
+.dev-picker-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dev-picker-lbl {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #a8ffd0;
+  white-space: nowrap;
+}
+
+.dev-seed-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 14px;
+  border: 1px solid rgba(247, 206, 104, 0.55);
+  background: rgba(46, 33, 18, 0.88);
+  color: #ffe9b3;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: ui-monospace, Consolas, monospace;
+  cursor: pointer;
+  transition: filter 0.14s ease, border-color 0.14s ease;
+  white-space: nowrap;
+}
+
+.dev-seed-btn:hover {
+  filter: brightness(1.16);
+  border-color: var(--gold);
+}
+
+.dev-picker-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dev-launch-btn {
+  padding: 4px 12px;
+  border-radius: 16px;
+  border: 1.5px solid #6df29c;
+  background: linear-gradient(180deg, #216b43 0%, #123e26 100%);
+  color: #ecfff3;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(24, 112, 64, 0.42);
+  transition: filter 0.14s ease, transform 0.12s ease;
+}
+
+.dev-launch-btn:hover {
+  filter: brightness(1.14);
+  transform: translateY(-1px);
+}
+
+.dev-map-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.dev-map-chip {
+  padding: 3.5px 9px;
+  border-radius: 14px;
+  border: 1px solid rgba(112, 168, 134, 0.45);
+  background: rgba(16, 26, 20, 0.86);
+  color: #d6efe0;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+
+.dev-map-chip:hover {
+  border-color: #96f7be;
+  color: #ffffff;
+}
+
+.dev-map-chip.active {
+  background: linear-gradient(180deg, #2b7a4f 0%, #17462d 100%);
+  border-color: #ffd166;
+  color: #fff6dc;
+  box-shadow: 0 0 8px rgba(255, 209, 102, 0.28);
+}
+
+.title-showcase-grid.dev-6col {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.title-showcase-grid.dev-6col .sc-thumb-wrap {
+  height: clamp(46px, 6.2vh, 64px);
+}
+
+.title-showcase-grid.dev-6col .sc-body {
+  padding: 4px 6px;
+}
+
+.title-showcase-grid.dev-6col .sc-title {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.title-showcase-grid.dev-6col .sc-bgm {
+  font-size: 9.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Multiplayer Modal Development War Map Selector */
+.mp-dev-map-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  background: rgba(16, 32, 23, 0.72);
+  border: 1px solid rgba(109, 242, 156, 0.42);
+}
+
+.mp-dev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mp-dev-map-selector {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* In-Match #dev-era-banner Live Historical War Map Pill */
+.dev-map-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 800;
+  font-family: ui-monospace, Consolas, monospace, "Microsoft YaHei", sans-serif;
+  padding: 1.5px 8px;
+  border-radius: 11px;
+  background: linear-gradient(180deg, rgba(64, 46, 20, 0.9) 0%, rgba(36, 24, 10, 0.94) 100%);
+  border: 1px solid rgba(247, 206, 104, 0.62);
+  color: #fff0c2;
+  max-width: 164px;
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ==================== Responsive Desktop Top HUD & Stage Breakpoints (MUST stay at bottom!) ==================== */
 @media (max-width: 1580px) {
   #top-hud {
@@ -7282,9 +7469,16 @@ body.colorblind-mode .rival-bar {
     flex-shrink: 0;
   }
 
+  .dev-map-pill {
+    font-size: 9.5px;
+    padding: 1px 5px;
+    max-width: 108px;
+  }
+
   .dev-era-goal {
     font-size: 10px;
-    max-width: 148px;
+    max-width: 112px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -7463,6 +7657,76 @@ body.colorblind-mode .rival-bar {
 
   .ach-grid {
     max-height: 40vh;
+  }
+
+  .dev-map-picker {
+    padding: 4px 7px;
+    gap: 4px;
+  }
+
+  .dev-map-chip {
+    padding: 2.5px 7px;
+    font-size: 10px;
+  }
+
+  .title-showcase-grid.dev-6col .sc-thumb-wrap {
+    height: 42px;
+  }
+}
+
+@media (max-height: 670px) {
+  .title-screen {
+    padding: 8px 14px;
+  }
+
+  .title-content {
+    gap: 4px;
+    padding: 6px 12px;
+  }
+
+  .title-topbar {
+    margin-bottom: 1px;
+  }
+
+  .title-hero-banner {
+    margin: 0;
+  }
+
+  .title-hero-banner .title-logo {
+    font-size: 24px;
+    line-height: 1.12;
+  }
+
+  .title-modes-grid {
+    margin: 2px 0;
+  }
+
+  .title-showcase-box {
+    margin: 2px 0 4px;
+    padding: 5px 8px;
+    gap: 4px;
+  }
+
+  .dev-map-picker {
+    padding: 3px 7px;
+    gap: 3px;
+  }
+
+  .dev-picker-head {
+    gap: 4px;
+  }
+
+  .dev-launch-btn {
+    padding: 3px 10px;
+    font-size: 11px;
+  }
+
+  .title-showcase-grid.dev-6col .sc-thumb-wrap {
+    height: 34px;
+  }
+
+  .title-showcase-grid.dev-6col .sc-body {
+    padding: 2px 5px;
   }
 }
 

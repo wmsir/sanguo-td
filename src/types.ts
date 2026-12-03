@@ -202,6 +202,11 @@ export interface TileState {
   occupantId: number | null;
   wasteland?: boolean;
   fertile?: boolean;
+  /** undefined or true = playable; false = carved out-of-bounds sheer cliff / deep river / forested ravine */
+  playable?: boolean;
+  voidKind?: VoidTerrainKind | null;
+  hasRoad?: boolean;
+  hasBridge?: boolean;
 }
 
 export interface HeroGearVisual {
@@ -805,6 +810,55 @@ export interface TroopClassSummary {
   rallyRow: number;
   rallyCol: number;
   rallyActive: boolean;
+}
+
+// ==================== v3.1 Procedural Non-Rectangular Historical War Maps ====================
+export type DevMapArchetypeId =
+  | 'random'
+  | 'jiange_gorge'
+  | 'guandu_bend'
+  | 'qishan_ridge'
+  | 'hanzhong_basin'
+  | 'chibi_shoals'
+  | 'yiling_forests';
+
+export type ConcreteDevMapArchetype = Exclude<DevMapArchetypeId, 'random'>;
+
+export type VoidTerrainKind = 'cliff' | 'deep_water' | 'ravine';
+
+export interface MapLandmark {
+  col: number;
+  row: number;
+  nameZh: string;
+  nameEn: string;
+  kind: 'pass' | 'ford' | 'peak' | 'basin' | 'camp';
+}
+
+export interface MapRoadSegment {
+  points: Array<{ col: number; row: number }>;
+  isPrimary: boolean;
+}
+
+export interface DevGeneratedMap {
+  seed: number;
+  seedCode: string; // e.g. 'A7F3'
+  archetype: ConcreteDevMapArchetype;
+  nameZh: string;
+  nameEn: string;
+  subtitleZh: string;
+  subtitleEn: string;
+  mapTheme: MapTheme;
+  gridCols: number; // varies organically 22..28
+  playableMask: boolean[][]; // [ROWS][gridCols] — false carves non-rectangular edges/islands/canyons
+  voidKinds: (VoidTerrainKind | null)[][]; // [ROWS][gridCols]
+  terrains: TerrainType[][]; // [ROWS][gridCols]
+  roads: MapRoadSegment[]; // winding military roads connecting west citadel -> outposts -> east citadel
+  bridges: Array<{ row: number; col: number }>; // stone/pontoon bridges where road crosses water
+  landmarks: MapLandmark[]; // 3..5 classical Chinese historical cartographic landmarks
+  wastelandPlots: Array<{ row: number; col: number }>; // 6..8 guaranteed playable western reclaimable plots
+  outpostCells: Array<{ row: number; col: number; label: string }>; // 2..3 guaranteed playable mid-field choke outposts
+  playerCampRows: number[]; // passable western camp anchor rows
+  rivalCampRows: number[]; // passable eastern camp anchor rows
 }
 
 // Re-export Steam Gold Master v3.0 types for unified engine/UI imports

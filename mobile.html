@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v3.0 — 商业典藏版：24项功勋成就、四通道音律混音、中英双语切换、色弱高对比色板、JSON存档备份、排兵布阵与26格诸侯双营争霸。"
+      content="烽火三国：阵防奇谋 手游触控版 v3.1 — 随机非矩形三国历史古战场地形、古道渡桥流场寻路、24项功勋成就、四通道音律混音、中英双语切换与26格诸侯双营争霸。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -107,6 +107,7 @@
 
         <!-- Expandable Top-Right Realistic Sandtable Minimap + Compact Zoom / Overview / Enemy-Base Strip -->
         <div id="minimap-dock" class="minimap-dock">
+          <div id="minimap-dev-header" class="minimap-dev-header hidden" aria-live="polite"></div>
           <div class="minimap-main-row">
             <canvas id="minimap-canvas"></canvas>
             <div class="minimap-side-btns">
@@ -399,7 +400,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Achievements + Armory + Codex + Settings + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v3.0</span>
+              <span class="mobile-badge">📱 手游 v3.1</span>
               <h1 class="title-logo" data-i18n="app.title">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -463,6 +464,14 @@
           </div>
 
           <div id="lobby-panel-maps" class="lobby-panel hidden">
+            <!-- v3.1 Development Mode Procedural Non-Rectangular Historical War Map Selector -->
+            <div id="dev-map-picker" class="dev-map-picker hidden">
+              <div class="dev-map-picker-head">
+                <span class="dmp-label">🗺 <span data-i18n="lobby.devMapLabel">历史作战地形</span></span>
+                <span class="dmp-hint" data-i18n="lobby.devMapRandom">每局随机地形</span>
+              </div>
+              <div id="dev-map-chips" class="dev-map-chips" role="radiogroup" aria-label="发展模式历史古战场"></div>
+            </div>
             <div id="title-map-strip" class="map-theme-strip visual-maps" role="radiogroup" aria-label="河山地图主题"></div>
             <div id="title-terrain-tip" class="terrain-counter-tip">
               🌊 河道骑兵受阻 -65%速 · ⛰ 山峰阻道仅远程可驻 · 🔥 油草火攻 +35%
@@ -810,7 +819,7 @@
               <div id="settings-about-card" class="settings-about-card">
                 <div class="about-top">
                   <strong data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</strong>
-                  <span class="about-ver-pill">v3.0.0 · Gold Master</span>
+                  <span class="about-ver-pill">v3.1.0 · Gold Master</span>
                 </div>
                 <div class="about-meta" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</div>
                 <div class="about-meta" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</div>

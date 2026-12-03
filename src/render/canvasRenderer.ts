@@ -13,13 +13,18 @@ import {
   STAGE_H,
   VIEW_W
 } from '../engine/game';
+import { getLocale } from '../i18n';
 import {
   CavalryOrder,
+  DevGeneratedMap,
   InfantryOrder,
+  MapLandmark,
+  MapRoadSegment,
   Projectile,
   RangedOrder,
   TroopClassId,
-  TroopClassRuntimeState
+  TroopClassRuntimeState,
+  VoidTerrainKind
 } from '../types';
 import { AssetKey, assets } from './assets';
 import {
@@ -141,13 +146,16 @@ function getStitchedPanorama(
   octx.fillStyle = contrastWash;
   octx.fillRect(0, 0, worldW, STAGE_H);
 
-  // Strategic sector divider markers (Classic 15-col: [5, 10]; Dual-Base 26-col: [9, 17])
-  const isDualBase = worldW > 2400;
+  // Strategic sector divider markers scaled dynamically for 15-col Classic & 22..28-col Non-Rectangular Development Maps!
+  const approxCols = Math.max(15, Math.round((enemyFortressX - GRID_X) / CELL_W));
+  const isDualBase = approxCols >= 20;
+  const westSectorEnd = isDualBase ? Math.round(approxCols * 0.35) : 5;
+  const eastSectorStart = isDualBase ? Math.round(approxCols * 0.65) : 10;
   octx.save();
   octx.strokeStyle = isDualBase ? 'rgba(255, 220, 138, 0.22)' : 'rgba(255, 224, 155, 0.14)';
   octx.lineWidth = isDualBase ? 1.8 : 1.5;
   octx.setLineDash([8, 8]);
-  for (const sectorCol of isDualBase ? [9, 17] : [5, 10]) {
+  for (const sectorCol of [westSectorEnd, eastSectorStart]) {
     const sx = GRID_X + sectorCol * CELL_W;
     octx.beginPath();
     octx.moveTo(sx, GRID_Y);
@@ -156,12 +164,20 @@ function getStitchedPanorama(
   }
   octx.setLineDash([]);
 
-  // Soft parchment-gold sector headers on 26-col Dual-Base Development Map
+  // Soft parchment-gold sector headers on Dual-Base Historical War Maps (22..28 cols)
   if (isDualBase) {
     const zones = [
-      { label: '西 · 我方基地', cx: GRID_X + 4.5 * CELL_W, color: 'rgba(144, 240, 186, 0.62)' },
-      { label: '中 · 战略争夺区', cx: GRID_X + 13 * CELL_W, color: 'rgba(255, 224, 136, 0.64)' },
-      { label: '东 · 敌方基地', cx: GRID_X + 21.5 * CELL_W, color: 'rgba(255, 150, 156, 0.62)' }
+      { label: '西 · 我方基地', cx: GRID_X + westSectorEnd * 0.5 * CELL_W, color: 'rgba(144, 240, 186, 0.62)' },
+      {
+        label: '中 · 战略争夺区',
+        cx: GRID_X + ((westSectorEnd + eastSectorStart) * 0.5) * CELL_W,
+        color: 'rgba(255, 224, 136, 0.64)'
+      },
+      {
+        label: '东 · 敌方基地',
+        cx: GRID_X + ((eastSectorStart + approxCols) * 0.5) * CELL_W,
+        color: 'rgba(255, 150, 156, 0.62)'
+      }
     ];
     octx.font = 'bold 12px "Microsoft YaHei", serif';
     octx.textAlign = 'center';
@@ -276,6 +292,15 @@ export function renderGame(
 
   // 2. Photorealistic Special Terrain Tiles (Water Shoals, Oil Grass, Stone Highlands) + Tactical Grid Markers
   drawGridAndTerrain(ctx, game, timeSec, prefs.quality);
+
+  // 2a-void. Seamless Organic Carved Outer & Interior Terrain (`cliff` / `deep_water` / `ravine`) on Non-Rectangular Maps
+  drawCarvedVoidTerrain(ctx, game, timeSec, prefs.quality);
+
+  // 2a-roads. Winding Historical Military Roads (`古驰道`) & 2.5D Timber-Stone Arched Bridges (`石拱桥/浮桥`)
+  drawHistoricalRoadsAndBridges(ctx, game, timeSec, prefs.quality, prefs.colorblindMode);
+
+  // 2a-marks. Classical Three Kingdoms Cartographic Landmark Seals (`剑门险隘` / `白马古渡`, Fog-gated, under units)
+  drawCartographicLandmarks(ctx, game, timeSec, prefs.colorblindMode);
 
   // 2a0. Persistent Ground Impact Decals (Sunken Stone Craters, Scorched Blast Marks, Frost Cracks)
   drawGroundDecals(ctx, game, timeSec, prefs.quality);
@@ -1047,7 +1072,7 @@ function drawGridAndTerrain(
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < gridCols; c++) {
       const tile = game.tiles[r]?.[c];
-      if (!tile) continue;
+      if (!tile || tile.playable === false) continue;
       const x = GRID_X + c * CELL_W;
       const y = GRID_Y + r * CELL_H;
 
@@ -1101,7 +1126,11 @@ function drawGridAndTerrain(
         ctx.stroke();
 
         if (tile.occupantKind === 'none') {
-          drawTerrainTag(ctx, x + 7, y + 15, '浅滩·水', '#9ee6ff');
+          if (tile.hasBridge) {
+            drawTerrainTag(ctx, x + 7, y + 15, '🌉古渡桥道', '#ffe6a3');
+          } else {
+            drawTerrainTag(ctx, x + 7, y + 15, '浅滩·水', '#9ee6ff');
+          }
         }
       } else if (tile.terrain === 'grass_oil') {
         ctx.save();
@@ -1265,6 +1294,1045 @@ function drawTerrainTag(ctx: CanvasRenderingContext2D, x: number, y: number, tex
   ctx.strokeText(text, x, y);
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+// ============================================================================
+// v3.1.0 Organic Non-Rectangular Historical War Map Cartography & Carved Terrain
+// ============================================================================
+
+const carvedVoidCache = new Map<string, HTMLCanvasElement>();
+
+function getActiveDevMap(game: GameEngine): DevGeneratedMap | null {
+  return (game as unknown as { activeDevMap?: DevGeneratedMap | null }).activeDevMap ?? null;
+}
+
+function cellNoise(r: number, c: number, salt: number, seed: number): number {
+  let n = ((r * 374761393) ^ (c * 668265263) ^ (salt * 1442695041) ^ (seed * 2246822519)) >>> 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function isVoidCellAt(game: GameEngine, r: number, c: number): boolean {
+  if (r < 0 || r >= ROWS || c < 0 || c >= game.gridCols) return false;
+  return game.tiles[r]?.[c]?.playable === false;
+}
+
+function getVoidKindAt(game: GameEngine, r: number, c: number): VoidTerrainKind {
+  return game.tiles[r]?.[c]?.voidKind ?? 'cliff';
+}
+
+/**
+ * Traces a single organic curved polygon for a carved void cell `(r, c)`.
+ * - Shared void neighbor edges overlap by `+4px` so adjacent void tiles fuse seamlessly.
+ * - Outer row-0 / row-4 margins extend cleanly to `y=0` / `y=STAGE_H`.
+ * - Camp-flank `col=0` / `col=gridCols-1` void cells smoothly embrace the left/right fortress walls.
+ * - Every edge facing playable land uses seeded undulating Bezier curves & rounded corners (zero boxy 90° cuts!).
+ */
+function traceOrganicVoidCellPath(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  r: number,
+  c: number,
+  seed: number,
+  expandPx = 0
+): void {
+  const gridCols = game.gridCols;
+  const worldW = game.worldW;
+
+  const upVoid = r === 0 || isVoidCellAt(game, r - 1, c);
+  const downVoid = r === ROWS - 1 || isVoidCellAt(game, r + 1, c);
+  const leftVoid = c === 0 || isVoidCellAt(game, r, c - 1);
+  const rightVoid = c === gridCols - 1 || isVoidCellAt(game, r, c + 1);
+
+  const rawX0 = c === 0 ? 0 : GRID_X + c * CELL_W;
+  const rawX1 = c === gridCols - 1 ? worldW : GRID_X + (c + 1) * CELL_W;
+  const rawY0 = r === 0 ? 0 : GRID_Y + r * CELL_H;
+  const rawY1 = r === ROWS - 1 ? STAGE_H : GRID_Y + (r + 1) * CELL_H;
+
+  // Seamless overlap along shared void edges; slight organic inset/outset along exposed playable borders
+  const x0 = rawX0 - (leftVoid ? 4 : expandPx);
+  const x1 = rawX1 + (rightVoid ? 4 : expandPx);
+  const y0 = rawY0 - (upVoid ? 4 : expandPx);
+  const y1 = rawY1 + (downVoid ? 4 : expandPx);
+
+  const crTL = !upVoid && !leftVoid ? 26 : 0;
+  const crTR = !upVoid && !rightVoid ? 26 : 0;
+  const crBR = !downVoid && !rightVoid ? 26 : 0;
+  const crBL = !downVoid && !leftVoid ? 26 : 0;
+
+  const wTop = (cellNoise(r, c, 11, seed) - 0.5) * 14;
+  const wBot = (cellNoise(r, c, 23, seed) - 0.5) * 14;
+  const wLeft = (cellNoise(r, c, 37, seed) - 0.5) * 14;
+  const wRight = (cellNoise(r, c, 53, seed) - 0.5) * 14;
+
+  const midX = (x0 + x1) * 0.5;
+  const midY = (y0 + y1) * 0.5;
+
+  ctx.beginPath();
+  ctx.moveTo(x0 + crTL, y0);
+
+  // Top edge
+  if (upVoid) {
+    ctx.lineTo(x1 - crTR, y0);
+  } else {
+    ctx.quadraticCurveTo(midX, y0 + wTop - 4, x1 - crTR, y0);
+  }
+  if (crTR > 0) ctx.quadraticCurveTo(x1, y0, x1, y0 + crTR);
+
+  // Right edge
+  if (rightVoid) {
+    ctx.lineTo(x1, y1 - crBR);
+  } else {
+    ctx.quadraticCurveTo(x1 + wRight + 4, midY, x1, y1 - crBR);
+  }
+  if (crBR > 0) ctx.quadraticCurveTo(x1, y1, x1 - crBR, y1);
+
+  // Bottom edge
+  if (downVoid) {
+    ctx.lineTo(x0 + crBL, y1);
+  } else {
+    ctx.quadraticCurveTo(midX, y1 + wBot + 4, x0 + crBL, y1);
+  }
+  if (crBL > 0) ctx.quadraticCurveTo(x0, y1, x0, y1 - crBL);
+
+  // Left edge
+  if (leftVoid) {
+    ctx.lineTo(x0, y0 + crTL);
+  } else {
+    ctx.quadraticCurveTo(x0 + wLeft - 4, midY, x0, y0 + crTL);
+  }
+  if (crTL > 0) ctx.quadraticCurveTo(x0, y0, x0 + crTL, y0);
+  ctx.closePath();
+}
+
+function drawMiniaturePineTree(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  shadeOffset: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  // Soft cast shadow beneath pine canopy
+  ctx.fillStyle = 'rgba(6, 10, 8, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(3, 2, 9.5, 4.2, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Dark trunk base
+  ctx.fillStyle = '#332014';
+  ctx.fillRect(-1.4, -3, 2.8, 5);
+
+  // 3 stacked layered Three Kingdoms dark-emerald pine bough tiers
+  const darkCol = shadeOffset > 0.5 ? '#153324' : '#1b3e2a';
+  const midCol = shadeOffset > 0.5 ? '#214c34' : '#2a5a3c';
+  const hiCol = shadeOffset > 0.5 ? '#3d734b' : '#4a8554';
+
+  const tiers = [
+    { ty: -2, w: 10.5, h: 9.5, col: darkCol },
+    { ty: -8.5, w: 8.4, h: 8.5, col: midCol },
+    { ty: -14.2, w: 5.8, h: 7.5, col: hiCol }
+  ];
+  for (const t of tiers) {
+    ctx.fillStyle = t.col;
+    ctx.beginPath();
+    ctx.moveTo(0, t.ty - t.h);
+    ctx.lineTo(t.w, t.ty);
+    ctx.quadraticCurveTo(0, t.ty + 2.2, -t.w, t.ty);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Sunlit top-left foliage highlight sliver
+  ctx.fillStyle = 'rgba(136, 198, 132, 0.34)';
+  ctx.beginPath();
+  ctx.moveTo(0, -21.5);
+  ctx.lineTo(-4.8, -14);
+  ctx.lineTo(-0.5, -14.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTalusRockCluster(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seedVal: number,
+  isMossy: boolean
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  const rx = 6 + seedVal * 6;
+  const ry = 3.8 + seedVal * 3.2;
+
+  ctx.fillStyle = 'rgba(10, 7, 5, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(2.5, 2.2, rx * 1.05, ry * 0.85, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const rg = ctx.createLinearGradient(-rx, -ry, rx, ry);
+  if (isMossy) {
+    rg.addColorStop(0, '#6e7c5a');
+    rg.addColorStop(0.55, '#474f3d');
+    rg.addColorStop(1, '#262921');
+  } else {
+    rg.addColorStop(0, '#9c8b72');
+    rg.addColorStop(0.55, '#695c4c');
+    rg.addColorStop(1, '#362d24');
+  }
+  ctx.fillStyle = rg;
+  ctx.beginPath();
+  ctx.moveTo(-rx, ry * 0.4);
+  ctx.lineTo(-rx * 0.55, -ry * 0.95);
+  ctx.lineTo(rx * 0.35, -ry * 0.82);
+  ctx.lineTo(rx, ry * 0.25);
+  ctx.lineTo(rx * 0.4, ry * 0.9);
+  ctx.lineTo(-rx * 0.65, ry * 0.85);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sunlit top-left stone bevel highlight
+  ctx.strokeStyle = isMossy ? 'rgba(176, 206, 146, 0.36)' : 'rgba(232, 212, 178, 0.36)';
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(-rx * 0.85, ry * 0.15);
+  ctx.lineTo(-rx * 0.52, -ry * 0.88);
+  ctx.lineTo(rx * 0.3, -ry * 0.78);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawReedTuft(ctx: CanvasRenderingContext2D, x: number, y: number, seedVal: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.strokeStyle = seedVal > 0.5 ? '#4c6e3b' : '#6b7e42';
+  ctx.lineWidth = 1.35;
+  ctx.lineCap = 'round';
+  const blades = 4;
+  for (let i = 0; i < blades; i++) {
+    const lean = (i - 1.5) * 3.2 + (seedVal - 0.5) * 2.5;
+    const h = 8 + ((i * 3 + Math.floor(seedVal * 7)) % 5);
+    ctx.beginPath();
+    ctx.moveTo(i * 1.6 - 2.4, 0);
+    ctx.quadraticCurveTo(i * 1.6 - 2.4 + lean * 0.4, -h * 0.55, i * 1.6 - 2.4 + lean, -h);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Bakes the static multi-tile organic carved terrain (`cliff`, `deep_water`, `ravine`) onto a cached
+ * offscreen canvas once per map seed & quality tier so gameplay stays locked at 60 FPS with museum-grade detail.
+ */
+function getCarvedVoidCanvas(
+  game: GameEngine,
+  quality: EffectiveRenderQuality
+): HTMLCanvasElement | null {
+  const gridCols = game.gridCols;
+  const worldW = game.worldW;
+  const devMap = getActiveDevMap(game);
+  const seed = devMap?.seed ?? 7731;
+
+  // Quickly verify whether any tile is carved void & construct compact mask signature
+  let voidCount = 0;
+  let maskBits = '';
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < gridCols; c++) {
+      const tile = game.tiles[r]?.[c];
+      if (tile && tile.playable === false) {
+        voidCount++;
+        const k = tile.voidKind === 'deep_water' ? 'W' : tile.voidKind === 'ravine' ? 'R' : 'C';
+        maskBits += `${r}${c}${k}`;
+      }
+    }
+  }
+  if (voidCount === 0) return null;
+
+  const key = `${seed}|${devMap?.archetype ?? 'custom'}|${gridCols}|${worldW}|${quality}|${maskBits}`;
+  const cached = carvedVoidCache.get(key);
+  if (cached) return cached;
+
+  const off = document.createElement('canvas');
+  off.width = worldW;
+  off.height = STAGE_H;
+  const octx = off.getContext('2d')!;
+
+  const voidCells: Array<{ r: number; c: number; kind: VoidTerrainKind }> = [];
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < gridCols; c++) {
+      if (isVoidCellAt(game, r, c)) {
+        voidCells.push({ r, c, kind: getVoidKindAt(game, r, c) });
+      }
+    }
+  }
+
+  // PASS 1: Soft outer drop shadows / sandy river embankments onto adjacent playable ground
+  for (const vc of voidCells) {
+    octx.save();
+    traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, vc.kind === 'deep_water' ? 14 : 16);
+    if (vc.kind === 'deep_water') {
+      // Sunlit sandy riverbank overhang & damp mud shoreline framing the bay
+      octx.fillStyle = 'rgba(176, 146, 98, 0.52)';
+      octx.fill();
+      traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, 6);
+      octx.fillStyle = 'rgba(92, 74, 48, 0.62)';
+      octx.fill();
+    } else {
+      // Deep atmospheric escarpment / pine-cliff shadow cast onto adjacent playable soil
+      octx.fillStyle = 'rgba(10, 7, 5, 0.36)';
+      octx.fill();
+    }
+    octx.restore();
+  }
+
+  // PASS 2: Monolithic organic biome fills per VoidTerrainKind (deep_water -> ravine -> cliff)
+  const kinds: VoidTerrainKind[] = ['deep_water', 'ravine', 'cliff'];
+  for (const kind of kinds) {
+    const group = voidCells.filter((v) => v.kind === kind);
+    if (group.length === 0) continue;
+
+    octx.save();
+    for (const vc of group) {
+      traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, 1);
+      const x0 = vc.c === 0 ? 0 : GRID_X + vc.c * CELL_W;
+      const y0 = vc.r === 0 ? 0 : GRID_Y + vc.r * CELL_H;
+      const x1 = vc.c === gridCols - 1 ? worldW : GRID_X + (vc.c + 1) * CELL_W;
+      const y1 = vc.r === ROWS - 1 ? STAGE_H : GRID_Y + (vc.r + 1) * CELL_H;
+
+      if (kind === 'deep_water') {
+        const wg = octx.createLinearGradient(x0, y0, x1, y1);
+        wg.addColorStop(0, '#0a2538');
+        wg.addColorStop(0.48, '#124056');
+        wg.addColorStop(1, '#185468');
+        octx.fillStyle = wg;
+        octx.fill();
+      } else if (kind === 'ravine') {
+        const rg = octx.createLinearGradient(x0, y0, x1, y1);
+        rg.addColorStop(0, '#0c1914');
+        rg.addColorStop(0.5, '#152b20');
+        rg.addColorStop(1, '#1d3929');
+        octx.fillStyle = rg;
+        octx.fill();
+      } else {
+        const cg = octx.createLinearGradient(x0, y0, x1, y1);
+        cg.addColorStop(0, '#463b30');
+        cg.addColorStop(0.5, '#332922');
+        cg.addColorStop(1, '#201914');
+        octx.fillStyle = cg;
+        octx.fill();
+      }
+    }
+    octx.restore();
+
+    // PASS 3: Sculpted interior geographic details per cell
+    for (const vc of group) {
+      const { r, c } = vc;
+      const x0 = c === 0 ? 0 : GRID_X + c * CELL_W;
+      const x1 = c === gridCols - 1 ? worldW : GRID_X + (c + 1) * CELL_W;
+      const y0 = r === 0 ? 0 : GRID_Y + r * CELL_H;
+      const y1 = r === ROWS - 1 ? STAGE_H : GRID_Y + (r + 1) * CELL_H;
+      const cx = (x0 + x1) * 0.5;
+      const cy = (y0 + y1) * 0.5;
+      const cw = x1 - x0;
+      const ch = y1 - y0;
+
+      octx.save();
+      traceOrganicVoidCellPath(octx, game, r, c, seed, 0);
+      octx.clip();
+
+      if (kind === 'deep_water') {
+        // Bathymetric depth rings & subtle submerged river shoal stone
+        const dp = octx.createRadialGradient(cx, cy, 8, cx, cy, Math.max(cw, ch) * 0.65);
+        dp.addColorStop(0, 'rgba(5, 22, 36, 0.58)');
+        dp.addColorStop(0.68, 'rgba(12, 46, 64, 0.22)');
+        dp.addColorStop(1, 'rgba(42, 126, 146, 0.16)');
+        octx.fillStyle = dp;
+        octx.fillRect(x0 - 8, y0 - 8, cw + 16, ch + 16);
+
+        // Occasional weathered river rock shoal or distant dark-timber moored war-skiff
+        const h1 = cellNoise(r, c, 71, seed);
+        if (h1 > 0.66) {
+          drawTalusRockCluster(octx, cx + (h1 - 0.8) * 32, cy + (cellNoise(r, c, 73, seed) - 0.5) * 26, h1, false);
+        } else if (h1 < 0.22 && (r === 0 || r === ROWS - 1)) {
+          // Distant silhouetted moored ancient war-barge hull resting in deep bay
+          octx.save();
+          octx.translate(cx, cy + (r === 0 ? -8 : 10));
+          octx.rotate((h1 - 0.11) * 1.4);
+          octx.fillStyle = 'rgba(20, 14, 10, 0.72)';
+          octx.beginPath();
+          octx.moveTo(-22, 0);
+          octx.quadraticCurveTo(0, -8, 22, 0);
+          octx.quadraticCurveTo(0, 7, -22, 0);
+          octx.closePath();
+          octx.fill();
+          octx.fillStyle = 'rgba(66, 46, 30, 0.72)';
+          octx.fillRect(-9, -4, 18, 7);
+          octx.restore();
+        }
+      } else if (kind === 'cliff') {
+        // Layered 2.5D slate-and-ochre craggy mountain massifs with top-left sunlit escarpments!
+        const peakCount = quality === 'medium' ? 2 : 3;
+        for (let p = 0; p < peakCount; p++) {
+          const px = x0 + cw * (0.22 + p * 0.28 + (cellNoise(r, c, 90 + p, seed) - 0.5) * 0.14);
+          const py = y0 + ch * (0.26 + (p % 2) * 0.24 + (cellNoise(r, c, 100 + p, seed) - 0.5) * 0.14);
+          const pw = 36 + cellNoise(r, c, 110 + p, seed) * 24;
+          const ph = 32 + cellNoise(r, c, 120 + p, seed) * 22;
+
+          // Sunlit top-left escarpment facet
+          const litGrad = octx.createLinearGradient(px - pw, py - ph * 0.4, px + pw * 0.2, py + ph);
+          litGrad.addColorStop(0, '#a39074');
+          litGrad.addColorStop(0.55, '#726455');
+          litGrad.addColorStop(1, '#473d33');
+          octx.fillStyle = litGrad;
+          octx.beginPath();
+          octx.moveTo(px, py - ph * 0.65);
+          octx.lineTo(px - pw * 0.95, py + ph * 0.55);
+          octx.lineTo(px - pw * 0.12, py + ph * 0.72);
+          octx.lineTo(px + pw * 0.14, py + ph * 0.25);
+          octx.closePath();
+          octx.fill();
+
+          // Deep shadowed southeast sheer drop-off facet
+          const shGrad = octx.createLinearGradient(px, py - ph * 0.5, px + pw, py + ph);
+          shGrad.addColorStop(0, '#44382d');
+          shGrad.addColorStop(0.55, '#282019');
+          shGrad.addColorStop(1, '#17110d');
+          octx.fillStyle = shGrad;
+          octx.beginPath();
+          octx.moveTo(px, py - ph * 0.65);
+          octx.lineTo(px + pw * 0.98, py + ph * 0.52);
+          octx.lineTo(px + pw * 0.14, py + ph * 0.72);
+          octx.lineTo(px - pw * 0.12, py + ph * 0.72);
+          octx.closePath();
+          octx.fill();
+
+          // Crisp sunlit limestone ridge crest line
+          octx.strokeStyle = 'rgba(232, 214, 178, 0.42)';
+          octx.lineWidth = 1.25;
+          octx.beginPath();
+          octx.moveTo(px - pw * 0.62, py + ph * 0.22);
+          octx.lineTo(px, py - ph * 0.65);
+          octx.lineTo(px + pw * 0.16, py + ph * 0.22);
+          octx.stroke();
+        }
+
+        // Subtle classical war-map topographic elevation contour lines (`等高线`)
+        octx.strokeStyle = 'rgba(226, 202, 158, 0.17)';
+        octx.lineWidth = 1.0;
+        for (let k = 0; k < (quality === 'medium' ? 1 : 2); k++) {
+          octx.beginPath();
+          octx.ellipse(
+            cx + (k - 0.5) * 14,
+            cy + (k - 0.5) * 8,
+            cw * (0.38 - k * 0.12),
+            ch * (0.34 - k * 0.1),
+            (cellNoise(r, c, 140 + k, seed) - 0.5) * 0.5,
+            0,
+            Math.PI * 2
+          );
+          octx.stroke();
+        }
+
+        // Rugged pine tufts clinging to rocky mountain shoulders
+        const cliffPines = quality === 'medium' ? 2 : quality === 'high' ? 3 : 4;
+        for (let t = 0; t < cliffPines; t++) {
+          const tx = x0 + 14 + cellNoise(r, c, 160 + t, seed) * Math.max(12, cw - 28);
+          const ty = y0 + 18 + cellNoise(r, c, 180 + t, seed) * Math.max(12, ch - 28);
+          drawMiniaturePineTree(octx, tx, ty, 0.78 + cellNoise(r, c, 200 + t, seed) * 0.34, cellNoise(r, c, 220 + t, seed));
+        }
+      } else {
+        // `ravine`: Steep mossy rock rims + dense layered dark-emerald ancient pine canopies!
+        octx.strokeStyle = 'rgba(92, 118, 76, 0.34)';
+        octx.lineWidth = 5;
+        traceOrganicVoidCellPath(octx, game, r, c, seed, -3);
+        octx.stroke();
+
+        const pineCount = quality === 'medium' ? 3 : quality === 'high' ? 5 : 8;
+        const pts: Array<{ tx: number; ty: number; sc: number; sh: number }> = [];
+        for (let t = 0; t < pineCount; t++) {
+          pts.push({
+            tx: x0 + 12 + cellNoise(r, c, 240 + t, seed) * Math.max(12, cw - 24),
+            ty: y0 + 18 + cellNoise(r, c, 260 + t, seed) * Math.max(12, ch - 24),
+            sc: 0.92 + cellNoise(r, c, 280 + t, seed) * 0.45,
+            sh: cellNoise(r, c, 300 + t, seed)
+          });
+        }
+        pts.sort((a, b) => a.ty - b.ty);
+        for (const p of pts) {
+          drawMiniaturePineTree(octx, p.tx, p.ty, p.sc, p.sh);
+        }
+      }
+
+      octx.restore();
+    }
+
+    // PASS 4: Organic transition rim embellishments along every exposed playable <-> void border!
+    for (const vc of group) {
+      const { r, c } = vc;
+      const x0 = GRID_X + c * CELL_W;
+      const x1 = x0 + CELL_W;
+      const y0 = GRID_Y + r * CELL_H;
+      const y1 = y0 + CELL_H;
+
+      const edges: Array<{ ex: number; ey: number; horiz: boolean }> = [];
+      if (r > 0 && !isVoidCellAt(game, r - 1, c)) edges.push({ ex: x0, ey: y0, horiz: true });
+      if (r < ROWS - 1 && !isVoidCellAt(game, r + 1, c)) edges.push({ ex: x0, ey: y1, horiz: true });
+      if (c > 0 && !isVoidCellAt(game, r, c - 1)) edges.push({ ex: x0, ey: y0, horiz: false });
+      if (c < gridCols - 1 && !isVoidCellAt(game, r, c + 1)) edges.push({ ex: x1, ey: y0, horiz: false });
+
+      for (let ei = 0; ei < edges.length; ei++) {
+        const edge = edges[ei];
+        const count = quality === 'medium' ? 2 : 3;
+        for (let k = 0; k < count; k++) {
+          const frac = (k + 0.5) / count + (cellNoise(r, c, 400 + ei * 11 + k, seed) - 0.5) * 0.18;
+          const jitter = (cellNoise(r, c, 450 + ei * 11 + k, seed) - 0.5) * 10;
+          const px = edge.horiz ? edge.ex + frac * CELL_W : edge.ex + jitter;
+          const py = edge.horiz ? edge.ey + jitter : edge.ey + frac * CELL_H;
+          const sv = cellNoise(r, c, 500 + ei * 13 + k, seed);
+
+          if (kind === 'deep_water') {
+            if (sv > 0.42) drawReedTuft(octx, px, py, sv);
+            else drawTalusRockCluster(octx, px, py, sv * 0.7, false);
+          } else if (kind === 'ravine') {
+            if (sv > 0.46) drawMiniaturePineTree(octx, px, py + 2, 0.72 + sv * 0.25, sv);
+            else drawTalusRockCluster(octx, px, py, sv, true);
+          } else {
+            drawTalusRockCluster(octx, px, py, sv, sv > 0.65);
+          }
+        }
+      }
+
+      // Seamless Fortress Wall Flank Buttress when row 0 or row 4 void embraces left/right citadel walls!
+      if ((c === 0 || c === gridCols - 1) && (r === 0 || r === ROWS - 1)) {
+        const wallX = c === 0 ? PLAYER_CITADEL_X - 4 : game.enemyFortressX + 4;
+        const seamY = r === 0 ? y1 - 2 : y0 + 2;
+        for (let b = 0; b < 3; b++) {
+          const bx = wallX + (c === 0 ? -b * 18 : b * 18);
+          const by = seamY + (r === 0 ? -b * 4 : b * 4);
+          const bv = cellNoise(r, c, 560 + b, seed);
+          if (kind === 'deep_water') {
+            drawReedTuft(octx, bx, by, bv);
+          } else if (kind === 'ravine') {
+            drawMiniaturePineTree(octx, bx, by, 0.85, bv);
+          } else {
+            drawTalusRockCluster(octx, bx, by, 0.6 + bv * 0.4, false);
+          }
+        }
+      }
+    }
+  }
+
+  if (carvedVoidCache.size >= 4) {
+    const oldest = carvedVoidCache.keys().next().value;
+    if (oldest) carvedVoidCache.delete(oldest);
+  }
+  carvedVoidCache.set(key, off);
+  return off;
+}
+
+/**
+ * Draws the seamless organic carved void terrain (cached static base + live water currents & mist wisps).
+ */
+function drawCarvedVoidTerrain(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  time: number,
+  quality: EffectiveRenderQuality = 'ultra'
+): void {
+  const staticLayer = getCarvedVoidCanvas(game, quality);
+  if (!staticLayer) return;
+
+  // 1. Blit pre-baked monolithic carved mountains, deep bays & ancient pine gorges in a single GPU draw!
+  ctx.drawImage(staticLayer, 0, 0);
+
+  const gridCols = game.gridCols;
+  const devMap = getActiveDevMap(game);
+  const seed = devMap?.seed ?? 7731;
+  const currentCount = quality === 'medium' ? 1 : quality === 'high' ? 2 : 3;
+
+  // 2. Live animated accents: deep-water river currents + shoreline foam surf + drifting mountain/ravine mist
+  ctx.save();
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < gridCols; c++) {
+      if (!isVoidCellAt(game, r, c)) continue;
+      const kind = getVoidKindAt(game, r, c);
+      const x = GRID_X + c * CELL_W;
+      const y = GRID_Y + r * CELL_H;
+
+      if (kind === 'deep_water') {
+        // Slow flowing Yangtze/Yellow River deep current lines
+        ctx.strokeStyle = 'rgba(156, 224, 240, 0.26)';
+        ctx.lineWidth = 1.55;
+        ctx.lineCap = 'round';
+        for (let k = 0; k < currentCount; k++) {
+          const sy = y + 16 + ((k * 32 + c * 11) % (CELL_H - 28));
+          const drift = ((time * 14 + k * 37 + r * 23) % (CELL_W - 22));
+          const sx = x + 6 + drift * 0.55;
+          const len = 26 + (k % 2) * 14;
+          const wave = Math.sin(time * 2.2 + k + r + c) * 3.2;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(sx + len * 0.5, sy + wave, sx + len, sy);
+          ctx.stroke();
+        }
+
+        // Gentle pulsing shoreline surf foam along borders touching playable land
+        const surfA = 0.28 + 0.18 * Math.sin(time * 2.6 + r * 1.3 + c * 0.9);
+        ctx.strokeStyle = `rgba(218, 246, 255, ${surfA})`;
+        ctx.lineWidth = 1.7;
+        const swell = Math.sin(time * 2.4 + r + c) * 2.5;
+        if (r < ROWS - 1 && !isVoidCellAt(game, r + 1, c)) {
+          ctx.beginPath();
+          ctx.moveTo(x + 8, y + CELL_H - 3 + swell * 0.4);
+          ctx.quadraticCurveTo(x + CELL_W * 0.5, y + CELL_H + 1 + swell, x + CELL_W - 8, y + CELL_H - 3 + swell * 0.4);
+          ctx.stroke();
+        }
+        if (r > 0 && !isVoidCellAt(game, r - 1, c)) {
+          ctx.beginPath();
+          ctx.moveTo(x + 8, y + 3 - swell * 0.4);
+          ctx.quadraticCurveTo(x + CELL_W * 0.5, y - 1 - swell, x + CELL_W - 8, y + 3 - swell * 0.4);
+          ctx.stroke();
+        }
+      } else if (quality !== 'medium') {
+        // Gentle drifting pale mountain mist (`cliff`) or cool emerald valley fog (`ravine`)
+        const h = cellNoise(r, c, 611, seed);
+        if (h > 0.38) {
+          const driftX = Math.sin(time * 0.45 + r * 1.9 + c * 0.7) * 20;
+          const mx = x + CELL_W * 0.5 + driftX;
+          const my = y + CELL_H * (0.42 + (h - 0.5) * 0.35);
+          const mAlpha = (0.09 + 0.06 * Math.sin(time * 0.9 + c)) * (quality === 'high' ? 0.75 : 1);
+          const mg = ctx.createRadialGradient(mx, my, 4, mx, my, CELL_W * 0.56);
+          if (kind === 'ravine') {
+            mg.addColorStop(0, `rgba(186, 224, 206, ${mAlpha})`);
+            mg.addColorStop(1, 'rgba(150, 204, 184, 0)');
+          } else {
+            mg.addColorStop(0, `rgba(242, 232, 214, ${mAlpha})`);
+            mg.addColorStop(1, 'rgba(220, 206, 182, 0)');
+          }
+          ctx.fillStyle = mg;
+          ctx.beginPath();
+          ctx.ellipse(mx, my, CELL_W * 0.56, CELL_H * 0.34, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Traces a smooth quadratic midpoint spline through world points for winding historical military roads.
+ */
+function traceSmoothRoadSpline(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>): void {
+  if (pts.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  if (pts.length === 2) {
+    ctx.lineTo(pts[1].x, pts[1].y);
+    return;
+  }
+  for (let i = 1; i < pts.length - 1; i++) {
+    const mx = (pts[i].x + pts[i + 1].x) * 0.5;
+    const my = (pts[i].y + pts[i + 1].y) * 0.5;
+    ctx.quadraticCurveTo(pts[i].x, pts[i].y, mx, my);
+  }
+  const last = pts[pts.length - 1];
+  ctx.lineTo(last.x, last.y);
+}
+
+/**
+ * Renders a 2.5D weathered timber-and-stone arched bridge spanning a water crossing with
+ * reflected piers, wooden planks, carved guardrails, and flickering red-lacquer lantern posts.
+ */
+function drawHistoricalBridge25D(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  time: number,
+  seed: number,
+  colorblindMode: boolean
+): void {
+  const bx0 = x - 8;
+  const bx1 = x + CELL_W + 8;
+  const bw = bx1 - bx0;
+  const cy = y + CELL_H * 0.52;
+  const deckH = 44;
+  const topY = cy - deckH * 0.5;
+  const botY = cy + deckH * 0.5;
+
+  ctx.save();
+
+  // 1. Dark reflected stone piers & subtle bridge shadow shimmering on the river below
+  const waveOff = Math.sin(time * 2.8 + seed) * 2.0;
+  ctx.fillStyle = 'rgba(8, 22, 30, 0.44)';
+  ctx.beginPath();
+  ctx.ellipse(x + CELL_W * 0.5, botY + 11 + waveOff * 0.3, bw * 0.46, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Carved masonry bridge piers dipping into river water
+  for (const px of [bx0 + 18, x + CELL_W * 0.5, bx1 - 18]) {
+    ctx.fillStyle = '#4e473e';
+    ctx.fillRect(px - 6, botY - 2, 12, 13);
+    ctx.fillStyle = 'rgba(18, 36, 46, 0.52)';
+    ctx.fillRect(px - 5, botY + 9, 10, 6);
+    // Water ripple hugging pier base
+    ctx.strokeStyle = 'rgba(206, 244, 255, 0.48)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(px, botY + 10, 9.5 + waveOff * 0.3, 3.2, 0, 0, Math.PI);
+    ctx.stroke();
+  }
+
+  // 2. Sculpted stone bridgehead abutments anchored firmly into both banks
+  for (const ax of [bx0 - 3, bx1 - 9]) {
+    const abGrad = ctx.createLinearGradient(ax, topY, ax + 12, botY);
+    abGrad.addColorStop(0, '#968b7a');
+    abGrad.addColorStop(0.55, '#6b6254');
+    abGrad.addColorStop(1, '#443d34');
+    ctx.fillStyle = abGrad;
+    ctx.beginPath();
+    ctx.roundRect(ax, topY - 4, 12, deckH + 8, 3);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(30, 24, 18, 0.72)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
+  // 3. Arched timber-plank bridge deck (`木板拱桥面`)
+  const deckGrad = ctx.createLinearGradient(bx0, topY, bx0, botY);
+  deckGrad.addColorStop(0, '#a37749');
+  deckGrad.addColorStop(0.45, '#8a6037');
+  deckGrad.addColorStop(1, '#5e3e20');
+  ctx.fillStyle = deckGrad;
+  ctx.beginPath();
+  ctx.moveTo(bx0, topY + 2);
+  ctx.quadraticCurveTo(x + CELL_W * 0.5, topY - 4, bx1, topY + 2);
+  ctx.lineTo(bx1, botY + 2);
+  ctx.quadraticCurveTo(x + CELL_W * 0.5, botY - 4, bx0, botY + 2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Individual weathered timber plank seams across bridge span
+  ctx.strokeStyle = 'rgba(38, 24, 12, 0.52)';
+  ctx.lineWidth = 1.0;
+  const planks = 11;
+  for (let i = 1; i < planks; i++) {
+    const frac = i / planks;
+    const px = bx0 + bw * frac;
+    const archLift = Math.sin(frac * Math.PI) * 3.5;
+    ctx.beginPath();
+    ctx.moveTo(px, topY + 2 - archLift);
+    ctx.lineTo(px, botY + 2 - archLift);
+    ctx.stroke();
+  }
+
+  // Subtle worn wheel-track patina along deck center
+  ctx.strokeStyle = 'rgba(224, 194, 144, 0.24)';
+  ctx.lineWidth = 2.2;
+  for (const dy of [-7, 7]) {
+    ctx.beginPath();
+    ctx.moveTo(bx0 + 4, cy + dy);
+    ctx.quadraticCurveTo(x + CELL_W * 0.5, cy + dy - 3.5, bx1 - 4, cy + dy);
+    ctx.stroke();
+  }
+
+  // 4. Carved wooden guardrails & balusters on top and bottom deck edges
+  for (const isTop of [true, false]) {
+    const baseY = isTop ? topY : botY;
+    // Vertical rail posts
+    ctx.fillStyle = '#4c2f17';
+    for (let i = 0; i <= 4; i++) {
+      const frac = i / 4;
+      const px = bx0 + 6 + (bw - 12) * frac;
+      const lift = Math.sin(frac * Math.PI) * 3.5;
+      ctx.fillRect(px - 1.6, baseY - 6 - lift, 3.2, 8);
+    }
+    // Curved top handrail beam with sunlit edge
+    ctx.strokeStyle = '#3f2511';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath();
+    ctx.moveTo(bx0 + 4, baseY - 5);
+    ctx.quadraticCurveTo(x + CELL_W * 0.5, baseY - 10, bx1 - 4, baseY - 5);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#c4965a';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(bx0 + 4, baseY - 6.2);
+    ctx.quadraticCurveTo(x + CELL_W * 0.5, baseY - 11.2, bx1 - 4, baseY - 6.2);
+    ctx.stroke();
+  }
+
+  // 5. Four tiny red-lacquer lantern posts at the bridgeheads with warm flickering glow!
+  const lanternPulse = 0.72 + 0.28 * Math.sin(time * 7.4 + seed);
+  const corners = [
+    { lx: bx0 + 5, ly: topY - 8 },
+    { lx: bx1 - 5, ly: topY - 8 },
+    { lx: bx0 + 5, ly: botY - 8 },
+    { lx: bx1 - 5, ly: botY - 8 }
+  ];
+  for (const pt of corners) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const lg = ctx.createRadialGradient(pt.lx, pt.ly, 1, pt.lx, pt.ly, 10);
+    lg.addColorStop(0, `rgba(255, 214, 118, ${0.58 * lanternPulse})`);
+    lg.addColorStop(1, 'rgba(255, 132, 36, 0)');
+    ctx.fillStyle = lg;
+    ctx.beginPath();
+    ctx.arc(pt.lx, pt.ly, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = colorblindMode ? '#ffd43b' : '#d62e2e';
+    ctx.strokeStyle = '#f5d27a';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.arc(pt.lx, pt.ly, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Renders winding Three Kingdoms historical military roads (`古驰道`) and 2.5D stone-timber bridges
+ * over water crossings in Development Mode.
+ */
+function drawHistoricalRoadsAndBridges(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  time: number,
+  quality: EffectiveRenderQuality = 'ultra',
+  colorblindMode = false
+): void {
+  const devMap = getActiveDevMap(game);
+  const seed = devMap?.seed ?? 7731;
+
+  // 1. Winding Military Roads (`activeDevMap.roads`)
+  if (devMap && devMap.roads.length > 0) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const drawRoadPolyline = (road: MapRoadSegment, rIdx: number) => {
+      if (road.points.length < 2) return;
+      const pts: Array<{ x: number; y: number }> = [];
+      const first = road.points[0];
+      const firstC = game.cellCenter(first.row, first.col);
+      // Connect smoothly out of western citadel gate
+      pts.push({ x: Math.max(PLAYER_CITADEL_X + 6, firstC.x - CELL_W * 0.45), y: firstC.y });
+
+      for (let i = 0; i < road.points.length; i++) {
+        const p = road.points[i];
+        const center = game.cellCenter(p.row, p.col);
+        const tile = game.tiles[p.row]?.[p.col];
+        // Keep road dead-center across bridges; add organic hand-surveyed curve sway on open earth
+        const isBridge = Boolean(tile?.hasBridge);
+        const swayY = isBridge ? 0 : (cellNoise(p.row, p.col, 701 + rIdx * 17, seed) - 0.5) * 14;
+        pts.push({ x: center.x, y: center.y + swayY });
+      }
+
+      const last = road.points[road.points.length - 1];
+      const lastC = game.cellCenter(last.row, last.col);
+      // Connect smoothly into eastern fortress gate
+      pts.push({ x: Math.min(game.enemyFortressX - 6, lastC.x + CELL_W * 0.45), y: lastC.y });
+
+      const baseW = road.isPrimary ? 26 : 19;
+
+      // Layer A: Outer soft weathered dust verge
+      traceSmoothRoadSpline(ctx, pts);
+      ctx.strokeStyle = 'rgba(92, 72, 46, 0.28)';
+      ctx.lineWidth = baseW + 10;
+      ctx.stroke();
+
+      // Layer B: Warm tamped-loess military roadbed
+      traceSmoothRoadSpline(ctx, pts);
+      ctx.strokeStyle = 'rgba(174, 144, 98, 0.44)';
+      ctx.lineWidth = baseW;
+      ctx.stroke();
+
+      // Layer C: Sunlit packed center crown
+      traceSmoothRoadSpline(ctx, pts);
+      ctx.strokeStyle = 'rgba(214, 186, 138, 0.24)';
+      ctx.lineWidth = baseW * 0.48;
+      ctx.stroke();
+
+      // Layer D: Subtle twin chariot wheel ruts (`车辙印`)
+      if (quality !== 'medium') {
+        ctx.strokeStyle = 'rgba(78, 58, 34, 0.26)';
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([12, 8]);
+        for (const rutDy of [-4.5, 4.5]) {
+          traceSmoothRoadSpline(
+            ctx,
+            pts.map((pt) => ({ x: pt.x, y: pt.y + rutDy }))
+          );
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
+
+      // Layer E: Occasional weathered stone roadside milestones (`里碑`) on primary road bends
+      if (road.isPrimary && quality !== 'medium') {
+        for (let i = 3; i < pts.length - 3; i += 5) {
+          const mp = pts[i];
+          ctx.fillStyle = 'rgba(16, 12, 8, 0.42)';
+          ctx.beginPath();
+          ctx.ellipse(mp.x + 1, mp.y - baseW * 0.62 + 2, 4, 2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#9c917f';
+          ctx.strokeStyle = '#3d342a';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.roundRect(mp.x - 2.4, mp.y - baseW * 0.62 - 6.5, 4.8, 7.5, 1.5);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+    };
+
+    // Draw secondary trails first, then primary imperial military highway on top
+    for (let i = 0; i < devMap.roads.length; i++) {
+      if (!devMap.roads[i].isPrimary) drawRoadPolyline(devMap.roads[i], i);
+    }
+    for (let i = 0; i < devMap.roads.length; i++) {
+      if (devMap.roads[i].isPrimary) drawRoadPolyline(devMap.roads[i], i);
+    }
+    ctx.restore();
+  }
+
+  // 2. 2.5D Timber-and-Stone Arched Bridges over water crossings
+  const bridgeSeen = new Set<string>();
+  const bridgeCells: Array<{ row: number; col: number }> = [];
+  if (devMap?.bridges) {
+    for (const b of devMap.bridges) {
+      const k = `${b.row}:${b.col}`;
+      if (!bridgeSeen.has(k)) {
+        bridgeSeen.add(k);
+        bridgeCells.push(b);
+      }
+    }
+  }
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < game.gridCols; c++) {
+      const tile = game.tiles[r]?.[c];
+      if (tile?.hasBridge) {
+        const k = `${r}:${c}`;
+        if (!bridgeSeen.has(k)) {
+          bridgeSeen.add(k);
+          bridgeCells.push({ row: r, col: c });
+        }
+      }
+    }
+  }
+
+  for (const b of bridgeCells) {
+    const x = GRID_X + b.col * CELL_W;
+    const y = GRID_Y + b.row * CELL_H;
+    drawHistoricalBridge25D(ctx, x, y, time, seed + b.row * 31 + b.col * 17, colorblindMode);
+  }
+}
+
+/**
+ * Renders classical Chinese / English war-map cartographic landmark calligraphy plaques (`剑门险隘`, `白马古渡`, etc.)
+ * directly on the battlefield landscape — strictly Fog-of-War gated (`fog > 0`) and positioned cleanly under entities.
+ */
+function drawCartographicLandmarks(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  _time: number,
+  colorblindMode = false
+): void {
+  const devMap = getActiveDevMap(game);
+  if (!devMap || devMap.landmarks.length === 0) return;
+
+  const fogActive = game.isFogActive();
+  const isEn = getLocale() === 'en-US';
+  const sealGlyph = (kind: MapLandmark['kind']): string => {
+    switch (kind) {
+      case 'pass':
+        return '隘';
+      case 'ford':
+        return '渡';
+      case 'peak':
+        return '峰';
+      case 'basin':
+        return '谷';
+      default:
+        return '营';
+    }
+  };
+
+  ctx.save();
+  for (const lm of devMap.landmarks) {
+    if (lm.row < 0 || lm.row >= ROWS || lm.col < 0 || lm.col >= game.gridCols) continue;
+    // Strictly hide landmarks shrouded in unexplored Fog of War (`fog === 0`)!
+    if (fogActive && game.getFogAtCell(lm.row, lm.col) <= 0) continue;
+
+    const center = game.cellCenter(lm.row, lm.col);
+    const label = isEn ? lm.nameEn : lm.nameZh;
+    const px = center.x;
+    // Anchor gently near bottom of cell so it stays completely clear of overhead Hero/Unit HP bars!
+    const py = GRID_Y + (lm.row + 1) * CELL_H - 13;
+
+    ctx.font = isEn
+      ? 'bold 10px "Georgia", "Times New Roman", serif'
+      : 'bold 11px "KaiTi", "STKaiti", "Microsoft YaHei", serif';
+    const textW = ctx.measureText(label).width;
+    const stampW = 13;
+    const padX = 6;
+    const boxW = stampW + textW + padX * 2 + 4;
+    const boxH = 18;
+    const bx = px - boxW * 0.5;
+    const by = py - boxH * 0.5;
+
+    // Soft ink drop-shadow halo for readability over pine ravines, deep water, or sunlit soil
+    ctx.fillStyle = 'rgba(14, 10, 6, 0.42)';
+    ctx.beginPath();
+    ctx.roundRect(bx + 1.5, by + 2, boxW, boxH, 3.5);
+    ctx.fill();
+
+    // Semi-translucent rice-paper parchment cartographic cartouche
+    ctx.fillStyle = 'rgba(245, 234, 206, 0.82)';
+    ctx.beginPath();
+    ctx.roundRect(bx, by, boxW, boxH, 3);
+    ctx.fill();
+
+    // Vermilion seal outer border (or deep azure-gold in colorblind mode)
+    const sealColor = colorblindMode ? '#0369a1' : '#a82620';
+    ctx.strokeStyle = sealColor;
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+
+    // Tiny square vermilion chop stamp on left edge (`隘`/`渡`/`峰`/`谷`/`营`)
+    const sx = bx + 3.5;
+    const sy = by + 3;
+    ctx.fillStyle = sealColor;
+    ctx.beginPath();
+    ctx.roundRect(sx, sy, 12, 12, 1.5);
+    ctx.fill();
+
+    ctx.font = 'bold 8.5px "KaiTi", "STKaiti", "Microsoft YaHei", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff5dc';
+    ctx.fillText(sealGlyph(lm.kind), sx + 6, sy + 6.4);
+
+    // Crisp classical dark-ink landmark calligraphy label
+    ctx.font = isEn
+      ? 'bold 10px "Georgia", "Times New Roman", serif'
+      : 'bold 11px "KaiTi", "STKaiti", "Microsoft YaHei", serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#24160e';
+    ctx.fillText(label, sx + 15.5, py + 0.6);
+  }
+  ctx.textBaseline = 'alphabetic';
   ctx.restore();
 }
 
@@ -1621,8 +2689,37 @@ function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine, t
 
   const x = GRID_X + col * CELL_W;
   const y = GRID_Y + row * CELL_H;
-  const canPlace = game.canPlaceSelectionOnTile(row, col);
   const center = game.cellCenter(row, col);
+
+  // Non-playable carved natural barrier tile (`cliff` / `deep_water` / `ravine`): show crisp barrier notice, no ghost unit
+  if (tile.playable === false) {
+    const voidLabel =
+      tile.voidKind === 'deep_water'
+        ? '🌊 深水江湾 · 不可建造'
+        : tile.voidKind === 'ravine'
+        ? '🌲 密林深涧 · 天然屏障'
+        : '⛰ 险峻绝壁 · 不可建造';
+    ctx.save();
+    ctx.fillStyle = 'rgba(20, 10, 10, 0.88)';
+    ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const bw = ctx.measureText(voidLabel).width + 14;
+    const by = Math.max(22, center.y - 10);
+    ctx.beginPath();
+    ctx.roundRect(center.x - bw * 0.5, by - 10, bw, 20, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 128, 92, 0.88)';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.fillStyle = '#ffd9c2';
+    ctx.fillText(voidLabel, center.x, by + 0.5);
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+    return;
+  }
+
+  const canPlace = game.canPlaceSelectionOnTile(row, col);
 
   ctx.save();
   ctx.fillStyle = canPlace ? 'rgba(92, 232, 136, 0.22)' : 'rgba(255, 76, 76, 0.28)';
@@ -2712,6 +3809,37 @@ function drawRallyPlacementPreview(
   if (!cls || !game.hoverCell) return;
   const { row, col } = game.hoverCell;
   if (row < 0 || row >= ROWS || col < 0 || col >= game.gridCols) return;
+  const hoveredTile = game.tiles[row]?.[col];
+  if (hoveredTile && hoveredTile.playable === false) {
+    const center = game.cellCenter(row, col);
+    const blockedText =
+      hoveredTile.voidKind === 'deep_water'
+        ? '🚫 深水江湾 · 请在可通行战区立旗'
+        : hoveredTile.voidKind === 'ravine'
+        ? '🚫 密林深涧 · 请在可通行战区立旗'
+        : '🚫 险峻绝壁 · 请在可通行战区立旗';
+    ctx.save();
+    ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(blockedText).width + 16;
+    const visLeft = game.cameraX + 12;
+    const visRight = game.cameraX + game.getVisibleWorldW() - 12;
+    const px = Math.max(visLeft + tw * 0.5, Math.min(visRight - tw * 0.5, center.x));
+    const py = Math.max(22, center.y - 12);
+    ctx.fillStyle = 'rgba(24, 10, 10, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(px - tw * 0.5, py - 10, tw, 20, 6);
+    ctx.fill();
+    ctx.strokeStyle = colorblindMode ? '#ff8c1a' : '#ff6b6b';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.fillStyle = '#ffe2d6';
+    ctx.fillText(blockedText, px, py + 0.5);
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+    return;
+  }
 
   const tx = GRID_X + col * CELL_W;
   const ty = GRID_Y + row * CELL_H;

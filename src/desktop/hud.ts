@@ -18,6 +18,13 @@ import {
 } from '../data/campaigns';
 import { COMBO_DEFS } from '../data/combos';
 import {
+  CONCRETE_DEV_MAP_ARCHETYPES,
+  DEV_MAP_ARCHETYPE_MAP,
+  DEV_MAP_ARCHETYPES,
+  formatMapSeed,
+  randomDevMapSeed
+} from '../data/devMapGenerator';
+import {
   FORGE_COST_COINS,
   formatGearStats,
   GEAR_LIST,
@@ -68,6 +75,7 @@ import { assets } from '../render/assets';
 import {
   BuildingId,
   ComboId,
+  DevMapArchetypeId,
   HeroId,
   MapTheme,
   TroopClassId,
@@ -96,6 +104,8 @@ export class HudManager {
   private mpDifficulty: 'normal' | 'hard' = 'normal';
   private mpVariant: PvpModeVariant = 'skirmish';
   private mpMapTheme: MapTheme = 'frontier_bastion';
+  private devMapArchetype: DevMapArchetypeId = 'random';
+  private devMapSeed: number | null = null;
   private armoryHeroId: HeroId = 'guanyu';
   private armoryFilter: 'all' | GearSlot = 'all';
   private mp = new MultiplayerManager();
@@ -237,6 +247,10 @@ export class HudManager {
   private elMpSiegeSelector = document.getElementById('mp-siege-selector')!;
   private elMpSiegeDef = document.getElementById('mp-siege-def') as HTMLButtonElement;
   private elMpSiegeAtk = document.getElementById('mp-siege-atk') as HTMLButtonElement;
+  private elMpDevMapBar = document.getElementById('mp-dev-map-bar')!;
+  private elMpDevMapSelector = document.getElementById('mp-dev-map-selector')!;
+  private elBtnMpDevReroll = document.getElementById('btn-mp-dev-reroll') as HTMLButtonElement;
+  private elMpDevSeedLabel = document.getElementById('mp-dev-seed-label')!;
   private elMpMapBarWrap = document.getElementById('mp-map-bar-wrap')!;
   private elMpMapSelector = document.getElementById('mp-map-selector')!;
   private elBtnStartPvpAi = document.getElementById('btn-start-pvp-ai') as HTMLButtonElement;
@@ -270,6 +284,7 @@ export class HudManager {
   // Development Era Milestone Banner
   private elDevEraBanner = document.getElementById('dev-era-banner')!;
   private elDevEraBadge = document.getElementById('dev-era-badge')!;
+  private elDevMapPill = document.getElementById('dev-map-pill')!;
   private elDevEraGoal = document.getElementById('dev-era-goal')!;
   private elDevEraRival = document.getElementById('dev-era-rival')!;
   private elBtnDevReclaim = document.getElementById('btn-dev-reclaim') as HTMLButtonElement;
@@ -312,6 +327,12 @@ export class HudManager {
   private elBtnSiegeDef = document.getElementById('btn-siege-def') as HTMLButtonElement;
   private elBtnSiegeAtk = document.getElementById('btn-siege-atk') as HTMLButtonElement;
   private elBtnSiegeLaunch = document.getElementById('btn-siege-launch') as HTMLButtonElement;
+  private elDevMapPicker = document.getElementById('dev-map-picker')!;
+  private elDevMapChips = document.getElementById('dev-map-chips')!;
+  private elBtnDevSeedReroll = document.getElementById('btn-dev-seed-reroll') as HTMLButtonElement;
+  private elDevSeedLabel = document.getElementById('dev-seed-label')!;
+  private elBtnDevShowcasePvp = document.getElementById('btn-dev-showcase-pvp') as HTMLButtonElement;
+  private elBtnDevShowcaseLaunch = document.getElementById('btn-dev-showcase-launch') as HTMLButtonElement;
   private elBtnAutoUpgrade = document.getElementById('btn-auto-upgrade') as HTMLButtonElement;
   private elPvpRaidBar = document.getElementById('pvp-raid-bar')!;
   private elRaidLaneBtns = document.getElementById('raid-lane-btns')!;
@@ -430,7 +451,9 @@ export class HudManager {
   private elPauseOptAuto = document.getElementById('pause-opt-autocollect') as HTMLButtonElement;
   private elBtnPauseSettings = document.getElementById('btn-pause-settings') as HTMLButtonElement;
   private elBtnPauseAchievements = document.getElementById('btn-pause-achievements') as HTMLButtonElement;
+  private elBtnPauseRerollMap = document.getElementById('btn-pause-reroll-map') as HTMLButtonElement;
   private elBtnPauseQuitApp = document.getElementById('btn-pause-quit-app') as HTMLButtonElement;
+  private elBtnResultRerollMap = document.getElementById('btn-result-reroll-map') as HTMLButtonElement;
 
   // Lobby v3.0 Studio Chrome
   private elBtnTitleAchievements = document.getElementById('btn-title-achievements') as HTMLButtonElement;
@@ -513,6 +536,7 @@ export class HudManager {
     this.bindMultiplayer();
     this.buildMpMapSelector();
     this.buildMpSiegeSelector();
+    this.buildDevMapPickers();
     this.buildRivalEmotes();
     this.buildTitleHeroStrip();
     this.buildCodex();
@@ -617,6 +641,8 @@ export class HudManager {
     const isTauri = steamBridge.isTauriDesktop();
     this.elBtnPauseQuitApp.classList.toggle('hidden', !isTauri);
     this.elBtnTitleQuit.classList.toggle('hidden', !isTauri);
+    const canRerollDevMap = this.game.gameMode === 'development' && this.game.pvpMode === 'pvp_ai';
+    this.elBtnPauseRerollMap.classList.toggle('hidden', !canRerollDevMap);
   }
 
   refreshSettingsView(): void {
@@ -739,10 +765,72 @@ export class HudManager {
     if (this.tooltipSource === 'ui') return;
     const hit = this.game.getHoverEntityAt(worldX, worldY);
     if (!hit) {
-      // Hovering a special terrain tile or wasteland/fertile plot shows exact Terrain x Unit combat modifiers!
+      // Hovering a carved void tile, ancient bridge, special terrain tile, or wasteland/fertile plot!
       const cell = this.game.worldToCell(worldX, worldY);
       const tile = cell ? this.game.tiles[cell.row]?.[cell.col] : undefined;
-      if (tile && (tile.wasteland || tile.fertile || tile.terrain !== 'plain')) {
+      const en = getLocale() === 'en-US';
+      if (tile && tile.playable === false) {
+        const vk = tile.voidKind ?? 'cliff';
+        const title =
+          vk === 'deep_water'
+            ? en
+              ? '🌊 Deep River Bay'
+              : '🌊 深水江湾'
+            : vk === 'ravine'
+            ? en
+              ? '🌲 Deep Forest Ravine'
+              : '🌲 密林深涧'
+            : en
+            ? '⛰ Sheer Cliff Wall'
+            : '⛰ 险峻绝壁';
+        const tag =
+          vk === 'deep_water'
+            ? en
+              ? 'Water Barrier'
+              : '天然水障'
+            : vk === 'ravine'
+            ? en
+              ? 'Natural Barrier'
+              : '天然险障'
+            : en
+            ? 'Impassable'
+            : '不可通行/建造';
+        const desc =
+          vk === 'deep_water'
+            ? en
+              ? 'Natural deep-water boundary shaping this historical war map. Ground units cannot cross and structures cannot be built here.'
+              : '构成非矩形历史古战图的天然水域边界：不可建造设施，陆军需经由古渡桥道绕行渡越。'
+            : vk === 'ravine'
+            ? en
+              ? 'Dense valley ravine that naturally divides battle fronts. Impassable and non-buildable.'
+              : '天然险峻林涧沟壑，自然分割各路战线：不可通行亦不可建造。'
+            : en
+            ? 'Steep mountain cliff wall forming natural choke points. Impassable and non-buildable.'
+            : '天然绝壁关隘，不可通行或建造，利用峡口高地与咽喉布阵可一夫当关！';
+        const html = `
+          <div class="tt-head">
+            <span class="tt-title">${title}</span>
+            <span class="tt-tag">${tag}</span>
+          </div>
+          <div class="tt-desc">· ${desc}</div>
+        `;
+        this.showTooltipAt(clientX, clientY, html, 'field');
+      } else if (tile && tile.hasBridge) {
+        const meta = TERRAIN_META[tile.terrain];
+        const html = `
+          <div class="tt-head">
+            <span class="tt-title">${en ? '🌉 Ancient Bridge Crossing' : '🌉 古渡桥道'}</span>
+            <span class="tt-tag">${en ? '+8% Move Speed' : '全速通行 +8%'}</span>
+          </div>
+          <div class="tt-desc">· ${
+            en
+              ? 'Key strategic crossing: infantry, cavalry, and siege units march across at +8% movement speed.'
+              : '兵家必争咽喉渡桥：步骑全军可全速畅行过桥（移速 +8%），桥头设伏极易重创敌军！'
+          }</div>
+          ${meta.rules.map((r) => `<div class="tt-desc">· ${r}</div>`).join('')}
+        `;
+        this.showTooltipAt(clientX, clientY, html, 'field');
+      } else if (tile && (tile.wasteland || tile.fertile || tile.terrain !== 'plain')) {
         const meta = TERRAIN_META[tile.terrain];
         const extraHtml = tile.wasteland
           ? `<div class="tt-synergy">🌱 荒地待开垦：左键直接点击免费开垦，立即获得 +45粮/+15铁 并化为【沃土良田 (+35%产)】！</div>`
@@ -1004,18 +1092,50 @@ export class HudManager {
 
   private enterDevelopmentBattle(
     rival: 'ai' | 'p2p_host' | 'p2p_guest',
-    opts?: { difficulty?: 'normal' | 'hard'; rivalName?: string; mapTheme?: MapTheme }
+    opts?: {
+      difficulty?: 'normal' | 'hard';
+      rivalName?: string;
+      mapTheme?: MapTheme;
+      devMapArchetype?: DevMapArchetypeId;
+      devMapSeed?: number | null;
+    }
   ): void {
     sound.unlock();
     sound.startBgm();
     this.hideAllOverlaysForBattle();
+    const arch = opts?.devMapArchetype ?? this.devMapArchetype;
+    const seed = opts?.devMapSeed !== undefined ? opts.devMapSeed : this.devMapSeed;
+    this.game.setDevMapSelection(arch, seed);
     this.game.startDevelopmentMode(rival, opts?.difficulty ?? this.mpDifficulty, {
       rivalName: opts?.rivalName,
-      mapTheme: opts?.mapTheme ?? this.mpMapTheme
+      mapTheme: opts?.mapTheme ?? this.mpMapTheme,
+      devMapArchetype: arch,
+      ...(seed !== null ? { devMapSeed: seed } : {})
     });
+    this.lastDevEraKey = '';
+    this.lastRadarMetaKey = '';
     this.syncPvpChrome();
     this.syncSystemPause();
     this.syncTutorialBanner();
+  }
+
+  private restartDevWithFreshMap(): void {
+    sound.unlock();
+    const prevSeed = this.game.activeDevMap?.seed ?? -1;
+    let nextSeed = randomDevMapSeed();
+    for (let i = 0; i < 6 && nextSeed === prevSeed; i++) {
+      nextSeed = randomDevMapSeed();
+    }
+    this.devMapSeed = null;
+    this.buildDevMapPickers();
+    this.enterDevelopmentBattle('ai', {
+      difficulty: this.game.pvpDifficulty,
+      devMapArchetype: this.devMapArchetype,
+      devMapSeed: nextSeed
+    });
+    // Keep selection seed auto-random so future restarts continue rolling fresh maps
+    this.game.setDevMapSelection(this.devMapArchetype, null);
+    sound.playDrum();
   }
 
   private enterPvpBattle(
@@ -1606,10 +1726,37 @@ export class HudManager {
       sound.unlock();
       this.hideAllOverlaysForBattle();
       this.game.restartCurrentMatch();
+      this.lastDevEraKey = '';
+      this.lastRadarMetaKey = '';
       this.syncPvpChrome();
       this.syncSystemPause();
       this.syncTutorialBanner();
       sound.playDrum();
+    });
+    this.elBtnPauseRerollMap.addEventListener('click', () => {
+      this.restartDevWithFreshMap();
+    });
+    this.elBtnResultRerollMap.addEventListener('click', () => {
+      this.restartDevWithFreshMap();
+    });
+    const handleDevSeedReroll = (): void => {
+      sound.unlock();
+      let next = randomDevMapSeed();
+      if (this.devMapSeed !== null && next === this.devMapSeed) {
+        next = randomDevMapSeed();
+      }
+      this.devMapSeed = next;
+      this.game.setDevMapSelection(this.devMapArchetype, this.devMapSeed);
+      this.buildDevMapPickers();
+      sound.playClick();
+    };
+    this.elBtnDevSeedReroll.addEventListener('click', handleDevSeedReroll);
+    this.elBtnMpDevReroll.addEventListener('click', handleDevSeedReroll);
+    this.elBtnDevShowcaseLaunch.addEventListener('click', () => {
+      this.enterDevelopmentBattle('ai', { difficulty: this.mpDifficulty });
+    });
+    this.elBtnDevShowcasePvp.addEventListener('click', () => {
+      this.openMultiplayerModal('online', 'development');
     });
     document.getElementById('btn-pause-exit')!.addEventListener('click', () => {
       sound.unlock();
@@ -1957,6 +2104,10 @@ export class HudManager {
         applyI18nToDocument(document);
         this.syncSettingsUi();
         this.updateTitleRecord();
+        this.buildDevMapPickers();
+        this.renderTitleShowcase();
+        this.lastDevEraKey = '';
+        this.lastRadarMetaKey = '';
         if (!this.elModalAchievements.classList.contains('hidden')) {
           this.renderAchievementsModal();
         }
@@ -2230,15 +2381,73 @@ export class HudManager {
     this.elMpVarDev.classList.toggle('active', variant === 'development');
     this.elMpVarSiege.classList.toggle('active', variant === 'siege');
     this.elMpSiegeBar.classList.toggle('hidden', variant !== 'siege');
-    this.elMpMapBarWrap.classList.toggle('hidden', variant === 'siege');
+    this.elMpDevMapBar.classList.toggle('hidden', variant !== 'development');
+    this.elMpMapBarWrap.classList.toggle('hidden', variant !== 'skirmish');
     this.syncSiegeRoleButtons();
     const sc = getSiegeScenario(this.siegeScenarioId);
+    const devMeta = DEV_MAP_ARCHETYPE_MAP[this.devMapArchetype];
+    const en = getLocale() === 'en-US';
+    const devLabel = en ? devMeta.nameEn : devMeta.nameZh;
     this.elBtnStartPvpAi.textContent =
       variant === 'siege'
         ? `🏯 立即出征 · ${sc.shortName}（${this.siegeRole === 'defender' ? '我守城' : '我攻城'}）`
         : variant === 'development'
-        ? '🌾 立即开局 · 从0发展模式（vs 电脑）'
+        ? en
+          ? `🌾 Launch · ${devLabel} (vs AI)`
+          : `🌾 立即开局 · ${devLabel}（vs 电脑）`
         : '⚔ 立即开战 · 1v1 人机对决';
+  }
+
+  private buildDevMapPickers(): void {
+    const en = getLocale() === 'en-US';
+    const seedTxt =
+      this.devMapSeed !== null
+        ? `#${formatMapSeed(this.devMapSeed)}`
+        : en
+        ? t('lobby.devMapRandom')
+        : '每局随机';
+    this.elDevSeedLabel.textContent = seedTxt;
+    this.elMpDevSeedLabel.textContent = seedTxt;
+    const selMeta = DEV_MAP_ARCHETYPE_MAP[this.devMapArchetype];
+    const selName = en ? selMeta.nameEn : selMeta.nameZh;
+    this.elBtnDevShowcaseLaunch.textContent = en
+      ? `🌾 Start · ${selName}`
+      : `🌾 立即开局 · ${selName}`;
+    this.elBtnDevShowcasePvp.textContent = en ? '🌐 Online Room' : '🌐 联机大厅';
+
+    const renderContainer = (container: HTMLElement, isLobby: boolean): void => {
+      container.innerHTML = '';
+      for (const def of DEV_MAP_ARCHETYPES) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `${isLobby ? 'dev-map-chip' : 'mp-map-btn dev-mp-chip'}${
+          this.devMapArchetype === def.id ? ' active' : ''
+        }`;
+        btn.dataset.arch = def.id;
+        btn.title = `${en ? def.nameEn : def.nameZh}：${en ? def.descEn : def.descZh}`;
+        btn.textContent = `${def.icon} ${en ? def.shortEn : def.nameZh}`;
+        btn.addEventListener('click', () => {
+          sound.unlock();
+          this.devMapArchetype = def.id;
+          if (def.id === 'random') {
+            this.devMapSeed = null;
+          }
+          this.game.setDevMapSelection(this.devMapArchetype, this.devMapSeed);
+          this.buildDevMapPickers();
+          if (this.mpVariant === 'development') {
+            this.setMpVariant('development');
+          }
+          if (this.showcaseMode === 'development') {
+            this.renderTitleShowcase();
+          }
+          sound.playClick();
+        });
+        container.appendChild(btn);
+      }
+    };
+
+    renderContainer(this.elDevMapChips, true);
+    renderContainer(this.elMpDevMapSelector, false);
   }
 
   private syncSiegeRoleButtons(): void {
@@ -2813,6 +3022,10 @@ export class HudManager {
       const isHost = info.role === 'host';
       const rivalName = isHost ? '好友统帅 (客)' : '房主统帅 (主)';
       const siegeSc = getSiegeScenario(this.siegeScenarioId);
+      const devSyncSeed =
+        this.mpVariant === 'development' && isHost
+          ? this.devMapSeed ?? randomDevMapSeed()
+          : this.devMapSeed;
       this.mp.sendCommand({
         type: 'ready',
         playerName: this.game.localCommanderName || (isHost ? '房主统帅' : '好友统帅'),
@@ -2822,6 +3035,12 @@ export class HudManager {
           ? {
               siegeScenarioId: this.siegeScenarioId,
               siegeHostRole: this.siegeRole
+            }
+          : {}),
+        ...(this.mpVariant === 'development'
+          ? {
+              devMapArchetype: this.devMapArchetype,
+              ...(devSyncSeed !== null ? { devMapSeed: devSyncSeed } : {})
             }
           : {}),
         sentAt: Date.now()
@@ -2840,7 +3059,9 @@ export class HudManager {
       } else if (this.mpVariant === 'development') {
         this.enterDevelopmentBattle(isHost ? 'p2p_host' : 'p2p_guest', {
           rivalName,
-          mapTheme: this.mpMapTheme
+          mapTheme: this.mpMapTheme,
+          devMapArchetype: this.devMapArchetype,
+          devMapSeed: devSyncSeed
         });
       } else {
         this.enterPvpBattle(isHost ? 'pvp_host' : 'pvp_guest', {
@@ -3224,7 +3445,47 @@ export class HudManager {
     });
 
     this.elShowcaseGrid.innerHTML = '';
+    this.elShowcaseGrid.classList.toggle('dev-6col', this.showcaseMode === 'development');
     this.elSiegeShowcaseBar.classList.toggle('hidden', this.showcaseMode !== 'siege');
+    this.elDevMapPicker.classList.toggle('hidden', this.showcaseMode !== 'development');
+
+    if (this.showcaseMode === 'development') {
+      const en = getLocale() === 'en-US';
+      this.elShowcaseBgmHint.textContent = en
+        ? '🗺 6 procedural non-rectangular Three Kingdoms battlefields (22–28 cols) — cliffs, river bends, bridges & BFS pathing!'
+        : '🗺 六大三国非矩形程序化古战图（22~28格动态地貌）：绝壁峡谷·曲水渡桥·流场寻路，每局随机不同！';
+      this.buildDevMapPickers();
+
+      for (const archId of CONCRETE_DEV_MAP_ARCHETYPES) {
+        const def = DEV_MAP_ARCHETYPE_MAP[archId];
+        const card = document.createElement('button');
+        const isSelected = this.devMapArchetype === archId;
+        card.className = `sc-map-card sc-dev-card${isSelected ? ' selected' : ''}`;
+        card.title = `${en ? def.nameEn : def.nameZh}：${en ? def.descEn : def.descZh}`;
+        card.innerHTML = `
+          <div class="sc-thumb-wrap">
+            <img src="${base}assets/map/${mapFile(def.mapTheme)}" alt="${en ? def.nameEn : def.nameZh}" loading="lazy" />
+            <span class="sc-badge">${def.icon} ${en ? def.shortEn : def.shortZh}</span>
+          </div>
+          <div class="sc-body">
+            <div class="sc-title">${en ? def.nameEn : def.nameZh}</div>
+            <div class="sc-bgm">${en ? def.descEn : def.descZh}</div>
+          </div>
+        `;
+        card.addEventListener('click', () => {
+          this.devMapArchetype = archId;
+          this.game.setDevMapSelection(this.devMapArchetype, this.devMapSeed);
+          this.buildDevMapPickers();
+          this.enterDevelopmentBattle('ai', {
+            difficulty: this.mpDifficulty,
+            devMapArchetype: archId,
+            devMapSeed: this.devMapSeed
+          });
+        });
+        this.elShowcaseGrid.appendChild(card);
+      }
+      return;
+    }
 
     if (this.showcaseMode === 'siege') {
       const selSc = getSiegeScenario(this.siegeScenarioId);
@@ -3625,12 +3886,20 @@ export class HudManager {
         <span>歼敌：<b>${this.game.totalKills}</b></span>
       `
           : isDev
-        ? `
+        ? (() => {
+            const devInfo = this.game.getActiveDevMapInfo();
+            const en = getLocale() === 'en-US';
+            const mapChip = devInfo
+              ? `<span>${en ? 'War Map' : '古战图'}：<b>🗺 ${en ? devInfo.nameEn : devInfo.nameZh} #${devInfo.seedCode}</b></span>`
+              : '';
+            return `
+        ${mapChip}
         <span>发展阶段：<b>阶段 ${this.game.developmentEra}/3</b></span>
         <span>开垦沃土：<b>${this.game.reclaimedCount} 块</b></span>
         <span>派兵奇袭：<b>${this.game.raidsSent}</b></span>
         <span>歼敌：<b>${this.game.totalKills}</b></span>
-      `
+      `;
+          })()
         : isTrial
         ? `
         <span>试炼计时：<b>⏱ ${formatMinSec(this.game.trialElapsedSec)}</b></span>
@@ -3717,6 +3986,7 @@ export class HudManager {
       const hasNext =
         !inPvp && !isTrial && !isEndless && won && CAMPAIGNS.some((c) => c.index === this.game.campaign.index + 1);
       this.elBtnNextCamp.classList.toggle('hidden', !hasNext);
+      this.elBtnResultRerollMap.classList.toggle('hidden', !(isDev && this.game.pvpMode === 'pvp_ai'));
       this.elModalResult.classList.remove('hidden');
       this.syncTutorialBanner();
     } else {
@@ -4000,13 +4270,32 @@ export class HudManager {
     const houndOk = houndChk ? houndChk.ok : false;
     const houndCnt = houndChk ? houndChk.activeCount : 0;
     const houndMax = houndChk ? houndChk.maxCount : 2;
-    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${rivalEra}|${remWaste}|${dualBase ? 1 : 0}|${spyRevealInt}|${cavCdInt}|${cavOk ? 1 : 0}|${spyCdInt}|${spyOk ? 1 : 0}|${houndCdInt}|${houndOk ? 1 : 0}|${houndCnt}/${houndMax}`;
+    const devInfo = this.game.getActiveDevMapInfo();
+    const en = getLocale() === 'en-US';
+    const mapKey = devInfo ? `${devInfo.archetype}:${devInfo.seedCode}:${en ? 'en' : 'zh'}` : '';
+    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${rivalEra}|${remWaste}|${dualBase ? 1 : 0}|${spyRevealInt}|${cavCdInt}|${cavOk ? 1 : 0}|${spyCdInt}|${spyOk ? 1 : 0}|${houndCdInt}|${houndOk ? 1 : 0}|${houndCnt}/${houndMax}|${mapKey}`;
     if (key === this.lastDevEraKey) return;
     this.lastDevEraKey = key;
 
     this.elDevEraBanner.classList.remove('hidden');
     this.elDevEraBanner.classList.toggle('era-3', info.era === 3);
     this.elDevEraBadge.textContent = `🌾 ${info.title}`;
+    if (devInfo) {
+      const compactEn = devInfo.nameEn
+        .replace(/\b(Hourglass|Slanted|Serpentine)\s+/g, '')
+        .replace('River Archipelago', 'Shoals')
+        .replace('River Bend', 'Bend')
+        .replace('Twin Passes', 'Passes');
+      this.elDevMapPill.classList.remove('hidden');
+      this.elDevMapPill.textContent = en
+        ? `🗺 ${compactEn} #${devInfo.seedCode}`
+        : `🗺 ${devInfo.nameZh} #${devInfo.seedCode}`;
+      this.elDevMapPill.title = en
+        ? `${devInfo.nameEn} (#${devInfo.seedCode}) · ${devInfo.gridCols}-col Theater — ${devInfo.subtitleEn}`
+        : `${devInfo.nameZh}（图号 #${devInfo.seedCode} · ${devInfo.gridCols}格古战图）— ${devInfo.subtitleZh}`;
+    } else {
+      this.elDevMapPill.classList.add('hidden');
+    }
     this.elDevEraGoal.textContent = info.goalText;
     this.elDevEraRival.classList.remove('hidden');
     this.elDevEraRival.textContent = `对手 E${rivalEra}`;
@@ -4089,12 +4378,34 @@ export class HudManager {
     const spyRevealInt = dualBase ? Math.ceil(this.game.spyRevealTimer) : 0;
     const spyCdInt = spyChk ? Math.ceil(spyChk.cooldown) : 0;
     const spyOk = spyChk ? spyChk.ok : false;
-    const metaKey = `${this.game.gridCols}|${dualBase ? 1 : 0}|${isOverview ? 1 : 0}|${spyRevealInt}|${spyCdInt}|${spyOk ? 1 : 0}`;
+    const devInfo = this.game.getActiveDevMapInfo();
+    const en = getLocale() === 'en-US';
+    const mapTag = devInfo ? `${devInfo.archetype}:${devInfo.seedCode}:${en ? 'en' : 'zh'}` : '';
+    const metaKey = `${this.game.gridCols}|${dualBase ? 1 : 0}|${isOverview ? 1 : 0}|${spyRevealInt}|${spyCdInt}|${spyOk ? 1 : 0}|${mapTag}`;
     if (metaKey !== this.lastRadarMetaKey) {
       this.lastRadarMetaKey = metaKey;
-      this.elRadarTitle.textContent = dualBase
-        ? '🗺 实景舆图 · 26格双营'
-        : `🗺 实景舆图 · ${this.game.gridCols}格沙盘`;
+      if (devInfo) {
+        const compactEn = devInfo.nameEn
+          .replace(/\b(Hourglass|Slanted|Serpentine)\s+/g, '')
+          .replace('River Archipelago', 'Shoals')
+          .replace('River Bend', 'Bend')
+          .replace('Twin Passes', 'Passes');
+        this.elRadarTitle.textContent = en
+          ? `🗺 ${compactEn} · #${devInfo.seedCode}`
+          : `🗺 ${devInfo.nameZh} · #${devInfo.seedCode}`;
+        this.elRadarTitle.title = en
+          ? `${devInfo.nameEn} (#${devInfo.seedCode}) · ${devInfo.gridCols}-col Theater — ${devInfo.subtitleEn}`
+          : `${devInfo.nameZh}（图号 #${devInfo.seedCode} · ${devInfo.gridCols}格古战图）— ${devInfo.subtitleZh}`;
+      } else {
+        this.elRadarTitle.textContent = dualBase
+          ? en
+            ? `🗺 War Map · ${this.game.gridCols}c`
+            : `🗺 实景舆图 · ${this.game.gridCols}格双营`
+          : en
+          ? `🗺 Sandtable · ${this.game.gridCols}c`
+          : `🗺 实景舆图 · ${this.game.gridCols}格沙盘`;
+        this.elRadarTitle.title = '';
+      }
 
       if (dualBase && spyChk) {
         this.elBtnCamExtra.classList.remove('active');

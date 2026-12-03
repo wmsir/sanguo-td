@@ -14,12 +14,16 @@ import {
 } from '../data/buildings';
 import {
   ALL_HERO_IDS,
-  buildDevelopmentTerrain26,
   CAMPAIGNS,
-  DEV_DUAL_BASE_COLS,
   MAP_THEME_DEFS,
   TRIAL_CAMPAIGN
 } from '../data/campaigns';
+import {
+  generateDevBattleMap,
+  isDevMapArchetypeId,
+  isTilePassableForGround,
+  randomDevMapSeed
+} from '../data/devMapGenerator';
 import { COMBO_DEFS } from '../data/combos';
 import { HERO_DEFS } from '../data/heroes';
 import {
@@ -45,6 +49,9 @@ import {
   ComboDef,
   ComboId,
   CommanderSkillId,
+  ConcreteDevMapArchetype,
+  DevGeneratedMap,
+  DevMapArchetypeId,
   DisplaySettings,
   EarlyWaveStatus,
   EmoteBannerState,
@@ -91,6 +98,7 @@ import {
   TroopOrder,
   TroopQuickActionKind,
   TutorialHint,
+  VoidTerrainKind,
   WaveDef
 } from '../types';
 import { sound } from './audio';
@@ -663,6 +671,12 @@ export class GameEngine {
   // v2.1 Four-Mode System, Distinct River/Mountain Maps, Development Mode & Auto-Loot
   gameMode: GameMode = 'defense';
   selectedMapTheme: MapTheme = 'loess_pass';
+  /** v3.1 Procedural Non-Rectangular Historical War Map (active only in Development Mode) */
+  activeDevMap: DevGeneratedMap | null = null;
+  selectedDevMapArchetype: DevMapArchetypeId = 'random';
+  selectedDevMapSeed: number | null = null;
+  private terrainDistToEast: number[][] = [];
+  private terrainDistToWest: number[][] = [];
   developmentEra: DevelopmentEra = 1;
   reclaimedCount = 0;
   readonly reclaimTarget = 3;
@@ -1007,7 +1021,9 @@ export class GameEngine {
   }
 
   jumpToEnemyBase(instant = false): void {
-    const focusX = this.isDualBaseMode() ? GRID_X + 21.5 * CELL_W : this.enemyFortressX - 180;
+    const focusX = this.isDualBaseMode()
+      ? GRID_X + Math.max(12, this.gridCols - 4.5) * CELL_W
+      : this.enemyFortressX - 180;
     this.centerCameraOnWorldPos(focusX, STAGE_H / 2, instant);
   }
 
@@ -1594,7 +1610,29 @@ export class GameEngine {
     if (this.rallyPlacementClass !== null) {
       const meta = TROOP_CLASS_META[this.rallyPlacementClass];
       if (cell) {
+        const tile = this.tiles[cell.row]?.[cell.col];
         const pos = this.cellCenter(cell.row, cell.col);
+        if (tile && tile.playable === false) {
+          const voidHint = this.getVoidTerrainHint(tile.voidKind);
+          return {
+            cursor: 'not-allowed',
+            kind: 'place_bad',
+            x: pos.x,
+            y: pos.y,
+            label: voidHint.label,
+            color: voidHint.color
+          };
+        }
+        if (tile && tile.terrain === 'mountain') {
+          return {
+            cursor: 'not-allowed',
+            kind: 'place_bad',
+            x: pos.x,
+            y: pos.y,
+            label: '⛰ 险峰峭壁不可设集结旗',
+            color: '#cbd5e1'
+          };
+        }
         return {
           cursor: 'crosshair',
           kind: 'reposition',
@@ -1612,9 +1650,39 @@ export class GameEngine {
       };
     }
     if (this.repositionHeroUid !== null) {
+      if (cell) {
+        const tile = this.tiles[cell.row]?.[cell.col];
+        if (tile && tile.playable === false) {
+          const pos = this.cellCenter(cell.row, cell.col);
+          const voidHint = this.getVoidTerrainHint(tile.voidKind);
+          return {
+            cursor: 'not-allowed',
+            kind: 'place_bad',
+            x: pos.x,
+            y: pos.y,
+            label: voidHint.label,
+            color: voidHint.color
+          };
+        }
+      }
       return { cursor: 'crosshair', kind: 'reposition' };
     }
     if (this.selection) {
+      if (cell) {
+        const tile = this.tiles[cell.row]?.[cell.col];
+        if (tile && tile.playable === false) {
+          const pos = this.cellCenter(cell.row, cell.col);
+          const voidHint = this.getVoidTerrainHint(tile.voidKind);
+          return {
+            cursor: 'not-allowed',
+            kind: 'place_bad',
+            x: pos.x,
+            y: pos.y,
+            label: voidHint.label,
+            color: voidHint.color
+          };
+        }
+      }
       const ok = cell ? this.canPlaceSelectionOnTile(cell.row, cell.col) : false;
       return { cursor: ok ? 'crosshair' : 'not-allowed', kind: ok ? 'place_ok' : 'place_bad' };
     }
@@ -1660,6 +1728,18 @@ export class GameEngine {
     }
     if (cell) {
       const tile = this.tiles[cell.row]?.[cell.col];
+      if (tile && tile.playable === false) {
+        const pos = this.cellCenter(cell.row, cell.col);
+        const voidHint = this.getVoidTerrainHint(tile.voidKind);
+        return {
+          cursor: 'not-allowed',
+          kind: 'none',
+          x: pos.x,
+          y: pos.y,
+          label: voidHint.label,
+          color: voidHint.color
+        };
+      }
       if (tile?.wasteland && tile.occupantKind === 'none') {
         const pos = this.cellCenter(cell.row, cell.col);
         return {
@@ -1669,6 +1749,17 @@ export class GameEngine {
           y: pos.y,
           label: '🌱 点击开垦 +45粮/+15铁',
           color: '#7ef2a6'
+        };
+      }
+      if (tile?.hasBridge) {
+        const pos = this.cellCenter(cell.row, cell.col);
+        return {
+          cursor: 'default',
+          kind: 'none',
+          x: pos.x,
+          y: pos.y,
+          label: '🌉 古渡桥道（全军可畅行）',
+          color: '#ffd166'
         };
       }
     }
@@ -1735,14 +1826,33 @@ export class GameEngine {
   }
 
   private initOutposts(): void {
-    if (this.gridCols >= DEV_DUAL_BASE_COLS) {
-      const p1 = this.cellCenter(1, 10);
-      const p2 = this.cellCenter(2, 12);
-      const p3 = this.cellCenter(3, 15);
+    if (this.activeDevMap && this.activeDevMap.outpostCells.length > 0) {
+      this.outposts = this.activeDevMap.outpostCells.map((oc, idx) => {
+        const pos = this.cellCenter(oc.row, oc.col);
+        return {
+          id: idx + 1,
+          label: oc.label,
+          row: oc.row,
+          col: oc.col,
+          x: pos.x,
+          y: pos.y,
+          progress: 0,
+          owner: 'neutral'
+        };
+      });
+      return;
+    }
+    if (this.gridCols >= 20) {
+      const c1 = Math.max(6, Math.round(this.gridCols * 0.38));
+      const c2 = Math.max(c1 + 2, Math.round(this.gridCols * 0.48));
+      const c3 = Math.min(this.gridCols - 7, Math.round(this.gridCols * 0.58));
+      const p1 = this.cellCenter(1, c1);
+      const p2 = this.cellCenter(2, c2);
+      const p3 = this.cellCenter(3, c3);
       this.outposts = [
-        { id: 1, label: '西翼矿脉据点', row: 1, col: 10, x: p1.x, y: p1.y, progress: 0, owner: 'neutral' },
-        { id: 2, label: '中枢烽火要塞', row: 2, col: 12, x: p2.x, y: p2.y, progress: 0, owner: 'neutral' },
-        { id: 3, label: '东翼前哨据点', row: 3, col: 15, x: p3.x, y: p3.y, progress: 0, owner: 'neutral' }
+        { id: 1, label: '西翼矿脉据点', row: 1, col: c1, x: p1.x, y: p1.y, progress: 0, owner: 'neutral' },
+        { id: 2, label: '中枢烽火要塞', row: 2, col: c2, x: p2.x, y: p2.y, progress: 0, owner: 'neutral' },
+        { id: 3, label: '东翼前哨据点', row: 3, col: c3, x: p3.x, y: p3.y, progress: 0, owner: 'neutral' }
       ];
       return;
     }
@@ -1780,10 +1890,11 @@ export class GameEngine {
     this.rivalSpyDispatchTimer = 28.0;
     this.fogUpdateAccum = 0;
     this.lastCitadelAlertSec = -10;
+    const isDual = cols >= 20;
+    const fogStartCol = isDual ? Math.max(8, Math.floor(cols * 0.38)) : cols;
     this.fogGrid = Array.from({ length: ROWS }, () =>
-      Array.from({ length: cols }, (_, c) => (cols >= DEV_DUAL_BASE_COLS && c >= 10 ? 0 : 2) as FogLevel)
+      Array.from({ length: cols }, (_, c) => (isDual && c >= fogStartCol ? 0 : 2) as FogLevel)
     );
-    const isDual = cols >= DEV_DUAL_BASE_COLS;
     this.troopStates = this.createInitialTroopStates(isDual);
     this.activeFormation = isDual ? this.detectMatchingFormation() : null;
     this.rallyPlacementClass = null;
@@ -1845,13 +1956,24 @@ export class GameEngine {
       this.spyIntel.weakestRow >= 0 &&
       this.spyIntel.weakestRow < ROWS
     ) {
-      return this.spyIntel.weakestRow;
+      const intelRow = this.spyIntel.weakestRow;
+      if (isTilePassableForGround(this.tiles[intelRow]?.[0])) {
+        return intelRow;
+      }
     }
     const scoreFlankRow = (r: number): number => {
       let score = 0;
-      const maxCol = Math.min(this.gridCols - 1, 20);
-      for (let c = 5; c <= maxCol; c++) {
-        if (this.tiles[r]?.[c]?.terrain === 'water') score += 3;
+      // Strongly prefer outer flank lanes (0 / 4) when passable, else inner flanks (1 / 3)
+      if (r === 2) score += 6;
+      else if (r === 1 || r === 3) score += 2;
+      if (!isTilePassableForGround(this.tiles[r]?.[0])) score += 20;
+      const maxCol = Math.max(5, this.gridCols - 3);
+      for (let c = 4; c <= maxCol; c++) {
+        const t = this.tiles[r]?.[c];
+        if (!t) continue;
+        if (t.playable === false) score += 5;
+        else if (t.terrain === 'mountain') score += 4;
+        else if (t.terrain === 'water' && !t.hasBridge) score += 3;
       }
       for (const rb of this.rivalBuildings) {
         if (rb.hp > 0 && rb.row === r) score += 2;
@@ -1861,7 +1983,16 @@ export class GameEngine {
       }
       return score;
     };
-    return scoreFlankRow(0) <= scoreFlankRow(4) ? 0 : 4;
+    let bestRow = 0;
+    let bestScore = Infinity;
+    for (const r of [0, 4, 1, 3, 2]) {
+      const sc = scoreFlankRow(r);
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestRow = r;
+      }
+    }
+    return bestRow;
   }
 
   getTroopClassSummaries(): TroopClassSummary[] {
@@ -2181,13 +2312,21 @@ export class GameEngine {
     if (!preset) return;
 
     const classes: TroopClassId[] = ['cavalry', 'infantry', 'ranged'];
+    const maxRallyCol = Math.max(4, this.getPlayerBuildMaxCol());
+    const colScale = this.gridCols / 26;
     for (const cls of classes) {
       const st = this.troopStates[cls];
-      st.rallyCol = Math.max(1, Math.min(this.gridCols - 2, preset.rallyCols[cls]));
-      st.rallyRow =
+      const scaledCol = Math.max(
+        1,
+        Math.min(maxRallyCol, Math.round(preset.rallyCols[cls] * colScale))
+      );
+      const rawRow =
         presetId === 'heyi_flank' && cls === 'cavalry'
           ? this.resolveBestFlankRow()
           : Math.max(0, Math.min(ROWS - 1, preset.rallyRows[cls]));
+      const safeCell = this.findNearestPassableCell(rawRow, scaledCol, 1, maxRallyCol);
+      st.rallyCol = safeCell.col;
+      st.rallyRow = safeCell.row;
       st.rallyActive = true;
       st.pulseTimer = 1.4;
     }
@@ -2233,6 +2372,16 @@ export class GameEngine {
     const cls = this.rallyPlacementClass;
     if (!cls || !this.isDualBaseMode()) return false;
     if (row < 0 || row >= ROWS || col < 0 || col >= this.gridCols) return false;
+    const tile = this.tiles[row]?.[col];
+    if (!tile) return false;
+    if (tile.playable === false) {
+      this.showToast(this.getVoidTerrainHint(tile.voidKind).label, 2.2);
+      return false;
+    }
+    if (tile.terrain === 'mountain') {
+      this.showToast('⛰ 险峰峭壁不可设集结旗，请选择可通行战场格！', 2.2);
+      return false;
+    }
 
     const st = this.troopStates[cls];
     const meta = TROOP_CLASS_META[cls];
@@ -2305,10 +2454,420 @@ export class GameEngine {
     return this.findNearestEnemy(x, y, maxRange, ROWS);
   }
 
-  // ==================== v2.7 Stage Enemy Strategies, Dual-Base, Fog of War, Spy Recon & Radar Pings ====================
+  // ==================== v2.7–v3.1 Dual-Base War Maps, Fog of War, Smart Steering & Map Info ====================
 
   isDualBaseMode(): boolean {
-    return this.gameMode === 'development' && this.gridCols >= DEV_DUAL_BASE_COLS;
+    return this.gameMode === 'development' && (this.activeDevMap !== null || this.gridCols >= 20);
+  }
+
+  getPlayerBuildMaxCol(): number {
+    if (!this.isDualBaseMode()) return this.gridCols - 1;
+    return Math.min(this.gridCols - 8, Math.floor(this.gridCols * 0.62));
+  }
+
+  getRivalCampStartCol(): number {
+    if (!this.isDualBaseMode()) return Math.max(0, this.gridCols - 5);
+    return Math.max(this.getPlayerBuildMaxCol() + 2, this.gridCols - 6);
+  }
+
+  getHomeVisionMaxCol(): number {
+    if (!this.isDualBaseMode()) return this.gridCols - 1;
+    return Math.max(6, Math.min(8, Math.floor(this.gridCols * 0.34)));
+  }
+
+  setDevMapSelection(archetype: DevMapArchetypeId, seed: number | null = null): void {
+    this.selectedDevMapArchetype = isDevMapArchetypeId(archetype) ? archetype : 'random';
+    this.selectedDevMapSeed =
+      seed !== null && Number.isFinite(seed) ? (Math.floor(seed) >>> 0) : null;
+  }
+
+  getActiveDevMapInfo(): {
+    archetype: ConcreteDevMapArchetype;
+    seed: number;
+    seedCode: string;
+    nameZh: string;
+    nameEn: string;
+    subtitleZh: string;
+    subtitleEn: string;
+    gridCols: number;
+  } | null {
+    const m = this.activeDevMap;
+    if (!m) return null;
+    return {
+      archetype: m.archetype,
+      seed: m.seed,
+      seedCode: m.seedCode,
+      nameZh: m.nameZh,
+      nameEn: m.nameEn,
+      subtitleZh: m.subtitleZh,
+      subtitleEn: m.subtitleEn,
+      gridCols: m.gridCols
+    };
+  }
+
+  getVoidTerrainHint(voidKind?: VoidTerrainKind | null): { label: string; color: string } {
+    if (voidKind === 'deep_water') {
+      return { label: '🌊 深水江湾（不可建造）', color: '#7dd3fc' };
+    }
+    if (voidKind === 'ravine') {
+      return { label: '🌲 密林深涧（天然屏障）', color: '#86efac' };
+    }
+    return { label: '⛰ 险峻绝壁（不可通行/建造）', color: '#cbd5e1' };
+  }
+
+  isUnbridgedWaterTile(tile: TileState | undefined): boolean {
+    return Boolean(tile && tile.terrain === 'water' && !tile.hasBridge);
+  }
+
+  isCellPassableForGround(row: number, col: number): boolean {
+    if (row < 0 || row >= ROWS) return false;
+    if (col < 0) return isTilePassableForGround(this.tiles[row]?.[0]);
+    if (col >= this.gridCols) return isTilePassableForGround(this.tiles[row]?.[this.gridCols - 1]);
+    return isTilePassableForGround(this.tiles[row]?.[col]);
+  }
+
+  findNearestPassableCell(
+    targetRow: number,
+    targetCol: number,
+    minCol = 0,
+    maxCol = this.gridCols - 1
+  ): { row: number; col: number } {
+    const loC = Math.max(0, Math.min(this.gridCols - 1, minCol));
+    const hiC = Math.max(loC, Math.min(this.gridCols - 1, maxCol));
+    const clampedR = Math.max(0, Math.min(ROWS - 1, Math.round(targetRow)));
+    const clampedC = Math.max(loC, Math.min(hiC, Math.round(targetCol)));
+    if (this.isCellPassableForGround(clampedR, clampedC)) {
+      return { row: clampedR, col: clampedC };
+    }
+    let best = { row: clampedR, col: clampedC };
+    let bestDist = Infinity;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = loC; c <= hiC; c++) {
+        if (!this.isCellPassableForGround(r, c)) continue;
+        const d = Math.abs(r - clampedR) * 1.35 + Math.abs(c - clampedC);
+        if (d < bestDist) {
+          bestDist = d;
+          best = { row: r, col: c };
+        }
+      }
+    }
+    return best;
+  }
+
+  private rebuildTerrainFlowFields(): void {
+    const cols = this.gridCols;
+    const total = ROWS * cols;
+    const computeField = (goalCol: number): number[][] => {
+      const dist = new Float64Array(total);
+      dist.fill(Infinity);
+      const visited = new Uint8Array(total);
+      const idx = (r: number, c: number) => r * cols + c;
+
+      for (let r = 0; r < ROWS; r++) {
+        if (this.isCellPassableForGround(r, goalCol)) {
+          dist[idx(r, goalCol)] = 0;
+        }
+      }
+
+      const dirs: ReadonlyArray<[number, number, number]> = [
+        [0, 1, 1.0],
+        [0, -1, 1.0],
+        [1, 0, 1.08],
+        [-1, 0, 1.08]
+      ];
+
+      for (let iter = 0; iter < total; iter++) {
+        let bestU = -1;
+        let bestD = Infinity;
+        for (let i = 0; i < total; i++) {
+          if (!visited[i] && dist[i] < bestD) {
+            bestD = dist[i];
+            bestU = i;
+          }
+        }
+        if (bestU === -1) break;
+        visited[bestU] = 1;
+
+        const r = Math.floor(bestU / cols);
+        const c = bestU % cols;
+        const curTile = this.tiles[r]?.[c];
+        const enterPenalty =
+          (curTile && curTile.terrain === 'water' && !curTile.hasBridge ? 0.24 : 0) +
+          (this.activeDevMap && curTile && !curTile.hasRoad ? 0.05 : 0);
+
+        for (const [dr, dc, stepCost] of dirs) {
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr < 0 || nr >= ROWS || nc < 0 || nc >= cols) continue;
+          if (!this.isCellPassableForGround(nr, nc)) continue;
+          const v = idx(nr, nc);
+          if (visited[v]) continue;
+          const nd = bestD + stepCost + enterPenalty;
+          if (nd < dist[v]) {
+            dist[v] = nd;
+          }
+        }
+      }
+
+      return Array.from({ length: ROWS }, (_, r) =>
+        Array.from({ length: cols }, (_, c) => dist[idx(r, c)])
+      );
+    };
+
+    this.terrainDistToEast = computeField(Math.max(0, cols - 1));
+    this.terrainDistToWest = computeField(0);
+  }
+
+  /**
+   * Smart terrain-following lane selector for non-rectangular historical war maps.
+   * Ensures allies, enemies, bosses, spies, hounds, and melee heroes smoothly curve
+   * around sheer cliffs, deep water bays, ravines, and mountains with ZERO stuck units.
+   */
+  findPassableSteerRow(
+    currentRow: number,
+    currentCol: number,
+    dirX: 1 | -1,
+    preferredRow?: number
+  ): number {
+    const row = Math.max(0, Math.min(ROWS - 1, Math.floor(currentRow)));
+    const col = Math.max(0, Math.min(this.gridCols - 1, Math.floor(currentCol)));
+    const nextCol = col + dirX;
+    const look2Col = col + dirX * 2;
+    const field = dirX === 1 ? this.terrainDistToEast : this.terrainDistToWest;
+
+    const distAt = (r: number, c: number): number => {
+      if (r < 0 || r >= ROWS) return Infinity;
+      if (c < 0) return this.isCellPassableForGround(r, 0) ? 0 : Infinity;
+      if (c >= this.gridCols) return this.isCellPassableForGround(r, this.gridCols - 1) ? 0 : Infinity;
+      const v = field[r]?.[c];
+      if (v !== undefined) return v;
+      return this.isCellPassableForGround(r, c)
+        ? dirX === 1
+          ? this.gridCols - 1 - c
+          : c
+        : Infinity;
+    };
+
+    const vertClear = (fromR: number, toR: number, c: number): boolean => {
+      if (fromR === toR) return this.isCellPassableForGround(toR, c);
+      const step = toR > fromR ? 1 : -1;
+      for (let r = fromR + step; ; r += step) {
+        if (!this.isCellPassableForGround(r, c)) return false;
+        if (r === toR) break;
+      }
+      return true;
+    };
+
+    const curPassable = this.isCellPassableForGround(row, col);
+    if (!curPassable) {
+      let bestR = row;
+      let bestScore = Infinity;
+      for (let r = 0; r < ROWS; r++) {
+        if (!this.isCellPassableForGround(r, col) && !this.isCellPassableForGround(r, nextCol)) {
+          continue;
+        }
+        const d = Math.abs(r - row) * 2.0 + Math.min(distAt(r, col), distAt(r, nextCol)) * 0.25;
+        if (d < bestScore) {
+          bestScore = d;
+          bestR = r;
+        }
+      }
+      return bestR;
+    }
+
+    const nextPassable = this.isCellPassableForGround(row, nextCol);
+    const nextDist = distAt(row, nextCol);
+
+    if (nextPassable && Number.isFinite(nextDist)) {
+      // Honor desired flanking row smoothly when the step does not walk into a dead-end
+      if (preferredRow !== undefined && preferredRow !== row) {
+        const stepR = row + Math.sign(preferredRow - row);
+        if (
+          this.isCellPassableForGround(stepR, col) &&
+          this.isCellPassableForGround(stepR, nextCol) &&
+          distAt(stepR, nextCol) <= nextDist + 1.4
+        ) {
+          return stepR;
+        }
+      }
+
+      // Early 2-column corner lookahead so units curve organically around cliffs/massifs
+      const look2Blocked =
+        look2Col >= 0 &&
+        look2Col < this.gridCols &&
+        (!this.isCellPassableForGround(row, look2Col) || !Number.isFinite(distAt(row, look2Col)));
+      if (look2Blocked) {
+        let earlyRow = row;
+        let earlyScore = Infinity;
+        for (let r = 0; r < ROWS; r++) {
+          if (r === row) continue;
+          if (!vertClear(row, r, col) || !this.isCellPassableForGround(r, nextCol)) continue;
+          const d2 = distAt(r, nextCol);
+          if (!Number.isFinite(d2)) continue;
+          const sc =
+            d2 +
+            Math.abs(r - row) * 0.55 +
+            (preferredRow !== undefined ? Math.abs(r - preferredRow) * 0.25 : 0);
+          if (sc < earlyScore) {
+            earlyScore = sc;
+            earlyRow = r;
+          }
+        }
+        if (earlyRow !== row) return earlyRow;
+      }
+
+      return row;
+    }
+
+    // Immediate nextCol is blocked or dead-end: choose lowest-cost vertically reachable opening!
+    let bestRow = -1;
+    let bestScore = Infinity;
+    for (let r = 0; r < ROWS; r++) {
+      if (!vertClear(row, r, col) || !this.isCellPassableForGround(r, nextCol)) continue;
+      const d = distAt(r, nextCol);
+      if (!Number.isFinite(d)) continue;
+      const prefBias = preferredRow !== undefined ? Math.abs(r - preferredRow) * 0.25 : 0;
+      const sc = d + Math.abs(r - row) * 0.45 + prefBias + Math.abs(r - 2) * 0.04;
+      if (sc < bestScore) {
+        bestScore = sc;
+        bestRow = r;
+      }
+    }
+    if (bestRow >= 0) return bestRow;
+
+    // Deep concave pocket fallback: step toward adjacent row with smaller flow-field distance
+    let fallbackRow = row;
+    let fallbackDist = distAt(row, col);
+    for (const r of [row - 1, row + 1]) {
+      if (r < 0 || r >= ROWS) continue;
+      if (!this.isCellPassableForGround(r, col)) continue;
+      const d = distAt(r, col);
+      if (d < fallbackDist) {
+        fallbackDist = d;
+        fallbackRow = r;
+      }
+    }
+    return fallbackRow;
+  }
+
+  /**
+   * Advances a ground unit along `dirX` (+1 east, -1 west) while smoothly gliding
+   * vertically around carved cliffs, deep water bays, ravines, and mountain peaks.
+   */
+  private steerAroundImpassable(
+    unit: { x: number; y: number; row: number },
+    stepX: number,
+    dirX: 1 | -1,
+    steerSpeed: number,
+    dt: number,
+    preferredRow?: number,
+    yJitter = 0
+  ): void {
+    const rawCol = Math.floor((unit.x - GRID_X) / CELL_W);
+    const curCol = Math.max(0, Math.min(this.gridCols - 1, rawCol));
+    const curRow = Math.max(0, Math.min(ROWS - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
+
+    const targetRow = this.findPassableSteerRow(curRow, curCol, dirX, preferredRow);
+    const targetY = Math.max(
+      GRID_Y + 18,
+      Math.min(GRID_Y + ROWS * CELL_H - 18, GRID_Y + targetRow * CELL_H + CELL_H / 2 + yJitter)
+    );
+    const dy = targetY - unit.y;
+    const clampedSteerSpd = Math.max(88, Math.min(135, steerSpeed));
+
+    if (Math.abs(dy) > 2.5) {
+      const nextY = unit.y + Math.sign(dy) * Math.min(Math.abs(dy), clampedSteerSpd * dt);
+      const nextRow = Math.max(0, Math.min(ROWS - 1, Math.floor((nextY - GRID_Y) / CELL_H)));
+      if (
+        !this.isCellPassableForGround(curRow, curCol) ||
+        this.isCellPassableForGround(nextRow, curCol) ||
+        rawCol < 0 ||
+        rawCol >= this.gridCols
+      ) {
+        unit.y = nextY;
+      }
+    }
+    unit.y = Math.max(GRID_Y + 16, Math.min(GRID_Y + ROWS * CELL_H - 16, unit.y));
+    const newRow = Math.max(0, Math.min(ROWS - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
+    unit.row = newRow;
+
+    // Probe slightly ahead horizontally before committing X motion so unit never clips into cliff/void
+    const probeX = unit.x + dirX * Math.max(24, stepX + 12);
+    const probeCol = Math.floor((probeX - GRID_X) / CELL_W);
+    const aheadPassable =
+      probeCol < 0 ||
+      probeCol >= this.gridCols ||
+      this.isCellPassableForGround(newRow, probeCol);
+
+    if (aheadPassable) {
+      const turnBrake = targetRow !== newRow ? 0.68 : 1.0;
+      unit.x += dirX * stepX * turnBrake;
+    } else if (!this.isCellPassableForGround(newRow, curCol)) {
+      // Escaping an impassable tile after knockback: step toward passable column if available
+      const backCol = curCol - dirX;
+      if (this.isCellPassableForGround(newRow, backCol)) {
+        unit.x -= dirX * stepX * 0.9;
+      } else {
+        unit.x += dirX * stepX * 0.35;
+      }
+    } else if (targetRow === newRow) {
+      // Rare concave U-pocket escape: flow field says back out 1 cell horizontally first
+      const field = dirX === 1 ? this.terrainDistToEast : this.terrainDistToWest;
+      const backCol = curCol - dirX;
+      const curD = field[newRow]?.[curCol] ?? Infinity;
+      const backD = field[newRow]?.[backCol] ?? Infinity;
+      if (backCol >= 0 && backCol < this.gridCols && backD < curD) {
+        unit.x -= dirX * stepX * 0.85;
+      }
+    }
+  }
+
+  /**
+   * Moves a unit toward an arbitrary world target `(tx, ty)` while smoothly steering
+   * around impassable carved void tiles & mountains.
+   */
+  private steerUnitTowardPoint(
+    unit: { x: number; y: number; row: number },
+    tx: number,
+    ty: number,
+    speed: number,
+    dt: number,
+    stopDist = 8
+  ): boolean {
+    const dx = tx - unit.x;
+    const dy = ty - unit.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= stopDist) return true;
+
+    const step = Math.min(dist, speed * dt);
+    const candX = unit.x + (dx / dist) * step;
+    const candY = Math.max(
+      GRID_Y + 16,
+      Math.min(GRID_Y + ROWS * CELL_H - 16, unit.y + (dy / dist) * step)
+    );
+    const candCell = this.worldToCell(candX, candY);
+    const probeX = unit.x + (dx / dist) * Math.max(22, step + 10);
+    const probeY = Math.max(
+      GRID_Y + 16,
+      Math.min(GRID_Y + ROWS * CELL_H - 16, unit.y + (dy / dist) * Math.max(22, step + 10))
+    );
+    const probeCell = this.worldToCell(probeX, probeY);
+
+    const directOk =
+      (!candCell || this.isCellPassableForGround(candCell.row, candCell.col)) &&
+      (!probeCell || this.isCellPassableForGround(probeCell.row, probeCell.col));
+
+    if (directOk) {
+      unit.x = candX;
+      unit.y = candY;
+      unit.row = Math.max(0, Math.min(ROWS - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
+      return false;
+    }
+
+    const dirX: 1 | -1 = dx >= 0 ? 1 : -1;
+    const prefRow = Math.max(0, Math.min(ROWS - 1, Math.floor((ty - GRID_Y) / CELL_H)));
+    this.steerAroundImpassable(unit, step, dirX, Math.max(96, speed * 1.05), dt, prefRow);
+    return false;
   }
 
   isFogActive(): boolean {
@@ -2322,7 +2881,7 @@ export class GameEngine {
 
   getFogAtWorld(x: number, y: number): FogLevel {
     if (!this.isFogActive()) return 2;
-    if (x < GRID_X + 9 * CELL_W) return 2;
+    if (x < GRID_X + (this.getHomeVisionMaxCol() + 1) * CELL_W) return 2;
     if (this.spyRevealTimer > 0) return 2;
     const cell = this.worldToCell(x, y);
     if (cell) return this.getFogAtCell(cell.row, cell.col);
@@ -2667,7 +3226,55 @@ export class GameEngine {
     }
   }
 
-  // ==================== Dual Rival Base Simulation (Cols 17..25) ====================
+  // ==================== Dual Rival Base Simulation (Adaptive East Territory) ====================
+
+  private findRivalPlayableCell(
+    preferredCols: number[],
+    preferredRows?: number[],
+    allowMountain = false
+  ): { row: number; col: number } | null {
+    const minC = this.getRivalCampStartCol();
+    const maxC = this.gridCols - 1;
+    const baseRows =
+      preferredRows && preferredRows.length > 0
+        ? preferredRows
+        : this.activeDevMap?.rivalCampRows?.length
+        ? this.activeDevMap.rivalCampRows
+        : [2, 1, 3, 0, 4];
+    const allRows: number[] = [];
+    for (const r of [...baseRows, 2, 1, 3, 0, 4]) {
+      if (r >= 0 && r < ROWS && !allRows.includes(r)) allRows.push(r);
+    }
+
+    const validCols: number[] = [];
+    for (const c of preferredCols) {
+      if (c >= minC && c <= maxC && !validCols.includes(c)) validCols.push(c);
+    }
+    for (let c = maxC; c >= minC; c--) {
+      if (!validCols.includes(c)) validCols.push(c);
+    }
+
+    const isCellFreeForRival = (r: number, c: number): boolean => {
+      const tile = this.tiles[r]?.[c];
+      if (!tile || tile.playable === false) return false;
+      if (tile.terrain === 'water') return false;
+      if (!allowMountain && tile.terrain === 'mountain') return false;
+      if (tile.occupantKind !== 'none') return false;
+      if (this.rivalBuildings.some((b) => b.row === r && b.col === c)) return false;
+      if (this.rivalHeroes.some((h) => h.row === r && h.col === c)) return false;
+      if (this.rivalDecoys.some((d) => d.row === r && d.col === c)) return false;
+      return true;
+    };
+
+    for (const c of validCols) {
+      for (const r of allRows) {
+        if (isCellFreeForRival(r, c)) {
+          return { row: r, col: c };
+        }
+      }
+    }
+    return null;
+  }
 
   private seedRivalStarterBase(aiDifficulty: 'normal' | 'hard'): void {
     this.rivalBuildings = [];
@@ -2680,35 +3287,74 @@ export class GameEngine {
     this.rivalHeroTimer = aiDifficulty === 'hard' ? 12.0 : 18.0;
     this.rivalSpyDispatchTimer = aiDifficulty === 'hard' ? 24.0 : 32.0;
 
-    // Seed an authentic rival AI starting base on East Territory (Cols 18..24)
-    this.placeRivalBuilding('granary', 1, 24, 1);
-    this.placeRivalBuilding('foundry', 3, 24, 1);
-    this.placeRivalBuilding('barricade', 2, 19, 1);
-    this.placeRivalBuilding('arrow_tower', 1, 20, 1);
+    const maxC = this.gridCols - 1;
+    const minC = this.getRivalCampStartCol();
+    const campRows = this.activeDevMap?.rivalCampRows?.length
+      ? this.activeDevMap.rivalCampRows
+      : [1, 2, 3, 0, 4];
+    const upperRows = [1, 0, 2, 3, 4].filter((r) => campRows.includes(r)).concat([1, 2, 3, 0, 4]);
+    const lowerRows = [3, 4, 2, 1, 0].filter((r) => campRows.includes(r)).concat([3, 2, 1, 4, 0]);
+    const midRows = [2, 1, 3, 0, 4].filter((r) => campRows.includes(r)).concat([2, 1, 3, 0, 4]);
+
+    // Seed an authentic rival AI starting base strictly on verified playable East Territory cells
+    const placeSmart = (
+      defId: BuildingId,
+      cols: number[],
+      rows: number[],
+      allowMountain = false
+    ) => {
+      const cell = this.findRivalPlayableCell(cols, rows, allowMountain);
+      if (cell) {
+        this.placeRivalBuilding(defId, cell.row, cell.col, 1);
+      }
+    };
+
+    placeSmart('granary', [maxC - 1, maxC, maxC - 2], upperRows);
+    placeSmart('foundry', [maxC - 1, maxC, maxC - 2], lowerRows);
+    placeSmart('barricade', [minC, minC + 1, maxC - 5], midRows);
+    placeSmart('arrow_tower', [minC + 1, minC + 2, maxC - 4], upperRows, true);
     if (aiDifficulty === 'hard') {
-      this.placeRivalBuilding('barracks', 2, 22, 1);
-      this.spawnRivalHero('caocao', 2, 21);
+      placeSmart('barracks', [maxC - 3, maxC - 2, maxC - 4], midRows);
+      const heroCell = this.findRivalPlayableCell([maxC - 4, maxC - 3, maxC - 5], midRows);
+      if (heroCell) {
+        this.spawnRivalHero('caocao', heroCell.row, heroCell.col);
+      }
     }
 
-    // Seed Rival Counter-Intelligence Patrol Hounds (反间巡逻军犬) guarding east camp
-    this.spawnGuardHound('enemy', 1, 21);
-    this.spawnGuardHound('enemy', 3, 20);
+    // Seed Rival Counter-Intelligence Patrol Hounds (反间巡逻军犬) on playable east camp lanes
+    const hound1 = this.findNearestPassableCell(upperRows[0] ?? 1, Math.max(minC, maxC - 4), minC, maxC);
+    const hound2 = this.findNearestPassableCell(lowerRows[0] ?? 3, Math.max(minC, maxC - 5), minC, maxC);
+    this.spawnGuardHound('enemy', hound1.row, hound1.col);
+    this.spawnGuardHound('enemy', hound2.row, hound2.col);
     if (aiDifficulty === 'hard') {
-      this.spawnGuardHound('enemy', 2, 22);
+      const hound3 = this.findNearestPassableCell(midRows[0] ?? 2, Math.max(minC, maxC - 3), minC, maxC);
+      this.spawnGuardHound('enemy', hound3.row, hound3.col);
     }
 
-    // Seed Rival Decoy Scarecrow Fortifications (疑兵假营) to deceive fast cavalry scouts
-    this.seedRivalDecoy('arrow_tower', 3, 18);
-    this.seedRivalDecoy('barracks', 0, 20);
+    // Seed Rival Decoy Scarecrow Fortifications (疑兵假营) on verified playable east cells
+    const decoy1 = this.findRivalPlayableCell([minC, minC + 1, maxC - 5], lowerRows);
+    if (decoy1) this.seedRivalDecoy('arrow_tower', decoy1.row, decoy1.col);
+    const decoy2 = this.findRivalPlayableCell([minC + 1, minC, maxC - 4], [0, 4, 1, 3, 2]);
+    if (decoy2) this.seedRivalDecoy('barracks', decoy2.row, decoy2.col);
   }
 
   private spawnGuardHound(faction: 'player' | 'enemy', row: number, col: number): GuardHoundUnit {
-    const r = Math.max(0, Math.min(ROWS - 1, row));
-    const c = Math.max(0, Math.min(this.gridCols - 1, col));
-    const pos = this.cellCenter(r, c);
     const isEnemy = faction === 'enemy';
-    const minC = isEnemy ? 17 : 1;
-    const maxC = isEnemy ? this.gridCols - 2 : 8;
+    const minC = isEnemy ? this.getRivalCampStartCol() : 1;
+    const maxC = isEnemy ? Math.max(minC, this.gridCols - 2) : Math.min(7, this.getHomeVisionMaxCol());
+    const safeCell = this.findNearestPassableCell(row, col, minC, maxC);
+    const r = safeCell.row;
+    const c = safeCell.col;
+    const pos = this.cellCenter(r, c);
+    // Restrict patrol span on this row to contiguous passable cells around (r, c)
+    let spanMinC = c;
+    while (spanMinC > minC && this.isCellPassableForGround(r, spanMinC - 1)) {
+      spanMinC--;
+    }
+    let spanMaxC = c;
+    while (spanMaxC < maxC && this.isCellPassableForGround(r, spanMaxC + 1)) {
+      spanMaxC++;
+    }
     const hound: GuardHoundUnit = {
       uid: this.nextUid++,
       faction,
@@ -2717,8 +3363,8 @@ export class GameEngine {
       y: pos.y,
       homeX: pos.x,
       homeY: pos.y,
-      patrolMinX: GRID_X + minC * CELL_W + 24,
-      patrolMaxX: GRID_X + maxC * CELL_W + CELL_W - 24,
+      patrolMinX: GRID_X + spanMinC * CELL_W + 24,
+      patrolMaxX: GRID_X + spanMaxC * CELL_W + CELL_W - 24,
       hp: 140,
       maxHp: 140,
       speed: 176,
@@ -2736,7 +3382,8 @@ export class GameEngine {
     if (this.rivalBuildings.some((b) => b.row === row && b.col === col)) return;
     if (this.rivalDecoys.some((d) => d.row === row && d.col === col)) return;
     const tile = this.tiles[row]?.[col];
-    if (!tile || tile.terrain === 'water' || tile.terrain === 'mountain') return;
+    if (!tile || tile.playable === false || tile.terrain === 'water' || tile.terrain === 'mountain') return;
+    if (tile.occupantKind !== 'none') return;
     const pos = this.cellCenter(row, col);
     this.rivalDecoys.push({
       uid: this.nextUid++,
@@ -2762,11 +3409,13 @@ export class GameEngine {
   }
 
   private placeRivalBuilding(defId: BuildingId, row: number, col: number, level: BuildingTier = 1): RivalBuildingInstance | null {
-    if (row < 0 || row >= ROWS || col < 17 || col >= this.gridCols) return null;
+    const minC = this.getRivalCampStartCol();
+    if (row < 0 || row >= ROWS || col < minC || col >= this.gridCols) return null;
     if (this.rivalBuildings.some((b) => b.row === row && b.col === col)) return null;
     if (this.rivalHeroes.some((h) => h.row === row && h.col === col)) return null;
     const tile = this.tiles[row]?.[col];
-    if (!tile) return null;
+    if (!tile || tile.playable === false || tile.occupantKind !== 'none') return null;
+    if (tile.terrain === 'water') return null;
     if (tile.terrain === 'mountain' && !RANGED_BUILDING_IDS.has(defId)) return null;
     const spec = getBuildingTierSpec(defId, level);
     const diffMult = this.pvpDifficulty === 'hard' ? 1.2 : 1.0;
@@ -2792,9 +3441,13 @@ export class GameEngine {
   }
 
   private spawnRivalHero(defId: HeroId, row: number, col: number): RivalHeroInstance | null {
-    if (row < 0 || row >= ROWS || col < 17 || col >= this.gridCols) return null;
+    const minC = this.getRivalCampStartCol();
+    if (row < 0 || row >= ROWS || col < minC || col >= this.gridCols) return null;
     if (this.rivalHeroes.some((h) => h.defId === defId)) return null;
     if (this.rivalBuildings.some((b) => b.row === row && b.col === col)) return null;
+    const tile = this.tiles[row]?.[col];
+    if (!tile || tile.playable === false || tile.terrain === 'water') return null;
+    if (tile.terrain === 'mountain' && !RANGED_HERO_IDS.has(defId)) return null;
     const def = HERO_DEFS[defId];
     const diffMult = this.pvpDifficulty === 'hard' ? 1.22 : 1.0;
     const pos = this.cellCenter(row, col);
@@ -2842,16 +3495,19 @@ export class GameEngine {
 
   private syncRivalBaseFromSnapshot(snap?: RivalBaseSnapshot): void {
     if (!snap || !this.isDualBaseMode() || this.pvpMode === 'pvp_ai') return;
+    const minC = this.getRivalCampStartCol();
+    const maxC = this.gridCols - 1;
     const nextB: RivalBuildingInstance[] = [];
     for (const sb of snap.buildings) {
-      const mCol = Math.max(17, Math.min(this.gridCols - 1, this.gridCols - 1 - sb.col));
-      const existing = this.rivalBuildings.find((b) => b.row === sb.row && b.col === mCol && b.defId === sb.defId);
-      const pos = this.cellCenter(sb.row, mCol);
+      const rawCol = Math.max(minC, Math.min(maxC, this.gridCols - 1 - sb.col));
+      const safe = this.findNearestPassableCell(sb.row, rawCol, minC, maxC);
+      const existing = this.rivalBuildings.find((b) => b.row === safe.row && b.col === safe.col && b.defId === sb.defId);
+      const pos = this.cellCenter(safe.row, safe.col);
       nextB.push({
         uid: existing?.uid ?? this.nextUid++,
         defId: sb.defId,
-        row: sb.row,
-        col: mCol,
+        row: safe.row,
+        col: safe.col,
         x: pos.x,
         y: pos.y,
         level: sb.level,
@@ -2867,17 +3523,18 @@ export class GameEngine {
 
     const nextH: RivalHeroInstance[] = [];
     for (const sh of snap.heroes) {
-      const mCol = Math.max(17, Math.min(this.gridCols - 1, this.gridCols - 1 - sh.col));
+      const rawCol = Math.max(minC, Math.min(maxC, this.gridCols - 1 - sh.col));
+      const safe = this.findNearestPassableCell(sh.row, rawCol, minC, maxC);
       const existing = this.rivalHeroes.find((h) => h.defId === sh.defId);
       const def = HERO_DEFS[sh.defId];
       if (!def) continue;
-      const pos = this.cellCenter(sh.row, mCol);
+      const pos = this.cellCenter(safe.row, safe.col);
       nextH.push({
         uid: existing?.uid ?? this.nextUid++,
         defId: sh.defId,
         name: def.name,
-        row: sh.row,
-        col: mCol,
+        row: safe.row,
+        col: safe.col,
         x: pos.x,
         y: pos.y,
         hp: sh.hp,
@@ -2987,16 +3644,19 @@ export class GameEngine {
           const heroPool: HeroId[] = ['caocao', 'guojia', 'lubu', 'huangzhong', 'zhouyu', 'zhangfei'];
           const pick = heroPool.find((id) => !this.rivalHeroes.some((h) => h.defId === id));
           if (pick) {
-            // Deploy on row with highest player threat or open row
-            const candidateRows = [2, 1, 3, 0, 4];
-            for (const r of candidateRows) {
-              const col = RANGED_HERO_IDS.has(pick) ? 21 : 19;
-              if (!this.rivalBuildings.some((b) => b.row === r && b.col === col) && !this.rivalHeroes.some((h) => h.row === r && h.col === col)) {
-                this.rivalGrain -= 140;
-                this.rivalIron -= 50;
-                this.spawnRivalHero(pick, r, col);
-                break;
-              }
+            const maxC = this.gridCols - 1;
+            const minC = this.getRivalCampStartCol();
+            const prefCols = RANGED_HERO_IDS.has(pick)
+              ? [maxC - 3, maxC - 4, maxC - 2, minC + 1]
+              : [minC, minC + 1, maxC - 4, maxC - 3];
+            const campRows = this.activeDevMap?.rivalCampRows?.length
+              ? this.activeDevMap.rivalCampRows
+              : [2, 1, 3, 0, 4];
+            const cell = this.findRivalPlayableCell(prefCols, campRows, RANGED_HERO_IDS.has(pick));
+            if (cell) {
+              this.rivalGrain -= 140;
+              this.rivalIron -= 50;
+              this.spawnRivalHero(pick, cell.row, cell.col);
             }
           }
         }
@@ -3131,32 +3791,33 @@ export class GameEngine {
     if (this.rivalBuildings.length >= 16) return;
 
     const countOf = (id: BuildingId) => this.rivalBuildings.filter((b) => b.defId === id).length;
+    const maxC = this.gridCols - 1;
+    const minC = this.getRivalCampStartCol();
     const plan: Array<{ id: BuildingId; cols: number[]; grain: number; iron: number }> = [];
-    if (countOf('granary') < 3) plan.push({ id: 'granary', cols: [24, 25, 23], grain: 50, iron: 0 });
-    if (countOf('foundry') < 2) plan.push({ id: 'foundry', cols: [24, 23, 25], grain: 70, iron: 0 });
-    if (countOf('barracks') < 3) plan.push({ id: 'barracks', cols: [21, 22, 20], grain: 95, iron: 30 });
-    if (countOf('arrow_tower') < 4) plan.push({ id: 'arrow_tower', cols: [19, 20, 18], grain: 80, iron: 25 });
-    if (countOf('barricade') < 3) plan.push({ id: 'barricade', cols: [17, 18], grain: 45, iron: 10 });
+    if (countOf('granary') < 3) plan.push({ id: 'granary', cols: [maxC - 1, maxC, maxC - 2], grain: 50, iron: 0 });
+    if (countOf('foundry') < 2) plan.push({ id: 'foundry', cols: [maxC - 1, maxC - 2, maxC], grain: 70, iron: 0 });
+    if (countOf('barracks') < 3) plan.push({ id: 'barracks', cols: [maxC - 3, maxC - 2, maxC - 4], grain: 95, iron: 30 });
+    if (countOf('arrow_tower') < 4) plan.push({ id: 'arrow_tower', cols: [minC + 1, minC + 2, minC], grain: 80, iron: 25 });
+    if (countOf('barricade') < 3) plan.push({ id: 'barricade', cols: [minC, minC + 1], grain: 45, iron: 10 });
     if (this.rivalState.techLevel >= 2 && countOf('trebuchet') < 2) {
-      plan.push({ id: 'trebuchet', cols: [22, 21], grain: 130, iron: 50 });
+      plan.push({ id: 'trebuchet', cols: [maxC - 3, maxC - 4, maxC - 2], grain: 130, iron: 50 });
     }
 
     for (const item of plan) {
       if (this.rivalGrain < item.grain || this.rivalIron < item.iron) continue;
-      // Pick row with least rival coverage
+      // Pick playable row with least rival coverage
       const rowsOrder = [0, 1, 2, 3, 4].sort((a, b) => {
         const ca = this.rivalBuildings.filter((x) => x.row === a).length;
         const cb = this.rivalBuildings.filter((x) => x.row === b).length;
         return ca - cb;
       });
-      for (const col of item.cols) {
-        for (const r of rowsOrder) {
-          const placed = this.placeRivalBuilding(item.id, r, col, 1);
-          if (placed) {
-            this.rivalGrain -= item.grain;
-            this.rivalIron -= item.iron;
-            return;
-          }
+      const cell = this.findRivalPlayableCell(item.cols, rowsOrder, RANGED_BUILDING_IDS.has(item.id));
+      if (cell) {
+        const placed = this.placeRivalBuilding(item.id, cell.row, cell.col, 1);
+        if (placed) {
+          this.rivalGrain -= item.grain;
+          this.rivalIron -= item.iron;
+          return;
         }
       }
     }
@@ -3274,9 +3935,21 @@ export class GameEngine {
     this.houndCooldown = this.houndMaxCooldown;
 
     const existingRows = new Set(this.guardHounds.filter((h) => h.faction === 'player').map((h) => h.row));
-    let row = preferredRow !== undefined && preferredRow >= 0 && preferredRow < ROWS ? preferredRow : -1;
+    const campRows = this.activeDevMap?.playerCampRows?.length
+      ? this.activeDevMap.playerCampRows
+      : [1, 3, 2, 0, 4];
+    let row =
+      preferredRow !== undefined &&
+      preferredRow >= 0 &&
+      preferredRow < ROWS &&
+      this.isCellPassableForGround(preferredRow, 1)
+        ? preferredRow
+        : -1;
     if (row < 0) {
-      row = [1, 3, 2, 0, 4].find((r) => !existingRows.has(r)) ?? 2;
+      row =
+        [1, 3, 2, 0, 4].find((r) => campRows.includes(r) && !existingRows.has(r)) ??
+        campRows[0] ??
+        2;
     }
     const hound = this.spawnGuardHound('player', row, 4);
     this.vfx.addWave(hound.x, hound.y, 58, '#ffd166', 0.36);
@@ -3300,14 +3973,21 @@ export class GameEngine {
     if (isCav) this.scoutCavCooldown = this.scoutCavMaxCooldown;
     else this.spyCooldown = this.spyMaxCooldown;
 
-    // Choose least-scouted lane when preferredRow not specified
-    let row = preferredRow !== undefined && preferredRow >= 0 && preferredRow < ROWS ? preferredRow : -1;
+    // Choose least-scouted passable lane when preferredRow not specified
+    const playerRows = this.activeDevMap?.playerCampRows?.length
+      ? this.activeDevMap.playerCampRows
+      : [0, 1, 2, 3, 4];
+    const rivalMinCol = this.getRivalCampStartCol();
+    let row =
+      preferredRow !== undefined && preferredRow >= 0 && preferredRow < ROWS
+        ? preferredRow
+        : -1;
     if (row < 0) {
-      let bestRow = 2;
+      let bestRow = playerRows[0] ?? 2;
       let minVis = Infinity;
-      for (let r = 0; r < ROWS; r++) {
+      for (const r of playerRows) {
         let vis = 0;
-        for (let c = 17; c < this.gridCols; c++) {
+        for (let c = rivalMinCol; c < this.gridCols; c++) {
           vis += this.fogGrid[r]?.[c] ?? 0;
         }
         if (vis < minVis) {
@@ -3316,11 +3996,17 @@ export class GameEngine {
         }
       }
       row = bestRow;
+    } else if (!this.isCellPassableForGround(row, 0)) {
+      row = playerRows.reduce(
+        (best, r) => (Math.abs(r - row) < Math.abs(best - row) ? r : best),
+        playerRows[0] ?? 2
+      );
     }
 
     const startY = GRID_Y + row * CELL_H + CELL_H / 2;
-    const targetCol = Math.min(this.gridCols - 2, isCav ? 20 : 22);
-    const targetPos = this.cellCenter(row, targetCol);
+    const rawTargetCol = Math.min(this.gridCols - 2, isCav ? Math.max(rivalMinCol, this.gridCols - 5) : Math.max(rivalMinCol + 1, this.gridCols - 3));
+    const targetCell = this.findNearestPassableCell(row, rawTargetCol, rivalMinCol, this.gridCols - 1);
+    const targetPos = this.cellCenter(targetCell.row, targetCell.col);
     this.spies.push({
       uid: this.nextUid++,
       kind,
@@ -3422,10 +4108,7 @@ export class GameEngine {
         const dist = Math.hypot(dx, dy);
         h.facing = dx >= 0 ? 1 : -1;
         if (dist > 4) {
-          const step = Math.min(dist, h.speed * 1.15 * dt);
-          h.x += (dx / dist) * step;
-          h.y += (dy / dist) * step;
-          h.row = Math.max(0, Math.min(ROWS - 1, Math.floor((h.y - GRID_Y) / CELL_H)));
+          this.steerUnitTowardPoint(h, targetSpy.x, targetSpy.y, h.speed * 1.15, dt, 4);
         }
 
         // Capture / Bite on close contact!
@@ -3465,10 +4148,16 @@ export class GameEngine {
           }
         }
       } else {
-        // Calm base patrol loop between patrolMinX and patrolMaxX
+        // Calm base patrol loop between patrolMinX and patrolMaxX (strictly staying on passable terrain!)
         h.chasingSpyUid = null;
         const patrolSpeed = h.speed * 0.42;
-        h.x += h.facing * patrolSpeed * dt;
+        const nextX = h.x + h.facing * patrolSpeed * dt;
+        const probeCell = this.worldToCell(nextX + h.facing * 22, h.y);
+        if (probeCell && !this.isCellPassableForGround(probeCell.row, probeCell.col)) {
+          h.facing = h.facing === 1 ? -1 : 1;
+        } else {
+          h.x = nextX;
+        }
         if (h.x <= h.patrolMinX) {
           h.x = h.patrolMinX;
           h.facing = 1;
@@ -3476,10 +4165,14 @@ export class GameEngine {
           h.x = h.patrolMaxX;
           h.facing = -1;
         }
-        // Gently return toward home lane Y
+        // Gently return toward home lane Y without stepping onto void tiles
         const dy = h.homeY - h.y;
         if (Math.abs(dy) > 3) {
-          h.y += Math.sign(dy) * Math.min(Math.abs(dy), patrolSpeed * dt);
+          const candY = h.y + Math.sign(dy) * Math.min(Math.abs(dy), patrolSpeed * dt);
+          const candCell = this.worldToCell(h.x, candY);
+          if (!candCell || this.isCellPassableForGround(candCell.row, candCell.col)) {
+            h.y = candY;
+          }
         }
         h.row = Math.max(0, Math.min(ROWS - 1, Math.floor((h.y - GRID_Y) / CELL_H)));
       }
@@ -3504,7 +4197,16 @@ export class GameEngine {
         this.rivalSpyDispatchTimer = this.pvpDifficulty === 'hard' ? 28.0 : 38.0;
         const targetB =
           this.buildings.find((b) => b.defId === 'granary' || b.defId === 'foundry') ?? this.buildings[0];
-        const row = targetB ? targetB.row : Math.floor(Math.random() * ROWS);
+        const rivalRows = this.activeDevMap?.rivalCampRows?.length
+          ? this.activeDevMap.rivalCampRows
+          : [0, 1, 2, 3, 4];
+        const desiredRow = targetB ? targetB.row : rivalRows[Math.floor(Math.random() * rivalRows.length)] ?? 2;
+        const row = rivalRows.includes(desiredRow)
+          ? desiredRow
+          : rivalRows.reduce(
+              (best, r) => (Math.abs(r - desiredRow) < Math.abs(best - desiredRow) ? r : best),
+              rivalRows[0] ?? 2
+            );
         const startY = GRID_Y + row * CELL_H + CELL_H / 2;
         this.spies.push({
           uid: this.nextUid++,
@@ -3547,14 +4249,29 @@ export class GameEngine {
         continue;
       }
 
-      // Advance toward target
+      // Advance toward target strictly along passable terrain (gorges, bridges & valleys)
+      const spyDir: 1 | -1 = sp.faction === 'player' ? 1 : -1;
+      const targetRow = Math.max(0, Math.min(ROWS - 1, Math.floor((sp.targetY - GRID_Y) / CELL_H)));
       const dx = sp.targetX - sp.x;
-      const dy = sp.targetY - sp.y;
-      const dist = Math.hypot(dx, dy);
+      const dist = Math.hypot(dx, sp.targetY - sp.y);
       if (dist > 6) {
-        const step = Math.min(dist, sp.speed * dt);
-        sp.x += (dx / dist) * step;
-        sp.y += (dy / dist) * step;
+        const spCell = this.worldToCell(sp.x, sp.y);
+        const spTile = spCell ? this.tiles[spCell.row]?.[spCell.col] : undefined;
+        const waterPenalty =
+          sp.kind === 'scout_cavalry' && this.isUnbridgedWaterTile(spTile) ? 0.65 : 1.0;
+        const stepX = sp.speed * waterPenalty * dt;
+        if (Math.abs(dx) > 48) {
+          this.steerAroundImpassable(
+            sp,
+            stepX,
+            spyDir,
+            Math.max(105, Math.min(135, sp.speed * 0.88)),
+            dt,
+            targetRow
+          );
+        } else {
+          this.steerUnitTowardPoint(sp, sp.targetX, sp.targetY, sp.speed * waterPenalty, dt, 6);
+        }
       }
       sp.row = Math.max(0, Math.min(ROWS - 1, Math.floor((sp.y - GRID_Y) / CELL_H)));
 
@@ -3658,7 +4375,11 @@ export class GameEngine {
 
       // Check reconnaissance / infiltration completion!
       const nearRivalBuilding = this.rivalBuildings.find((rb) => Math.hypot(rb.x - sp.x, rb.y - sp.y) <= 72);
-      const reachedDepthX = isCav ? GRID_X + 19.4 * CELL_W : GRID_X + 20.8 * CELL_W;
+      const depthCol = Math.max(
+        this.getRivalCampStartCol() + (isCav ? 0.2 : 1.0),
+        this.gridCols - (isCav ? 5.6 : 4.2)
+      );
+      const reachedDepthX = GRID_X + depthCol * CELL_W;
       if (!sp.infiltrated && (nearRivalBuilding || sp.x >= reachedDepthX)) {
         sp.infiltrated = true;
         this.spyRevealTimer = isCav ? 16.0 : 24.0;
@@ -3744,7 +4465,7 @@ export class GameEngine {
         this.showToast(sabotageText, 3.8);
         this.logEvent('spy', `${sabotageText} ${outcomeNote}`);
         this.addRadarPing(
-          GRID_X + 21.5 * CELL_W,
+          GRID_X + Math.max(12, this.gridCols - 4.5) * CELL_W,
           sp.y,
           fxCol,
           reliability === 'forged' ? '疑似反间假情报' : '军情密报：点击看敌营',
@@ -3855,14 +4576,15 @@ export class GameEngine {
 
   private recomputeFogOfWar(): void {
     if (!this.isFogActive()) return;
+    const homeVisMaxCol = this.getHomeVisionMaxCol();
     // Downgrade live visible (2) -> remembered snapshot (1)
     for (let r = 0; r < ROWS; r++) {
       const row = this.fogGrid[r];
       if (!row) continue;
       for (let c = 0; c < this.gridCols; c++) {
         if (row[c] === 2) row[c] = 1;
-        // Player home territory Cols 0..8 always live visible
-        if (c <= 8) row[c] = 2;
+        // Player home territory Cols 0..homeVisMaxCol always live visible
+        if (c <= homeVisMaxCol) row[c] = 2;
       }
     }
 
@@ -3896,8 +4618,9 @@ export class GameEngine {
 
     // Active full-base spy intel window reveals entire eastern rival base!
     if (this.spyRevealTimer > 0) {
+      const revealStartCol = Math.max(0, this.getRivalCampStartCol() - 2);
       for (let r = 0; r < ROWS; r++) {
-        for (let c = 15; c < this.gridCols; c++) {
+        for (let c = revealStartCol; c < this.gridCols; c++) {
           this.fogGrid[r][c] = 2;
         }
       }
@@ -4128,7 +4851,7 @@ export class GameEngine {
     let bestScore = Infinity;
     for (const row of this.tiles) {
       for (const tile of row) {
-        if (!tile.wasteland || tile.occupantKind !== 'none') continue;
+        if (tile.playable === false || !tile.wasteland || tile.occupantKind !== 'none') continue;
         const score = tile.col * 10 + Math.abs(tile.row - 2);
         if (score < bestScore) {
           bestScore = score;
@@ -4151,9 +4874,13 @@ export class GameEngine {
     return ok;
   }
 
+  reclaimNearestWasteland(): boolean {
+    return this.reclaimNextWasteland();
+  }
+
   reclaimWasteland(row: number, col: number): boolean {
     const tile = this.tiles[row]?.[col];
-    if (!tile || !tile.wasteland) return false;
+    if (!tile || tile.playable === false || !tile.wasteland) return false;
     tile.wasteland = false;
     tile.fertile = true;
     this.reclaimedCount++;
@@ -4174,6 +4901,21 @@ export class GameEngine {
   }
 
   private seedDevelopmentWastelands(): void {
+    if (this.activeDevMap && this.activeDevMap.wastelandPlots.length > 0) {
+      for (const plot of this.activeDevMap.wastelandPlots) {
+        const t = this.tiles[plot.row]?.[plot.col];
+        if (
+          t &&
+          t.playable !== false &&
+          t.occupantKind === 'none' &&
+          t.terrain !== 'water' &&
+          t.terrain !== 'mountain'
+        ) {
+          t.wasteland = true;
+        }
+      }
+      return;
+    }
     const preferred: Array<[number, number]> = [
       [1, 0],
       [3, 0],
@@ -4190,7 +4932,7 @@ export class GameEngine {
     for (const [r, c] of preferred) {
       if (placed >= 8) break;
       const t = this.tiles[r]?.[c];
-      if (t && t.terrain === 'plain' && t.occupantKind === 'none') {
+      if (t && t.playable !== false && t.terrain === 'plain' && t.occupantKind === 'none') {
         t.wasteland = true;
         placed++;
       }
@@ -4238,6 +4980,7 @@ export class GameEngine {
   startCampaign(camp: CampaignDef, playIntroSound = true): void {
     this.gameMode = 'defense';
     this.selectedMapTheme = camp.mapTheme;
+    this.activeDevMap = null;
     this.developmentEra = 1;
     this.reclaimedCount = 0;
     this.bossesKilled = 0;
@@ -4357,6 +5100,7 @@ export class GameEngine {
       }))
     );
 
+    this.rebuildTerrainFlowFields();
     this.initOutposts();
     this.setupWave(0);
     this.logEvent('info', `⚔ ${camp.name} 开战，开始部署阵线！`);
@@ -4413,6 +5157,7 @@ export class GameEngine {
     this.radarPings = [];
     this.activeStrategyAlert = '';
     this.activeStrategyAlertTimer = 0;
+    this.activeDevMap = null;
     sound.stopHeroVoice();
     sound.setBossIntensity(false);
     sound.setBgmTheme('title');
@@ -4449,7 +5194,8 @@ export class GameEngine {
           : 'ai';
       this.startDevelopmentMode(rival, this.pvpDifficulty, {
         rivalName: this.rivalState.commanderName,
-        mapTheme: this.selectedMapTheme
+        devMapArchetype: this.selectedDevMapArchetype,
+        ...(this.selectedDevMapSeed !== null ? { devMapSeed: this.selectedDevMapSeed } : {})
       });
       return;
     }
@@ -4491,13 +5237,34 @@ export class GameEngine {
   startDevelopmentMode(
     rival: 'ai' | 'p2p_host' | 'p2p_guest',
     aiDifficulty: 'normal' | 'hard' = 'normal',
-    opts?: { rivalName?: string; mapTheme?: MapTheme }
+    opts?: {
+      rivalName?: string;
+      mapTheme?: MapTheme;
+      devMapArchetype?: DevMapArchetypeId;
+      devMapSeed?: number;
+    }
   ): void {
     const mode: 'pvp_ai' | 'pvp_host' | 'pvp_guest' =
       rival === 'ai' ? 'pvp_ai' : rival === 'p2p_host' ? 'pvp_host' : 'pvp_guest';
-    const theme = opts?.mapTheme ?? this.selectedMapTheme ?? 'frontier_bastion';
+
+    const requestedArch: DevMapArchetypeId =
+      opts?.devMapArchetype && isDevMapArchetypeId(opts.devMapArchetype)
+        ? opts.devMapArchetype
+        : this.selectedDevMapArchetype;
+    if (rival !== 'p2p_guest' && opts?.devMapArchetype && isDevMapArchetypeId(opts.devMapArchetype)) {
+      this.selectedDevMapArchetype = opts.devMapArchetype;
+    }
+
+    const chosenSeed: number =
+      opts?.devMapSeed !== undefined && Number.isFinite(opts.devMapSeed)
+        ? (Math.floor(opts.devMapSeed) >>> 0)
+        : this.selectedDevMapSeed !== null
+        ? (Math.floor(this.selectedDevMapSeed) >>> 0)
+        : randomDevMapSeed();
+
+    const genMap = generateDevBattleMap(requestedArch, chosenSeed);
+    const theme = genMap.mapTheme;
     this.selectedMapTheme = theme;
-    const themeDef = MAP_THEME_DEFS[theme] ?? MAP_THEME_DEFS.frontier_bastion;
 
     this.startPvpMatch(mode, {
       difficulty: aiDifficulty,
@@ -4506,24 +5273,51 @@ export class GameEngine {
       isDevelopment: true
     });
 
+    this.activeDevMap = genMap;
     this.gameMode = 'development';
     saveStore.setLastMode('development');
     this.developmentEra = 1;
     this.reclaimedCount = 0;
-    this.resetTacticalAndDualBaseState(DEV_DUAL_BASE_COLS);
-    const devTerrain = buildDevelopmentTerrain26(theme);
+    this.resetTacticalAndDualBaseState(genMap.gridCols);
+
+    const roadKeys = new Set<string>();
+    for (const seg of genMap.roads) {
+      for (const pt of seg.points) {
+        roadKeys.add(`${pt.row},${pt.col}`);
+      }
+    }
+    const bridgeKeys = new Set<string>();
+    for (const br of genMap.bridges) {
+      bridgeKeys.add(`${br.row},${br.col}`);
+    }
+
     this.tiles = Array.from({ length: ROWS }, (_, r) =>
-      Array.from({ length: DEV_DUAL_BASE_COLS }, (_, c) => ({
+      Array.from({ length: genMap.gridCols }, (_, c) => ({
         row: r,
         col: c,
-        terrain: devTerrain[r]?.[c] ?? 'plain',
+        terrain: genMap.terrains[r]?.[c] ?? 'plain',
         burningTimer: 0,
         burnTickAccum: 0,
         occupantKind: 'none',
-        occupantId: null
+        occupantId: null,
+        playable: genMap.playableMask[r]?.[c] ?? true,
+        voidKind: genMap.voidKinds[r]?.[c] ?? null,
+        hasRoad: roadKeys.has(`${r},${c}`),
+        hasBridge: bridgeKeys.has(`${r},${c}`)
       }))
     );
+
+    this.rebuildTerrainFlowFields();
     this.initOutposts();
+
+    // Ensure initial troop rally banners start strictly on playable ground cells
+    const maxRallyCol = Math.max(4, this.getPlayerBuildMaxCol());
+    for (const cls of ['cavalry', 'infantry', 'ranged'] as TroopClassId[]) {
+      const st = this.troopStates[cls];
+      const safe = this.findNearestPassableCell(st.rallyRow, st.rallyCol, 1, maxRallyCol);
+      st.rallyRow = safe.row;
+      st.rallyCol = safe.col;
+    }
 
     const devDiff = getDifficultyConfig(this.difficulty);
     this.grain = Math.round(135 * devDiff.startResourceMult);
@@ -4535,26 +5329,27 @@ export class GameEngine {
     this.initArtisans(devDiff.startArtisans);
     this.campaign = {
       ...this.campaign,
-      id: `dev_${mode}`,
+      id: `dev_${mode}_${genMap.archetype}`,
       name:
         mode === 'pvp_ai'
-          ? `发展争霸 · ${themeDef.shortName}`
-          : `联机发展 · ${themeDef.shortName}`,
-      subtitle: '诸侯双营争霸：开垦基地→派轻骑斥候与密探刺探敌情→防范军犬疑兵、摧毁敌营决胜！',
+          ? `发展争霸 · ${genMap.nameZh}`
+          : `联机发展 · ${genMap.nameZh}`,
+      subtitle: `${genMap.subtitleZh}（战图编号 #${genMap.seedCode}）`,
       mapTheme: theme,
       availableHeroes: ALL_HERO_IDS,
-      terrainPreset: devTerrain,
+      terrainPreset: genMap.terrains,
       enemyStrategy: 'dual_base_rival',
       strategyName: '🏰 诸侯双营博弈',
       strategyDesc: '敌营在东侧独立建造粮仓、兵营、箭塔与守将，并布有巡逻军犬与疑兵假营反侦察！',
-      counterTip: '对策：轻骑斥候疾驰绕犬探图，密探步兵隐身识破疑兵窃粮，我方亦可布军犬防敌细作！'
+      counterTip: '对策：沿古道渡桥推进，轻骑斥候疾驰绕犬探图，密探步兵隐身识破疑兵窃粮！'
     };
 
-    // Seed 8 reclaimable wasteland plots on cols 0..6 and keep opening Era 1 light (scouts only!)
+    // Place guaranteed playable western wasteland plots & keep opening Era 1 light
     this.seedDevelopmentWastelands();
+    const spawnRows = genMap.rivalCampRows.length > 0 ? genMap.rivalCampRows : [2, 1];
     this.pendingSpawns = [
-      { triggerTime: 11, row: 2, kind: 'infantry' },
-      { triggerTime: 14.5, row: 1, kind: 'infantry' }
+      { triggerTime: 11, row: spawnRows[0] ?? 2, kind: 'infantry' },
+      { triggerTime: 14.5, row: spawnRows[1 % spawnRows.length] ?? 1, kind: 'infantry' }
     ];
     this.pvpAmbientTimer = 20.0;
 
@@ -4566,29 +5361,52 @@ export class GameEngine {
         citadelMaxHp: PVP_ARENA_CONFIG.citadelMaxHp,
         enemyFortressMaxHp: PVP_ARENA_CONFIG.enemyFortressMaxHp,
         modeVariant: 'development',
-        mapTheme: theme
+        mapTheme: theme,
+        devMapArchetype: genMap.archetype,
+        devMapSeed: genMap.seed
       });
       this.rivalState = this.pvpAi.getState();
       this.seedRivalStarterBase(aiDifficulty);
     } else {
-      this.rivalState = createDefaultRivalState(
-        opts?.rivalName ?? (mode === 'pvp_host' ? '在线领主 (客)' : '房主领主 (主)'),
-        'development',
-        theme
-      );
+      this.rivalState = {
+        ...createDefaultRivalState(
+          opts?.rivalName ?? (mode === 'pvp_host' ? '在线领主 (客)' : '房主领主 (主)'),
+          'development',
+          theme
+        ),
+        devMapArchetype: genMap.archetype,
+        devMapSeed: genMap.seed
+      };
     }
     this.recomputeFogOfWar();
 
     this.vfx.showBanner(
-      '🏰 诸侯双营发展争霸',
-      `东侧敌营暗藏军犬与疑兵！派【🐎 轻骑斥候】快探迷雾，派【🗡 密探步兵】识破假营窃粮！`,
+      `🗺 ${genMap.nameZh} · #${genMap.seedCode}`,
+      genMap.subtitleZh,
       '#6df29c',
       3.4
     );
-    this.showToast('🏰 发展争霸开局！可派【🐎 情报骑兵】或【🗡 密探步兵】刺探东营，亦可布【🐕 营哨军犬】防敌渗透！', 3.8);
-    this.logEvent('dev', `🏰 诸侯双营发展争霸（${themeDef.shortName} · 26格实景大战场）开局！`);
+    this.showToast(
+      `🏰 已展开古战图【${genMap.nameZh} #${genMap.seedCode}】(${genMap.gridCols}列)！派斥候探路、占要隘建城决胜！`,
+      3.8
+    );
+    this.logEvent(
+      'dev',
+      `🗺 诸侯双营发展争霸【${genMap.nameZh} #${genMap.seedCode} · ${genMap.gridCols}格古战图】开局！`
+    );
     this.onModalStateChange?.();
     if (isOnlinePvpMode(mode)) {
+      if (mode === 'pvp_host') {
+        this.onSendPvpCommand?.({
+          type: 'ready',
+          playerName: this.localCommanderName || '房主统帅',
+          modeVariant: 'development',
+          mapTheme: genMap.mapTheme,
+          devMapArchetype: genMap.archetype,
+          devMapSeed: genMap.seed,
+          sentAt: Date.now()
+        });
+      }
       this.onSyncPvpState?.(this.getLocalPeerState());
     }
   }
@@ -5048,6 +5866,9 @@ export class GameEngine {
     const themeDef = MAP_THEME_DEFS[theme] ?? MAP_THEME_DEFS.frontier_bastion;
     const arenaBase = CAMPAIGNS.find((c) => c.id === 'sandbox') ?? CAMPAIGNS[CAMPAIGNS.length - 1];
     this.gameMode = opts?.isDevelopment ? 'development' : 'pvp';
+    if (!opts?.isDevelopment) {
+      this.activeDevMap = null;
+    }
     saveStore.setLastMode(this.gameMode);
     this.developmentEra = 1;
     this.reclaimedCount = 0;
@@ -5178,6 +5999,7 @@ export class GameEngine {
         occupantId: null
       }))
     );
+    this.rebuildTerrainFlowFields();
     this.initOutposts();
     this.logEvent('pvp', mode === 'pvp_ai' ? '⚔ 1v1 群雄人机对决开始！' : '🌐 1v1 WebRTC 联机对战开始！');
 
@@ -5270,6 +6092,12 @@ export class GameEngine {
       developmentEra: this.developmentEra,
       mapTheme: this.selectedMapTheme,
       maxBuildingTier: this.buildings.reduce((m, b) => Math.max(m, b.level), 1),
+      ...(this.gameMode === 'development' && this.activeDevMap
+        ? {
+            devMapArchetype: this.activeDevMap.archetype,
+            devMapSeed: this.activeDevMap.seed
+          }
+        : {}),
       ...(this.isDualBaseMode() ? { baseSnapshot: this.buildLocalBaseSnapshot() } : {}),
       ...(this.gameMode === 'siege'
         ? {
@@ -5512,7 +6340,8 @@ export class GameEngine {
           } else if (this.gameMode === 'development') {
             this.startDevelopmentMode(this.pvpMode === 'pvp_host' ? 'p2p_host' : 'p2p_guest', 'normal', {
               rivalName: this.rivalState.commanderName,
-              mapTheme: this.selectedMapTheme
+              devMapArchetype: this.selectedDevMapArchetype,
+              ...(this.selectedDevMapSeed !== null ? { devMapSeed: this.selectedDevMapSeed } : {})
             });
           } else {
             this.startPvpMatch(this.pvpMode, {
@@ -5552,15 +6381,31 @@ export class GameEngine {
             break;
           }
           const wantDev = cmd.modeVariant === 'development';
+          const hostDevArch = isDevMapArchetypeId(cmd.devMapArchetype)
+            ? cmd.devMapArchetype
+            : undefined;
+          const hostDevSeed =
+            typeof cmd.devMapSeed === 'number' && Number.isFinite(cmd.devMapSeed)
+              ? (Math.floor(cmd.devMapSeed) >>> 0)
+              : undefined;
+          const devMapMismatch =
+            wantDev &&
+            ((hostDevSeed !== undefined && this.activeDevMap?.seed !== hostDevSeed) ||
+              (hostDevArch !== undefined &&
+                hostDevArch !== 'random' &&
+                this.activeDevMap?.archetype !== hostDevArch));
           const needsReload =
-            (hostTheme && hostTheme !== this.selectedMapTheme) ||
+            devMapMismatch ||
+            (!wantDev && hostTheme && hostTheme !== this.selectedMapTheme) ||
             (wantDev && this.gameMode !== 'development') ||
             this.gameMode === 'siege';
           if (needsReload) {
             if (wantDev) {
               this.startDevelopmentMode('p2p_guest', 'normal', {
                 rivalName: cmd.playerName ?? this.rivalState.commanderName,
-                mapTheme: hostTheme ?? this.selectedMapTheme
+                mapTheme: hostTheme ?? this.selectedMapTheme,
+                ...(hostDevArch ? { devMapArchetype: hostDevArch } : {}),
+                ...(hostDevSeed !== undefined ? { devMapSeed: hostDevSeed } : {})
               });
             } else {
               this.startPvpMatch('pvp_guest', {
@@ -5580,6 +6425,24 @@ export class GameEngine {
   receiveRemoteState(sync: PeerStateSync): void {
     if (!isPvpMode(this.pvpMode)) return;
     this.rivalState = sync;
+    // Safety fallback: if Guest missed Host's initial ready seed packet, synchronize identical war map on early state sync
+    if (
+      this.pvpMode === 'pvp_guest' &&
+      sync.modeVariant === 'development' &&
+      typeof sync.devMapSeed === 'number' &&
+      Number.isFinite(sync.devMapSeed) &&
+      this.elapsedTotal < 5 &&
+      (this.gameMode !== 'development' || this.activeDevMap?.seed !== (Math.floor(sync.devMapSeed) >>> 0))
+    ) {
+      const hostArch = isDevMapArchetypeId(sync.devMapArchetype) ? sync.devMapArchetype : undefined;
+      this.startDevelopmentMode('p2p_guest', 'normal', {
+        rivalName: sync.commanderName || this.rivalState.commanderName,
+        mapTheme: isMapTheme(sync.mapTheme) ? sync.mapTheme : this.selectedMapTheme,
+        ...(hostArch ? { devMapArchetype: hostArch } : {}),
+        devMapSeed: Math.floor(sync.devMapSeed) >>> 0
+      });
+      this.rivalState = sync;
+    }
     if (sync.baseSnapshot && this.isDualBaseMode()) {
       this.syncRivalBaseFromSnapshot(sync.baseSnapshot);
     }
@@ -6161,9 +7024,10 @@ export class GameEngine {
   canPlaceSelectionOnTile(row: number, col: number): boolean {
     const tile = this.tiles[row]?.[col];
     if (!tile || !this.selection) return false;
+    if (tile.playable === false) return false;
     if (tile.occupantKind !== 'none') return false;
-    // In Dual-Base Development Mode, Cols 16..25 belong to the Rival Base territory
-    if (this.isDualBaseMode() && col >= 16) return false;
+    // In Dual-Base Development Mode, player builds up to playerBuildMaxCol (~60% of map)
+    if (this.isDualBaseMode() && col > this.getPlayerBuildMaxCol()) return false;
     if (tile.terrain === 'mountain') {
       return (
         (this.selection.kind === 'building' && RANGED_BUILDING_IDS.has(this.selection.id)) ||
@@ -6172,6 +7036,7 @@ export class GameEngine {
     }
     if (
       tile.terrain === 'water' &&
+      !tile.hasBridge &&
       this.selection.kind === 'hero' &&
       CAVALRY_HERO_IDS.has(this.selection.id)
     ) {
@@ -6186,16 +7051,20 @@ export class GameEngine {
     }
     const tile = this.tiles[row]?.[col];
     if (!tile || !this.selection) return false;
+    if (tile.playable === false) {
+      this.showToast(this.getVoidTerrainHint(tile.voidKind).label, 2.3);
+      return false;
+    }
     if (tile.occupantKind !== 'none') {
       this.showToast('该格子已有单位或建筑！');
       return false;
     }
-    if (this.isDualBaseMode() && col >= 16) {
-      this.showToast('🚫 东侧为敌方基地领地，不可直接建造！可派【🕵 间谍】侦察或率兵强攻！', 2.6);
+    if (this.isDualBaseMode() && col > this.getPlayerBuildMaxCol()) {
+      this.showToast('🚫 东侧为敌方基地领地，不可直接建造！可派【🐎 斥候/🗡 密探】侦察或率兵强攻！', 2.6);
       return false;
     }
 
-    // Terrain deployment restrictions (Mountain cliff ledges & Water vs Cavalry Heroes)
+    // Terrain deployment restrictions (Mountain cliff ledges & unbridged Water vs Cavalry Heroes)
     if (tile.terrain === 'mountain') {
       const allowed =
         (this.selection.kind === 'building' && RANGED_BUILDING_IDS.has(this.selection.id)) ||
@@ -6207,10 +7076,11 @@ export class GameEngine {
     }
     if (
       tile.terrain === 'water' &&
+      !tile.hasBridge &&
       this.selection.kind === 'hero' &&
       CAVALRY_HERO_IDS.has(this.selection.id)
     ) {
-      this.showToast('🌊 骑将无法直接部署在河流中，请在岸边布阵！', 2.4);
+      this.showToast('🌊 骑将无法直接部署在河流中，请在岸边或古渡桥道布阵！', 2.4);
       return false;
     }
 
@@ -6393,6 +7263,14 @@ export class GameEngine {
     }
     const targetTile = this.tiles[row]?.[col];
     if (!targetTile) return false;
+    if (targetTile.playable === false) {
+      this.showToast(this.getVoidTerrainHint(targetTile.voidKind).label, 2.2);
+      return false;
+    }
+    if (this.isDualBaseMode() && col > this.getPlayerBuildMaxCol()) {
+      this.showToast('🚫 东侧为敌方基地领地，不可直接移驻！', 2.2);
+      return false;
+    }
     if (row === h.homeRow && col === h.homeCol) {
       this.repositionHeroUid = null;
       sound.playClick();
@@ -6406,7 +7284,7 @@ export class GameEngine {
       this.showToast('⛰ 险峰山地仅限远程名将驻守！', 2.2);
       return false;
     }
-    if (targetTile.terrain === 'water' && CAVALRY_HERO_IDS.has(h.defId)) {
+    if (targetTile.terrain === 'water' && !targetTile.hasBridge && CAVALRY_HERO_IDS.has(h.defId)) {
       this.showToast('🌊 骑将无法移驻河流中！', 2.2);
       return false;
     }
@@ -6621,10 +7499,31 @@ export class GameEngine {
 
   private spawnSupplyCrate(worldX?: number, worldY?: number): void {
     if (this.crates.length >= 2) return;
-    const col = this.isDualBaseMode()
-      ? 9 + Math.floor(Math.random() * 8) // cols 9..16 contested midfield
-      : 5 + Math.floor(Math.random() * 6); // cols 5..10 mid-map
-    const row = Math.floor(Math.random() * ROWS);
+    let row = Math.floor(Math.random() * ROWS);
+    let col = this.isDualBaseMode()
+      ? Math.max(6, Math.floor(this.gridCols * 0.34)) +
+        Math.floor(Math.random() * Math.max(4, Math.floor(this.gridCols * 0.3)))
+      : 5 + Math.floor(Math.random() * 6);
+    if (worldX === undefined && worldY === undefined) {
+      const minC = this.isDualBaseMode() ? Math.max(6, Math.floor(this.gridCols * 0.34)) : 5;
+      const maxC = this.isDualBaseMode()
+        ? Math.min(this.gridCols - 7, Math.floor(this.gridCols * 0.66))
+        : 10;
+      const validCells: Array<{ row: number; col: number }> = [];
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = minC; c <= maxC; c++) {
+          const t = this.tiles[r]?.[c];
+          if (t && t.playable !== false && t.terrain !== 'mountain' && (t.terrain !== 'water' || t.hasBridge)) {
+            validCells.push({ row: r, col: c });
+          }
+        }
+      }
+      if (validCells.length > 0) {
+        const picked = validCells[Math.floor(Math.random() * validCells.length)];
+        row = picked.row;
+        col = picked.col;
+      }
+    }
     const center = this.cellCenter(row, col);
     const x = worldX !== undefined ? Math.max(GRID_X + 40, Math.min(this.enemyFortressX - 40, worldX)) : center.x;
     const targetY = worldY !== undefined ? Math.max(GRID_Y + 30, Math.min(GRID_Y + ROWS * CELL_H - 30, worldY)) : center.y;
@@ -8223,6 +9122,21 @@ export class GameEngine {
       }
     }
 
+    // In Procedural War Maps, land enemies spawning from East Fortress strictly enter on playable rivalCampRows!
+    if (
+      overrideX === undefined &&
+      this.activeDevMap &&
+      (kind !== 'boss_caocao_ship' || isLandVariant)
+    ) {
+      const campRows = this.activeDevMap.rivalCampRows;
+      if (campRows.length > 0 && !campRows.includes(r)) {
+        r = campRows.reduce(
+          (best, cand) => (Math.abs(cand - r) < Math.abs(best - r) ? cand : best),
+          campRows[0]
+        );
+      }
+    }
+
     const cy = GRID_Y + r * CELL_H + CELL_H / 2;
     const waveScale = this.campaign.isEndless
       ? 1 + (this.endlessWaveNum - 1) * 0.22 + Math.floor((this.endlessWaveNum - 1) / 3) * 0.16
@@ -9331,9 +10245,10 @@ export class GameEngine {
         this.triggerHeroSkill(h.uid);
       }
 
-      // Current terrain under moving hero (drives Cavalry Plain/Water/OilGrass modifiers!)
+      // Current terrain under moving hero (Bridge grants full plain speed to Cavalry!)
       const hCellNow = this.worldToCell(h.x, h.y);
-      const hTerrainNow = hCellNow ? this.tiles[hCellNow.row]?.[hCellNow.col]?.terrain ?? 'plain' : 'plain';
+      const hTileNow = hCellNow ? this.tiles[hCellNow.row]?.[hCellNow.col] : undefined;
+      const hTerrainNow = hTileNow?.hasBridge ? 'plain' : hTileNow?.terrain ?? 'plain';
       const isCavHero = CAVALRY_HERO_IDS.has(h.defId) && h.stance === 'assault';
       let cavMoveMult = 1;
       let cavAtkSpdMult = 1;
@@ -9387,14 +10302,11 @@ export class GameEngine {
         h.defId === 'lubu';
 
       if (h.stance === 'guard' || (h.defId === 'zhaoyun' && h.hp < h.maxHp * 0.28)) {
-        // Return smoothly to home tile
-        const dx = homePos.x - h.x;
-        const dy = homePos.y - h.y;
-        const dist = Math.hypot(dx, dy);
+        // Return smoothly to home tile while steering around carved cliffs & water bays
+        const dist = Math.hypot(homePos.x - h.x, homePos.y - h.y);
         if (dist > 4) {
           const spd = h.defId === 'zhaoyun' || h.defId === 'lubu' ? 210 : 120;
-          h.x += (dx / dist) * Math.min(dist, spd * dt);
-          h.y += (dy / dist) * Math.min(dist, spd * dt);
+          this.steerUnitTowardPoint(h, homePos.x, homePos.y, spd, dt, 4);
         }
         // Guard passive regeneration slight tick
         if (h.stance === 'guard' && h.hp < h.maxHp) {
@@ -9435,9 +10347,12 @@ export class GameEngine {
           let moveSpd = (h.defId === 'zhaoyun' ? 115 : h.defId === 'lubu' ? 110 : 68) * cavMoveMult;
           if (h.defId === 'zhaoyun' && this.isComboPassiveActive('longdan')) moveSpd *= 1.3;
           if (this.frenzyTimer > 0) moveSpd *= 1.3;
-          const step = Math.min(dist, moveSpd * dt);
-          h.x += (dx / dist) * step;
-          h.y += (dy / dist) * step;
+          if (!chaseEnemy && !rivalAdvanceTarget && dx > 36) {
+            this.steerAroundImpassable(h, moveSpd * dt, 1, Math.max(96, moveSpd * 1.1), dt, h.homeRow);
+            h.x = Math.min(this.enemyFortressX - 20, h.x);
+          } else {
+            this.steerUnitTowardPoint(h, targetX, targetY, moveSpd, dt, 6);
+          }
         }
       }
 
@@ -10068,7 +10983,8 @@ export class GameEngine {
       a.holdingLine = false;
 
       const aCell = this.worldToCell(a.x, a.y);
-      const aTerrain = aCell ? this.tiles[aCell.row]?.[aCell.col]?.terrain ?? 'plain' : 'plain';
+      const aTile = aCell ? this.tiles[aCell.row]?.[aCell.col] : undefined;
+      const aTerrain = aTile?.hasBridge ? 'plain' : aTile?.terrain ?? 'plain';
       let cavSpdMult = 1;
       let cavAtkSpdMult = 1;
       let cavDmgMult = 1;
@@ -10239,14 +11155,7 @@ export class GameEngine {
             : undefined;
 
         if (interceptEnemy) {
-          const dx = interceptEnemy.x - a.x;
-          const dy = interceptEnemy.y - a.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 4) {
-            const step = Math.min(dist, spd * dt);
-            a.x += (dx / dist) * step;
-            a.y += (dy / dist) * step;
-          }
+          this.steerUnitTowardPoint(a, interceptEnemy.x, interceptEnemy.y, spd, dt, 4);
         } else if (dual && a.kind === 'cavalry' && cavOrder === 'rally') {
           const rallyPos = this.cellCenter(cavSt.rallyRow, cavSt.rallyCol);
           const slot = (a.uid % 5) - 2;
@@ -10255,66 +11164,62 @@ export class GameEngine {
             GRID_Y + 22,
             Math.min(GRID_Y + ROWS * CELL_H - 22, rallyPos.y + slot * 16)
           );
-          const dx = tx - a.x;
-          const dy = ty - a.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 14) {
-            const step = Math.min(dist, spd * dt);
-            a.x += (dx / dist) * step;
-            a.y += (dy / dist) * step;
-          } else if (a.hp < a.maxHp) {
+          if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 14) && a.hp < a.maxHp) {
             a.hp = Math.min(a.maxHp, a.hp + 3 * dt);
           }
         } else if (dual && a.kind === 'cavalry' && cavOrder === 'retreat') {
-          const rallyPos = this.cellCenter(cavSt.rallyRow, 3);
+          const safeRetreat = this.findNearestPassableCell(cavSt.rallyRow, 3, 1, 5);
+          const rallyPos = this.cellCenter(safeRetreat.row, safeRetreat.col);
           const slot = (a.uid % 5) - 2;
-          const tx = GRID_X + 3 * CELL_W - Math.abs(slot) * 10;
+          const tx = rallyPos.x - Math.abs(slot) * 10;
           const ty = Math.max(
             GRID_Y + 22,
             Math.min(GRID_Y + ROWS * CELL_H - 22, rallyPos.y + slot * 14)
           );
-          const dx = tx - a.x;
-          const dy = ty - a.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 12) {
-            const step = Math.min(dist, spd * dt);
-            a.x += (dx / dist) * step;
-            a.y += (dy / dist) * step;
-          } else if (a.hp < a.maxHp) {
+          if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 12) && a.hp < a.maxHp) {
             a.hp = Math.min(a.maxHp, a.hp + 3 * dt);
           }
         } else if (dual && a.kind === 'cavalry' && cavOrder === 'flank') {
           let desiredRow = this.resolveBestFlankRow();
           a.targetRow = desiredRow;
-          if (this.troopConfigs.cavalry.autoAvoidWater && this.isWaterAtWorld(a.row, a.x + CELL_W * 0.65)) {
+          const aheadX = a.x + CELL_W * 0.65;
+          const aheadCol = Math.max(0, Math.min(this.gridCols - 1, Math.floor((aheadX - GRID_X) / CELL_W)));
+          if (
+            this.troopConfigs.cavalry.autoAvoidWater &&
+            this.isUnbridgedWaterTile(this.tiles[a.row]?.[aheadCol])
+          ) {
             const candidates = [a.row - 1, a.row + 1].filter(
-              (r) => r >= 0 && r < ROWS && !this.isWaterAtWorld(r, a.x + CELL_W * 0.65)
+              (r) =>
+                r >= 0 &&
+                r < ROWS &&
+                this.isCellPassableForGround(r, aheadCol) &&
+                !this.isUnbridgedWaterTile(this.tiles[r]?.[aheadCol])
             );
             if (candidates.length > 0) {
               candidates.sort((r1, r2) => Math.abs(r1 - desiredRow) - Math.abs(r2 - desiredRow));
               desiredRow = candidates[0];
             }
           }
-          const desiredY = GRID_Y + desiredRow * CELL_H + CELL_H / 2 + ((a.uid % 3) - 1) * 10;
-          const dy = desiredY - a.y;
-          if (Math.abs(dy) > 3) {
-            a.y += Math.sign(dy) * Math.min(Math.abs(dy), spd * 0.85 * dt);
-          }
-          a.x = Math.min(this.enemyFortressX - 18, a.x + spd * dt);
+          const jitter = ((a.uid % 3) - 1) * 10;
+          this.steerAroundImpassable(
+            a,
+            spd * dt,
+            1,
+            Math.max(105, Math.min(135, spd * 0.95)),
+            dt,
+            desiredRow,
+            jitter
+          );
+          a.x = Math.min(this.enemyFortressX - 18, a.x);
         } else if (dual && a.kind !== 'cavalry' && infOrder === 'hold') {
-          const rallyX = GRID_X + (infSt.rallyCol + 0.5) * CELL_W + ((a.uid % 3) - 1) * 10;
-          if (Math.abs(a.row - infSt.rallyRow) <= 1) {
-            const desiredY = GRID_Y + infSt.rallyRow * CELL_H + CELL_H / 2 + ((a.uid % 3) - 1) * 18;
-            const dy = desiredY - a.y;
-            if (Math.abs(dy) > 4) {
-              a.y += Math.sign(dy) * Math.min(Math.abs(dy), spd * 0.45 * dt);
-            }
-          }
-          if (a.x < rallyX - 10) {
-            a.x += Math.min(rallyX - a.x, spd * dt);
-          } else if (a.x > rallyX + 18) {
-            a.x -= Math.min(a.x - rallyX, spd * 0.75 * dt);
-          } else if (a.hp < a.maxHp) {
+          const rallyPos = this.cellCenter(infSt.rallyRow, infSt.rallyCol);
+          const rallyX = rallyPos.x + ((a.uid % 3) - 1) * 10;
+          const holdRow = Math.abs(a.row - infSt.rallyRow) <= 1 ? infSt.rallyRow : a.row;
+          const safeHold = this.findNearestPassableCell(holdRow, infSt.rallyCol, 1, this.getPlayerBuildMaxCol());
+          const tx = safeHold.col === infSt.rallyCol ? rallyX : this.cellCenter(safeHold.row, safeHold.col).x;
+          const ty =
+            GRID_Y + safeHold.row * CELL_H + CELL_H / 2 + ((a.uid % 3) - 1) * 16;
+          if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 16) && a.hp < a.maxHp) {
             a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
           }
         } else if (dual && a.kind !== 'cavalry' && infOrder === 'rally') {
@@ -10326,30 +11231,32 @@ export class GameEngine {
             GRID_Y + 22,
             Math.min(GRID_Y + ROWS * CELL_H - 22, rallyPos.y + rowIdx * 24)
           );
-          const dx = tx - a.x;
-          const dy = ty - a.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 14) {
-            const step = Math.min(dist, spd * dt);
-            a.x += (dx / dist) * step;
-            a.y += (dy / dist) * step;
-          } else {
+          if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 14)) {
             a.holdingLine = true;
             if (a.hp < a.maxHp) {
               a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
             }
           }
         } else if (dual && a.kind !== 'cavalry' && infOrder === 'retreat') {
-          const tx = GRID_X + 3.2 * CELL_W + ((a.uid % 3) - 1) * 12;
-          if (a.x > tx + 10) {
-            a.x -= Math.min(a.x - tx, spd * dt);
-          } else if (a.x < tx - 14) {
-            a.x += Math.min(tx - a.x, spd * 0.7 * dt);
-          } else if (a.hp < a.maxHp) {
+          const safeRetreat = this.findNearestPassableCell(a.row, 3, 1, 5);
+          const retreatPos = this.cellCenter(safeRetreat.row, safeRetreat.col);
+          const tx = retreatPos.x + ((a.uid % 3) - 1) * 12;
+          const ty = retreatPos.y + ((a.uid % 3) - 1) * 10;
+          if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 14) && a.hp < a.maxHp) {
             a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
           }
         } else {
-          a.x += spd * dt;
+          const jitter = ((a.uid % 3) - 1) * 8;
+          this.steerAroundImpassable(
+            a,
+            spd * dt,
+            1,
+            Math.max(96, Math.min(135, spd * 1.15)),
+            dt,
+            undefined,
+            jitter
+          );
+          a.x = Math.min(this.enemyFortressX - 18, a.x);
         }
 
         // Sync lane row cleanly after any 2D movement
@@ -10389,9 +11296,13 @@ export class GameEngine {
         }
       }
 
-      // Shallow water terrain effect (throttled so reaction context is not recreated 60fps per enemy)
+      // Shallow water terrain effect (bridges keep ground troops dry & at full plain speed!)
       const cell = this.worldToCell(e.x, e.y);
-      const inWater = cell ? this.tiles[cell.row][cell.col].terrain === 'water' : false;
+      const eTile = cell ? this.tiles[cell.row]?.[cell.col] : undefined;
+      const isNavalShip = e.kind === 'boss_caocao_ship' && !e.isLandVariant;
+      const inWater = isNavalShip
+        ? eTile?.terrain === 'water'
+        : this.isUnbridgedWaterTile(eTile);
       if (inWater && e.statuses.water < 0.85) {
         this.applyStatus(e, 'water', 2.5);
       }
@@ -10444,7 +11355,8 @@ export class GameEngine {
       }
 
       // Find blocker / target within rangePx on same row respecting blockCount for melee enemies
-      const eTerrain = cell ? this.tiles[cell.row]?.[cell.col]?.terrain ?? 'plain' : 'plain';
+      const eTerrain =
+        !isNavalShip && eTile?.hasBridge ? 'plain' : eTile?.terrain ?? 'plain';
       const target = this.findEnemyTarget(e, blockLoad);
       if (target) {
         e.blockedByUid = target.unit.uid;
@@ -10521,46 +11433,24 @@ export class GameEngine {
 
         const stepPx = e.speed * speedMult * dt;
         // Smooth lane-switching when executing Flank Cavalry / Pincer strategy
+        let preferredSteerRow: number | undefined = undefined;
         if (e.flankTargetRow !== null && e.flankTargetRow !== undefined) {
           const targetY = GRID_Y + e.flankTargetRow * CELL_H + CELL_H / 2;
           const dy = targetY - e.y;
-          if (Math.abs(dy) <= 6) {
-            e.y = targetY;
-            e.row = e.flankTargetRow;
+          if (Math.abs(dy) <= 8) {
             e.flankTargetRow = null;
           } else {
-            e.y += Math.sign(dy) * Math.min(Math.abs(dy), Math.max(68, stepPx * 1.45));
-            e.row = Math.max(0, Math.min(ROWS - 1, Math.floor((e.y - GRID_Y) / CELL_H)));
+            preferredSteerRow = e.flankTargetRow;
           }
         }
 
-        // Mountain Chokepoint Steering: enemies smoothly divert around impassable mountain crags!
-        const aheadCell = this.worldToCell(e.x - 62, e.y);
-        if (aheadCell && this.tiles[aheadCell.row]?.[aheadCell.col]?.terrain === 'mountain') {
-          let bestRow = e.row;
-          let bestDist = Infinity;
-          for (let r = 0; r < ROWS; r++) {
-            if (this.tiles[r]?.[aheadCell.col]?.terrain !== 'mountain') {
-              const d = Math.abs(r - e.row);
-              if (d < bestDist) {
-                bestDist = d;
-                bestRow = r;
-              }
-            }
-          }
-          const targetY = GRID_Y + bestRow * CELL_H + CELL_H / 2;
-          const dy = targetY - e.y;
-          if (Math.abs(dy) > 4) {
-            e.y += Math.sign(dy) * Math.min(Math.abs(dy), Math.max(55, stepPx * 1.45));
-          }
-          e.row = Math.max(0, Math.min(ROWS - 1, Math.floor((e.y - GRID_Y) / CELL_H)));
-          // Still nudge slightly left only if clear of the rock face
-          const immediateCell = this.worldToCell(e.x - 24, e.y);
-          if (!immediateCell || this.tiles[immediateCell.row]?.[immediateCell.col]?.terrain !== 'mountain') {
-            e.x -= stepPx * 0.45;
-          }
-        } else {
+        if (isNavalShip) {
+          // Waterborne flagship sails straight down its river channel
           e.x -= stepPx;
+        } else {
+          // Smart Terrain-Following Steering: smoothly curves around carved cliffs, deep water bays, ravines & mountain crags!
+          const steerSpd = Math.max(90, Math.min(132, Math.max(e.speed * speedMult * 1.45, 92)));
+          this.steerAroundImpassable(e, stepPx, -1, steerSpd, dt, preferredSteerRow);
         }
 
         // Reached Player Citadel

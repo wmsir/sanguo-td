@@ -13,6 +13,7 @@ import {
 } from '../data/buildings';
 import { CAMPAIGNS, MAP_THEME_DEFS, MAP_THEME_LIST, TERRAIN_META } from '../data/campaigns';
 import { COMBO_DEFS } from '../data/combos';
+import { DEV_MAP_ARCHETYPE_MAP, DEV_MAP_ARCHETYPES } from '../data/devMapGenerator';
 import {
   FORGE_COST_COINS,
   GEAR_LIST,
@@ -65,6 +66,7 @@ import { assets } from '../render/assets';
 import {
   BuildingId,
   ComboId,
+  DevMapArchetypeId,
   HeroId,
   TerrainType,
   TroopClassId,
@@ -124,6 +126,8 @@ export class MobileHudManager {
   private mpDifficulty: 'normal' | 'hard' = 'normal';
   private mpVariant: PvpModeVariant = 'skirmish';
   private selectedMapTheme: MapTheme = 'frontier_bastion';
+  private selectedDevMapArchetype: DevMapArchetypeId = 'random';
+  private currentLobbyMode: LobbyModeTab = 'defense';
   private selectedSiegeId: SiegeScenarioId = 'hefei_215';
   private selectedSiegeRole: SiegeRole = 'defender';
   private siegeMatchKind: 'pvc' | 'pvp' = 'pvc';
@@ -198,8 +202,9 @@ export class MobileHudManager {
   private elBtnSpeed = document.getElementById('btn-speed') as HTMLButtonElement;
   private elBtnPause = document.getElementById('btn-pause') as HTMLButtonElement;
 
-  // Expandable Tactical Radar & Zoom Toolbar refs
+  // Expandable Realistic Sandtable Minimap & Zoom Toolbar refs
   private elMinimapDock = document.getElementById('minimap-dock')!;
+  private elMinimapDevHeader = document.getElementById('minimap-dev-header')!;
   private elBtnAutoFollow = document.getElementById('btn-auto-follow') as HTMLButtonElement;
   private elAutoFollowLabel = document.getElementById('auto-follow-label')!;
   private elBtnRadarExpand = document.getElementById('btn-radar-expand') as HTMLButtonElement;
@@ -381,6 +386,8 @@ export class MobileHudManager {
   private elBtnSiegeDef = document.getElementById('btn-siege-def') as HTMLButtonElement;
   private elBtnSiegeAtk = document.getElementById('btn-siege-atk') as HTMLButtonElement;
   private elBtnSiegeLaunch = document.getElementById('btn-siege-launch') as HTMLButtonElement;
+  private elDevMapPicker = document.getElementById('dev-map-picker')!;
+  private elDevMapChips = document.getElementById('dev-map-chips')!;
   private elTitleMapStrip = document.getElementById('title-map-strip')!;
   private elTitleTerrainTip = document.getElementById('title-terrain-tip')!;
   private elBtnTitleDev = document.getElementById('btn-title-dev') as HTMLButtonElement;
@@ -513,6 +520,7 @@ export class MobileHudManager {
     this.bindMultiplayer();
     this.buildDifficultyStrips();
     this.buildMapThemeStrips();
+    this.buildDevMapPicker();
     this.buildSiegeScenarioCards();
     this.buildRivalEmotes();
     this.buildCodex();
@@ -536,6 +544,8 @@ export class MobileHudManager {
       this.syncSettingsUi();
       this.updateTitleRecord();
       this.syncAchievementsBadge();
+      this.buildDevMapPicker();
+      this.lastDevEraKey = '';
       if (!this.elModalAch.classList.contains('hidden')) {
         this.renderAchievementsModal();
       }
@@ -559,6 +569,8 @@ export class MobileHudManager {
       this.hideAllModals();
       this.switchTab('buildings');
       this.elMinimapDock.classList.remove('expanded');
+      this.elMinimapDevHeader.classList.add('hidden');
+      this.elMinimapDevHeader.textContent = '';
       this.stageWrap.classList.remove('radar-expanded', 'troop-bar-active', 'placement-active');
       this.elTroopCmdBar.classList.add('hidden');
       this.elPlacementHintBar.classList.add('hidden');
@@ -686,6 +698,7 @@ export class MobileHudManager {
   }
 
   private switchLobbyMode(mode: LobbyModeTab): void {
+    this.currentLobbyMode = mode;
     this.elLobbyModeDefense.classList.toggle('active', mode === 'defense');
     this.elLobbyModeDev.classList.toggle('active', mode === 'development');
     this.elLobbyModePvp.classList.toggle('active', mode === 'pvp');
@@ -694,15 +707,73 @@ export class MobileHudManager {
 
     const isDefense = mode === 'defense';
     const isSiege = mode === 'siege';
+    const isDev = mode === 'development';
     this.elLobbyPanelDefense.classList.toggle('hidden', !isDefense);
     this.elLobbyPanelSiege.classList.toggle('hidden', !isSiege);
     this.elLobbyPanelMaps.classList.toggle('hidden', isDefense || isSiege);
 
-    this.elBtnTitleDev.classList.toggle('hidden', mode !== 'development');
+    this.elDevMapPicker.classList.toggle('hidden', !isDev);
+    this.elTitleMapStrip.classList.toggle('hidden', isDev);
+
+    this.elBtnTitleDev.classList.toggle('hidden', !isDev);
     this.elBtnTitlePvp.classList.toggle('hidden', mode !== 'pvp');
     this.elBtnTitleTrial.classList.toggle('hidden', mode !== 'trial');
     if (isSiege) {
       this.syncSiegeSelectionUi();
+    } else if (isDev) {
+      this.syncDevMapSelectionUi();
+    } else if (!isDefense) {
+      this.syncMapThemeSelectionUi();
+    }
+  }
+
+  private buildDevMapPicker(): void {
+    const isEn = getLocale() === 'en-US';
+    this.elDevMapChips.innerHTML = '';
+    for (const meta of DEV_MAP_ARCHETYPES) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `dev-map-chip${meta.id === this.selectedDevMapArchetype ? ' active' : ''}`;
+      chip.dataset.archetype = meta.id;
+      chip.setAttribute('role', 'radio');
+      chip.setAttribute('aria-checked', String(meta.id === this.selectedDevMapArchetype));
+      const label =
+        meta.id === 'random'
+          ? isEn
+            ? 'Random'
+            : '随机古战场'
+          : isEn
+            ? meta.shortEn
+            : meta.shortZh;
+      chip.title = isEn ? `${meta.nameEn} — ${meta.descEn}` : `${meta.nameZh} — ${meta.descZh}`;
+      chip.textContent = `${meta.icon}${label}`;
+      chip.addEventListener('click', () => {
+        sound.unlock();
+        this.selectedDevMapArchetype = meta.id;
+        this.selectedMapTheme = meta.mapTheme;
+        this.game.setDevMapSelection(meta.id, null);
+        this.syncDevMapSelectionUi();
+        sound.sfxUiClick();
+      });
+      this.elDevMapChips.appendChild(chip);
+    }
+    this.syncDevMapSelectionUi();
+  }
+
+  private syncDevMapSelectionUi(): void {
+    const isEn = getLocale() === 'en-US';
+    const chips = this.elDevMapChips.querySelectorAll<HTMLButtonElement>('.dev-map-chip');
+    for (let i = 0; i < chips.length; i++) {
+      const btn = chips[i];
+      const active = btn.dataset.archetype === this.selectedDevMapArchetype;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', String(active));
+    }
+    if (this.currentLobbyMode === 'development') {
+      const meta = DEV_MAP_ARCHETYPE_MAP[this.selectedDevMapArchetype] ?? DEV_MAP_ARCHETYPES[0];
+      this.elTitleTerrainTip.textContent = isEn
+        ? `${meta.icon} ${meta.nameEn}: ${meta.descEn}`
+        : `${meta.icon} ${meta.nameZh}：${meta.descZh}`;
     }
   }
 
@@ -1293,12 +1364,15 @@ export class MobileHudManager {
     this.hideAllModals();
     const theme = opts?.mapTheme ?? this.selectedMapTheme;
     this.game.setMapTheme(theme);
+    this.game.setDevMapSelection(this.selectedDevMapArchetype, null);
     this.game.startDevelopmentMode(rival, opts?.difficulty ?? 'normal', {
       rivalName: opts?.rivalName,
-      mapTheme: theme
+      mapTheme: theme,
+      devMapArchetype: this.selectedDevMapArchetype
     });
     this.syncPvpChrome(true);
     this.syncSystemPause();
+    this.lastDevEraKey = '';
     this.lastTutorialKey = '';
   }
 
@@ -2234,6 +2308,7 @@ export class MobileHudManager {
       this.game.restartCurrentMatch();
       this.syncPvpChrome(true);
       this.syncSystemPause();
+      this.lastDevEraKey = '';
       this.lastTutorialKey = '';
       sound.sfxUiClick();
     });
@@ -4001,11 +4076,17 @@ export class MobileHudManager {
         this.elDevEraBar.classList.add('hidden');
         this.lastDevEraKey = '';
       }
+      if (!this.elMinimapDevHeader.classList.contains('hidden')) {
+        this.elMinimapDevHeader.classList.add('hidden');
+        this.elMinimapDevHeader.textContent = '';
+      }
       return;
     }
 
     const info = this.game.getDevelopmentEraInfo();
     const mapDef = MAP_THEME_DEFS[this.game.selectedMapTheme] ?? MAP_THEME_DEFS.frontier_bastion;
+    const devMapInfo = this.game.getActiveDevMapInfo();
+    const isEn = getLocale() === 'en-US';
     const remWaste = this.game.getRemainingWastelandCount();
     const dualBase = this.game.isDualBaseMode();
     const cavChk = dualBase ? this.game.canDeployScout('scout_cavalry') : null;
@@ -4020,6 +4101,9 @@ export class MobileHudManager {
       info.goalText,
       info.canAdvance ? 1 : 0,
       mapDef.id,
+      devMapInfo?.archetype ?? '',
+      devMapInfo?.seedCode ?? '',
+      isEn ? 'en' : 'zh',
       remWaste,
       dualBase ? 1 : 0,
       cavChk?.ok ? 1 : 0,
@@ -4036,7 +4120,30 @@ export class MobileHudManager {
 
     this.elDevEraBar.classList.remove('hidden');
     this.elDevEraBadge.textContent = ERA_ROMAN[info.era] ?? info.title;
-    this.elDevEraMap.textContent = `${mapDef.icon} ${mapDef.shortName}`;
+    if (devMapInfo) {
+      const archMeta = DEV_MAP_ARCHETYPE_MAP[devMapInfo.archetype];
+      const icon = archMeta?.icon ?? '🗺';
+      const fullLabel = isEn
+        ? `${icon} ${devMapInfo.nameEn} #${devMapInfo.seedCode}`
+        : `${icon} ${devMapInfo.nameZh} #${devMapInfo.seedCode}`;
+      const compactLabel = isEn
+        ? `${icon}${archMeta?.shortEn ?? 'Map'} #${devMapInfo.seedCode}`
+        : `${icon}${archMeta?.shortZh ?? '古战图'} #${devMapInfo.seedCode}`;
+      this.elDevEraMap.innerHTML = `<span class="dem-full">${fullLabel}</span><span class="dem-compact">${compactLabel}</span>`;
+      this.elDevEraMap.title = fullLabel;
+      this.elMinimapDevHeader.textContent = isEn
+        ? `${icon} ${devMapInfo.nameEn} · #${devMapInfo.seedCode}`
+        : `${icon} ${devMapInfo.nameZh} · #${devMapInfo.seedCode} (${devMapInfo.gridCols}格)`;
+      this.elMinimapDevHeader.classList.remove('hidden');
+      this.elBtnRadarExpand.title = isEn
+        ? `Toggle War Map (${devMapInfo.nameEn} #${devMapInfo.seedCode})`
+        : `展开/收起实景沙盘舆图（${devMapInfo.nameZh} #${devMapInfo.seedCode}）`;
+    } else {
+      this.elDevEraMap.textContent = `${mapDef.icon} ${mapDef.shortName}`;
+      this.elDevEraMap.title = mapDef.name;
+      this.elMinimapDevHeader.classList.add('hidden');
+      this.elMinimapDevHeader.textContent = '';
+    }
     this.elDevEraGoal.textContent = info.goalText;
     this.elBtnDevReclaim.classList.toggle('hidden', remWaste <= 0);
     if (remWaste > 0) {
@@ -4106,7 +4213,9 @@ export class MobileHudManager {
     this.elBtnZoomReset.textContent = `${pct}%`;
     this.elBtnZoomReset.classList.toggle('active', pct !== 100 && !isOv);
     this.elBtnZoomOverview.classList.toggle('active', isOv);
-    this.elBtnJumpEnemy.title = isDual ? '跳转26格东侧敌方基地' : '跳转敌方大营';
+    this.elBtnJumpEnemy.title = isDual
+      ? `跳转${this.game.gridCols}格东侧敌方基地`
+      : '跳转敌方大营';
   }
 
   private updateStrategyPill(): void {

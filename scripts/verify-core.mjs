@@ -181,6 +181,10 @@ const desktopOnlyHooks = [
   'modal-credits',
   'fatal-error-overlay',
   'fps-hud',
+  'dev-map-picker',
+  'dev-map-pill',
+  'btn-pause-reroll-map',
+  'btn-result-reroll-map',
   'mobile.html'
 ];
 for (const hook of desktopOnlyHooks) {

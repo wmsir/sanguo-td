@@ -139,6 +139,7 @@
             <!-- Development Mode Era Milestone Banner -->
             <div id="dev-era-banner" class="dev-era-banner hidden">
               <span id="dev-era-badge" class="dev-era-badge">🌾 发展阶段 1/3 · 拓荒开垦</span>
+              <span id="dev-map-pill" class="dev-map-pill hidden" title="当前发展模式随机生成的非矩形历史古战图与图号">🗺 剑阁葫芦峡 #A7F3</span>
               <span id="dev-era-goal" class="dev-era-goal">点击荒地开垦 (0/3) · 升至主营 T2</span>
               <span id="dev-era-rival" class="dev-era-rival hidden">对手 E1</span>
               <button id="btn-dev-reclaim" class="dev-reclaim-btn hidden" title="一键开垦最近一块荒地，转化为高产沃土良田">🌱 一键开荒</button>
@@ -514,7 +515,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Achievements, Armory, Codex, Settings & Audio -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.0</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.1</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill" data-diff="easy">🌿 <span data-i18n="diff.easy">休闲</span></button>
                 <button class="diff-pill active" data-diff="normal">⚔ <span data-i18n="diff.normal">铁血</span> <small>★</small></button>
@@ -573,7 +574,7 @@
             </button>
             <button id="btn-title-dev" class="btn-title-dev mode-card-btn" data-showcase="development">
               <span class="mc-title">🌾 <span data-i18n="mode.development">发展争霸</span></span>
-              <span class="mc-sub">26格双营 · 排兵布阵</span>
+              <span class="mc-sub">随机非矩形古战图 · 排兵布阵</span>
             </button>
             <button id="btn-title-pvp" class="btn-title-pvp mode-card-btn" data-showcase="pvp">
               <span class="mc-title">⚔ <span data-i18n="mode.pvp">1v1 奇袭对战</span></span>
@@ -609,6 +610,20 @@
                 <button id="btn-siege-atk" class="siege-opt-pill">🔥 我攻城</button>
               </div>
               <button id="btn-siege-launch" class="siege-launch-btn">🏯 立即出征 · 合肥逍遥津</button>
+            </div>
+            <!-- Development Mode Procedural Historical War Map Selector -->
+            <div id="dev-map-picker" class="dev-map-picker hidden">
+              <div class="dev-picker-head">
+                <span class="dev-picker-lbl">🗺 <span data-i18n="lobby.devMapLabel">古战图地形</span></span>
+                <button id="btn-dev-seed-reroll" class="dev-seed-btn" data-i18n-title="lobby.devMapReroll" title="随机更换古战图种子号">
+                  🎲 <span id="dev-seed-label" data-i18n="lobby.devMapRandom">每局随机</span>
+                </button>
+                <div class="dev-picker-actions">
+                  <button id="btn-dev-showcase-pvp" class="siege-opt-pill">🌐 联机大厅</button>
+                  <button id="btn-dev-showcase-launch" class="dev-launch-btn">🌾 立即开局 · 随机古战图</button>
+                </div>
+              </div>
+              <div id="dev-map-chips" class="dev-map-chips" role="radiogroup" aria-label="选择发展模式历史古战图"></div>
             </div>
             <div id="title-showcase-grid" class="title-showcase-grid"></div>
           </div>
@@ -777,7 +792,7 @@
             <button id="close-multiplayer" class="btn-close-modal">✕</button>
           </div>
           <p class="modal-desc">
-            15格极速对战 / 26格诸侯双营发展争霸：防守敌军的同时切换右侧三国战术指挥台<b>【⚔ 奇袭】</b>页签向对手战线投放虎豹骑、冲车与猛将，发展模式更可派<b>【🐎 轻骑斥候】</b>与<b>【🗡 密探步兵】</b>破雾识疑兵，并布<b>【🐕 营哨军犬】</b>严防敌细作！
+            15格极速对战 / 22~28格随机非矩形历史古战图双营争霸：防守敌军的同时切换右侧三国战术指挥台<b>【⚔ 奇袭】</b>页签向对手战线投放虎豹骑、冲车与猛将，发展模式更可派<b>【🐎 轻骑斥候】</b>与<b>【🗡 密探步兵】</b>破雾识疑兵，并布<b>【🐕 营哨军犬】</b>严防敌细作！
           </p>
 
           <div class="mp-variant-bar">
@@ -793,6 +808,16 @@
               <button id="mp-siege-def" class="mp-role-btn active">🛡 我守城</button>
               <button id="mp-siege-atk" class="mp-role-btn">🔥 我攻城</button>
             </div>
+          </div>
+
+          <div id="mp-dev-map-bar" class="mp-dev-map-bar hidden">
+            <div class="mp-dev-head">
+              <span class="mp-map-label">🗺 <span data-i18n="lobby.devMapLabel">古战图地形</span>：</span>
+              <button id="btn-mp-dev-reroll" class="dev-seed-btn" data-i18n-title="lobby.devMapReroll" title="随机更换古战图种子号">
+                🎲 <span id="mp-dev-seed-label" data-i18n="lobby.devMapRandom">每局随机</span>
+              </button>
+            </div>
+            <div id="mp-dev-map-selector" class="mp-dev-map-selector"></div>
           </div>
 
           <div id="mp-map-bar-wrap" class="mp-map-bar">
@@ -1020,7 +1045,7 @@
                 <div>· <code>F11 / Alt+Enter</code> 切换全屏 · <code>N</code> 提前迎战 · <code>U</code> 快捷升阶 · <code>V</code> 守城秘计 · <code>F1~F3</code> 编队 · <code>H/J/K</code> 镜位 · <code>G/X</code> 固守/突击 · <code>E/R</code> 炮火/急援 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
               </div>
               <div class="setting-footer">
-                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.0.0 版本信息</button>
+                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.1.0 版本信息</button>
               </div>
             </div>
           </div>
@@ -1058,13 +1083,13 @@
       <div id="modal-credits" class="modal hidden">
         <div class="modal-card credits-card">
           <div class="modal-head">
-            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.0.0</h2>
+            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.1.0</h2>
             <button id="close-credits" class="btn-close-modal">✕</button>
           </div>
           <div class="credits-body">
             <div class="credits-badge-row">
               <span class="credits-edition-pill" data-i18n="app.edition">Steam 商业典藏版</span>
-              <span class="credits-ver-pill">v3.0.0 Gold Master</span>
+              <span class="credits-ver-pill">v3.1.0 Gold Master</span>
             </div>
             <p class="credits-studio" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</p>
             <p class="credits-tech" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</p>
@@ -1136,6 +1161,7 @@
           <div class="pause-actions">
             <button id="btn-pause-resume" class="btn-title-primary">▶ <span data-i18n="pause.resume">继续征战</span></button>
             <button id="btn-pause-restart" class="btn-gold">🔄 <span data-i18n="pause.restart">重整旗鼓</span></button>
+            <button id="btn-pause-reroll-map" class="btn-hud btn-gold-outline hidden">🎲 <span data-i18n="lobby.devMapReroll">重开随机新地形</span></button>
             <div class="pause-sub-row">
               <button id="btn-pause-settings" class="btn-secondary">⚙ <span data-i18n="pause.settings">系统设置</span></button>
               <button id="btn-pause-achievements" class="btn-secondary">🏆 <span data-i18n="pause.achievements">功勋成就</span></button>
@@ -1159,6 +1185,7 @@
           <div class="result-btns">
             <button id="btn-next-campaign" class="btn-gold">➡ <span data-i18n="result.nextStage">挥师下一关</span></button>
             <button id="btn-retry" class="btn-primary">🔄 <span data-i18n="result.retry">再战一回</span></button>
+            <button id="btn-result-reroll-map" class="btn-gold hidden">🎲 <span data-i18n="lobby.devMapReroll">重开随机新地形</span></button>
             <button id="btn-result-armory" class="btn-title-armory btn-sm">⚔ <span data-i18n="lobby.armory">神兵宝库</span></button>
             <button id="btn-result-title" class="btn-secondary">🏠 <span data-i18n="result.backLobby">返回军营</span></button>
             <button id="btn-open-campaigns" class="btn-secondary">🗺 切换战役</button>

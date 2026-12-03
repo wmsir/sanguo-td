@@ -1,12 +1,13 @@
+import { isDevMapArchetypeId } from '../data/devMapGenerator';
 import {
   SiegeRole,
   SiegeScenarioId,
   isSiegeRole,
   isSiegeScenarioId
 } from '../data/siegeScenarios';
-import type { EnemyKind, RivalBaseSnapshot } from '../types';
+import type { DevMapArchetypeId, EnemyKind, RivalBaseSnapshot } from '../types';
 
-export type { RivalBaseSnapshot, SiegeRole, SiegeScenarioId };
+export type { DevMapArchetypeId, RivalBaseSnapshot, SiegeRole, SiegeScenarioId };
 
 /**
  * Battle mode selector:
@@ -359,6 +360,10 @@ export type ClientCommand =
       modeVariant?: PvpModeVariant;
       siegeScenarioId?: SiegeScenarioId;
       siegeHostRole?: SiegeRole;
+      /** Optional v3.1 Development Mode historical war map archetype for Host/Guest sync */
+      devMapArchetype?: DevMapArchetypeId;
+      /** Optional v3.1 Development Mode deterministic map seed for Host/Guest sync */
+      devMapSeed?: number;
       sentAt?: number;
     }
   | {
@@ -370,6 +375,8 @@ export type ClientCommand =
       type: 'surrender';
       reason?: string;
     };
+
+export type PvpConfigMsg = Extract<ClientCommand, { type: 'ready' }>;
 
 export function createSendRaidCommand(raidId: RaidUnitId, row: number, seq?: number): ClientCommand {
   return {
@@ -472,6 +479,10 @@ export interface PeerStateSync {
   siegeScenarioId?: SiegeScenarioId;
   /** Optional Historical Siege role chosen by the room host */
   siegeHostRole?: SiegeRole;
+  /** Optional v3.1 Development Mode historical war map archetype */
+  devMapArchetype?: DevMapArchetypeId;
+  /** Optional v3.1 Development Mode deterministic map seed */
+  devMapSeed?: number;
   /** Optional rival base layout snapshot for Development Mode Dual-Base P2P sync */
   baseSnapshot?: RivalBaseSnapshot;
 }
@@ -663,7 +674,10 @@ export function isClientCommand(val: unknown): val is ClientCommand {
           obj.modeVariant === 'development' ||
           obj.modeVariant === 'siege') &&
         (obj.siegeScenarioId === undefined || isSiegeScenarioId(obj.siegeScenarioId)) &&
-        (obj.siegeHostRole === undefined || isSiegeRole(obj.siegeHostRole))
+        (obj.siegeHostRole === undefined || isSiegeRole(obj.siegeHostRole)) &&
+        (obj.devMapArchetype === undefined || isDevMapArchetypeId(obj.devMapArchetype)) &&
+        (obj.devMapSeed === undefined ||
+          (typeof obj.devMapSeed === 'number' && Number.isFinite(obj.devMapSeed)))
       );
     case 'rematch':
     case 'surrender':
@@ -698,6 +712,11 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
   const validSiegeScenario =
     obj.siegeScenarioId === undefined || isSiegeScenarioId(obj.siegeScenarioId);
   const validSiegeRole = obj.siegeHostRole === undefined || isSiegeRole(obj.siegeHostRole);
+  const validDevMapArchetype =
+    obj.devMapArchetype === undefined || isDevMapArchetypeId(obj.devMapArchetype);
+  const validDevMapSeed =
+    obj.devMapSeed === undefined ||
+    (typeof obj.devMapSeed === 'number' && Number.isFinite(obj.devMapSeed));
   const rawBaseSnapshot = obj.baseSnapshot;
   const validBaseSnapshot =
     rawBaseSnapshot === undefined ||
@@ -722,6 +741,8 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     validMaxTier &&
     validSiegeScenario &&
     validSiegeRole &&
+    validDevMapArchetype &&
+    validDevMapSeed &&
     validBaseSnapshot
   );
 }
@@ -736,6 +757,8 @@ export interface PvpAiOptions {
   mapTheme?: MapTheme;
   siegeScenarioId?: SiegeScenarioId;
   siegeAiRole?: SiegeRole;
+  devMapArchetype?: DevMapArchetypeId;
+  devMapSeed?: number;
 }
 
 export interface PvpAiTickResult {
@@ -762,6 +785,8 @@ export class PvpAiCommander {
   readonly mapTheme?: MapTheme;
   readonly siegeScenarioId?: SiegeScenarioId;
   readonly siegeAiRole?: SiegeRole;
+  readonly devMapArchetype?: DevMapArchetypeId;
+  readonly devMapSeed?: number;
   private readonly rows: number;
   private readonly citadelMaxHp: number;
   private readonly enemyFortressMaxHp: number;
@@ -803,6 +828,8 @@ export class PvpAiCommander {
     this.siegeScenarioId = options?.siegeScenarioId;
     this.siegeAiRole =
       this.modeVariant === 'siege' ? options?.siegeAiRole ?? 'attacker' : options?.siegeAiRole;
+    this.devMapArchetype = options?.devMapArchetype;
+    this.devMapSeed = options?.devMapSeed;
     this.commanderName =
       options?.commanderName ??
       this.resolveDefaultCommanderName();
@@ -970,7 +997,9 @@ export class PvpAiCommander {
       mapTheme: this.mapTheme,
       maxBuildingTier: Math.min(4, this.techLevel + (this.elapsedSec >= 115 ? 1 : 0)),
       siegeScenarioId: this.siegeScenarioId,
-      siegeHostRole: hostRole
+      siegeHostRole: hostRole,
+      devMapArchetype: this.devMapArchetype,
+      devMapSeed: this.devMapSeed
     };
   }
 
