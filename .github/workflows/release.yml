@@ -109,10 +109,10 @@ jobs:
           name: windows-desktop
           path: release-artifacts/*
 
-  build-macos:
-    name: Build macOS arm64 Desktop App (Tauri v2 DMG)
+  build-apple:
+    name: Build macOS arm64 DMG & iOS arm64 IPA (Single macOS Runner)
     needs: verify
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -150,10 +150,63 @@ jobs:
             -format UDZO \
             "release-artifacts/SanguoTD-macOS-arm64-${TAG}.dmg"
           ls -lh "release-artifacts/SanguoTD-macOS-arm64-${TAG}.dmg"
+      - name: Build dist-mobile & scaffold Capacitor iOS
+        run: |
+          npm run build:mobile
+          npm install --no-save --no-audit --no-fund @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/ios@^6.2.0
+          npx cap add ios
+          npx cap sync ios
+      - name: Apply AppIcon 1024x1024 & Landscape Info.plist
+        run: |
+          ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          cp public/icons/icon-1024.png "$ICON_DIR/AppIcon-512@2x.png"
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 烽火三国" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 烽火三国" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UISupportedInterfaceOrientations" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationLandscapeLeft" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
+      - name: Build unsigned arm64 iOS Release .app & package .ipa
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.1.0' }}
+        run: |
+          cd ios/App
+          if [ -d "App.xcworkspace" ]; then
+            xcodebuild -workspace App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -arch arm64 \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              build
+          else
+            xcodebuild -project App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -arch arm64 \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              DEVELOPMENT_TEAM="" \
+              build
+          fi
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/App.app
+          mkdir -p ../../release-artifacts
+          zip -qry "../../release-artifacts/SanguoTD-iOS-Mobile-${TAG}.ipa" Payload
+          ls -lh "../../release-artifacts/SanguoTD-iOS-Mobile-${TAG}.ipa"
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-desktop
-          path: release-artifacts/*.dmg
+          name: apple-macos-ios
+          path: |
+            release-artifacts/*.dmg
+            release-artifacts/*.ipa
 
   build-android:
     name: Build Signed Android Mobile APK (Landscape)
@@ -279,76 +332,9 @@ jobs:
           name: android-apk
           path: release-artifacts/*.apk
 
-  build-ios:
-    name: Build iOS Mobile IPA (arm64 Landscape)
-    needs: verify
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-      - name: Build dist-mobile & scaffold Capacitor iOS
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build:mobile
-          npm install --no-save --no-audit --no-fund @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/ios@^6.2.0
-          npx cap add ios
-          npx cap sync ios
-      - name: Apply AppIcon 1024x1024 & Landscape Info.plist
-        run: |
-          ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
-          cp public/icons/icon-1024.png "$ICON_DIR/AppIcon-512@2x.png"
-          PLIST="ios/App/App/Info.plist"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 烽火三国" "$PLIST" || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 烽火三国" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Delete :UISupportedInterfaceOrientations" "$PLIST" || true
-          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations array" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:0 string UIInterfaceOrientationLandscapeLeft" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
-      - name: Build unsigned arm64 iOS Release .app & package .ipa
-        env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.1.0' }}
-        run: |
-          cd ios/App
-          if [ -d "App.xcworkspace" ]; then
-            xcodebuild -workspace App.xcworkspace \
-              -scheme App \
-              -configuration Release \
-              -sdk iphoneos \
-              -arch arm64 \
-              -derivedDataPath build \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY="" \
-              DEVELOPMENT_TEAM="" \
-              build
-          else
-            xcodebuild -project App.xcodeproj \
-              -scheme App \
-              -configuration Release \
-              -sdk iphoneos \
-              -arch arm64 \
-              -derivedDataPath build \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY="" \
-              DEVELOPMENT_TEAM="" \
-              build
-          fi
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/App.app Payload/App.app
-          mkdir -p ../../release-artifacts
-          zip -qry "../../release-artifacts/SanguoTD-iOS-Mobile-${TAG}.ipa" Payload
-          ls -lh "../../release-artifacts/SanguoTD-iOS-Mobile-${TAG}.ipa"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ios-ipa
-          path: release-artifacts/*.ipa
-
   publish-release:
     name: Publish Unified 5-Platform GitHub Release
-    needs: [build-web, build-windows, build-macos, build-android, build-ios]
+    needs: [build-web, build-windows, build-apple, build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
