@@ -112,7 +112,7 @@ jobs:
   build-macos:
     name: Build macOS arm64 Desktop App (Tauri v2 DMG)
     needs: verify
-    runs-on: macos-15
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
