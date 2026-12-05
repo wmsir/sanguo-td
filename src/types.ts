@@ -472,6 +472,8 @@ export interface SpyUnit {
 export interface GuardHoundUnit {
   uid: number;
   faction: 'player' | 'enemy';
+  /** Optional symmetric side alias (`'player' | 'enemy'`) for v3.5 counter-recon parity */
+  side?: 'player' | 'enemy';
   row: number;
   x: number;
   y: number;
@@ -912,7 +914,7 @@ export interface DevGeneratedMap {
   bridges: Array<{ row: number; col: number }>; // stone/pontoon bridges where road crosses water
   landmarks: MapLandmark[]; // 3..5 classical Chinese historical cartographic landmarks
   wastelandPlots: Array<{ row: number; col: number }>; // 6..8 guaranteed playable plots near playerSpawn
-  outpostCells: Array<{ row: number; col: number; label: string }>; // 3..4 guaranteed playable mid-map/flank outposts
+  outpostCells: Array<{ row: number; col: number; label: string }>; // 3..5 guaranteed playable territory strongholds
   playerCampRows: number[]; // passable camp anchor rows near playerSpawn
   rivalCampRows: number[]; // passable camp anchor rows near rivalSpawn
 }
@@ -931,6 +933,94 @@ export interface MutualReconStatus {
   aiMusterCountdownSec: number;
   activeEnemyScoutsVisible: number;
   graceRemainingSec: number;
+}
+
+// ==================== v3.5 Grand Strategy: Sovereign Capture, Territory Granary Cap & Counter-Recon ====================
+export type SovereignStatus = 'guarded' | 'vulnerable' | 'capturing' | 'captured';
+
+export interface SovereignUnit {
+  uid: number;
+  side: 'player' | 'enemy';
+  name: string;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  hp: number;
+  maxHp: number;
+  facing: 1 | -1;
+  status: SovereignStatus;
+  /** 0..100 capture progress (100 = captured -> instant decisive victory/defeat) */
+  captureProgress: number;
+  captorsCount: number;
+  underAttackTimer: number;
+  hitFlash: number;
+  attackTimer: number;
+  targetX?: number;
+  targetY?: number;
+}
+
+export interface GranaryCapInfo {
+  current: number;
+  baseCap: number;
+  territoryBonus: number;
+  maxCap: number;
+  capturedTerritories: number;
+  totalTerritories: number;
+  canBuildMore: boolean;
+}
+
+export interface CounterReconSnapshot {
+  playerHounds: number;
+  enemyHounds: number;
+  watchtowerCount: number;
+  playerInterceptKills: number;
+  enemyInterceptKills: number;
+  activeThreatAlert: string;
+}
+
+export type RivalAiStance = 'expand' | 'contest_territory' | 'assault' | 'rescue_sovereign';
+
+export interface RivalAiSnapshot {
+  elapsedSec: number;
+  difficulty: DifficultyMode;
+  techLevel: 1 | 2 | 3;
+  developmentEra?: 1 | 2 | 3;
+  rivalGrain: number;
+  rivalIron: number;
+  rivalCitadelHpRatio: number;
+  aiDiscoveredPlayerBase?: boolean;
+  aiMusterCountdownSec?: number;
+  enemySovereignHpRatio?: number;
+  enemySovereignCapturing?: boolean;
+  aiCapturedTerritories?: number;
+  playerCapturedTerritories?: number;
+  enemyGranaryCount?: number;
+  enemyGranaryCap?: number;
+  enemyHoundCount?: number;
+  playerSpiesNearBase?: number;
+  totalTerritories?: number;
+}
+
+export interface RivalAiDirective {
+  stance: RivalAiStance;
+  /** Symmetric granary cap: baseCap (3) + aiCapturedTerritories */
+  granaryCap: number;
+  canBuildGranary: boolean;
+  /** Economy & construction tempo scaled fairly by captured territories (never bypasses cap) */
+  economyTempoMult: number;
+  /** True when enemySovereignHpRatio < 0.78 || enemySovereignCapturing */
+  rescueSovereignActive: boolean;
+  /** Target number of nearby guard defenders to recall/rally around Sovereign */
+  rescueDefenderTarget: number;
+  /** Pause away-from-base offensive pushes while rescuing the Sovereign */
+  pauseOffensivePush: boolean;
+  /** True when AI should prioritize capturing territory outposts to raise its Granary Cap */
+  shouldContestTerritory: boolean;
+  /** True when AI should deploy a symmetric counter-recon Guard Hound around its camp */
+  shouldDeployGuardHound: boolean;
+  alertNoteZh: string;
+  alertNoteEn: string;
 }
 
 // Re-export Steam Gold Master v3.0 types for unified engine/UI imports

@@ -52,6 +52,7 @@ import {
   ComboId,
   CommanderSkillId,
   ConcreteDevMapArchetype,
+  CounterReconSnapshot,
   DevGeneratedMap,
   DevMapArchetypeId,
   DisplaySettings,
@@ -65,6 +66,7 @@ import {
   FormationPresetId,
   GameMode,
   GrainOrb,
+  GranaryCapInfo,
   GuardHoundUnit,
   HeroHealInfo,
   HeroId,
@@ -89,6 +91,8 @@ import {
   RivalDecoyInstance,
   RivalHeroInstance,
   SiegeHudInfo,
+  SovereignStatus,
+  SovereignUnit,
   SpawnCornerId,
   SpyIntelReport,
   SpyKind,
@@ -110,6 +114,13 @@ import {
 } from '../types';
 import { t } from '../i18n';
 import { sound } from './audio';
+import {
+  BASE_GRANARY_CAP,
+  computeAiGranaryCap,
+  computeGranaryCapInfo,
+  MAX_SYMMETRIC_GUARD_HOUNDS,
+  RivalGrandStrategyAI
+} from './rivalAi';
 import { applyElementalStatus, ReactionContext } from './elements';
 import { VfxPool } from './particles';
 import {
@@ -602,7 +613,7 @@ export class GameEngine {
   private crateKillAccum = 0;
   private endlessWaveDef: WaveDef | null = null;
 
-  // Scrollable & ultra-wide zoomable 2D battlefield camera state (0.22x overview .. 4.00x close-up)
+  // Scrollable & comfortable zoomable 2D battlefield camera state (72%/80% floor .. 145% close-up)
   gridRows: number = ROWS; // 5 for classic modes, 12 for v3.4 2D RTS sea-bound continent Development Mode
   gridCols: number = COLS; // 15 for classic modes, 20 for v3.4 2D RTS sea-bound continent Development Mode
   cameraX = 0;
@@ -611,8 +622,19 @@ export class GameEngine {
   targetCameraY = 0;
   cameraZoom = 1;
   targetZoom = 1;
-  readonly minZoom = 0.22;
-  readonly maxZoom = 4.0;
+  readonly maxZoom = 1.45;
+
+  get minZoom(): number {
+    return this.getMinCameraZoom();
+  }
+
+  getMinCameraZoom(): number {
+    return this.isRts2DMap() ? 0.72 : 0.8;
+  }
+
+  getCameraMinZoom(): number {
+    return this.getMinCameraZoom();
+  }
 
   // v3.2 Dynamic 2D RTS Base Anchors & Fog Discovery
   playerCitadelPos: { row: number; col: number; x: number; y: number } = {
@@ -635,6 +657,20 @@ export class GameEngine {
   aiReconScoutTimer = 28.0;
   aiNextSearchCornerIdx = 0;
   enemyScoutSpottedTimer = 0;
+
+  // v3.5.0 Grand Strategy: Capture-the-Sovereign, Territory Granary Cap & Symmetric Counter-Recon
+  playerSovereign: SovereignUnit | null = null;
+  enemySovereign: SovereignUnit | null = null;
+  private rivalGrandAi = new RivalGrandStrategyAI();
+  private playerInterceptKills = 0;
+  private enemyInterceptKills = 0;
+  private activeCounterReconAlert = '';
+  private activeCounterReconAlertTimer = 0;
+  private lastPlayerSovereignAlarmSec = -20;
+  private enemyHoundDeployTimer = 24.0;
+  private enemySovereignRescueActive = false;
+  private enemyCitadelBreachAnnounced = false;
+  private playerCitadelBreachAnnounced = false;
 
   get worldWidth(): number {
     return this.isRts2DMap()
@@ -993,9 +1029,10 @@ export class GameEngine {
   }
 
   getOverviewZoom(): number {
+    const minZ = this.getMinCameraZoom();
     const zX = (VIEW_W - 28) / Math.max(1, this.worldW);
     const zY = (STAGE_H - 20) / Math.max(1, this.worldHeight);
-    return Math.max(this.minZoom, Math.min(1.0, Math.min(zX, zY)));
+    return Math.max(minZ, Math.min(1.0, Math.min(zX, zY)));
   }
 
   isOverviewZoom(): boolean {
@@ -1014,11 +1051,29 @@ export class GameEngine {
     } else {
       const ov = this.getOverviewZoom();
       this.setZoomAt(ov, VIEW_W / 2, STAGE_H / 2, false);
+      if (this.isRts2DMap()) {
+        const focus = this.getFrontlineWorldPos();
+        this.centerCameraOnWorldPos(focus.x, focus.y, false);
+      } else {
+        this.centerCameraOnWorldX(this.getFrontlineWorldX(), false);
+      }
     }
+  }
+
+  toggleCameraOverview(): void {
+    this.toggleOverviewZoom();
   }
 
   zoomBy(factor: number, stageX = VIEW_W / 2, stageY = STAGE_H / 2, instant = false): void {
     this.setZoomAt(this.targetZoom * factor, stageX, stageY, instant);
+  }
+
+  zoomCameraBy(factor: number, stageX = VIEW_W / 2, stageY = STAGE_H / 2, instant = false): void {
+    this.zoomBy(factor, stageX, stageY, instant);
+  }
+
+  setCameraZoom(newZoom: number, stageX = VIEW_W / 2, stageY = STAGE_H / 2, instant = false): void {
+    this.setZoomAt(newZoom, stageX, stageY, instant);
   }
 
   private clampCameraValues(x: number, y: number, zoom: number): { x: number; y: number; zoom: number } {
@@ -1213,6 +1268,55 @@ export class GameEngine {
       return midX >= x ? 1 : -1;
     }
     return 1;
+  }
+
+  /**
+   * Rule (a): Active combat target always takes priority for horizontal facing,
+   * with a 4px horizontal deadzone so near-vertical duels never flicker left/right.
+   */
+  private faceCombatTarget(unit: { x: number; facing?: 1 | -1 }, targetX: number): void {
+    const dx = targetX - unit.x;
+    if (Math.abs(dx) > 4) {
+      unit.facing = dx >= 0 ? 1 : -1;
+    } else if (unit.facing === undefined) {
+      unit.facing = dx >= 0 ? 1 : -1;
+    }
+  }
+
+  /**
+   * Rule (b): Intentional navigation velocity facing (computed BEFORE corner-slide /
+   * knockback / micro-wobble) with 0.28px horizontal deadzone and macro-goal tie-break
+   * during vertical corridor traversal so units never moonwalk backwards around corners.
+   */
+  private faceNavigationIntent(
+    unit: { x: number; facing?: 1 | -1 },
+    intentDx: number,
+    intentDy: number,
+    macroTargetX: number,
+    dt = 1 / 60
+  ): void {
+    const macroDx = macroTargetX - unit.x;
+    const scale60 = dt > 0.0001 ? Math.min(4, Math.max(0.25, 1 / (60 * dt))) : 1;
+    const refDx = intentDx * scale60;
+    const refDy = intentDy * scale60;
+    if (Math.abs(refDx) > 0.28) {
+      if (
+        Math.abs(refDy) > Math.abs(refDx) * 1.35 &&
+        Math.abs(macroDx) > 18 &&
+        Math.sign(refDx) !== Math.sign(macroDx)
+      ) {
+        unit.facing = macroDx >= 0 ? 1 : -1;
+      } else {
+        unit.facing = refDx >= 0 ? 1 : -1;
+      }
+      return;
+    }
+    if (Math.abs(refDy) > 0.2 && Math.abs(macroDx) > 18) {
+      unit.facing = macroDx >= 0 ? 1 : -1;
+    } else if (unit.facing === undefined) {
+      unit.facing =
+        Math.abs(macroDx) > 4 ? (macroDx >= 0 ? 1 : -1) : this.getDefaultFacingAtX(unit.x);
+    }
   }
 
   private refreshArtisanHomeAnchors(): void {
@@ -1667,17 +1771,15 @@ export class GameEngine {
     const minY = Math.min(y1, y2) - 26;
     const maxY = Math.max(y1, y2) + 26;
     this.selectedHeroUids.clear();
+    this.selectedAllyUids.clear();
     for (const h of this.heroes) {
       if (h.hp > 0 && h.x >= minX && h.x <= maxX && h.y >= minY && h.y <= maxY) {
         this.selectedHeroUids.add(h.uid);
       }
     }
-    if (this.isRts2DMap()) {
-      this.selectedAllyUids.clear();
-      for (const a of this.allies) {
-        if (a.hp > 0 && a.x >= minX && a.x <= maxX && a.y >= minY && a.y <= maxY) {
-          this.selectedAllyUids.add(a.uid);
-        }
+    for (const a of this.allies) {
+      if (a.hp > 0 && a.x >= minX && a.x <= maxX && a.y >= minY && a.y <= maxY) {
+        this.selectedAllyUids.add(a.uid);
       }
     }
     const total = this.selectedHeroUids.size + this.selectedAllyUids.size;
@@ -1689,6 +1791,10 @@ export class GameEngine {
       sound.playClick();
     }
     return total;
+  }
+
+  selectUnitsInWorldRect(x1: number, y1: number, x2: number, y2: number): number {
+    return this.selectHeroesInWorldRect(x1, y1, x2, y2);
   }
 
   getSelectedHeroes(): HeroInstance[] {
@@ -2012,6 +2118,70 @@ export class GameEngine {
     return total;
   }
 
+  saveCustomSquad(slot: 1 | 2 | 3): number {
+    return this.assignSquadGroup(slot);
+  }
+
+  recallCustomSquad(slot: 1 | 2 | 3): number {
+    return this.recallSquadGroup(slot);
+  }
+
+  cycleSelectedArmyStance(): 'guard' | 'assault' | null {
+    const { heroes, allies } = this.gatherCommandArmy(true);
+    const total = heroes.length + allies.length;
+    if (total === 0) {
+      this.showToast('⚔ 当前暂无可切换姿态的兵马！', 1.8);
+      return null;
+    }
+    let guardCount = 0;
+    for (const h of heroes) {
+      if (h.stance === 'guard' || h.cmdMode === 'hold') guardCount++;
+    }
+    for (const a of allies) {
+      if (a.holdingLine || a.cmdMode === 'hold') guardCount++;
+    }
+    const nextStance: 'guard' | 'assault' = guardCount > total / 2 ? 'assault' : 'guard';
+    for (const h of heroes) {
+      h.stance = nextStance;
+      if (nextStance === 'guard') {
+        h.cmdMode = 'hold';
+        h.cmdTargetX = h.x;
+        h.cmdTargetY = h.y;
+        h.cmdTargetUid = null;
+        h.cmdTargetKind = null;
+      } else {
+        h.cmdMode = 'auto';
+        h.cmdTargetUid = null;
+        h.cmdTargetKind = null;
+      }
+      this.vfx.burst(h.x, h.y, nextStance === 'guard' ? '#6cc4ff' : '#ff6b6b', 6, 65, 2.8);
+    }
+    for (const a of allies) {
+      if (nextStance === 'guard') {
+        a.cmdMode = 'hold';
+        a.cmdTargetX = a.x;
+        a.cmdTargetY = a.y;
+        a.cmdTargetUid = null;
+        a.cmdTargetKind = null;
+        a.holdingLine = true;
+      } else {
+        a.cmdMode = 'auto';
+        a.cmdTargetUid = null;
+        a.cmdTargetKind = null;
+        a.holdingLine = false;
+      }
+    }
+    this.showToast(
+      nextStance === 'assault'
+        ? `⚔ 已命编队 (${total}单位) 切换【突击进攻】！`
+        : `🛡 已命编队 (${total}单位) 切换【固守列阵】！`,
+      2.2
+    );
+    sound.playDrum();
+    this.onActionEvent?.('stance');
+    return nextStance;
+  }
+
   armAttackMove(): void {
     if (this.outcome !== 'playing') return;
     this.selection = null;
@@ -2254,10 +2424,24 @@ export class GameEngine {
       }
     }
 
-    // 4. Discovered enemy citadel
+    // 4. Visible Enemy Sovereign or Discovered Enemy Citadel
     if (
       !targetKind &&
-      this.enemyBaseDiscovered &&
+      this.isRts2DMap() &&
+      this.enemySovereign &&
+      this.enemySovereign.status !== 'captured' &&
+      (this.enemyBaseDiscovered || this.getFogAtWorld(this.enemySovereign.x, this.enemySovereign.y) >= 2) &&
+      Math.hypot(this.enemySovereign.x - worldX, this.enemySovereign.y - worldY) <= 58
+    ) {
+      targetKind = 'enemy_citadel';
+      targetUid = null;
+      targetX = this.enemySovereign.x;
+      targetY = this.enemySovereign.y;
+    }
+
+    if (
+      !targetKind &&
+      (!this.isRts2DMap() || this.enemyBaseDiscovered) &&
       Math.hypot(this.enemyCitadelPos.x - worldX, this.enemyCitadelPos.y - worldY) <= 68
     ) {
       targetKind = 'enemy_citadel';
@@ -2301,13 +2485,27 @@ export class GameEngine {
     return { kind: 'attack', count: total };
   }
 
+  commandSelectedArmyAttackMove(
+    worldX: number,
+    worldY: number,
+    mode: 'attack_move' | 'move' = 'attack_move'
+  ): number {
+    return this.issueArmyMoveOrder(worldX, worldY, mode);
+  }
+
+  commandSelectedArmyFocusTarget(
+    worldX: number,
+    worldY: number
+  ): { kind: 'attack' | 'move' | 'none'; count: number } {
+    return this.issueArmyTargetOrder(worldX, worldY);
+  }
+
   commandSelectedArmyHold(): number {
     this.attackMoveArmed = false;
-    const heroes = this.getSelectedHeroes();
-    const allies = this.getSelectedAllies();
+    const { heroes, allies } = this.gatherCommandArmy(true);
     const total = heroes.length + allies.length;
     if (total === 0) {
-      this.showToast('请先框选或全选兵马，再下达原地固守指令！', 2.0);
+      this.showToast('当前战场暂无可固守的兵马，请先派遣名将或修建兵营！', 2.0);
       return 0;
     }
     let sx = 0;
@@ -2348,6 +2546,10 @@ export class GameEngine {
     return total;
   }
 
+  commandSelectedArmyDefendBase(): number {
+    return this.commandArmyDefendBase();
+  }
+
   commandArmyDefendBase(): number {
     this.attackMoveArmed = false;
     const { heroes, allies } = this.gatherCommandArmy(true);
@@ -2356,7 +2558,11 @@ export class GameEngine {
       this.showToast('当前暂无可回援主城的兵马！', 1.8);
       return 0;
     }
-    const home = this.playerCitadelPos;
+    const home = this.isRts2DMap()
+      ? this.playerSovereign && this.playerSovereign.status !== 'captured'
+        ? { x: this.playerSovereign.x, y: this.playerSovereign.y }
+        : this.playerCitadelPos
+      : { x: GRID_X + 2.2 * CELL_W, y: STAGE_H / 2 };
     let idx = 0;
     for (const h of heroes) {
       const off = this.computeFormationOffset(idx++, total);
@@ -2380,9 +2586,18 @@ export class GameEngine {
     }
     this.addMarchWaypoint(home.x, home.y, 'defend');
     this.vfx.addWave(home.x, home.y, 92, '#4ee09c', 0.42);
-    this.showToast(`🏯 大军紧急回援主城（${total}单位）护卫大本营！`, 2.4);
+    this.showToast(
+      this.isRts2DMap() && this.playerSovereign
+        ? `🏯 大军火速回防护驾主公（${total}单位）！`
+        : `🏯 大军紧急回援主城（${total}单位）护卫大本营！`,
+      2.4
+    );
     sound.playFormationHorn();
     return total;
+  }
+
+  commandSelectedArmyAssaultEnemy(): number {
+    return this.commandArmyAssaultEnemyBase();
   }
 
   commandArmyAssaultEnemyBase(): number {
@@ -2394,7 +2609,12 @@ export class GameEngine {
       return 0;
     }
     if (!this.isRts2DMap() || this.enemyBaseDiscovered) {
-      const tgt = this.enemyCitadelPos;
+      const tgt =
+        this.isRts2DMap() && this.enemySovereign && this.enemySovereign.status !== 'captured'
+          ? { x: this.enemySovereign.x, y: this.enemySovereign.y }
+          : this.isRts2DMap()
+          ? this.enemyCitadelPos
+          : { x: this.enemyFortressX - 24, y: STAGE_H / 2 };
       let idx = 0;
       for (const h of heroes) {
         const off = this.computeFormationOffset(idx++, total);
@@ -2418,7 +2638,12 @@ export class GameEngine {
       }
       this.addMarchWaypoint(tgt.x, tgt.y, 'attack');
       this.vfx.addWave(tgt.x, tgt.y, 96, '#ff595e', 0.44);
-      this.showToast(`⚔ 全军挥师直捣敌军大营（${total}单位）！`, 2.5);
+      this.showToast(
+        this.isRts2DMap() && this.enemySovereign
+          ? `⚔ 全军挥师直捣敌营，生擒敌方主公（${total}单位）！`
+          : `⚔ 全军挥师直捣敌军阵线（${total}单位）！`,
+        2.5
+      );
       sound.playFormationHorn();
       return total;
     }
@@ -2822,6 +3047,18 @@ export class GameEngine {
     this.aiReconScoutTimer = 28.0;
     this.aiNextSearchCornerIdx = 0;
     this.enemyScoutSpottedTimer = 0;
+    this.playerSovereign = null;
+    this.enemySovereign = null;
+    this.rivalGrandAi.reset();
+    this.playerInterceptKills = 0;
+    this.enemyInterceptKills = 0;
+    this.activeCounterReconAlert = '';
+    this.activeCounterReconAlertTimer = 0;
+    this.lastPlayerSovereignAlarmSec = -20;
+    this.enemyHoundDeployTimer = 24.0;
+    this.enemySovereignRescueActive = false;
+    this.enemyCitadelBreachAnnounced = false;
+    this.playerCitadelBreachAnnounced = false;
     if (isRts2D) {
       // True 2D RTS continent: starts 100% unexplored (0); recomputeFogOfWar unveils playerSpawn radius!
       this.fogGrid = Array.from({ length: rows }, () =>
@@ -3047,12 +3284,25 @@ export class GameEngine {
     sound.playClick();
   }
 
+  setTroopOrder(classId: TroopClassId, order: TroopOrder, silent = false): void {
+    this.setTroopClassOrder(classId, order, silent);
+  }
+
+  applyTroopOrder(classId: TroopClassId, order: TroopOrder, silent = false): void {
+    this.setTroopClassOrder(classId, order, silent);
+  }
+
+  triggerTroopQuickOrder(classId: TroopClassId): string {
+    return this.executeTroopQuickAction(classId);
+  }
+
   setTroopClassOrder(classId: TroopClassId, order: TroopOrder, silent = false): void {
     const meta = TROOP_CLASS_META[classId];
     if (!meta.orders.includes(order)) return;
 
     const st = this.troopStates[classId];
     st.order = order;
+    st.rallyActive = true;
     st.pulseTimer = 1.2;
     const ordMeta = TROOP_ORDER_META[order];
     st.lastExecutedNote = ordMeta.label;
@@ -3070,52 +3320,44 @@ export class GameEngine {
       } else if (order === 'rally') {
         st.rallyActive = true;
       }
-      if (this.isRts2DMap()) {
-        for (const a of this.allies) {
-          if (a.hp > 0 && a.kind === 'cavalry') {
-            a.cmdMode = 'auto';
-            a.cmdTargetX = undefined;
-            a.cmdTargetY = undefined;
-            a.cmdTargetUid = undefined;
-            a.cmdTargetKind = undefined;
-          }
+      for (const a of this.allies) {
+        if (a.hp > 0 && a.kind === 'cavalry') {
+          a.cmdMode = 'auto';
+          a.cmdTargetX = undefined;
+          a.cmdTargetY = undefined;
+          a.cmdTargetUid = undefined;
+          a.cmdTargetKind = undefined;
         }
       }
       const nextStance = order === 'charge' || order === 'flank' ? 'assault' : 'guard';
       for (const h of this.heroes) {
         if (h.hp > 0 && getHeroTroopClass(h.defId) === 'cavalry') {
           h.stance = nextStance;
-          if (this.isRts2DMap()) {
-            h.cmdMode = 'auto';
-            h.cmdTargetUid = undefined;
-            h.cmdTargetKind = undefined;
-          }
+          h.cmdMode = 'auto';
+          h.cmdTargetUid = undefined;
+          h.cmdTargetKind = undefined;
         }
       }
     } else if (classId === 'infantry') {
       if (order === 'hold' || order === 'rally') {
         st.rallyActive = true;
       }
-      if (this.isRts2DMap()) {
-        for (const a of this.allies) {
-          if (a.hp > 0 && a.kind !== 'cavalry') {
-            a.cmdMode = 'auto';
-            a.cmdTargetX = undefined;
-            a.cmdTargetY = undefined;
-            a.cmdTargetUid = undefined;
-            a.cmdTargetKind = undefined;
-          }
+      for (const a of this.allies) {
+        if (a.hp > 0 && a.kind !== 'cavalry') {
+          a.cmdMode = 'auto';
+          a.cmdTargetX = undefined;
+          a.cmdTargetY = undefined;
+          a.cmdTargetUid = undefined;
+          a.cmdTargetKind = undefined;
         }
       }
       const nextStance = order === 'advance' ? 'assault' : 'guard';
       for (const h of this.heroes) {
         if (h.hp > 0 && getHeroTroopClass(h.defId) === 'infantry') {
           h.stance = nextStance;
-          if (this.isRts2DMap()) {
-            h.cmdMode = 'auto';
-            h.cmdTargetUid = undefined;
-            h.cmdTargetKind = undefined;
-          }
+          h.cmdMode = 'auto';
+          h.cmdTargetUid = undefined;
+          h.cmdTargetKind = undefined;
         }
       }
     } else if (classId === 'ranged') {
@@ -3123,11 +3365,9 @@ export class GameEngine {
       for (const h of this.heroes) {
         if (h.hp > 0 && getHeroTroopClass(h.defId) === 'ranged') {
           h.stance = nextStance;
-          if (this.isRts2DMap()) {
-            h.cmdMode = 'auto';
-            h.cmdTargetUid = undefined;
-            h.cmdTargetKind = undefined;
-          }
+          h.cmdMode = 'auto';
+          h.cmdTargetUid = undefined;
+          h.cmdTargetKind = undefined;
         }
       }
     }
@@ -3161,7 +3401,7 @@ export class GameEngine {
   }
 
   executeTroopQuickAction(classId: TroopClassId): string {
-    if (!this.isDualBaseMode() || this.outcome !== 'playing') return '';
+    if (this.outcome !== 'playing') return '';
     const cfg = this.troopConfigs[classId];
     const st = this.troopStates[classId];
     const meta = TROOP_CLASS_META[classId];
@@ -3283,7 +3523,7 @@ export class GameEngine {
   }
 
   executeTroopHotkey(keyUpper: string): boolean {
-    if (!this.isDualBaseMode() || this.outcome !== 'playing') return false;
+    if (this.outcome !== 'playing') return false;
     const norm = keyUpper.trim().toUpperCase();
     if (!norm) return false;
     for (const cls of ['cavalry', 'infantry', 'ranged'] as TroopClassId[]) {
@@ -3296,7 +3536,7 @@ export class GameEngine {
   }
 
   applyFormationPreset(presetId: FormationPresetId): void {
-    if (!this.isDualBaseMode() || this.outcome !== 'playing') return;
+    if (this.outcome !== 'playing') return;
     const preset = FORMATION_PRESETS[presetId];
     if (!preset) return;
 
@@ -3346,6 +3586,9 @@ export class GameEngine {
         st.rallyActive = true;
         st.pulseTimer = 1.4;
       }
+      for (const a of this.allies) {
+        a.cmdMode = 'auto';
+      }
     }
 
     this.setTroopClassOrder('infantry', preset.orders.infantry, true);
@@ -3375,7 +3618,7 @@ export class GameEngine {
   }
 
   armRallyPlacement(classId: TroopClassId): void {
-    if (!this.isDualBaseMode() || this.outcome !== 'playing') return;
+    if (this.outcome !== 'playing') return;
     this.selection = null;
     this.repositionHeroUid = null;
     this.activeCommanderSkill = null;
@@ -3387,7 +3630,7 @@ export class GameEngine {
 
   placeRallyAtCell(row: number, col: number): boolean {
     const cls = this.rallyPlacementClass;
-    if (!cls || !this.isDualBaseMode()) return false;
+    if (!cls) return false;
     if (row < 0 || row >= this.gridRows || col < 0 || col >= this.gridCols) return false;
     const tile = this.tiles[row]?.[col];
     if (!tile) return false;
@@ -3719,7 +3962,6 @@ export class GameEngine {
     dt: number,
     stopDist = 10
   ): boolean {
-    const prevX = unit.x;
     const dxGoal = targetX - unit.x;
     const dyGoal = targetY - unit.y;
     const distGoal = Math.hypot(dxGoal, dyGoal);
@@ -3729,7 +3971,7 @@ export class GameEngine {
     const curCol = Math.max(0, Math.min(this.gridCols - 1, Math.floor((unit.x - GRID_X) / CELL_W)));
     const curRow = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
 
-    // Escape immediately if somehow pushed onto an impassable cell
+    // Escape immediately if somehow pushed onto an impassable cell (knockback-immune facing: keep macro orientation!)
     if (!this.isCellPassableForGround(curRow, curCol)) {
       const esc = this.findNearestPassableCell(curRow, curCol, 0, this.gridCols - 1);
       const ep = this.cellCenter(esc.row, esc.col);
@@ -3740,8 +3982,9 @@ export class GameEngine {
         const es = Math.min(ed, Math.max(speed, 95) * dt);
         unit.x += (edx / ed) * es;
         unit.y += (edy / ed) * es;
-        const movedDx = unit.x - prevX;
-        if (Math.abs(movedDx) > 0.04) unit.facing = movedDx >= 0 ? 1 : -1;
+      }
+      if (Math.abs(dxGoal) > 18) {
+        unit.facing = dxGoal >= 0 ? 1 : -1;
       }
       unit.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
       return false;
@@ -3764,8 +4007,7 @@ export class GameEngine {
         unit.x = Math.max(GRID_X + 14, Math.min(GRID_X + this.gridCols * CELL_W - 14, nextX));
         unit.y = Math.max(GRID_Y + 14, Math.min(GRID_Y + this.gridRows * CELL_H - 14, nextY));
         unit.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
-        const movedDx = unit.x - prevX;
-        if (Math.abs(movedDx) > 0.04) unit.facing = movedDx >= 0 ? 1 : -1;
+        this.faceNavigationIntent(unit, ux * step, uy * step, targetX, dt);
         return distGoal - step <= stopDist;
       }
     }
@@ -3831,13 +4073,15 @@ export class GameEngine {
     const wdist = Math.hypot(wdx, wdy);
     if (wdist > 0.5) {
       const wstep = Math.min(wdist, step);
+      const intentDx = (wdx / wdist) * wstep;
+      const intentDy = (wdy / wdist) * wstep;
       const candX = Math.max(
         GRID_X + 14,
-        Math.min(GRID_X + this.gridCols * CELL_W - 14, unit.x + (wdx / wdist) * wstep)
+        Math.min(GRID_X + this.gridCols * CELL_W - 14, unit.x + intentDx)
       );
       const candY = Math.max(
         GRID_Y + 14,
-        Math.min(GRID_Y + this.gridRows * CELL_H - 14, unit.y + (wdy / wdist) * wstep)
+        Math.min(GRID_Y + this.gridRows * CELL_H - 14, unit.y + intentDy)
       );
       const candC = this.worldToCell(candX, candY);
       if (!candC || this.isCellPassableForGround(candC.row, candC.col)) {
@@ -3854,12 +4098,9 @@ export class GameEngine {
           unit.y += (cdy / cd) * Math.min(cd, wstep);
         }
       }
-      const movedDx = unit.x - prevX;
-      if (Math.abs(movedDx) > 0.04) {
-        unit.facing = movedDx >= 0 ? 1 : -1;
-      } else if (Math.abs(wdx) > 0.04) {
-        unit.facing = wdx >= 0 ? 1 : -1;
-      }
+      // Compute facing strictly from intentional path step (NEVER from corner-slide or same-column tile-center pull!)
+      const isSameColVerticalStep = bestC === curCol && curCol !== goalCol;
+      this.faceNavigationIntent(unit, isSameColVerticalStep ? 0 : intentDx, intentDy, targetX, dt);
     }
     unit.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
     return Math.hypot(targetX - unit.x, targetY - unit.y) <= stopDist;
@@ -4081,7 +4322,6 @@ export class GameEngine {
     preferredRow?: number,
     yJitter = 0
   ): void {
-    const prevX = unit.x;
     const rawCol = Math.floor((unit.x - GRID_X) / CELL_W);
     const curCol = Math.max(0, Math.min(this.gridCols - 1, rawCol));
     const curRow = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
@@ -4139,10 +4379,8 @@ export class GameEngine {
         unit.x -= dirX * stepX * 0.85;
       }
     }
-    const movedDx = unit.x - prevX;
-    if (Math.abs(movedDx) > 0.04) {
-      unit.facing = movedDx >= 0 ? 1 : -1;
-    }
+    // Intentional lane advance direction (NEVER flip backwards during knockback / U-pocket escape!)
+    unit.facing = dirX;
   }
 
   /**
@@ -4166,10 +4404,12 @@ export class GameEngine {
     if (dist <= stopDist) return true;
 
     const step = Math.min(dist, speed * dt);
-    const candX = unit.x + (dx / dist) * step;
+    const intentDx = (dx / dist) * step;
+    const intentDy = (dy / dist) * step;
+    const candX = unit.x + intentDx;
     const candY = Math.max(
       GRID_Y + 16,
-      Math.min(GRID_Y + this.gridRows * CELL_H - 16, unit.y + (dy / dist) * step)
+      Math.min(GRID_Y + this.gridRows * CELL_H - 16, unit.y + intentDy)
     );
     const candCell = this.worldToCell(candX, candY);
     const probeX = unit.x + (dx / dist) * Math.max(22, step + 10);
@@ -4184,17 +4424,14 @@ export class GameEngine {
       (!probeCell || this.isCellPassableForGround(probeCell.row, probeCell.col));
 
     if (directOk) {
-      const movedDx = candX - unit.x;
       unit.x = candX;
       unit.y = candY;
-      if (Math.abs(movedDx) > 0.04) {
-        unit.facing = movedDx >= 0 ? 1 : -1;
-      }
+      this.faceNavigationIntent(unit, intentDx, intentDy, tx, dt);
       unit.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
       return false;
     }
 
-    const dirX: 1 | -1 = dx >= 0 ? 1 : -1;
+    const dirX: 1 | -1 = Math.abs(dx) > 4 ? (dx >= 0 ? 1 : -1) : unit.facing ?? (dx >= 0 ? 1 : -1);
     const prefRow = Math.max(0, Math.min(this.gridRows - 1, Math.floor((ty - GRID_Y) / CELL_H)));
     this.steerAroundImpassable(unit, step, dirX, Math.max(96, speed * 1.05), dt, prefRow);
     return false;
@@ -4682,18 +4919,13 @@ export class GameEngine {
       }
     }
 
-    // Seed Rival Counter-Intelligence Patrol Hounds (反间巡逻军犬) near enemyCitadelPos
+    // Seed Rival Counter-Intelligence Patrol Hounds (反间巡逻军犬) near enemyCitadelPos / enemySovereign
+    // In 2D RTS mode, AI starts with 1 baseline hound beside its starter Barracks and deploys up to 2..3 after opening phase!
     if (this.isRts2DMap()) {
       const er = this.enemyCitadelPos.row;
       const ec = this.enemyCitadelPos.col;
       const h1 = this.findNearestPassableCell(Math.min(this.gridRows - 1, er + 1), Math.max(0, ec - 1));
-      const h2 = this.findNearestPassableCell(Math.max(0, er - 1), Math.min(this.gridCols - 1, ec + 1));
       this.spawnGuardHound('enemy', h1.row, h1.col);
-      this.spawnGuardHound('enemy', h2.row, h2.col);
-      if (aiDifficulty === 'hard') {
-        const h3 = this.findNearestPassableCell(er, ec);
-        this.spawnGuardHound('enemy', h3.row, h3.col);
-      }
     } else {
       const hound1 = this.findNearestPassableCell(upperRows[0] ?? 1, Math.max(minC, maxC - 4), minC, maxC);
       const hound2 = this.findNearestPassableCell(lowerRows[0] ?? 3, Math.max(minC, maxC - 5), minC, maxC);
@@ -4733,10 +4965,17 @@ export class GameEngine {
     while (spanMaxC < maxC && spanMaxC - c < maxSpan && this.isCellPassableForGround(r, spanMaxC + 1)) {
       spanMaxC++;
     }
-    const anchor = isEnemy ? this.enemyCitadelPos : this.playerCitadelPos;
+    const anchor = isEnemy
+      ? this.enemySovereign && this.enemySovereign.status !== 'captured'
+        ? { x: this.enemySovereign.x, y: this.enemySovereign.y }
+        : this.enemyCitadelPos
+      : this.playerSovereign && this.playerSovereign.status !== 'captured'
+      ? { x: this.playerSovereign.x, y: this.playerSovereign.y }
+      : this.playerCitadelPos;
     const hound: GuardHoundUnit = {
       uid: this.nextUid++,
       faction,
+      side: faction,
       row: r,
       x: pos.x,
       y: pos.y,
@@ -4747,7 +4986,7 @@ export class GameEngine {
       hp: 140,
       maxHp: 140,
       speed: 176,
-      detectRadius: 172,
+      detectRadius: this.isRts2DMap() ? 240 : 172,
       barkTimer: 0,
       chasingSpyUid: null,
       facing: this.isRts2DMap() ? this.getDefaultFacingAtX(pos.x) : isEnemy ? -1 : 1,
@@ -4927,7 +5166,7 @@ export class GameEngine {
       const def = HERO_DEFS[sh.defId];
       if (!def) continue;
       const pos = this.cellCenter(safe.row, safe.col);
-      nextH.push({
+      const syncedHero: RivalHeroInstance & { facing?: 1 | -1 } = {
         uid: existing?.uid ?? this.nextUid++,
         defId: sh.defId,
         name: def.name,
@@ -4943,8 +5182,12 @@ export class GameEngine {
         attackInterval: def.attackInterval * 1.15,
         hitFlash: existing?.hitFlash ?? 0,
         disabledTimer: existing?.disabledTimer ?? 0,
-        attackAnim: existing?.attackAnim ?? 0
-      });
+        attackAnim: existing?.attackAnim ?? 0,
+        facing:
+          (existing as (RivalHeroInstance & { facing?: 1 | -1 }) | undefined)?.facing ??
+          (is2D ? this.getDefaultFacingAtX(pos.x) : -1)
+      };
+      nextH.push(syncedHero);
     }
     this.rivalHeroes = nextH;
   }
@@ -5023,21 +5266,127 @@ export class GameEngine {
     const isAi = this.pvpMode === 'pvp_ai';
     const hardMult = this.pvpDifficulty === 'hard' ? 1.28 : 1.0;
 
-    // 1. Rival AI Economy & Organic Base Expansion (Cols 17..25)
+    // 1. Rival AI Economy, Grand Strategy Directive & Organic Base Expansion
     if (isAi) {
       let granaryCount = 0;
+      let granaryTierSum = 0;
       let foundryCount = 0;
       for (const rb of this.rivalBuildings) {
+        if (rb.defId === 'granary') granaryCount++;
         if (rb.disabledTimer > 0) continue;
-        if (rb.defId === 'granary') granaryCount += rb.level;
+        if (rb.defId === 'granary') granaryTierSum += rb.level;
         if (rb.defId === 'foundry') foundryCount += rb.level;
       }
-      this.rivalGrain += (6.5 + granaryCount * 4.5) * hardMult * dt;
-      this.rivalIron += (2.4 + foundryCount * 2.4) * hardMult * dt;
+
+      const rts2d = this.isRts2DMap();
+      const aiCapturedTerritories = this.outposts.filter((op) => op.owner === 'enemy').length;
+      const playerCapturedTerritories = this.outposts.filter((op) => op.owner === 'player').length;
+      const aiGranaryCap = rts2d ? computeAiGranaryCap(aiCapturedTerritories) : 3;
+      const enemyHoundCount = this.guardHounds.filter(
+        (h) => (h.side ?? h.faction) === 'enemy' && h.hp > 0
+      ).length;
+      const enemySovAnchor = this.enemySovereign ?? this.enemyCitadelPos;
+      const playerSpiesNearBase = this.spies.filter(
+        (sp) =>
+          sp.faction === 'player' &&
+          sp.hp > 0 &&
+          !sp.infiltrated &&
+          Math.hypot(sp.x - enemySovAnchor.x, sp.y - enemySovAnchor.y) <= 480
+      ).length;
+
+      let tempoMult = 1.0;
+      if (rts2d) {
+        const aiDirective = this.rivalGrandAi.tick(dt, {
+          elapsedSec: this.elapsedTotal,
+          difficulty: this.pvpDifficulty === 'hard' ? 'hard' : this.difficulty,
+          techLevel: this.rivalState.techLevel,
+          developmentEra: this.rivalState.developmentEra,
+          rivalGrain: this.rivalGrain,
+          rivalIron: this.rivalIron,
+          rivalCitadelHpRatio: this.enemyFortressHp / Math.max(1, this.enemyFortressMaxHp),
+          aiDiscoveredPlayerBase: this.aiDiscoveredPlayerBase,
+          aiMusterCountdownSec: this.aiMusterCountdownSec,
+          enemySovereignHpRatio: this.enemySovereign
+            ? this.enemySovereign.hp / Math.max(1, this.enemySovereign.maxHp)
+            : 1,
+          enemySovereignCapturing: Boolean(
+            this.enemySovereign &&
+              (this.enemySovereign.status === 'capturing' ||
+                this.enemySovereign.status === 'vulnerable' ||
+                this.enemySovereign.underAttackTimer > 0)
+          ),
+          aiCapturedTerritories,
+          playerCapturedTerritories,
+          enemyGranaryCount: granaryCount,
+          enemyGranaryCap: aiGranaryCap,
+          enemyHoundCount,
+          playerSpiesNearBase,
+          totalTerritories: this.outposts.length
+        });
+        tempoMult = aiDirective.economyTempoMult;
+        this.enemySovereignRescueActive = aiDirective.rescueSovereignActive;
+
+        // Symmetric Sovereign Rescue (`回师护驾`): recall nearby army & deploy immediate royal guards!
+        if (aiDirective.rescueSovereignActive && this.enemySovereign && this.enemySovereign.status !== 'captured') {
+          this.rivalBaseUnderAttackTimer = Math.max(this.rivalBaseUnderAttackTimer, 8.0);
+          if (aiDirective.emitRescueAlert) {
+            this.showToast(aiDirective.alertNoteZh, 3.2);
+            this.logEvent('boss', aiDirective.alertNoteZh);
+          }
+          if (aiDirective.triggerRescueSpawn && this.enemies.length < 48) {
+            const sovCell = this.worldToCell(this.enemySovereign.x, this.enemySovereign.y);
+            const rRow = sovCell?.row ?? this.enemyCitadelPos.row;
+            const guardPt1 = this.clampPointToPassableWorld(
+              this.enemySovereign.x + 42,
+              this.enemySovereign.y - 34
+            );
+            const guardPt2 = this.clampPointToPassableWorld(
+              this.enemySovereign.x - 42,
+              this.enemySovereign.y + 34
+            );
+            this.spawnEnemy('cavalry', rRow, guardPt1.x, guardPt1.y, 'garrison');
+            this.spawnEnemy('infantry', rRow, guardPt2.x, guardPt2.y, 'garrison');
+            this.vfx.addWave(this.enemySovereign.x, this.enemySovereign.y, 110, '#ff595e', 0.48);
+          }
+        }
+
+        // Symmetric Enemy Counter-Recon Guard Hounds (`side: 'enemy'`, up to 2..3 after opening phase!)
+        if (this.enemyHoundDeployTimer > 0) {
+          this.enemyHoundDeployTimer = Math.max(0, this.enemyHoundDeployTimer - dt);
+        }
+        const enemyTargetHounds =
+          playerSpiesNearBase > 0
+            ? MAX_SYMMETRIC_GUARD_HOUNDS
+            : this.pvpDifficulty === 'hard'
+            ? MAX_SYMMETRIC_GUARD_HOUNDS
+            : 2;
+        const aiHasBarracks = this.rivalBuildings.some((rb) => rb.defId === 'barracks' && rb.hp > 0);
+        if (
+          aiHasBarracks &&
+          enemyHoundCount < enemyTargetHounds &&
+          this.enemyHoundDeployTimer <= 0 &&
+          (aiDirective.shouldDeployGuardHound || this.elapsedTotal >= 24)
+        ) {
+          const rBarracks = this.rivalBuildings.find((rb) => rb.defId === 'barracks' && rb.hp > 0);
+          const spawnR = rBarracks ? rBarracks.row : this.enemyCitadelPos.row;
+          const spawnC = rBarracks ? rBarracks.col : this.enemyCitadelPos.col;
+          const spawnedHound = this.spawnGuardHound('enemy', spawnR, spawnC);
+          if (this.enemySovereign && this.enemySovereign.status !== 'captured') {
+            spawnedHound.homeX = this.enemySovereign.x;
+            spawnedHound.homeY = this.enemySovereign.y;
+          }
+          this.enemyHoundDeployTimer = this.pvpDifficulty === 'hard' ? 16.0 : 22.0;
+        }
+      } else {
+        this.enemySovereignRescueActive = false;
+      }
+
+      this.rivalGrain += (6.5 + granaryTierSum * 4.5) * hardMult * tempoMult * dt;
+      this.rivalIron += (2.4 + foundryCount * 2.4) * hardMult * tempoMult * dt;
 
       this.rivalBuildTimer -= dt;
       if (this.rivalBuildTimer <= 0) {
-        this.rivalBuildTimer = this.pvpDifficulty === 'hard' ? 6.5 : 8.8;
+        this.rivalBuildTimer = (this.pvpDifficulty === 'hard' ? 6.5 : 8.8) / Math.max(0.85, tempoMult);
         this.aiStepBuildRivalBase();
       }
 
@@ -5140,16 +5489,16 @@ export class GameEngine {
         rh.disabledTimer = Math.max(0, rh.disabledTimer - dt);
         continue;
       }
-      rh.attackTimer -= dt;
-      if (rh.attackTimer > 0) continue;
+      rh.attackTimer = Math.max(0, rh.attackTimer - dt);
       const target = this.findRivalDefenseTarget(rh.x, rh.y, rh.rangePx);
       if (!target) {
-        rh.attackTimer = 0.25;
+        if (rh.attackTimer <= 0) rh.attackTimer = 0.25;
         continue;
       }
+      this.faceCombatTarget(rh as RivalHeroInstance & { facing?: 1 | -1 }, target.x);
+      if (rh.attackTimer > 0) continue;
       rh.attackTimer = rh.attackInterval;
       rh.attackAnim = 0.38;
-      (rh as RivalHeroInstance & { facing?: 1 | -1 }).facing = target.x >= rh.x ? 1 : -1;
       if (rh.rangePx > 170) {
         const ang = Math.atan2(target.y - rh.y, target.x - rh.x);
         this.projectiles.push({
@@ -5197,13 +5546,15 @@ export class GameEngine {
       }
     }
 
-    if (this.rivalBuildings.length >= 16) return;
+    const aiCapturedTerritories = this.outposts.filter((op) => op.owner === 'enemy').length;
+    const aiGranaryCap = this.isRts2DMap() ? computeAiGranaryCap(aiCapturedTerritories) : 3;
+    if (this.rivalBuildings.length >= 16 + aiCapturedTerritories * 2) return;
 
     const countOf = (id: BuildingId) => this.rivalBuildings.filter((b) => b.defId === id).length;
     const maxC = this.gridCols - 1;
     const minC = this.getRivalCampStartCol();
     const plan: Array<{ id: BuildingId; cols: number[]; grain: number; iron: number }> = [];
-    if (countOf('granary') < 3) plan.push({ id: 'granary', cols: [maxC - 1, maxC, maxC - 2], grain: 50, iron: 0 });
+    if (countOf('granary') < aiGranaryCap) plan.push({ id: 'granary', cols: [maxC - 1, maxC, maxC - 2], grain: 50, iron: 0 });
     if (countOf('foundry') < 2) plan.push({ id: 'foundry', cols: [maxC - 1, maxC - 2, maxC], grain: 70, iron: 0 });
     if (countOf('barracks') < 3) plan.push({ id: 'barracks', cols: [maxC - 3, maxC - 2, maxC - 4], grain: 95, iron: 30 });
     if (countOf('arrow_tower') < 4) plan.push({ id: 'arrow_tower', cols: [minC + 1, minC + 2, minC], grain: 80, iron: 25 });
@@ -5274,17 +5625,75 @@ export class GameEngine {
     return best;
   }
 
-  // ==================== War Fog, Dual Scouts (Cavalry / Infantry) & Counter-Intel Hounds/Decoys ====================
+  // ==================== War Fog, Dual Scouts (Cavalry / Infantry), Granary Cap & Counter-Recon ====================
+
+  private getPlayerBarracksSpawnPoint(): { x: number; y: number; row: number; col: number } {
+    const barracks = this.getPlayerBarracks()[0];
+    if (barracks) {
+      const midX = GRID_X + (this.gridCols * CELL_W) / 2;
+      const midY = GRID_Y + (this.gridRows * CELL_H) / 2;
+      const ang = Math.atan2(midY - barracks.y, midX - barracks.x);
+      return this.clampPointToPassableWorld(
+        barracks.x + Math.cos(ang) * 34,
+        barracks.y + Math.sin(ang) * 34
+      );
+    }
+    return this.clampPointToPassableWorld(this.playerCitadelPos.x, this.playerCitadelPos.y);
+  }
+
+  getGranaryCapInfo(): GranaryCapInfo {
+    const current = this.buildings.filter((b) => b.defId === 'granary' && b.hp > 0).length;
+    const total = this.outposts.length;
+    const captured = this.outposts.filter((op) => op.owner === 'player').length;
+    if (!this.isRts2DMap()) {
+      return computeGranaryCapInfo(current, captured, total, 99);
+    }
+    return computeGranaryCapInfo(current, captured, total, BASE_GRANARY_CAP);
+  }
+
+  getCounterReconSnapshot(): CounterReconSnapshot {
+    let playerHounds = 0;
+    let enemyHounds = 0;
+    for (const h of this.guardHounds) {
+      if (h.hp <= 0) continue;
+      if ((h.side ?? h.faction) === 'player') playerHounds++;
+      else enemyHounds++;
+    }
+    let watchtowerCount = 0;
+    for (const b of this.buildings) {
+      if (b.hp > 0 && b.defId === 'arrow_tower' && b.level >= 2) {
+        watchtowerCount++;
+      }
+    }
+    return {
+      playerHounds,
+      enemyHounds,
+      watchtowerCount,
+      playerInterceptKills: this.playerInterceptKills,
+      enemyInterceptKills: this.enemyInterceptKills,
+      activeThreatAlert: this.activeCounterReconAlertTimer > 0 ? this.activeCounterReconAlert : ''
+    };
+  }
 
   canDeployScout(
     kind: SpyKind = 'scout_infantry'
-  ): { ok: boolean; reason?: string; grainCost: number; ironCost: number; cooldown: number } {
+  ): { ok: boolean; reason?: string; grainCost: number; ironCost: number; cooldown: number; requiresBarracks?: boolean } {
     const isCav = kind === 'scout_cavalry';
     const grainCost = isCav ? 40 : 50;
     const ironCost = isCav ? 10 : 20;
     const cd = isCav ? this.scoutCavCooldown : this.spyCooldown;
     if (!this.isDualBaseMode()) {
       return { ok: false, reason: '仅限发展争霸双营模式', grainCost, ironCost, cooldown: 0 };
+    }
+    if (this.isRts2DMap() && !this.hasPlayerBarracks()) {
+      return {
+        ok: false,
+        reason: '需先建造【行军兵营】',
+        grainCost,
+        ironCost,
+        cooldown: 0,
+        requiresBarracks: true
+      };
     }
     if (cd > 0.05) {
       return {
@@ -5301,7 +5710,7 @@ export class GameEngine {
     return { ok: true, grainCost, ironCost, cooldown: 0 };
   }
 
-  canDeploySpy(): { ok: boolean; reason?: string; grainCost: number; ironCost: number; cooldown: number } {
+  canDeploySpy(): { ok: boolean; reason?: string; grainCost: number; ironCost: number; cooldown: number; requiresBarracks?: boolean } {
     return this.canDeployScout('scout_infantry');
   }
 
@@ -5313,13 +5722,26 @@ export class GameEngine {
     cooldown: number;
     activeCount: number;
     maxCount: number;
+    requiresBarracks?: boolean;
   } {
     const grainCost = 35;
     const ironCost = 10;
-    const maxCount = 2;
-    const activeCount = this.guardHounds.filter((h) => h.faction === 'player' && h.hp > 0).length;
+    const maxCount = this.isRts2DMap() ? MAX_SYMMETRIC_GUARD_HOUNDS : 2;
+    const activeCount = this.guardHounds.filter((h) => (h.side ?? h.faction) === 'player' && h.hp > 0).length;
     if (!this.isDualBaseMode()) {
       return { ok: false, reason: '仅限发展争霸模式', grainCost, ironCost, cooldown: 0, activeCount, maxCount };
+    }
+    if (this.isRts2DMap() && !this.hasPlayerBarracks()) {
+      return {
+        ok: false,
+        reason: '需先建造【行军兵营】',
+        grainCost,
+        ironCost,
+        cooldown: 0,
+        activeCount,
+        maxCount,
+        requiresBarracks: true
+      };
     }
     if (activeCount >= maxCount) {
       return { ok: false, reason: `营哨军犬已满 (${activeCount}/${maxCount})`, grainCost, ironCost, cooldown: 0, activeCount, maxCount };
@@ -5334,6 +5756,11 @@ export class GameEngine {
   }
 
   deployPlayerHound(preferredRow?: number): boolean {
+    if (this.isRts2DMap() && !this.hasPlayerBarracks()) {
+      this.showToast('⛺ 请先建造【行军兵营】，方可招募派遣轻骑斥候/密探/营哨军犬！', 3.0);
+      sound.playClick();
+      return false;
+    }
     const chk = this.canDeployPlayerHound();
     if (!chk.ok) {
       this.showToast(`🐕 无法部署军犬：${chk.reason}`, 2.2);
@@ -5345,15 +5772,17 @@ export class GameEngine {
 
     let hound: GuardHoundUnit;
     if (this.isRts2DMap()) {
-      const pr = this.playerCitadelPos.row;
-      const pc = this.playerCitadelPos.col;
-      const offsetR = this.guardHounds.filter((h) => h.faction === 'player').length % 2 === 0 ? 1 : -1;
-      const targetRow = preferredRow !== undefined && preferredRow >= 0 && preferredRow < this.gridRows
-        ? preferredRow
-        : Math.max(0, Math.min(this.gridRows - 1, pr + offsetR));
-      hound = this.spawnGuardHound('player', targetRow, pc);
+      const bSpawn = this.getPlayerBarracksSpawnPoint();
+      hound = this.spawnGuardHound('player', bSpawn.row, bSpawn.col);
+      hound.x = bSpawn.x;
+      hound.y = bSpawn.y;
+      hound.row = bSpawn.row;
+      if (this.playerSovereign && this.playerSovereign.status !== 'captured') {
+        hound.homeX = this.playerSovereign.x;
+        hound.homeY = this.playerSovereign.y;
+      }
     } else {
-      const existingRows = new Set(this.guardHounds.filter((h) => h.faction === 'player').map((h) => h.row));
+      const existingRows = new Set(this.guardHounds.filter((h) => (h.side ?? h.faction) === 'player').map((h) => h.row));
       const campRows = this.activeDevMap?.playerCampRows?.length
         ? this.activeDevMap.playerCampRows
         : [1, 3, 2, 0, 4];
@@ -5375,13 +5804,18 @@ export class GameEngine {
     this.vfx.addWave(hound.x, hound.y, 58, '#ffd166', 0.36);
     this.vfx.addClickRipple(hound.x, hound.y, '#ffd166', 50, 0.38);
     this.vfx.addText(hound.x, hound.y - 24, `🐕 营哨军犬巡逻护营！`, '#ffe066', 14);
-    this.showToast(`🐕 已部署巡逻军犬护卫我方营地！可嗅探识破并擒获敌方隐身细作！`, 2.8);
-    this.logEvent('spy', `🐕 部署我方营哨军犬巡逻主城，严防敌方密探渗透！`);
-    sound.playDogBark();
+    this.showToast(`🐕 已从兵营派出巡逻军犬护卫主公与营地！可嗅探减速(-45%)并擒杀敌方斥候密探！`, 3.0);
+    this.logEvent('spy', `🐕 兵营部署我方营哨军犬巡逻护驾，严防敌方斥候密探渗透！`);
+    sound.playCounterReconBark();
     return true;
   }
 
   deployScout(kind: SpyKind, preferredRow?: number): boolean {
+    if (this.isRts2DMap() && !this.hasPlayerBarracks()) {
+      this.showToast('⛺ 请先建造【行军兵营】，方可招募派遣轻骑斥候/密探/营哨军犬！', 3.0);
+      sound.playClick();
+      return false;
+    }
     const chk = this.canDeployScout(kind);
     const isCav = kind === 'scout_cavalry';
     if (!chk.ok) {
@@ -5399,9 +5833,10 @@ export class GameEngine {
     let targetPos = { x: GRID_X + (this.gridCols - 4) * CELL_W, y: startY };
 
     if (this.isRts2DMap()) {
-      row = this.playerCitadelPos.row;
-      startX = this.playerCitadelPos.x;
-      startY = this.playerCitadelPos.y;
+      const bSpawn = this.getPlayerBarracksSpawnPoint();
+      row = bSpawn.row;
+      startX = bSpawn.x;
+      startY = bSpawn.y;
       if (this.enemyBaseDiscovered) {
         targetPos = { x: this.enemyCitadelPos.x, y: this.enemyCitadelPos.y };
       } else {
@@ -5510,11 +5945,12 @@ export class GameEngine {
       h.phase += dt * 11;
       if (h.barkTimer > 0) h.barkTimer = Math.max(0, h.barkTimer - dt);
 
-      const oppFaction = h.faction === 'enemy' ? 'player' : 'enemy';
-      // Search for opposing spies/scouts within sniff radius (or keep chasing locked target)
+      const hSide = h.side ?? h.faction;
+      h.side = hSide;
+      const oppFaction = hSide === 'enemy' ? 'player' : 'enemy';
+      // Search for opposing spies/scouts within 240px sniff radius (symmetric in 2D RTS!)
       let targetSpy: SpyUnit | null = null;
-      const baseDetectRad =
-        h.faction === 'player' && this.isRts2DMap() ? Math.max(h.detectRadius, 240) : h.detectRadius;
+      const baseDetectRad = this.isRts2DMap() ? Math.max(h.detectRadius, 240) : h.detectRadius;
       let bestDist = baseDetectRad * (h.chasingSpyUid ? 1.55 : 1.0);
       for (const sp of this.spies) {
         if (sp.faction !== oppFaction || sp.hp <= 0 || sp.infiltrated) continue;
@@ -5533,22 +5969,34 @@ export class GameEngine {
             targetSpy.stealth = false;
             targetSpy.detectionProgress = 1;
             this.vfx.addText(h.x, h.y - 26, '🐕 汪！军犬嗅破伪装!', '#ff7b54', 13);
-            this.addRadarPing(h.x, h.y, '#ff7b54', h.faction === 'enemy' ? '敌犬发现我方密探' : '我犬发现敌军细作', 3.5);
+            this.addRadarPing(
+              h.x,
+              h.y,
+              '#ff7b54',
+              hSide === 'enemy' ? '敌犬发现我方密探' : '我犬发现敌军细作',
+              3.5
+            );
           } else {
             this.vfx.addText(h.x, h.y - 24, '🐕 军犬狂吠追击!', '#ffb347', 12);
           }
-          sound.playDogBark();
+          if (hSide === 'player') {
+            sound.playCounterReconBark();
+          } else if (!this.isFogActive() || this.getFogAtWorld(h.x, h.y) >= 2) {
+            sound.playCounterReconBark();
+          }
         }
         const dx = targetSpy.x - h.x;
         const dy = targetSpy.y - h.y;
         const dist = Math.hypot(dx, dy);
-        if (Math.abs(dx) > 0.04) h.facing = dx >= 0 ? 1 : -1;
         if (dist > 4) {
           if (this.isRts2DMap()) {
             this.stepUnitAlong2DPath(h, targetSpy.x, targetSpy.y, h.speed * 1.15, dt, 4);
           } else {
             this.steerUnitTowardPoint(h, targetSpy.x, targetSpy.y, h.speed * 1.15, dt, 4);
           }
+        }
+        if (dist <= 44) {
+          this.faceCombatTarget(h, targetSpy.x);
         }
 
         // Capture / Bite on close contact!
@@ -5562,42 +6010,72 @@ export class GameEngine {
             sound.playAmbushTrap();
             if (targetSpy.faction === 'player') {
               this.rivalGrain += 35;
-              this.vfx.addText(targetSpy.x, targetSpy.y - 32, '⛓ 密探被敌方军犬擒获!', '#ff595e', 15);
-              this.showToast('⛓ 密探步兵被敌营巡逻军犬识破擒获！建议先派【🐎 轻骑斥候】绕犬探路或推进清犬！', 3.4);
-              this.logEvent('spy', `⛓ 我方第 ${targetSpy.row + 1} 路密探步兵遭敌营军犬嗅破擒获，侦察失败！`);
-              this.addRadarPing(targetSpy.x, targetSpy.y, '#ff4757', '密探被敌犬擒获', 4.8);
+              this.enemyInterceptKills++;
+              this.activeCounterReconAlert = '⚠ 我方斥候遭敌营军犬反侦察拦截！';
+              this.activeCounterReconAlertTimer = 6.0;
+              this.vfx.addText(targetSpy.x, targetSpy.y - 32, '⛓ 密探遭敌犬反侦察拦截!', '#ff595e', 15);
+              this.showToast('⚠ 我方斥候遭敌营军犬反侦察拦截！建议派大军护卫清犬后再探！', 3.4);
+              this.logEvent('spy', `⚠ 我方第 ${targetSpy.row + 1} 路密探步兵遭敌营军犬反侦察拦截！`);
+              this.addRadarPing(targetSpy.x, targetSpy.y, '#ff4757', '密探遭敌犬拦截', 4.8);
             } else {
               this.grain += 65;
               this.iron += 25;
-              this.coins += 20;
-              this.vfx.addText(targetSpy.x, targetSpy.y - 32, '🐕 擒获敌军细作! +65粮/+25铁', '#7ef2a6', 15);
-              this.showToast('🐕 我方营哨军犬成功擒获潜入的敌军细作！缴获 +65粮/+25铁/+20钱！', 3.0);
-              this.logEvent('spy', `🐕 我方军犬擒获潜入营地的敌军细作，缴获军饷 +65粮/+25铁！`);
-              this.addRadarPing(targetSpy.x, targetSpy.y, '#64f29b', '军犬擒获敌细作', 4.2);
+              this.coins += 60;
+              this.playerInterceptKills++;
+              this.activeCounterReconAlert = '🐕 我方军犬截杀敌探！赏金 +60 钱财！';
+              this.activeCounterReconAlertTimer = 6.0;
+              this.vfx.addText(targetSpy.x, targetSpy.y - 32, '🐕 截杀敌探! +60钱/+65粮', '#7ef2a6', 15);
+              this.showToast('🐕 我方营哨军犬成功截杀敌军细作！赏金 +60钱 / +65粮 / +25铁！', 3.0);
+              this.logEvent('spy', `🐕 我方军犬截杀敌军细作，赏金 +60钱 / +65粮 / +25铁！`);
+              this.addRadarPing(targetSpy.x, targetSpy.y, '#64f29b', '军犬截杀敌探', 4.2);
+              sound.playCounterReconBark();
               this.emitAchievements(recordCareerStat({ spiesCaptured: 1 }));
               this.unlockAchievementId('counter_spy');
             }
           } else {
-            // Scout cavalry takes a bite wound (and player hounds can eliminate probing enemy scouts!)
-            const biteDmg = 46 * dt * 2.2;
+            // Scout cavalry takes a bite wound (both sides can intercept unescorted scouts!)
+            const biteDmg = 52 * dt * 2.2;
             if (targetSpy.faction === 'enemy') {
               this.damageEnemySpy(targetSpy, biteDmg);
             } else {
               targetSpy.hp -= biteDmg;
+              if (targetSpy.hp <= 0) {
+                targetSpy.hp = 0;
+                h.chasingSpyUid = null;
+                this.enemyInterceptKills++;
+                this.activeCounterReconAlert = '⚠ 我方斥候遭敌营军犬反侦察拦截！';
+                this.activeCounterReconAlertTimer = 6.0;
+                this.vfx.burst(targetSpy.x, targetSpy.y, '#ff595e', 14, 110, 3.4);
+                this.vfx.addText(targetSpy.x, targetSpy.y - 30, '🐕 我方斥候遭敌犬拦截!', '#ff595e', 14);
+                this.showToast('⚠ 我方斥候遭敌营军犬反侦察拦截！', 3.2);
+                this.logEvent('spy', '⚠ 我方轻骑斥候遭敌营军犬反侦察拦截折损！');
+                this.addRadarPing(targetSpy.x, targetSpy.y, '#ff4757', '斥候遭敌犬拦截', 4.4);
+                sound.playCounterReconBark();
+              }
             }
             if (h.barkTimer <= 0) {
               h.barkTimer = 1.2;
-              this.vfx.addText(targetSpy.x, targetSpy.y - 24, '🐕 追咬轻骑!', '#ffb347', 12);
-              sound.playDogBark();
+              this.vfx.addText(targetSpy.x, targetSpy.y - 24, '🐕 追咬轻骑(-45%速)!', '#ffb347', 12);
+              sound.playCounterReconBark();
             }
           }
         }
       } else {
-        // Calm base patrol loop strictly staying on passable terrain!
+        // Calm base / Sovereign patrol loop strictly staying on passable terrain!
         h.chasingSpyUid = null;
         const patrolSpeed = h.speed * 0.42;
         if (this.isRts2DMap()) {
-          // 2D RTS perimeter patrol orbit around home citadel anchor
+          // 2D RTS perimeter patrol orbit around Sovereign / citadel anchor
+          const sovAnchor =
+            hSide === 'enemy'
+              ? this.enemySovereign && this.enemySovereign.status !== 'captured'
+                ? this.enemySovereign
+                : this.enemyCitadelPos
+              : this.playerSovereign && this.playerSovereign.status !== 'captured'
+              ? this.playerSovereign
+              : this.playerCitadelPos;
+          h.homeX = sovAnchor.x;
+          h.homeY = sovAnchor.y;
           const orbitAng = h.phase * 0.08 + (h.uid % 5) * 1.25;
           const ox = h.homeX + Math.cos(orbitAng) * 155;
           const oy = h.homeY + Math.sin(orbitAng) * 145;
@@ -5839,25 +6317,29 @@ export class GameEngine {
     sp.infiltrated = true;
     this.grain += 45;
     this.iron += 20;
+    this.coins += 60;
+    this.playerInterceptKills++;
+    this.activeCounterReconAlert = '🐕 成功截杀敌探！赏金 +60 钱财！';
+    this.activeCounterReconAlertTimer = 6.0;
     this.vfx.burst(sp.x, sp.y, '#64f29b', 16, 120, 3.8);
     this.vfx.addWave(sp.x, sp.y, 76, '#64f29b', 0.42);
     const floatText = !this.aiDiscoveredPlayerBase
-      ? '🛡 拦截敌斥候！我营仍隐蔽'
-      : '🛡 拦截敌斥候！+45粮/+20铁';
+      ? '🛡 截杀敌斥候! +60钱 · 我营仍隐蔽'
+      : '🛡 截杀敌斥候! +60钱/+45粮';
     this.vfx.addText(sp.x, sp.y - 30, floatText, '#7ef2a6', 14);
     this.showToast(
       !this.aiDiscoveredPlayerBase
-        ? '🛡 成功拦截敌军侦察斥候！我营方位依然隐蔽，缴获 +45粮 / +20铁！'
-        : '🛡 成功拦截敌军斥候！缴获 +45粮 / +20铁！',
+        ? '🛡 成功截杀敌军侦察斥候！我营方位依然隐蔽，赏金 +60钱 / +45粮 / +20铁！'
+        : '🛡 成功截杀敌军斥候！赏金 +60钱 / +45粮 / +20铁！',
       3.0
     );
     this.logEvent(
       'spy',
       !this.aiDiscoveredPlayerBase
-        ? '🛡 拦截并击退敌军侦察斥候（+45粮/+20铁），成功保住我营隐蔽！'
-        : '🛡 击退敌军斥候，缴获 +45粮 / +20铁！'
+        ? '🛡 截杀敌军侦察斥候（+60钱/+45粮/+20铁），成功保住我营隐蔽！'
+        : '🛡 截杀敌军斥候，缴获 +60钱 / +45粮 / +20铁！'
     );
-    this.addRadarPing(sp.x, sp.y, '#64f29b', '拦截敌斥候', 3.8);
+    this.addRadarPing(sp.x, sp.y, '#64f29b', '截杀敌探 +60钱', 3.8);
     sound.playAmbushTrap();
     this.emitAchievements(recordCareerStat({ spiesCaptured: 1 }));
     this.unlockAchievementId('counter_spy');
@@ -5977,6 +6459,15 @@ export class GameEngine {
       const spTile = spCell ? this.tiles[spCell.row]?.[spCell.col] : undefined;
       const waterPenalty =
         sp.kind === 'scout_cavalry' && this.isUnbridgedWaterTile(spTile) ? 0.65 : 1.0;
+      // Symmetric Counter-Recon: opposing Guard Hounds within 240px sniff & slow scouts/spies by -45%!
+      const oppHoundSide = sp.faction === 'player' ? 'enemy' : 'player';
+      const houndSlowed = this.guardHounds.some(
+        (hd) =>
+          hd.hp > 0 &&
+          (hd.side ?? hd.faction) === oppHoundSide &&
+          (hd.chasingSpyUid === sp.uid || Math.hypot(hd.x - sp.x, hd.y - sp.y) <= 240)
+      );
+      const spyMoveFactor = waterPenalty * (houndSlowed ? 0.55 : 1.0);
 
       const is2DEnemyRecon = rts2d && sp.faction === 'enemy' && sp.kind === 'scout_cavalry';
 
@@ -5996,7 +6487,7 @@ export class GameEngine {
             sp.targetX = nextZone.x;
             sp.targetY = nextZone.y;
           }
-          this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * waterPenalty, dt, 10);
+          this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * spyMoveFactor, dt, 10);
         } else if (is2DEnemyRecon) {
           const nearPlayerCitadel =
             Math.hypot(this.playerCitadelPos.x - sp.x, this.playerCitadelPos.y - sp.y) <= 360;
@@ -6008,7 +6499,7 @@ export class GameEngine {
             // Already reported -> gallop home toward enemyCitadelPos
             sp.targetX = this.enemyCitadelPos.x;
             sp.targetY = this.enemyCitadelPos.y;
-            this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * waterPenalty, dt, 14);
+            this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * spyMoveFactor, dt, 14);
           } else if ((nearPlayerCitadel || nearPlayerBuilding) && this.elapsedTotal >= 28) {
             // Cautiously hold/circle within observation perimeter while transmitting player base coords (2.4s)
             const anchor = nearPlayerCitadel
@@ -6021,7 +6512,9 @@ export class GameEngine {
               anchor.x + Math.cos(orbitAng) * obsDist,
               anchor.y + Math.sin(orbitAng) * obsDist
             );
-            this.stepUnitAlong2DPath(sp, obsPt.x, obsPt.y, sp.speed * 0.45 * waterPenalty, dt, 12);
+            if (this.stepUnitAlong2DPath(sp, obsPt.x, obsPt.y, sp.speed * 0.45 * spyMoveFactor, dt, 12)) {
+              this.faceCombatTarget(sp as SpyUnit & { facing?: 1 | -1 }, anchor.x);
+            }
           } else {
             // Systematically sweep candidate quadrants / outposts across the 2D continent
             if (aiWaypoints.length > 0 && Math.hypot(sp.targetX - sp.x, sp.targetY - sp.y) <= 58) {
@@ -6030,10 +6523,10 @@ export class GameEngine {
               sp.targetX = aiWaypoints[nextIdx].x;
               sp.targetY = aiWaypoints[nextIdx].y;
             }
-            this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * waterPenalty, dt, 10);
+            this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * spyMoveFactor, dt, 10);
           }
         } else {
-          this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * waterPenalty, dt, 10);
+          this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * spyMoveFactor, dt, 10);
         }
       } else {
         const spyDir: 1 | -1 = sp.faction === 'player' ? 1 : -1;
@@ -6041,7 +6534,7 @@ export class GameEngine {
         const dx = sp.targetX - sp.x;
         const dist = Math.hypot(dx, sp.targetY - sp.y);
         if (dist > 6) {
-          const stepX = sp.speed * waterPenalty * dt;
+          const stepX = sp.speed * spyMoveFactor * dt;
           if (Math.abs(dx) > 48) {
             this.steerAroundImpassable(
               sp,
@@ -6052,7 +6545,7 @@ export class GameEngine {
               targetRow
             );
           } else {
-            this.steerUnitTowardPoint(sp, sp.targetX, sp.targetY, sp.speed * waterPenalty, dt, 6);
+            this.steerUnitTowardPoint(sp, sp.targetX, sp.targetY, sp.speed * spyMoveFactor, dt, 6);
           }
         }
         sp.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((sp.y - GRID_Y) / CELL_H)));
@@ -6097,6 +6590,28 @@ export class GameEngine {
 
       // ==================== Enemy Stealth Spy sneaking into Player Base ====================
       if (sp.faction === 'enemy') {
+        // Lv.2+ Arrow Tower Watchtowers auto-reveal stealth enemy spies within 220px immediately!
+        if (sp.stealth) {
+          const watchtowerRevealed = this.buildings.some(
+            (b) =>
+              b.hp > 0 &&
+              b.defId === 'arrow_tower' &&
+              b.level >= 2 &&
+              Math.hypot(b.x - sp.x, b.y - sp.y) <= 220
+          );
+          if (watchtowerRevealed) {
+            sp.stealth = false;
+            sp.detectionProgress = 1;
+            this.activeCounterReconAlert = '🔥 烽火箭塔显形！潜行敌探已暴露！';
+            this.activeCounterReconAlertTimer = 5.5;
+            this.vfx.addWave(sp.x, sp.y, 76, '#ff9f43', 0.4);
+            this.vfx.addText(sp.x, sp.y - 26, '🔥 烽火箭塔显形!', '#ffbe55', 14);
+            this.showToast('🔥 烽火箭塔显形！潜行敌探已被 Lv.2+ 箭塔识破暴露！', 2.8);
+            this.logEvent('spy', '🔥 Lv.2+ 烽火箭塔识破潜行敌探！');
+            this.addRadarPing(sp.x, sp.y, '#ff9f43', '箭塔识破敌探!', 4.2);
+            sound.playFocusLock();
+          }
+        }
         let detected = false;
         for (const b of this.buildings) {
           if ((b.defId === 'arrow_tower' || b.defId === 'trebuchet') && Math.hypot(b.x - sp.x, b.y - sp.y) <= 135) {
@@ -6441,6 +6956,9 @@ export class GameEngine {
 
     if (is2D) {
       revealCircle(this.playerCitadelPos.x, this.playerCitadelPos.y, 4.5);
+      if (this.playerSovereign && this.playerSovereign.status !== 'captured') {
+        revealCircle(this.playerSovereign.x, this.playerSovereign.y, 3.8);
+      }
     }
     for (const b of this.buildings) revealCircle(b.x, b.y, 3.4);
     for (const h of this.heroes) revealCircle(h.x, h.y, 3.8);
@@ -6449,7 +6967,7 @@ export class GameEngine {
       if (sp.faction === 'player') revealCircle(sp.x, sp.y, sp.visionTiles);
     }
     for (const hd of this.guardHounds) {
-      if (hd.faction === 'player' && hd.hp > 0) revealCircle(hd.x, hd.y, 3.2);
+      if ((hd.side ?? hd.faction) === 'player' && hd.hp > 0) revealCircle(hd.x, hd.y, 3.2);
     }
     for (const op of this.outposts) {
       if (op.owner === 'player') revealCircle(op.x, op.y, 3.6);
@@ -6984,10 +7502,16 @@ export class GameEngine {
     this.logEvent('info', `⚔ ${camp.name} 开战，开始部署阵线！`);
     this.showToast(`${camp.name} — 开始布阵！`);
     if (playIntroSound) {
-      sound.setBgmTheme(camp.mapTheme);
+      sound.setStageBgm({
+        mode: camp.isEndless ? 'endless' : 'defense',
+        campaignId: camp.id,
+        mapTheme: camp.mapTheme
+      });
+      sound.setDangerOverdrive(false);
       sound.playDrum();
     } else {
       sound.setBgmTheme('title');
+      sound.setDangerOverdrive(false);
     }
     this.onModalStateChange?.();
   }
@@ -7050,8 +7574,21 @@ export class GameEngine {
     this.aiReconScoutTimer = 28.0;
     this.aiNextSearchCornerIdx = 0;
     this.enemyScoutSpottedTimer = 0;
+    this.playerSovereign = null;
+    this.enemySovereign = null;
+    this.rivalGrandAi.reset();
+    this.playerInterceptKills = 0;
+    this.enemyInterceptKills = 0;
+    this.activeCounterReconAlert = '';
+    this.activeCounterReconAlertTimer = 0;
+    this.lastPlayerSovereignAlarmSec = -20;
+    this.enemyHoundDeployTimer = 24.0;
+    this.enemySovereignRescueActive = false;
+    this.enemyCitadelBreachAnnounced = false;
+    this.playerCitadelBreachAnnounced = false;
     sound.stopHeroVoice();
     sound.setBossIntensity(false);
+    sound.setDangerOverdrive(false);
     sound.setBgmTheme('title');
     this.onExitToTitle?.();
     this.onModalStateChange?.();
@@ -7115,7 +7652,8 @@ export class GameEngine {
     this.gameMode = 'trial';
     saveStore.setLastMode('trial');
     this.selectedMapTheme = theme;
-    sound.setBgmTheme('boss_trial');
+    sound.setStageBgm({ mode: 'trial', campaignId: 'trial', mapTheme: theme });
+    sound.setDangerOverdrive(false);
     this.vfx.showBanner(
       '🔥 神兵无双试炼开启！',
       `${themeDef.name} · 连续斩杀四大 Boss，赢取双倍神兵掉率与丰厚铜钱！`,
@@ -7193,6 +7731,18 @@ export class GameEngine {
     this.aiReconScoutTimer = 28.0;
     this.aiNextSearchCornerIdx = 0;
     this.enemyScoutSpottedTimer = 0;
+    this.playerSovereign = null;
+    this.enemySovereign = null;
+    this.rivalGrandAi.reset();
+    this.playerInterceptKills = 0;
+    this.enemyInterceptKills = 0;
+    this.activeCounterReconAlert = '';
+    this.activeCounterReconAlertTimer = 0;
+    this.lastPlayerSovereignAlarmSec = -20;
+    this.enemyHoundDeployTimer = 24.0;
+    this.enemySovereignRescueActive = false;
+    this.enemyCitadelBreachAnnounced = false;
+    this.playerCitadelBreachAnnounced = false;
 
     const roadKeys = new Set<string>();
     for (const seg of genMap.roads) {
@@ -7290,6 +7840,7 @@ export class GameEngine {
 
     // Place guaranteed playable wasteland plots near playerSpawn & keep opening 0..28s strictly peaceful!
     this.seedDevelopmentWastelands();
+    this.initSovereigns();
     this.pendingSpawns = [];
     this.pvpAmbientTimer = 24.0;
 
@@ -7323,6 +7874,12 @@ export class GameEngine {
     // Center camera directly on player's randomly rolled starting citadel & unveil local fog only!
     this.jumpToHomeBase(true);
     this.recomputeFogOfWar();
+    sound.setStageBgm({
+      mode: 'development',
+      mapTheme: theme,
+      devArchetype: genMap.archetype
+    });
+    sound.setDangerOverdrive(false);
 
     this.vfx.showBanner(
       `🗺 ${genMap.nameZh} · #${genMap.seedCode}`,
@@ -7492,7 +8049,13 @@ export class GameEngine {
       );
     }
 
-    sound.setBgmTheme(sc.bgmTheme);
+    sound.setStageBgm({
+      mode: 'siege',
+      siegeId: sc.id,
+      siegeRole: role,
+      mapTheme: sc.mapTheme
+    });
+    sound.setDangerOverdrive(false);
     sound.playDrum();
     const roleBanner =
       role === 'defender'
@@ -7975,14 +8538,23 @@ export class GameEngine {
       const sub = '切换【⚔ 派兵奇袭】突袭对手并叠加经济，率先破城即胜！';
       this.vfx.showBanner(title, sub, '#ffd166', 2.4);
       this.showToast(`${title} — 准备布阵与派兵奇袭！`, 2.8);
-      sound.setBgmTheme(theme);
+      sound.setStageBgm({
+        mode: 'pvp',
+        mapTheme: theme
+      });
+      sound.setDangerOverdrive(false);
       sound.playDrum();
       this.onModalStateChange?.();
       if (isOnlinePvpMode(mode)) {
         this.onSyncPvpState?.(this.getLocalPeerState());
       }
     } else {
-      sound.setBgmTheme(theme);
+      sound.setStageBgm({
+        mode: 'development',
+        mapTheme: theme,
+        devArchetype: this.activeDevMap?.archetype
+      });
+      sound.setDangerOverdrive(false);
       sound.playDrum();
     }
   }
@@ -8255,7 +8827,11 @@ export class GameEngine {
           }
         }
         if (this.ownHp <= 0) {
-          this.loseGame('主城在对手攻势下失守！');
+          if (this.isRts2DMap() && this.playerSovereign && this.playerSovereign.status !== 'captured') {
+            this.exposePlayerSovereignOnCitadelBreach();
+          } else {
+            this.loseGame('主城在对手攻势下失守！');
+          }
         }
         break;
       }
@@ -8975,6 +9551,15 @@ export class GameEngine {
     if (this.techLevel < def.tier) {
       return { ok: false, reason: `需主营T${def.tier}` };
     }
+    if (id === 'granary' && this.isRts2DMap()) {
+      const capInfo = this.getGranaryCapInfo();
+      if (!capInfo.canBuildMore) {
+        return {
+          ok: false,
+          reason: `🌾 本土粮仓已达上限 (${capInfo.current}/${capInfo.maxCap})！率军占领野外或敌方领地据点后，每占领 1 处领地 +1 粮仓上限！`
+        };
+      }
+    }
     if (this.grain < def.grainCost || this.iron < def.ironCost) {
       return { ok: false, reason: '资源不足' };
     }
@@ -9084,7 +9669,7 @@ export class GameEngine {
       const def = BUILDING_DEFS[this.selection.id];
       const check = this.canPlaceBuilding(def.id);
       if (!check.ok) {
-        this.showToast(check.reason ?? '无法建造');
+        this.showToast(check.reason ?? '无法建造', def.id === 'granary' && this.isRts2DMap() ? 3.5 : 2.2);
         return false;
       }
       this.grain -= def.grainCost;
@@ -9887,7 +10472,7 @@ export class GameEngine {
     if (b.defId === 'barracks' && this.isBarracksRequiredForEngineers()) {
       this.refreshArtisanHomeAnchors();
       if (!this.hasPlayerBarracks()) {
-        const msg = '⚠ 行军兵营全毁！工程兵招募与升阶已暂停，重建兵营后恢复！';
+        const msg = '⚠ 行军兵营全毁！工程兵升阶与斥候/密探/军犬招募已暂停，重建兵营后恢复！';
         this.showToast(msg, 3.2);
         this.logEvent('dev', msg);
       }
@@ -9976,6 +10561,11 @@ export class GameEngine {
         sound.playWater();
         this.vfx.triggerShake(4, 0.2);
         const gTarget = this.findNearestEnemy(h.x, h.y, 480, this.gridRows);
+        if (gTarget) {
+          this.faceCombatTarget(h, gTarget.x);
+        } else if (this.isRts2DMap() && this.enemyBaseDiscovered) {
+          this.faceCombatTarget(h, this.enemyCitadelPos.x);
+        }
         const gAng = this.isRts2DMap()
           ? gTarget
             ? Math.atan2(gTarget.y - h.y, gTarget.x - h.x)
@@ -10073,6 +10663,11 @@ export class GameEngine {
         sound.playFire();
         this.vfx.triggerShake(5, 0.25);
         const zTarget = this.findNearestEnemy(h.x, h.y, 760, this.gridRows);
+        if (zTarget) {
+          this.faceCombatTarget(h, zTarget.x);
+        } else if (this.isRts2DMap() && this.enemyBaseDiscovered) {
+          this.faceCombatTarget(h, this.enemyCitadelPos.x);
+        }
         const targetRow = zTarget ? zTarget.row : h.row;
         const zAng = this.isRts2DMap()
           ? zTarget
@@ -10147,6 +10742,9 @@ export class GameEngine {
         sound.playLightning();
         this.vfx.triggerShake(5, 0.25);
         const gjTarget = this.isRts2DMap() ? this.findNearestEnemy(h.x, h.y, 520, this.gridRows) : null;
+        if (gjTarget) {
+          this.faceCombatTarget(h, gjTarget.x);
+        }
         const cx = gjTarget
           ? gjTarget.x
           : this.isRts2DMap()
@@ -10244,6 +10842,7 @@ export class GameEngine {
           : this.isRts2DMap() && this.enemyBaseDiscovered
           ? this.enemyCitadelPos.y
           : h.y;
+        this.faceCombatTarget(h, tx);
         const ang = Math.atan2(ty - h.y, tx - h.x);
         this.projectiles.push({
           uid: this.nextUid++,
@@ -10270,6 +10869,11 @@ export class GameEngine {
         sound.playLightning();
         const lanes = [Math.max(0, h.row - 1), h.row, Math.min(this.gridRows - 1, h.row + 1)];
         const ssxTarget = this.isRts2DMap() ? this.findNearestEnemy(h.x, h.y, 620, this.gridRows) : null;
+        if (ssxTarget) {
+          this.faceCombatTarget(h, ssxTarget.x);
+        } else if (this.isRts2DMap() && this.enemyBaseDiscovered) {
+          this.faceCombatTarget(h, this.enemyCitadelPos.x);
+        }
         const baseAng = this.isRts2DMap()
           ? ssxTarget
             ? Math.atan2(ssxTarget.y - h.y, ssxTarget.x - h.x)
@@ -10969,8 +11573,417 @@ export class GameEngine {
         sound.playCombo();
         this.vfx.triggerFlash('#ffd166', 0.25);
         this.vfx.showBanner('攻陷敌军前哨！', '缴获军资 +350粮/+150铁、主城+250，敌军增援新大营！', '#ffd166', 2.2);
+      } else if (this.isRts2DMap() && this.enemySovereign && this.enemySovereign.status !== 'captured') {
+        this.exposeEnemySovereignOnCitadelBreach();
       } else {
         this.winGame(isPvpMode(this.pvpMode) ? '率先攻破敌方大营，赢得 1v1 胜利！' : '敌方大营已被攻破！');
+      }
+    }
+  }
+
+  // ==================== v3.5.0 Capture-the-Sovereign Grand Strategy Core ====================
+
+  private computeSovereignPavilionPos(citadelPos: { x: number; y: number }): { x: number; y: number } {
+    const midX = GRID_X + (this.gridCols * CELL_W) / 2;
+    const midY = GRID_Y + (this.gridRows * CELL_H) / 2;
+    const ang = Math.atan2(midY - citadelPos.y, midX - citadelPos.x);
+    const pt = this.clampPointToPassableWorld(
+      citadelPos.x + Math.cos(ang) * 54,
+      citadelPos.y + Math.sin(ang) * 54
+    );
+    return { x: pt.x, y: pt.y };
+  }
+
+  private initSovereigns(): void {
+    if (!this.isRts2DMap()) {
+      this.playerSovereign = null;
+      this.enemySovereign = null;
+      return;
+    }
+    const pPos = this.computeSovereignPavilionPos(this.playerCitadelPos);
+    const ePos = this.computeSovereignPavilionPos(this.enemyCitadelPos);
+    const playerName =
+      this.localCommanderName && !this.localCommanderName.includes('主公')
+        ? this.localCommanderName
+        : '刘备';
+    this.playerSovereign = {
+      uid: this.nextUid++,
+      side: 'player',
+      name: playerName,
+      x: pPos.x,
+      y: pPos.y,
+      homeX: pPos.x,
+      homeY: pPos.y,
+      hp: 1800,
+      maxHp: 1800,
+      facing: this.getDefaultFacingAtX(pPos.x),
+      status: 'guarded',
+      captureProgress: 0,
+      captorsCount: 0,
+      underAttackTimer: 0,
+      hitFlash: 0,
+      attackTimer: 0
+    };
+    this.enemySovereign = {
+      uid: this.nextUid++,
+      side: 'enemy',
+      name: '曹操',
+      x: ePos.x,
+      y: ePos.y,
+      homeX: ePos.x,
+      homeY: ePos.y,
+      hp: 1800,
+      maxHp: 1800,
+      facing: this.getDefaultFacingAtX(ePos.x),
+      status: 'guarded',
+      captureProgress: 0,
+      captorsCount: 0,
+      underAttackTimer: 0,
+      hitFlash: 0,
+      attackTimer: 0
+    };
+  }
+
+  private triggerPlayerSovereignAlarm(msg: string): void {
+    if (this.elapsedTotal - this.lastPlayerSovereignAlarmSec < 4.5) return;
+    this.lastPlayerSovereignAlarmSec = this.elapsedTotal;
+    sound.playSovereignAlarm();
+    sound.setDangerOverdrive(true);
+    this.showToast(msg, 3.6);
+    this.logEvent('boss', msg);
+    if (this.playerSovereign) {
+      this.addRadarPing(
+        this.playerSovereign.x,
+        this.playerSovereign.y,
+        '#ff4757',
+        '主公遇险 · 按Shift+D护驾!',
+        5.5
+      );
+    }
+  }
+
+  private exposeEnemySovereignOnCitadelBreach(): void {
+    if (!this.enemySovereign || this.enemySovereign.status === 'captured') return;
+    if (this.enemySovereign.status === 'guarded') {
+      this.enemySovereign.status = 'vulnerable';
+    }
+    this.enemySovereign.underAttackTimer = Math.max(this.enemySovereign.underAttackTimer, 4.0);
+    if (!this.enemyCitadelBreachAnnounced) {
+      this.enemyCitadelBreachAnnounced = true;
+      sound.playFormationHorn();
+      this.vfx.triggerShake(7, 0.34);
+      this.vfx.addWave(this.enemySovereign.x, this.enemySovereign.y, 135, '#ffd166', 0.55);
+      this.vfx.showBanner(
+        '⚔ 敌城告破 · 敌主公受困待擒！',
+        '火速令兵将逼近敌方主公（145px内）生擒决胜！',
+        '#ffd166',
+        3.4
+      );
+      this.showToast('⚔ 敌军主城已破！敌方主公陷入【受困待擒】，速遣大军生擒敌主公！', 3.8);
+      this.logEvent('boss', '⚔ 敌军主城告破！敌方主公暴露受困，速派兵将生擒决胜！');
+      this.addRadarPing(this.enemySovereign.x, this.enemySovereign.y, '#ffd166', '生擒敌方主公!', 6.0);
+    }
+  }
+
+  private exposePlayerSovereignOnCitadelBreach(): void {
+    if (!this.playerSovereign || this.playerSovereign.status === 'captured') return;
+    if (this.playerSovereign.status === 'guarded') {
+      this.playerSovereign.status = 'vulnerable';
+    }
+    this.playerSovereign.underAttackTimer = Math.max(this.playerSovereign.underAttackTimer, 4.0);
+    if (!this.playerCitadelBreachAnnounced) {
+      this.playerCitadelBreachAnnounced = true;
+      this.triggerPlayerSovereignAlarm('🚨 我方主城告破！主公陷入【受困待擒】，全军按 Shift+D 火速回援护驾！');
+      this.vfx.triggerShake(7, 0.34);
+      this.vfx.addWave(this.playerSovereign.x, this.playerSovereign.y, 135, '#ff4757', 0.55);
+      this.vfx.showBanner(
+        '🚨 主城告破 · 主公受困！',
+        '主公已失去护城屏障！全军速按 Shift+D 回援护驾，绝不可令主公被俘！',
+        '#ff595e',
+        3.6
+      );
+    }
+  }
+
+  private damagePlayerCitadel2D(wallDmg: number): void {
+    this.ownHp = Math.max(0, this.ownHp - wallDmg);
+    if (this.isRts2DMap() && this.playerSovereign && this.playerSovereign.status !== 'captured') {
+      if (this.ownHp <= 0) {
+        this.exposePlayerSovereignOnCitadelBreach();
+      }
+      return;
+    }
+    if (this.ownHp <= 0) {
+      this.loseGame();
+    }
+  }
+
+  private damageSovereign(
+    sov: SovereignUnit,
+    rawDmg: number,
+    attackerX?: number,
+    sourceHeroUid?: number
+  ): void {
+    if (this.outcome !== 'playing' || sov.status === 'captured') return;
+    const isPlayer = sov.side === 'player';
+    const citadelRatio = isPlayer
+      ? this.ownHp / Math.max(1, this.ownMaxHp)
+      : this.enemyFortressHp / Math.max(1, this.enemyFortressMaxHp);
+    const hasGuardAura = sov.status === 'guarded' && citadelRatio > 0.35 && sov.hp > sov.maxHp * 0.25;
+    const dmg = Math.max(1, Math.round(rawDmg * (hasGuardAura ? 0.65 : 1.0)));
+
+    sov.hp = Math.max(0, sov.hp - dmg);
+    sov.hitFlash = 0.16;
+    sov.underAttackTimer = Math.max(sov.underAttackTimer, 3.2);
+    if (attackerX !== undefined) {
+      this.faceCombatTarget(sov, attackerX);
+    }
+    if (!isPlayer) {
+      const effectiveHeroUid = sourceHeroUid ?? this.activeHeroSourceUid;
+      if (effectiveHeroUid !== undefined) {
+        const srcHero = this.heroes.find((x) => x.uid === effectiveHeroUid);
+        if (srcHero) this.recordHeroDamage(srcHero, dmg);
+      }
+      this.rivalBaseUnderAttackTimer = Math.max(this.rivalBaseUnderAttackTimer, 12.0);
+      this.vfx.addText(
+        sov.x + (Math.random() - 0.5) * 18,
+        sov.y - 44,
+        hasGuardAura ? `🛡 护驾 -${dmg}` : `⚔ 主公 -${dmg}`,
+        hasGuardAura ? '#ffd166' : '#ff8c42',
+        14
+      );
+      this.vfx.burst(sov.x, sov.y - 12, '#ffd166', 5, 72, 3.0);
+    } else {
+      this.triggerPlayerSovereignAlarm('🚨 主公遇险！全军按 Shift+D 火速回援护驾！');
+      this.vfx.addText(
+        sov.x + (Math.random() - 0.5) * 18,
+        sov.y - 44,
+        hasGuardAura ? `🛡 护驾 -${dmg}` : `🚨 主公 -${dmg}`,
+        '#ff595e',
+        14
+      );
+      this.vfx.burst(sov.x, sov.y - 12, '#ff595e', 5, 72, 3.0);
+    }
+
+    if ((citadelRatio <= 0 || sov.hp <= sov.maxHp * 0.25) && sov.status === 'guarded') {
+      const vulnStatus: SovereignStatus = 'vulnerable';
+      sov.status = vulnStatus;
+      if (!isPlayer) {
+        this.showToast('👑 敌方主公护卫溃散陷入【受困待擒】！进逼 145px 内即可生擒决胜！', 3.4);
+        this.logEvent('boss', '👑 敌方主公陷入【受困待擒】，速派大军生擒！');
+      } else {
+        this.triggerPlayerSovereignAlarm('🚨 我方主公血危受困！全军按 Shift+D 火速回援护驾！');
+      }
+    }
+
+    if (sov.hp <= 0) {
+      this.completeSovereignCapture(sov);
+    }
+  }
+
+  private completeSovereignCapture(sov: SovereignUnit): void {
+    if (this.outcome !== 'playing' || sov.status === 'captured') return;
+    const doneStatus: SovereignStatus = 'captured';
+    sov.status = doneStatus;
+    sov.captureProgress = 1;
+    sov.hp = 0;
+    sound.setDangerOverdrive(false);
+    if (sov.side === 'enemy') {
+      this.vfx.addWave(sov.x, sov.y, 185, '#ffd166', 0.65);
+      this.vfx.burst(sov.x, sov.y, '#ffe066', 32, 175, 4.8);
+      sound.playSovereignCaptured(true);
+      this.logEvent('boss', '🏆 活捉敌方主公 · 擒贼擒王大捷！');
+      this.winGame('🏆 活捉敌方主公 · 擒贼擒王大捷！');
+    } else {
+      this.vfx.addWave(sov.x, sov.y, 185, '#ff4757', 0.65);
+      this.vfx.burst(sov.x, sov.y, '#ff595e', 32, 175, 4.8);
+      sound.playSovereignCaptured(false);
+      this.logEvent('boss', '💀 我方主公被俘 · 军心溃散败北！');
+      this.loseGame('💀 我方主公被俘 · 军心溃散败北！');
+    }
+  }
+
+  private updateSovereigns(dt: number): void {
+    if (!this.isRts2DMap() || this.outcome !== 'playing') return;
+    const list: SovereignUnit[] = [];
+    if (this.playerSovereign) list.push(this.playerSovereign);
+    if (this.enemySovereign) list.push(this.enemySovereign);
+
+    for (const sov of list) {
+      if (this.outcome !== 'playing') return;
+      if (sov.status === 'captured') continue;
+
+      if (sov.hitFlash > 0) sov.hitFlash = Math.max(0, sov.hitFlash - dt);
+      if (sov.underAttackTimer > 0) sov.underAttackTimer = Math.max(0, sov.underAttackTimer - dt);
+      if (sov.attackTimer > 0) sov.attackTimer = Math.max(0, sov.attackTimer - dt);
+
+      const isPlayer = sov.side === 'player';
+      const citadelRatio = isPlayer
+        ? this.ownHp / Math.max(1, this.ownMaxHp)
+        : this.enemyFortressHp / Math.max(1, this.enemyFortressMaxHp);
+      const shouldBeVulnerable = citadelRatio <= 0 || sov.hp <= sov.maxHp * 0.25;
+
+      if (shouldBeVulnerable && sov.status === 'guarded') {
+        sov.status = 'vulnerable';
+      } else if (!shouldBeVulnerable && sov.status === 'vulnerable' && sov.captureProgress <= 0.001) {
+        sov.status = 'guarded';
+      }
+
+      // Sovereign self-defense against nearby raiders (while guarded or vulnerable & not pinned)
+      if (sov.hp > 0 && sov.status !== 'capturing') {
+        if (isPlayer) {
+          let threat: EnemyInstance | null = null;
+          let bestD = 175;
+          for (const e of this.enemies) {
+            if (e.hp <= 0) continue;
+            const d = Math.hypot(e.x - sov.x, e.y - sov.y);
+            if (d <= bestD) {
+              bestD = d;
+              threat = e;
+            }
+          }
+          if (threat) {
+            this.faceCombatTarget(sov, threat.x);
+            if (sov.attackTimer <= 0) {
+              sov.attackTimer = sov.status === 'guarded' ? 1.15 : 1.5;
+              const dmg = sov.status === 'guarded' ? 54 : 36;
+              this.damageEnemy(threat, dmg, false, undefined, '#ffe066');
+              const ang = Math.atan2(threat.y - sov.y, threat.x - sov.x);
+              this.vfx.addSlash(sov.x + Math.cos(ang) * 26, sov.y + Math.sin(ang) * 18, 48, ang, '#ffe066', 0.24);
+            }
+          } else if (sov.status === 'guarded' && sov.underAttackTimer <= 0 && sov.hp < sov.maxHp) {
+            sov.hp = Math.min(sov.maxHp, sov.hp + 8 * dt);
+          }
+        } else {
+          let threatHero: HeroInstance | null = null;
+          let threatAlly: AllyUnit | null = null;
+          let bestD = 175;
+          for (const h of this.heroes) {
+            if (h.hp <= 0) continue;
+            const d = Math.hypot(h.x - sov.x, h.y - sov.y);
+            if (d <= bestD) {
+              bestD = d;
+              threatHero = h;
+              threatAlly = null;
+            }
+          }
+          for (const a of this.allies) {
+            if (a.hp <= 0) continue;
+            const d = Math.hypot(a.x - sov.x, a.y - sov.y);
+            if (d <= bestD) {
+              bestD = d;
+              threatHero = null;
+              threatAlly = a;
+            }
+          }
+          if (threatHero || threatAlly) {
+            const tx = threatHero ? threatHero.x : threatAlly!.x;
+            const ty = threatHero ? threatHero.y : threatAlly!.y;
+            this.faceCombatTarget(sov, tx);
+            if (sov.attackTimer <= 0) {
+              sov.attackTimer = sov.status === 'guarded' ? 1.15 : 1.5;
+              const dmg = sov.status === 'guarded' ? 50 : 34;
+              if (threatHero) this.damageHero(threatHero, dmg);
+              else if (threatAlly) this.damageAllyUnit(threatAlly, dmg);
+              const ang = Math.atan2(ty - sov.y, tx - sov.x);
+              this.vfx.addSlash(sov.x + Math.cos(ang) * 26, sov.y + Math.sin(ang) * 18, 48, ang, '#ff595e', 0.24);
+            }
+          } else if (sov.status === 'guarded' && sov.underAttackTimer <= 0 && sov.hp < sov.maxHp) {
+            sov.hp = Math.min(sov.maxHp, sov.hp + 8 * dt);
+          }
+        }
+      }
+
+      // Active Sovereign Capture Zone (<= 145px) when vulnerable / capturing
+      if (sov.status === 'vulnerable' || sov.status === 'capturing') {
+        const capRadius = 145;
+        let captorCount = 0;
+        let captorWeight = 0;
+        let defenderCount = 0;
+        let closestCaptorX: number | null = null;
+        let closestCaptorD = Infinity;
+
+        if (!isPlayer) {
+          for (const h of this.heroes) {
+            if (h.hp <= 0) continue;
+            const d = Math.hypot(h.x - sov.x, h.y - sov.y);
+            if (d <= capRadius) {
+              captorCount++;
+              captorWeight += 1.5;
+              if (d < closestCaptorD) {
+                closestCaptorD = d;
+                closestCaptorX = h.x;
+              }
+            }
+          }
+          for (const a of this.allies) {
+            if (a.hp <= 0) continue;
+            const d = Math.hypot(a.x - sov.x, a.y - sov.y);
+            if (d <= capRadius) {
+              captorCount++;
+              captorWeight += 1.0;
+              if (d < closestCaptorD) {
+                closestCaptorD = d;
+                closestCaptorX = a.x;
+              }
+            }
+          }
+          for (const e of this.enemies) {
+            if (e.hp > 0 && Math.hypot(e.x - sov.x, e.y - sov.y) <= capRadius) defenderCount++;
+          }
+          for (const rh of this.rivalHeroes) {
+            if (rh.hp > 0 && Math.hypot(rh.x - sov.x, rh.y - sov.y) <= capRadius) defenderCount++;
+          }
+        } else {
+          for (const e of this.enemies) {
+            if (e.hp <= 0) continue;
+            const d = Math.hypot(e.x - sov.x, e.y - sov.y);
+            if (d <= capRadius) {
+              captorCount++;
+              captorWeight += e.isBoss ? 2.0 : 1.0;
+              if (d < closestCaptorD) {
+                closestCaptorD = d;
+                closestCaptorX = e.x;
+              }
+            }
+          }
+          for (const h of this.heroes) {
+            if (h.hp > 0 && Math.hypot(h.x - sov.x, h.y - sov.y) <= capRadius) defenderCount++;
+          }
+          for (const a of this.allies) {
+            if (a.hp > 0 && Math.hypot(a.x - sov.x, a.y - sov.y) <= capRadius) defenderCount++;
+          }
+        }
+
+        sov.captorsCount = captorCount;
+        if (captorCount > 0) {
+          sov.status = 'capturing';
+          sov.underAttackTimer = Math.max(sov.underAttackTimer, 1.8);
+          if (closestCaptorX !== null) {
+            this.faceCombatTarget(sov, closestCaptorX);
+          }
+          const speedFactor =
+            Math.min(1.55, 0.85 + Math.min(4, captorWeight) * 0.17) *
+            (defenderCount > 0 ? 0.65 : 1.0);
+          sov.captureProgress = Math.min(1, sov.captureProgress + 0.28 * speedFactor * dt);
+          if (isPlayer) {
+            this.triggerPlayerSovereignAlarm('🚨 敌军正在活捉我方主公！全军按 Shift+D 火速回援护驾！');
+          }
+          if (sov.captureProgress >= 1) {
+            this.completeSovereignCapture(sov);
+            return;
+          }
+        } else {
+          sov.captureProgress = Math.max(0, sov.captureProgress - 0.14 * dt);
+          if (sov.status === 'capturing') {
+            sov.status = shouldBeVulnerable || sov.captureProgress > 0.001 ? 'vulnerable' : 'guarded';
+          }
+        }
+      } else {
+        sov.captorsCount = 0;
+        if (sov.captureProgress > 0) {
+          sov.captureProgress = Math.max(0, sov.captureProgress - 0.14 * dt);
+        }
       }
     }
   }
@@ -11124,6 +12137,7 @@ export class GameEngine {
     this.emitNewlyUnlockedSince(beforeAchIds);
 
     sound.setBossIntensity(false);
+    sound.setDangerOverdrive(false);
     this.vfx.triggerFlash('#ffd166', 0.35);
     this.vfx.showBanner('大获全胜', reason, '#ffd166', 3.0);
     sound.playVictory();
@@ -11165,6 +12179,7 @@ export class GameEngine {
     this.emitNewlyUnlockedSince(beforeAchIds);
 
     sound.setBossIntensity(false);
+    sound.setDangerOverdrive(false);
     this.vfx.showBanner(
       this.campaign.isEndless ? `无尽止步 第${this.endlessWaveNum}波` : '主城失守',
       reason,
@@ -11755,6 +12770,12 @@ export class GameEngine {
     if (this.enemyScoutSpottedTimer > 0) {
       this.enemyScoutSpottedTimer = Math.max(0, this.enemyScoutSpottedTimer - dt);
     }
+    if (this.activeCounterReconAlertTimer > 0) {
+      this.activeCounterReconAlertTimer = Math.max(0, this.activeCounterReconAlertTimer - dt);
+      if (this.activeCounterReconAlertTimer <= 0) {
+        this.activeCounterReconAlert = '';
+      }
+    }
     if (this.isRts2DMap() && this.aiMusterCountdownSec > 0) {
       this.aiMusterCountdownSec = Math.max(0, this.aiMusterCountdownSec - dt);
       if (this.aiMusterCountdownSec <= 0) {
@@ -11800,7 +12821,12 @@ export class GameEngine {
           this.receiveRemoteCommand(cmd);
         }
         if (this.pvpAi.isDefeated() && this.outcome === 'playing') {
-          this.winGame('成功击溃敌方统帅主城！');
+          if (this.isRts2DMap() && this.enemySovereign && this.enemySovereign.status !== 'captured') {
+            this.enemyFortressHp = 0;
+            this.exposeEnemySovereignOnCitadelBreach();
+          } else {
+            this.winGame('成功击溃敌方统帅主城！');
+          }
         }
       } else if (onlineLive) {
         this.pvpSyncAccum += rawDt;
@@ -11830,6 +12856,7 @@ export class GameEngine {
     this.updateSpies(dt);
     this.updateGuardHounds(dt);
     this.updateRivalBase(dt);
+    this.updateSovereigns(dt);
     this.updateFogOfWar(dt);
     this.updateProjectiles(dt);
 
@@ -11841,7 +12868,17 @@ export class GameEngine {
       }
     }
     this.allies = this.allies.filter((a) => a.hp > 0);
-    sound.setBossIntensity(this.enemies.some((e) => e.isBoss));
+    const bossActive = this.enemies.some((e) => e.isBoss);
+    const sovereignDanger = Boolean(
+      this.isRts2DMap() &&
+        ((this.playerSovereign &&
+          (this.playerSovereign.underAttackTimer > 0 ||
+            this.playerSovereign.status === 'vulnerable' ||
+            this.playerSovereign.status === 'capturing')) ||
+          (this.enemySovereign && this.enemySovereign.status === 'capturing'))
+    );
+    sound.setBossIntensity(bossActive);
+    sound.setDangerOverdrive(bossActive || sovereignDanger);
 
     // Check campaign / endless wave completion (PvP continues until Citadel or Fortress falls)
     if (
@@ -11878,24 +12915,37 @@ export class GameEngine {
   }
 
   private updateOutposts(dt: number): void {
-    const capSpeed = this.hasStratagem('outpost_mastery') ? 26 : 16;
-    const radius = 155;
+    const rts2d = this.isRts2DMap();
+    const capSpeed = rts2d
+      ? this.hasStratagem('outpost_mastery')
+        ? 30
+        : 22.5
+      : this.hasStratagem('outpost_mastery')
+      ? 26
+      : 16;
+    const radius = rts2d ? 125 : 155;
     for (const op of this.outposts) {
       let friendlyPower = 0;
       let enemyPower = 0;
       for (const h of this.heroes) {
-        if (Math.hypot(h.x - op.x, h.y - op.y) <= radius) friendlyPower += 2;
+        if (h.hp > 0 && Math.hypot(h.x - op.x, h.y - op.y) <= radius) friendlyPower += 2;
       }
       for (const a of this.allies) {
-        if (Math.hypot(a.x - op.x, a.y - op.y) <= radius) friendlyPower += 1;
+        if (a.hp > 0 && Math.hypot(a.x - op.x, a.y - op.y) <= radius) friendlyPower += 1;
       }
       for (const b of this.buildings) {
-        if (Math.hypot(b.x - op.x, b.y - op.y) <= radius) friendlyPower += 0.6;
+        if (b.hp > 0 && Math.hypot(b.x - op.x, b.y - op.y) <= radius) friendlyPower += 0.6;
       }
       for (const e of this.enemies) {
         if (e.hp > 0 && Math.hypot(e.x - op.x, e.y - op.y) <= radius) {
           enemyPower += e.isBoss ? 3 : 1;
         }
+      }
+      for (const rh of this.rivalHeroes) {
+        if (rh.hp > 0 && Math.hypot(rh.x - op.x, rh.y - op.y) <= radius) enemyPower += 2;
+      }
+      for (const rb of this.rivalBuildings) {
+        if (rb.hp > 0 && Math.hypot(rb.x - op.x, rb.y - op.y) <= radius) enemyPower += 0.6;
       }
       const net = friendlyPower - enemyPower;
       if (Math.abs(net) > 0.1) {
@@ -11906,17 +12956,49 @@ export class GameEngine {
           op.owner = 'player';
           this.vfx.addWave(op.x, op.y, 95, '#4ee09c', 0.42);
           this.vfx.burst(op.x, op.y, '#ffd166', 16, 110, 4);
-          this.vfx.addText(op.x, op.y - 34, `⚑ 占领${op.label}！+4粮/+1.5铁/s`, '#7ef2a6', 14);
-          this.showToast(`⚑ 已占领【${op.label}】！持续提供 +4 粮/s 与 +1.5 铁/s！`, 2.6);
-          this.logEvent('outpost', `⚑ 成功占领【${op.label}】(+4粮/+1.5铁/s)！`);
-          sound.playCombo();
+          if (rts2d) {
+            const cap = this.getGranaryCapInfo();
+            this.vfx.addText(op.x, op.y - 34, `🚩 占领${op.label}！+1粮仓上限`, '#7ef2a6', 14);
+            this.showToast(
+              `🚩 占领领地【${op.label}】！粮仓上限提升至 ${cap.maxCap} 座（基础${cap.baseCap}+领地+${cap.territoryBonus}），并解锁周边扩建权限！`,
+              3.4
+            );
+            this.logEvent(
+              'outpost',
+              `🚩 占领领地【${op.label}】！粮仓上限 +1（现 ${cap.current}/${cap.maxCap}），+4粮/+1.5铁/s！`
+            );
+            this.addRadarPing(op.x, op.y, '#4ee09c', `占领${op.label} · +1粮仓`, 4.5);
+            sound.playTerritoryCaptured();
+          } else {
+            this.vfx.addText(op.x, op.y - 34, `⚑ 占领${op.label}！+4粮/+1.5铁/s`, '#7ef2a6', 14);
+            this.showToast(`⚑ 已占领【${op.label}】！持续提供 +4 粮/s 与 +1.5 铁/s！`, 2.6);
+            this.logEvent('outpost', `⚑ 成功占领【${op.label}】(+4粮/+1.5铁/s)！`);
+            sound.playCombo();
+          }
         } else if (op.progress <= -100 && prevOwner !== 'enemy') {
           op.owner = 'enemy';
-          this.vfx.addText(op.x, op.y - 32, `敌占${op.label}!`, '#ff6b6b', 13);
-          this.logEvent('outpost', `⚠ 敌军夺占【${op.label}】！`);
+          this.vfx.addWave(op.x, op.y, 90, '#ff595e', 0.4);
+          this.vfx.addText(op.x, op.y - 32, `🚩 敌占${op.label}!`, '#ff6b6b', 13);
+          if (rts2d) {
+            const cap = this.getGranaryCapInfo();
+            this.showToast(
+              `⚠ 敌军夺占领地【${op.label}】！敌营粮仓上限 +1${prevOwner === 'player' ? `，我方粮仓上限回落至 ${cap.maxCap} 座` : ''}！`,
+              3.0
+            );
+            this.logEvent('outpost', `⚠ 敌军夺占领地【${op.label}】，敌营粮仓上限 +1！`);
+            this.addRadarPing(op.x, op.y, '#ff595e', `敌占${op.label}`, 4.5);
+            sound.playTerritoryCaptured();
+          } else {
+            this.logEvent('outpost', `⚠ 敌军夺占【${op.label}】！`);
+          }
         } else if (prevOwner === 'player' && op.progress <= 20) {
           op.owner = 'neutral';
-          this.showToast(`⚠ 【${op.label}】陷入争夺，失去资源加成！`, 2.2);
+          if (rts2d) {
+            const cap = this.getGranaryCapInfo();
+            this.showToast(`⚠ 【${op.label}】陷入争夺，粮仓上限回落至 ${cap.maxCap} 座！`, 2.6);
+          } else {
+            this.showToast(`⚠ 【${op.label}】陷入争夺，失去资源加成！`, 2.2);
+          }
           this.logEvent('outpost', `⚠ 【${op.label}】陷入敌我争夺！`);
         } else if (prevOwner === 'enemy' && op.progress >= -20) {
           op.owner = 'neutral';
@@ -12119,24 +13201,26 @@ export class GameEngine {
           a.facing = mover.facing;
           if (arrived) {
             a.state = 'working';
-            a.facing = b.x >= a.x ? 1 : -1;
+            this.faceCombatTarget(a, b.x);
             a.hammerTimer = 0.08;
           }
         } else {
           const dx = tx - a.x;
           const dy = ty - a.y;
           const dist = Math.hypot(dx, dy);
-          if (Math.abs(dx) > 0.04) a.facing = dx >= 0 ? 1 : -1;
           if (dist <= 6) {
             a.x = tx;
             a.y = ty;
             a.state = 'working';
-            a.facing = b.x >= a.x ? 1 : -1;
+            this.faceCombatTarget(a, b.x);
             a.hammerTimer = 0.08;
           } else {
             const step = Math.min(dist, 225 * dt);
-            a.x += (dx / dist) * step;
-            a.y += (dy / dist) * step;
+            const intentDx = (dx / dist) * step;
+            const intentDy = (dy / dist) * step;
+            a.x += intentDx;
+            a.y += intentDy;
+            this.faceNavigationIntent(a, intentDx, intentDy, tx, dt);
           }
         }
         continue;
@@ -12148,7 +13232,7 @@ export class GameEngine {
           a.state = 'returning';
           continue;
         }
-        a.facing = b.x >= a.x ? 1 : -1;
+        this.faceCombatTarget(a, b.x);
         const dur = Math.max(0.8, b.upgradeDuration ?? 2.4);
         b.upgradeProgress = Math.min(1, (b.upgradeProgress ?? 0) + dt / dur);
         a.hammerTimer -= dt;
@@ -12186,7 +13270,6 @@ export class GameEngine {
           const dx = a.homeX - a.x;
           const dy = a.homeY - a.y;
           const dist = Math.hypot(dx, dy);
-          if (Math.abs(dx) > 0.04) a.facing = dx >= 0 ? 1 : -1;
           if (dist <= 5) {
             a.x = a.homeX;
             a.y = a.homeY;
@@ -12194,8 +13277,11 @@ export class GameEngine {
             a.facing = 1;
           } else {
             const step = Math.min(dist, 195 * dt);
-            a.x += (dx / dist) * step;
-            a.y += (dy / dist) * step;
+            const intentDx = (dx / dist) * step;
+            const intentDy = (dy / dist) * step;
+            a.x += intentDx;
+            a.y += intentDy;
+            this.faceNavigationIntent(a, intentDx, intentDy, a.homeX, dt);
           }
         }
       }
@@ -12324,7 +13410,7 @@ export class GameEngine {
         if (b.defId === 'barracks' && this.isBarracksRequiredForEngineers()) {
           this.refreshArtisanHomeAnchors();
           if (!this.hasPlayerBarracks()) {
-            const msg = '⚠ 行军兵营全毁！工程兵招募与升阶已暂停，重建兵营后恢复！';
+            const msg = '⚠ 行军兵营全毁！工程兵升阶与斥候/密探/军犬招募已暂停，重建兵营后恢复！';
             this.showToast(msg, 3.4);
             this.logEvent('dev', msg);
           }
@@ -12827,6 +13913,17 @@ export class GameEngine {
               best = sp;
             }
           }
+          if (
+            this.enemySovereign &&
+            this.enemySovereign.status !== 'captured' &&
+            (this.enemyBaseDiscovered || this.getFogAtWorld(this.enemySovereign.x, this.enemySovereign.y) >= 2)
+          ) {
+            const d = Math.hypot(this.enemySovereign.x - originX, this.enemySovereign.y - originY);
+            if (d < bestD) {
+              bestD = d;
+              best = this.enemySovereign;
+            }
+          }
           if (this.enemyBaseDiscovered && this.enemyFortressHp > 0) {
             const d = Math.hypot(this.enemyCitadelPos.x - originX, this.enemyCitadelPos.y - originY);
             if (d < bestD) {
@@ -12858,8 +13955,18 @@ export class GameEngine {
             tgt = this.rivalHeroes.find((rh) => rh.uid === h.cmdTargetUid && rh.hp > 0) ?? null;
           } else if (h.cmdTargetKind === 'rival_building' && h.cmdTargetUid !== undefined) {
             tgt = this.rivalBuildings.find((rb) => rb.uid === h.cmdTargetUid && rb.hp > 0) ?? null;
-          } else if (h.cmdTargetKind === 'enemy_citadel' && this.enemyFortressHp > 0) {
-            tgt = this.enemyCitadelPos;
+          } else if (h.cmdTargetKind === 'enemy_citadel') {
+            if (
+              this.enemySovereign &&
+              this.enemySovereign.status !== 'captured' &&
+              (this.enemyFortressHp <= 0 || this.enemySovereign.status !== 'guarded')
+            ) {
+              tgt = this.enemySovereign;
+            } else if (this.enemyFortressHp > 0) {
+              tgt = this.enemyCitadelPos;
+            } else if (this.enemySovereign && this.enemySovereign.status !== 'captured') {
+              tgt = this.enemySovereign;
+            }
           }
           if (!tgt) {
             h.cmdMode = 'attack_move';
@@ -12870,14 +13977,20 @@ export class GameEngine {
             h.cmdTargetY = tgt.y;
             if (Math.hypot(tgt.x - h.x, tgt.y - h.y) > desiredEngageDist) {
               this.stepUnitAlong2DPath(h, tgt.x, tgt.y, moveSpd, dt, desiredEngageDist);
+            } else {
+              this.faceCombatTarget(h, tgt.x);
             }
           }
         } else if (mode === 'defend_base') {
+          const defCenter =
+            this.playerSovereign && this.playerSovereign.status !== 'captured'
+              ? { x: this.playerSovereign.x, y: this.playerSovereign.y }
+              : this.playerCitadelPos;
           let invader: { x: number; y: number } | null = null;
           let bestInvD = 440;
           for (const e of this.enemies) {
             if (e.hp <= 0) continue;
-            const dBase = Math.hypot(e.x - this.playerCitadelPos.x, e.y - this.playerCitadelPos.y);
+            const dBase = Math.hypot(e.x - defCenter.x, e.y - defCenter.y);
             if (dBase < bestInvD) {
               bestInvD = dBase;
               invader = e;
@@ -12886,7 +13999,7 @@ export class GameEngine {
           for (const sp of this.spies) {
             if (sp.faction !== 'enemy' || sp.hp <= 0 || sp.stealth) continue;
             if (this.isFogActive() && this.getFogAtWorld(sp.x, sp.y) < 2) continue;
-            const dBase = Math.hypot(sp.x - this.playerCitadelPos.x, sp.y - this.playerCitadelPos.y);
+            const dBase = Math.hypot(sp.x - defCenter.x, sp.y - defCenter.y);
             if (dBase < bestInvD) {
               bestInvD = dBase;
               invader = sp;
@@ -12895,13 +14008,20 @@ export class GameEngine {
           if (invader) {
             if (Math.hypot(invader.x - h.x, invader.y - h.y) > desiredEngageDist) {
               this.stepUnitAlong2DPath(h, invader.x, invader.y, moveSpd, dt, desiredEngageDist);
+            } else {
+              this.faceCombatTarget(h, invader.x);
             }
           } else {
-            const gx = h.cmdTargetX ?? this.playerCitadelPos.x;
-            const gy = h.cmdTargetY ?? this.playerCitadelPos.y;
+            const gx = h.cmdTargetX ?? defCenter.x;
+            const gy = h.cmdTargetY ?? defCenter.y;
             if (this.stepUnitAlong2DPath(h, gx, gy, moveSpd, dt, 14)) {
               h.homeRow = h.row;
               h.homeCol = h.col;
+              if (this.enemyBaseDiscovered) {
+                this.faceCombatTarget(h, this.enemyCitadelPos.x);
+              } else {
+                h.facing = this.getDefaultFacingAtX(h.x);
+              }
               if (!h.inCombat && h.hp < h.maxHp) {
                 h.hp = Math.min(h.maxHp, h.hp + 6 * dt);
               }
@@ -12913,6 +14033,8 @@ export class GameEngine {
           if (nearby) {
             if (!isRangedHero && Math.hypot(nearby.x - h.x, nearby.y - h.y) > 42) {
               this.stepUnitAlong2DPath(h, nearby.x, nearby.y, moveSpd, dt, 42);
+            } else {
+              this.faceCombatTarget(h, nearby.x);
             }
           } else {
             const tx = h.cmdTargetX ?? h.x;
@@ -12929,6 +14051,10 @@ export class GameEngine {
             const dist = Math.hypot(homePos.x - h.x, homePos.y - h.y);
             if (dist > 6) {
               this.stepUnitAlong2DPath(h, homePos.x, homePos.y, Math.max(moveSpd, 130), dt, 6);
+            } else if (this.enemyBaseDiscovered) {
+              this.faceCombatTarget(h, this.enemyCitadelPos.x);
+            } else {
+              h.facing = this.getDefaultFacingAtX(h.x);
             }
             if (h.stance === 'guard' && h.hp < h.maxHp) {
               h.hp = Math.min(h.maxHp, h.hp + 6 * dt);
@@ -12938,7 +14064,12 @@ export class GameEngine {
             let goal = localThreat;
             if (!goal) {
               if (this.enemyBaseDiscovered) {
-                goal = this.enemyCitadelPos;
+                goal =
+                  this.enemySovereign &&
+                  this.enemySovereign.status !== 'captured' &&
+                  (this.enemyFortressHp <= 0 || this.enemySovereign.status !== 'guarded')
+                    ? this.enemySovereign
+                    : this.enemyCitadelPos;
               } else {
                 let bestOp: { x: number; y: number } | null = null;
                 let bestOpD = Infinity;
@@ -12958,8 +14089,121 @@ export class GameEngine {
                 }
               }
             }
-            if (goal && Math.hypot(goal.x - h.x, goal.y - h.y) > 42) {
-              this.stepUnitAlong2DPath(h, goal.x, goal.y, moveSpd, dt, 42);
+            if (goal) {
+              if (Math.hypot(goal.x - h.x, goal.y - h.y) > 42) {
+                this.stepUnitAlong2DPath(h, goal.x, goal.y, moveSpd, dt, 42);
+              } else if (localThreat || this.enemyBaseDiscovered) {
+                this.faceCombatTarget(h, goal.x);
+              }
+            }
+          }
+        }
+      } else if (h.cmdMode && h.cmdMode !== 'auto') {
+        // v3.5.0 All-Mode Unified Mouse & Keyboard RTS Command Execution in Classic 5-row modes!
+        const cBaseSpd =
+          h.defId === 'zhaoyun'
+            ? 145
+            : h.defId === 'lubu'
+            ? 136
+            : CAVALRY_HERO_IDS.has(h.defId)
+            ? 120
+            : isRangedHero
+            ? 92
+            : 96;
+        let cSpd = cBaseSpd * cavMoveMult;
+        if (h.defId === 'zhaoyun' && this.isComboPassiveActive('longdan')) cSpd *= 1.3;
+        if (this.frenzyTimer > 0) cSpd *= 1.3;
+        const cEngageDist = isRangedHero ? Math.max(96, rangePx * 0.85) : 44;
+
+        if (h.cmdMode === 'hold') {
+          const hx = h.cmdTargetX ?? h.x;
+          const hy = h.cmdTargetY ?? h.y;
+          if (Math.hypot(hx - h.x, hy - h.y) > 10) {
+            this.steerUnitTowardPoint(h, hx, hy, cSpd, dt, 10);
+          } else {
+            if (!h.inCombat) h.facing = 1;
+            if (!h.inCombat && h.hp < h.maxHp) {
+              h.hp = Math.min(h.maxHp, h.hp + 6 * dt);
+            }
+          }
+        } else if (h.cmdMode === 'move') {
+          const tx = h.cmdTargetX ?? h.x;
+          const ty = h.cmdTargetY ?? h.y;
+          if (this.steerUnitTowardPoint(h, tx, ty, cSpd, dt, 10)) {
+            h.cmdMode = 'hold';
+            h.cmdTargetX = h.x;
+            h.cmdTargetY = h.y;
+            h.stance = 'guard';
+          }
+        } else if (h.cmdMode === 'attack_target') {
+          let tgt: { x: number; y: number } | null = null;
+          if (h.cmdTargetKind === 'enemy' && h.cmdTargetUid !== undefined) {
+            tgt = this.enemies.find((e) => e.uid === h.cmdTargetUid && e.hp > 0) ?? null;
+          } else if (h.cmdTargetKind === 'rival_hero' && h.cmdTargetUid !== undefined) {
+            tgt = this.rivalHeroes.find((rh) => rh.uid === h.cmdTargetUid && rh.hp > 0) ?? null;
+          } else if (h.cmdTargetKind === 'rival_building' && h.cmdTargetUid !== undefined) {
+            tgt = this.rivalBuildings.find((rb) => rb.uid === h.cmdTargetUid && rb.hp > 0) ?? null;
+          } else if (h.cmdTargetKind === 'enemy_citadel' && this.enemyFortressHp > 0) {
+            tgt = { x: this.enemyFortressX - 24, y: h.y };
+          }
+          if (!tgt) {
+            h.cmdMode = 'attack_move';
+            h.cmdTargetUid = undefined;
+            h.cmdTargetKind = undefined;
+          } else {
+            h.cmdTargetX = tgt.x;
+            h.cmdTargetY = tgt.y;
+            if (Math.hypot(tgt.x - h.x, tgt.y - h.y) > cEngageDist) {
+              this.steerUnitTowardPoint(h, tgt.x, tgt.y, cSpd, dt, cEngageDist);
+            } else {
+              this.faceCombatTarget(h, tgt.x);
+            }
+          }
+        } else if (h.cmdMode === 'defend_base') {
+          const defX = GRID_X + 2.2 * CELL_W;
+          const defY = STAGE_H / 2;
+          let invader: EnemyInstance | null = null;
+          let bestInvD = 420;
+          for (const e of this.enemies) {
+            if (e.hp <= 0) continue;
+            const dBase = Math.hypot(e.x - defX, e.y - defY);
+            if (dBase < bestInvD) {
+              bestInvD = dBase;
+              invader = e;
+            }
+          }
+          if (invader) {
+            if (Math.hypot(invader.x - h.x, invader.y - h.y) > cEngageDist) {
+              this.steerUnitTowardPoint(h, invader.x, invader.y, cSpd, dt, cEngageDist);
+            } else {
+              this.faceCombatTarget(h, invader.x);
+            }
+          } else {
+            const gx = h.cmdTargetX ?? defX;
+            const gy = h.cmdTargetY ?? defY;
+            if (this.steerUnitTowardPoint(h, gx, gy, cSpd, dt, 14)) {
+              h.facing = 1;
+              if (!h.inCombat && h.hp < h.maxHp) {
+                h.hp = Math.min(h.maxHp, h.hp + 6 * dt);
+              }
+            }
+          }
+        } else if (h.cmdMode === 'attack_move') {
+          const engageRadius = isRangedHero ? rangePx * 0.95 : 195;
+          const nearby = this.findNearestEnemy(h.x, h.y, engageRadius, this.gridRows);
+          if (nearby) {
+            if (!isRangedHero && Math.hypot(nearby.x - h.x, nearby.y - h.y) > 42) {
+              this.steerUnitTowardPoint(h, nearby.x, nearby.y, cSpd, dt, 42);
+            } else {
+              this.faceCombatTarget(h, nearby.x);
+            }
+          } else {
+            const tx = h.cmdTargetX ?? h.x;
+            const ty = h.cmdTargetY ?? h.y;
+            if (this.steerUnitTowardPoint(h, tx, ty, cSpd, dt, 14)) {
+              h.cmdMode = 'hold';
+              h.cmdTargetX = h.x;
+              h.cmdTargetY = h.y;
             }
           }
         }
@@ -12969,6 +14213,8 @@ export class GameEngine {
         if (dist > 4) {
           const spd = h.defId === 'zhaoyun' || h.defId === 'lubu' ? 210 : 120;
           this.steerUnitTowardPoint(h, homePos.x, homePos.y, spd, dt, 4);
+        } else {
+          h.facing = 1;
         }
         // Guard passive regeneration slight tick
         if (h.stance === 'guard' && h.hp < h.maxHp) {
@@ -13016,6 +14262,12 @@ export class GameEngine {
             this.steerUnitTowardPoint(h, targetX, targetY, moveSpd, dt, 6);
           }
         }
+        // Keep facing the active chase target even when spacing slightly back to melee standoff (chaseEnemy.x - 42)
+        if (chaseEnemy) {
+          this.faceCombatTarget(h, chaseEnemy.x);
+        } else if (rivalAdvanceTarget) {
+          this.faceCombatTarget(h, rivalAdvanceTarget.x);
+        }
       }
 
       // Update current cell row/col tracking visually (keep homeRow/homeCol reserved in classic modes)
@@ -13037,8 +14289,8 @@ export class GameEngine {
         }
       }
 
-      // Pure 2D RTS Move order disengages cleanly without stopping to attack until reaching destination
-      if (this.isRts2DMap() && h.cmdMode === 'move') {
+      // Pure Move order disengages cleanly without stopping to attack until reaching destination (all modes!)
+      if (h.cmdMode === 'move') {
         h.inCombat = false;
         h.currentTargetUid = null;
         continue;
@@ -13066,7 +14318,7 @@ export class GameEngine {
         atkSpeedMult *= 1.25;
       }
       const dualRangedOrder =
-        this.isDualBaseMode() && RANGED_HERO_IDS.has(h.defId)
+        (this.isDualBaseMode() || this.troopStates.ranged.rallyActive) && RANGED_HERO_IDS.has(h.defId)
           ? (this.troopStates.ranged.order as RangedOrder)
           : null;
       if (dualRangedOrder === 'volley') {
@@ -13078,11 +14330,11 @@ export class GameEngine {
         h.attackTimer = Math.max(0, h.attackTimer - dt * atkSpeedMult * siegeHeroBoost);
       }
 
-      // Full 2D circular target acquisition (respect explicit RTS attack_target first!)
+      // Full 2D circular target acquisition (respect explicit RTS attack_target first in ALL modes!)
       let forcedEnemy: EnemyInstance | null = null;
       let forcedRivalHero: RivalHeroInstance | undefined = undefined;
       let forcedRivalBld: RivalBuildingInstance | undefined = undefined;
-      if (this.isRts2DMap() && h.cmdMode === 'attack_target' && h.cmdTargetUid !== undefined) {
+      if (h.cmdMode === 'attack_target' && h.cmdTargetUid !== undefined) {
         if (h.cmdTargetKind === 'enemy') {
           const fe = this.enemies.find((e) => e.uid === h.cmdTargetUid && e.hp > 0);
           if (fe && Math.hypot(fe.x - h.x, fe.y - h.y) <= rangePx) forcedEnemy = fe;
@@ -13095,14 +14347,23 @@ export class GameEngine {
         }
       }
 
+      const canHitEnemySovereign = Boolean(
+        this.isRts2DMap() &&
+          this.enemySovereign &&
+          this.enemySovereign.status !== 'captured' &&
+          (this.enemyBaseDiscovered ||
+            this.getFogAtWorld(this.enemySovereign.x, this.enemySovereign.y) >= 2) &&
+          Math.hypot(this.enemySovereign.x - h.x, this.enemySovereign.y - h.y) <= Math.max(rangePx, 86)
+      );
       const canHitFort = this.isRts2DMap()
-        ? (this.enemyBaseDiscovered ||
+        ? this.enemyFortressHp > 0 &&
+          (this.enemyBaseDiscovered ||
             this.getFogAtCell(this.enemyCitadelPos.row, this.enemyCitadelPos.col) >= 1) &&
           Math.hypot(this.enemyCitadelPos.x - h.x, this.enemyCitadelPos.y - h.y) <= Math.max(rangePx, 80)
         : (h.stance === 'assault' || def.rangeTiles >= 4.5) &&
           this.enemyFortressX - h.x <= Math.max(rangePx, 54);
       const focusEnemyCitadel =
-        this.isRts2DMap() && h.cmdMode === 'attack_target' && h.cmdTargetKind === 'enemy_citadel' && canHitFort;
+        h.cmdMode === 'attack_target' && h.cmdTargetKind === 'enemy_citadel' && (canHitFort || canHitEnemySovereign);
 
       const rawTarget = focusEnemyCitadel
         ? null
@@ -13145,13 +14406,25 @@ export class GameEngine {
                 Math.hypot(sp.x - h.x, sp.y - h.y) <= rangePx
             )
           : undefined;
+      const hitEnemySovNow =
+        canHitEnemySovereign &&
+        !target &&
+        !rivalHeroInRange &&
+        !rivalBuildInRange &&
+        !enemySpyInRange &&
+        (focusEnemyCitadel || !canHitFort || this.enemyFortressHp <= 0 || this.enemySovereign?.status !== 'guarded');
 
-      if (!target && !rivalHeroInRange && !rivalBuildInRange && !enemySpyInRange && !canHitFort) {
+      if (!target && !rivalHeroInRange && !rivalBuildInRange && !enemySpyInRange && !hitEnemySovNow && !canHitFort) {
         // Strict idle poise when no enemy in range: hold attackTimer at 0 (no 0.18s reset jitter!)
         h.inCombat = false;
         h.currentTargetUid = null;
         h.attackTimer = 0;
-        if (!this.isRts2DMap()) {
+        // Only snap East once settled at classic home post in auto mode (never overwrite westbound retreat/return facing!)
+        if (
+          !this.isRts2DMap() &&
+          (!h.cmdMode || h.cmdMode === 'auto') &&
+          Math.hypot(homePos.x - h.x, homePos.y - h.y) <= 8
+        ) {
           h.facing = 1;
         }
         continue;
@@ -13159,30 +14432,24 @@ export class GameEngine {
 
       h.inCombat = true;
       h.currentTargetUid = target ? target.uid : null;
-      h.facing = target
-        ? target.x >= h.x
-          ? 1
-          : -1
-        : rivalHeroInRange
-        ? rivalHeroInRange.x >= h.x
-          ? 1
-          : -1
-        : rivalBuildInRange
-        ? rivalBuildInRange.x >= h.x
-          ? 1
-          : -1
-        : enemySpyInRange
-        ? enemySpyInRange.x >= h.x
-          ? 1
-          : -1
-        : this.isRts2DMap()
-        ? this.enemyCitadelPos.x >= h.x
-          ? 1
-          : -1
-        : 1;
+      if (target) {
+        this.faceCombatTarget(h, target.x);
+      } else if (rivalHeroInRange) {
+        this.faceCombatTarget(h, rivalHeroInRange.x);
+      } else if (rivalBuildInRange) {
+        this.faceCombatTarget(h, rivalBuildInRange.x);
+      } else if (enemySpyInRange) {
+        this.faceCombatTarget(h, enemySpyInRange.x);
+      } else if (hitEnemySovNow && this.enemySovereign) {
+        this.faceCombatTarget(h, this.enemySovereign.x);
+      } else if (this.isRts2DMap()) {
+        this.faceCombatTarget(h, this.enemyCitadelPos.x);
+      } else {
+        h.facing = 1;
+      }
       if (h.attackTimer > 0) continue;
 
-      if (!target && (rivalHeroInRange || rivalBuildInRange || enemySpyInRange)) {
+      if (!target && (rivalHeroInRange || rivalBuildInRange || enemySpyInRange || hitEnemySovNow)) {
         h.attackTimer = def.attackInterval;
         h.attackAnim = 0.4;
         h.rage = Math.min(100, h.rage + 10 * (1 + (h.gearRagePct ?? 0)));
@@ -13199,6 +14466,9 @@ export class GameEngine {
         } else if (enemySpyInRange) {
           this.damageEnemySpy(enemySpyInRange, hitDmg);
           this.vfx.addSlash(enemySpyInRange.x, enemySpyInRange.y, 42, 0, def.accentColor, 0.22);
+        } else if (hitEnemySovNow && this.enemySovereign) {
+          this.damageSovereign(this.enemySovereign, hitDmg, h.x, h.uid);
+          this.vfx.addSlash(this.enemySovereign.x, this.enemySovereign.y, 48, 0, def.accentColor, 0.24);
         }
         continue;
       }
@@ -13691,10 +14961,10 @@ export class GameEngine {
   private updateAllies(dt: number): void {
     const dual = this.isDualBaseMode();
     const rts2d = this.isRts2DMap();
-    const cavOrder = dual ? (this.troopStates.cavalry.order as CavalryOrder) : null;
-    const infOrder = dual ? (this.troopStates.infantry.order as InfantryOrder) : null;
     const cavSt = this.troopStates.cavalry;
     const infSt = this.troopStates.infantry;
+    const cavOrder = dual || cavSt.rallyActive ? (cavSt.order as CavalryOrder) : null;
+    const infOrder = dual || infSt.rallyActive ? (infSt.order as InfantryOrder) : null;
 
     for (const a of this.allies) {
       const aFace = a as AllyUnit & { facing?: 1 | -1 };
@@ -13721,13 +14991,14 @@ export class GameEngine {
         }
       }
 
-      // v2.9 Dual-Base Per-Class Formation Modifiers
+      // v3.5 All-Mode Per-Class Formation Modifiers
       let orderSpdMult = 1;
       let orderAtkMult = 1;
       let orderSiegeMult = 1;
       let interceptRange = 0;
+      const obeyClassOrder = dual || (a.kind === 'cavalry' ? cavSt.rallyActive : infSt.rallyActive);
 
-      if (dual) {
+      if (obeyClassOrder) {
         if (a.kind === 'cavalry') {
           if (cavOrder === 'flank') {
             orderSpdMult = 1.22;
@@ -13754,7 +15025,7 @@ export class GameEngine {
           }
         }
       }
-      if (rts2d && a.cmdMode === 'hold') {
+      if (a.cmdMode === 'hold') {
         a.holdingLine = true;
       }
 
@@ -13766,15 +15037,27 @@ export class GameEngine {
         );
       }
 
-      const skipCombat = rts2d && a.cmdMode === 'move';
+      const skipCombat = a.cmdMode === 'move';
+      const canHitEnemySovAlly = Boolean(
+        rts2d &&
+          !skipCombat &&
+          this.enemySovereign &&
+          this.enemySovereign.status !== 'captured' &&
+          (this.enemyBaseDiscovered ||
+            this.getFogAtWorld(this.enemySovereign.x, this.enemySovereign.y) >= 2) &&
+          Math.hypot(this.enemySovereign.x - a.x, this.enemySovereign.y - a.y) <= 74
+      );
       const canSiegeFort2D =
         rts2d &&
         !skipCombat &&
+        this.enemyFortressHp > 0 &&
         (this.enemyBaseDiscovered ||
           this.getFogAtCell(this.enemyCitadelPos.row, this.enemyCitadelPos.col) >= 1) &&
         Math.hypot(this.enemyCitadelPos.x - a.x, this.enemyCitadelPos.y - a.y) <= 82;
       const focusEnemyCitadelAlly =
-        canSiegeFort2D && a.cmdMode === 'attack_target' && a.cmdTargetKind === 'enemy_citadel';
+        (canSiegeFort2D || canHitEnemySovAlly) &&
+        a.cmdMode === 'attack_target' &&
+        a.cmdTargetKind === 'enemy_citadel';
 
       let target: EnemyInstance | undefined = undefined;
       let rivalHeroTarget: RivalHeroInstance | undefined = undefined;
@@ -13847,12 +15130,21 @@ export class GameEngine {
             }
           }
         } else {
-          target = this.enemies.find(
-            (e) =>
-              e.hp > 0 &&
-              ((e.row === a.row && Math.abs(e.x - a.x) <= 40) ||
-                (interceptRange > 0 && Math.hypot(e.x - a.x, e.y - a.y) <= 44))
-          );
+          if (a.cmdMode === 'attack_target' && a.cmdTargetKind === 'enemy' && a.cmdTargetUid !== undefined) {
+            const fe = this.enemies.find(
+              (e) => e.uid === a.cmdTargetUid && e.hp > 0 && Math.hypot(e.x - a.x, e.y - a.y) <= 48
+            );
+            if (fe) target = fe;
+          }
+          if (!target) {
+            const hasCmdOrder = Boolean(a.cmdMode && a.cmdMode !== 'auto');
+            target = this.enemies.find(
+              (e) =>
+                e.hp > 0 &&
+                ((e.row === a.row && Math.abs(e.x - a.x) <= 40) ||
+                  ((interceptRange > 0 || hasCmdOrder) && Math.hypot(e.x - a.x, e.y - a.y) <= 46))
+            );
+          }
           rivalHeroTarget =
             !target && dual
               ? this.rivalHeroes.find((rh) => rh.hp > 0 && rh.row === a.row && Math.abs(rh.x - a.x) <= 46)
@@ -13865,7 +15157,7 @@ export class GameEngine {
       }
 
       const consumeFlankBurst = (tx: number, ty: number): number => {
-        if (dual && a.kind === 'cavalry' && cavOrder === 'flank' && a.flankBurstReady) {
+        if (obeyClassOrder && a.kind === 'cavalry' && cavOrder === 'flank' && a.flankBurstReady) {
           a.flankBurstReady = false;
           this.vfx.addText(tx, ty - 28, '🦅 侧翼突袭!', '#ffcf66', 13);
           this.vfx.addWave(tx, ty, 44, '#ff9f43', 0.28);
@@ -13876,14 +15168,17 @@ export class GameEngine {
 
       const canSiegeFortClassic =
         !rts2d &&
+        !skipCombat &&
         a.x >= this.enemyFortressX - 20 &&
-        (!dual ||
+        (a.cmdMode === 'attack_move' ||
+          a.cmdMode === 'attack_target' ||
+          !obeyClassOrder ||
           (a.kind === 'cavalry'
             ? cavOrder === 'charge' || cavOrder === 'flank'
             : infOrder === 'advance'));
 
       if (target) {
-        aFace.facing = target.x >= a.x ? 1 : -1;
+        this.faceCombatTarget(aFace, target.x);
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
@@ -13918,7 +15213,7 @@ export class GameEngine {
           }
         }
       } else if (enemySpyTarget) {
-        aFace.facing = enemySpyTarget.x >= a.x ? 1 : -1;
+        this.faceCombatTarget(aFace, enemySpyTarget.x);
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
@@ -13928,7 +15223,7 @@ export class GameEngine {
           this.vfx.burst(enemySpyTarget.x, enemySpyTarget.y, '#ffd166', 4, 55, 2.5);
         }
       } else if (rivalHeroTarget) {
-        aFace.facing = rivalHeroTarget.x >= a.x ? 1 : -1;
+        this.faceCombatTarget(aFace, rivalHeroTarget.x);
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
@@ -13941,7 +15236,7 @@ export class GameEngine {
           this.vfx.burst(rivalHeroTarget.x, rivalHeroTarget.y, '#ffd166', 4, 55, 2.6);
         }
       } else if (rivalBuildTarget) {
-        aFace.facing = rivalBuildTarget.x >= a.x ? 1 : -1;
+        this.faceCombatTarget(aFace, rivalBuildTarget.x);
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
@@ -13954,8 +15249,26 @@ export class GameEngine {
           );
           this.vfx.burst(rivalBuildTarget.x, rivalBuildTarget.y, '#ffaa55', 4, 55, 2.6);
         }
+      } else if (
+        canHitEnemySovAlly &&
+        this.enemySovereign &&
+        (!canSiegeFort2D || this.enemyFortressHp <= 0 || this.enemySovereign.status !== 'guarded')
+      ) {
+        this.faceCombatTarget(aFace, this.enemySovereign.x);
+        if (a.attackTimer <= 0) {
+          a.attackTimer = a.attackInterval;
+          a.attackAnim = 0.36;
+          const mwMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
+          const hitDmg = Math.round(a.atk * cavDmgMult * mwMult * orderAtkMult);
+          this.damageSovereign(this.enemySovereign, hitDmg, a.x);
+          this.vfx.burst(this.enemySovereign.x, this.enemySovereign.y, '#ffd166', 4, 55, 2.6);
+        }
       } else if (canSiegeFort2D || canSiegeFortClassic) {
-        aFace.facing = rts2d ? (this.enemyCitadelPos.x >= a.x ? 1 : -1) : 1;
+        if (rts2d) {
+          this.faceCombatTarget(aFace, this.enemyCitadelPos.x);
+        } else {
+          aFace.facing = 1;
+        }
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
@@ -14023,7 +15336,9 @@ export class GameEngine {
             a.holdingLine = true;
             const nearby = findLocalThreat(90);
             if (nearby) {
-              this.stepUnitAlong2DPath(aFace, nearby.x, nearby.y, spd, dt, 34);
+              if (this.stepUnitAlong2DPath(aFace, nearby.x, nearby.y, spd, dt, 34)) {
+                this.faceCombatTarget(aFace, nearby.x);
+              }
             } else if (a.hp < a.maxHp) {
               a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
             }
@@ -14035,8 +15350,18 @@ export class GameEngine {
               tgt = this.rivalHeroes.find((rh) => rh.uid === a.cmdTargetUid && rh.hp > 0) ?? null;
             } else if (a.cmdTargetKind === 'rival_building' && a.cmdTargetUid !== undefined) {
               tgt = this.rivalBuildings.find((rb) => rb.uid === a.cmdTargetUid && rb.hp > 0) ?? null;
-            } else if (a.cmdTargetKind === 'enemy_citadel' && this.enemyFortressHp > 0) {
-              tgt = this.enemyCitadelPos;
+            } else if (a.cmdTargetKind === 'enemy_citadel') {
+              if (
+                this.enemySovereign &&
+                this.enemySovereign.status !== 'captured' &&
+                (this.enemyFortressHp <= 0 || this.enemySovereign.status !== 'guarded')
+              ) {
+                tgt = this.enemySovereign;
+              } else if (this.enemyFortressHp > 0) {
+                tgt = this.enemyCitadelPos;
+              } else if (this.enemySovereign && this.enemySovereign.status !== 'captured') {
+                tgt = this.enemySovereign;
+              }
             }
             if (!tgt) {
               a.cmdMode = 'attack_move';
@@ -14045,14 +15370,20 @@ export class GameEngine {
             } else {
               a.cmdTargetX = tgt.x;
               a.cmdTargetY = tgt.y;
-              this.stepUnitAlong2DPath(aFace, tgt.x, tgt.y, spd, dt, 34);
+              if (this.stepUnitAlong2DPath(aFace, tgt.x, tgt.y, spd, dt, 34)) {
+                this.faceCombatTarget(aFace, tgt.x);
+              }
             }
           } else if (mode === 'defend_base') {
+            const defCenter =
+              this.playerSovereign && this.playerSovereign.status !== 'captured'
+                ? { x: this.playerSovereign.x, y: this.playerSovereign.y }
+                : this.playerCitadelPos;
             let invader: { x: number; y: number } | null = null;
             let bestInvD = 390;
             for (const e of this.enemies) {
               if (e.hp <= 0) continue;
-              const dBase = Math.hypot(e.x - this.playerCitadelPos.x, e.y - this.playerCitadelPos.y);
+              const dBase = Math.hypot(e.x - defCenter.x, e.y - defCenter.y);
               if (dBase < bestInvD) {
                 bestInvD = dBase;
                 invader = e;
@@ -14061,26 +15392,35 @@ export class GameEngine {
             for (const sp of this.spies) {
               if (sp.faction !== 'enemy' || sp.hp <= 0 || sp.stealth) continue;
               if (this.isFogActive() && this.getFogAtWorld(sp.x, sp.y) < 2) continue;
-              const dBase = Math.hypot(sp.x - this.playerCitadelPos.x, sp.y - this.playerCitadelPos.y);
+              const dBase = Math.hypot(sp.x - defCenter.x, sp.y - defCenter.y);
               if (dBase < bestInvD) {
                 bestInvD = dBase;
                 invader = sp;
               }
             }
             if (invader) {
-              this.stepUnitAlong2DPath(aFace, invader.x, invader.y, spd, dt, 34);
+              if (this.stepUnitAlong2DPath(aFace, invader.x, invader.y, spd, dt, 34)) {
+                this.faceCombatTarget(aFace, invader.x);
+              }
             } else {
-              const gx = a.cmdTargetX ?? this.playerCitadelPos.x;
-              const gy = a.cmdTargetY ?? this.playerCitadelPos.y;
+              const gx = a.cmdTargetX ?? defCenter.x;
+              const gy = a.cmdTargetY ?? defCenter.y;
               if (this.stepUnitAlong2DPath(aFace, gx, gy, spd, dt, 14)) {
                 a.holdingLine = true;
+                if (this.enemyBaseDiscovered) {
+                  this.faceCombatTarget(aFace, this.enemyCitadelPos.x);
+                } else {
+                  aFace.facing = this.getDefaultFacingAtX(a.x);
+                }
                 if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
               }
             }
           } else if (mode === 'attack_move') {
             const nearby = findLocalThreat(175);
             if (nearby) {
-              this.stepUnitAlong2DPath(aFace, nearby.x, nearby.y, spd, dt, 34);
+              if (this.stepUnitAlong2DPath(aFace, nearby.x, nearby.y, spd, dt, 34)) {
+                this.faceCombatTarget(aFace, nearby.x);
+              }
             } else if (
               this.stepUnitAlong2DPath(aFace, a.cmdTargetX ?? a.x, a.cmdTargetY ?? a.y, spd, dt, 14)
             ) {
@@ -14101,15 +15441,22 @@ export class GameEngine {
                 : undefined;
 
             if (interceptEnemy) {
-              this.stepUnitAlong2DPath(aFace, interceptEnemy.x, interceptEnemy.y, spd, dt, 34);
+              if (this.stepUnitAlong2DPath(aFace, interceptEnemy.x, interceptEnemy.y, spd, dt, 34)) {
+                this.faceCombatTarget(aFace, interceptEnemy.x);
+              }
             } else if (isRetreat) {
               const off = this.computeFormationOffset(a.uid % 9, 9);
               const safeHome = this.clampPointToPassableWorld(
                 this.playerCitadelPos.x + off.dx,
                 this.playerCitadelPos.y + off.dy
               );
-              if (this.stepUnitAlong2DPath(aFace, safeHome.x, safeHome.y, spd, dt, 14) && a.hp < a.maxHp) {
-                a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
+              if (this.stepUnitAlong2DPath(aFace, safeHome.x, safeHome.y, spd, dt, 14)) {
+                if (this.enemyBaseDiscovered) {
+                  this.faceCombatTarget(aFace, this.enemyCitadelPos.x);
+                } else {
+                  aFace.facing = this.getDefaultFacingAtX(a.x);
+                }
+                if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
               }
             } else if (isHoldOrRally) {
               const st = a.kind === 'cavalry' ? cavSt : infSt;
@@ -14118,6 +15465,11 @@ export class GameEngine {
               const safeRally = this.clampPointToPassableWorld(rp.x + off.dx, rp.y + off.dy);
               if (this.stepUnitAlong2DPath(aFace, safeRally.x, safeRally.y, spd, dt, 14)) {
                 if (a.kind !== 'cavalry') a.holdingLine = true;
+                if (this.enemyBaseDiscovered) {
+                  this.faceCombatTarget(aFace, this.enemyCitadelPos.x);
+                } else {
+                  aFace.facing = this.getDefaultFacingAtX(a.x);
+                }
                 if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
               }
             } else {
@@ -14127,7 +15479,12 @@ export class GameEngine {
               if (localThreat) {
                 dest = localThreat;
               } else if (this.enemyBaseDiscovered) {
-                dest = this.enemyCitadelPos;
+                dest =
+                  this.enemySovereign &&
+                  this.enemySovereign.status !== 'captured' &&
+                  (this.enemyFortressHp <= 0 || this.enemySovereign.status !== 'guarded')
+                    ? this.enemySovereign
+                    : this.enemyCitadelPos;
               } else {
                 // Symmetric Fog Rule: while enemy base is hidden, Barracks soldiers NEVER cheat toward secret enemyCitadelPos!
                 // Default to assembling at their class Rally Flag or defensive perimeter ~135px outside playerCitadelPos toward map center.
@@ -14146,22 +15503,115 @@ export class GameEngine {
                   );
                 }
               }
-              this.stepUnitAlong2DPath(aFace, dest.x, dest.y, spd, dt, 16);
+              if (this.stepUnitAlong2DPath(aFace, dest.x, dest.y, spd, dt, 16)) {
+                if (localThreat) {
+                  this.faceCombatTarget(aFace, localThreat.x);
+                } else if (this.enemyBaseDiscovered) {
+                  this.faceCombatTarget(aFace, this.enemyCitadelPos.x);
+                } else {
+                  aFace.facing = this.getDefaultFacingAtX(a.x);
+                }
+              }
             }
           }
 
           a.y = Math.max(GRID_Y + 14, Math.min(GRID_Y + this.gridRows * CELL_H - 14, a.y));
           a.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((a.y - GRID_Y) / CELL_H)));
         } else {
-          // Classic 1D lane ally movement (Defense / 1v1 PvP / Siege / Trial)
+          // Classic 1D/5-row ally movement (Defense / 1v1 PvP / Siege / Trial) — now obeys full RTS mouse+keyboard orders!
+          const cMode = a.cmdMode ?? 'auto';
           const interceptEnemy =
             interceptRange > 0
               ? this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - a.x, e.y - a.y) <= interceptRange)
               : undefined;
 
-          if (interceptEnemy) {
-            this.steerUnitTowardPoint(a, interceptEnemy.x, interceptEnemy.y, spd, dt, 4);
-          } else if (dual && a.kind === 'cavalry' && cavOrder === 'rally') {
+          if (cMode === 'move') {
+            if (this.steerUnitTowardPoint(a, a.cmdTargetX ?? a.x, a.cmdTargetY ?? a.y, spd, dt, 10)) {
+              a.cmdMode = 'hold';
+              a.cmdTargetX = a.x;
+              a.cmdTargetY = a.y;
+            }
+          } else if (cMode === 'hold') {
+            a.holdingLine = true;
+            const nearby = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - a.x, e.y - a.y) <= 95);
+            if (nearby) {
+              if (this.steerUnitTowardPoint(a, nearby.x, nearby.y, spd, dt, 34)) {
+                this.faceCombatTarget(aFace, nearby.x);
+              }
+            } else {
+              const hx = a.cmdTargetX ?? a.x;
+              const hy = a.cmdTargetY ?? a.y;
+              if (Math.hypot(hx - a.x, hy - a.y) > 12) {
+                this.steerUnitTowardPoint(a, hx, hy, spd, dt, 12);
+              } else {
+                aFace.facing = 1;
+                if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
+              }
+            }
+          } else if (cMode === 'attack_target') {
+            let tgt: { x: number; y: number } | null = null;
+            if (a.cmdTargetKind === 'enemy' && a.cmdTargetUid !== undefined) {
+              tgt = this.enemies.find((e) => e.uid === a.cmdTargetUid && e.hp > 0) ?? null;
+            } else if (a.cmdTargetKind === 'rival_hero' && a.cmdTargetUid !== undefined) {
+              tgt = this.rivalHeroes.find((rh) => rh.uid === a.cmdTargetUid && rh.hp > 0) ?? null;
+            } else if (a.cmdTargetKind === 'rival_building' && a.cmdTargetUid !== undefined) {
+              tgt = this.rivalBuildings.find((rb) => rb.uid === a.cmdTargetUid && rb.hp > 0) ?? null;
+            } else if (a.cmdTargetKind === 'enemy_citadel' && this.enemyFortressHp > 0) {
+              tgt = { x: this.enemyFortressX - 20, y: a.y };
+            }
+            if (!tgt) {
+              a.cmdMode = 'attack_move';
+              a.cmdTargetUid = undefined;
+              a.cmdTargetKind = undefined;
+            } else {
+              a.cmdTargetX = tgt.x;
+              a.cmdTargetY = tgt.y;
+              if (this.steerUnitTowardPoint(a, tgt.x, tgt.y, spd, dt, 34)) {
+                this.faceCombatTarget(aFace, tgt.x);
+              }
+            }
+          } else if (cMode === 'defend_base') {
+            const defX = GRID_X + 2.2 * CELL_W;
+            const defY = STAGE_H / 2;
+            let invader: EnemyInstance | null = null;
+            let bestInvD = 390;
+            for (const e of this.enemies) {
+              if (e.hp <= 0) continue;
+              const dBase = Math.hypot(e.x - defX, e.y - defY);
+              if (dBase < bestInvD) {
+                bestInvD = dBase;
+                invader = e;
+              }
+            }
+            if (invader) {
+              if (this.steerUnitTowardPoint(a, invader.x, invader.y, spd, dt, 34)) {
+                this.faceCombatTarget(aFace, invader.x);
+              }
+            } else {
+              const gx = a.cmdTargetX ?? defX;
+              const gy = a.cmdTargetY ?? defY;
+              if (this.steerUnitTowardPoint(a, gx, gy, spd, dt, 14)) {
+                a.holdingLine = true;
+                aFace.facing = 1;
+                if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
+              }
+            }
+          } else if (cMode === 'attack_move') {
+            const nearby = this.enemies.find((e) => e.hp > 0 && Math.hypot(e.x - a.x, e.y - a.y) <= 175);
+            if (nearby) {
+              if (this.steerUnitTowardPoint(a, nearby.x, nearby.y, spd, dt, 34)) {
+                this.faceCombatTarget(aFace, nearby.x);
+              }
+            } else if (this.steerUnitTowardPoint(a, a.cmdTargetX ?? a.x, a.cmdTargetY ?? a.y, spd, dt, 14)) {
+              a.cmdMode = 'hold';
+              a.cmdTargetX = a.x;
+              a.cmdTargetY = a.y;
+            }
+          } else if (interceptEnemy) {
+            if (this.steerUnitTowardPoint(a, interceptEnemy.x, interceptEnemy.y, spd, dt, 4)) {
+              this.faceCombatTarget(aFace, interceptEnemy.x);
+            }
+          } else if (obeyClassOrder && a.kind === 'cavalry' && cavOrder === 'rally') {
             const rallyPos = this.cellCenter(cavSt.rallyRow, cavSt.rallyCol);
             const slot = (a.uid % 5) - 2;
             const tx = Math.max(GRID_X + 24, rallyPos.x - Math.abs(slot) * 11);
@@ -14169,10 +15619,11 @@ export class GameEngine {
               GRID_Y + 22,
               Math.min(GRID_Y + this.gridRows * CELL_H - 22, rallyPos.y + slot * 16)
             );
-            if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 14) && a.hp < a.maxHp) {
-              a.hp = Math.min(a.maxHp, a.hp + 3 * dt);
+            if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 14)) {
+              aFace.facing = 1;
+              if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 3 * dt);
             }
-          } else if (dual && a.kind === 'cavalry' && cavOrder === 'retreat') {
+          } else if (obeyClassOrder && a.kind === 'cavalry' && cavOrder === 'retreat') {
             const safeRetreat = this.findNearestPassableCell(cavSt.rallyRow, 3, 1, 5);
             const rallyPos = this.cellCenter(safeRetreat.row, safeRetreat.col);
             const slot = (a.uid % 5) - 2;
@@ -14181,10 +15632,11 @@ export class GameEngine {
               GRID_Y + 22,
               Math.min(GRID_Y + this.gridRows * CELL_H - 22, rallyPos.y + slot * 14)
             );
-            if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 12) && a.hp < a.maxHp) {
-              a.hp = Math.min(a.maxHp, a.hp + 3 * dt);
+            if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 12)) {
+              aFace.facing = 1;
+              if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 3 * dt);
             }
-          } else if (dual && a.kind === 'cavalry' && cavOrder === 'flank') {
+          } else if (obeyClassOrder && a.kind === 'cavalry' && cavOrder === 'flank') {
             let desiredRow = this.resolveBestFlankRow();
             a.targetRow = desiredRow;
             const aheadX = a.x + CELL_W * 0.65;
@@ -14216,7 +15668,7 @@ export class GameEngine {
               jitter
             );
             a.x = Math.min(this.enemyFortressX - 18, a.x);
-          } else if (dual && a.kind !== 'cavalry' && infOrder === 'hold') {
+          } else if (obeyClassOrder && a.kind !== 'cavalry' && infOrder === 'hold') {
             const rallyPos = this.cellCenter(infSt.rallyRow, infSt.rallyCol);
             const rallyX = rallyPos.x + ((a.uid % 3) - 1) * 10;
             const holdRow = Math.abs(a.row - infSt.rallyRow) <= 1 ? infSt.rallyRow : a.row;
@@ -14224,10 +15676,11 @@ export class GameEngine {
             const tx = safeHold.col === infSt.rallyCol ? rallyX : this.cellCenter(safeHold.row, safeHold.col).x;
             const ty =
               GRID_Y + safeHold.row * CELL_H + CELL_H / 2 + ((a.uid % 3) - 1) * 16;
-            if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 16) && a.hp < a.maxHp) {
-              a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
+            if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 16)) {
+              aFace.facing = 1;
+              if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
             }
-          } else if (dual && a.kind !== 'cavalry' && infOrder === 'rally') {
+          } else if (obeyClassOrder && a.kind !== 'cavalry' && infOrder === 'rally') {
             const rallyPos = this.cellCenter(infSt.rallyRow, infSt.rallyCol);
             const colIdx = a.uid % 2;
             const rowIdx = Math.floor((a.uid % 6) / 2) - 1;
@@ -14238,17 +15691,19 @@ export class GameEngine {
             );
             if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 14)) {
               a.holdingLine = true;
+              aFace.facing = 1;
               if (a.hp < a.maxHp) {
                 a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
               }
             }
-          } else if (dual && a.kind !== 'cavalry' && infOrder === 'retreat') {
+          } else if (obeyClassOrder && a.kind !== 'cavalry' && infOrder === 'retreat') {
             const safeRetreat = this.findNearestPassableCell(a.row, 3, 1, 5);
             const retreatPos = this.cellCenter(safeRetreat.row, safeRetreat.col);
             const tx = retreatPos.x + ((a.uid % 3) - 1) * 12;
             const ty = retreatPos.y + ((a.uid % 3) - 1) * 10;
-            if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 14) && a.hp < a.maxHp) {
-              a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
+            if (this.steerUnitTowardPoint(a, tx, ty, spd, dt, 14)) {
+              aFace.facing = 1;
+              if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
             }
           } else {
             const jitter = ((a.uid % 3) - 1) * 8;
@@ -14366,9 +15821,17 @@ export class GameEngine {
       const eTerrain =
         !isNavalShip && eTile?.hasBridge ? 'plain' : eTile?.terrain ?? 'plain';
       const target = this.findEnemyTarget(e, blockLoad);
+      const canHitPlayerSov = Boolean(
+        rts2d &&
+          !target &&
+          this.playerSovereign &&
+          this.playerSovereign.status !== 'captured' &&
+          Math.hypot(this.playerSovereign.x - e.x, this.playerSovereign.y - e.y) <=
+            Math.max(e.rangePx, 62)
+      );
       if (target) {
         e.blockedByUid = target.unit.uid;
-        eFace.facing = target.unit.x >= e.x ? 1 : -1;
+        this.faceCombatTarget(eFace, target.unit.x);
         const cavWaterAtkSpd = e.kind === 'cavalry' && eTerrain === 'water' ? 0.55 : 1;
         e.attackTimer -= dt * cavWaterAtkSpd;
         if (e.attackTimer <= 0) {
@@ -14400,10 +15863,26 @@ export class GameEngine {
             this.applyEnemyMeleeHit(e, target, eTerrain);
           }
         }
+      } else if (canHitPlayerSov && this.playerSovereign) {
+        e.blockedByUid = this.playerSovereign.uid;
+        this.faceCombatTarget(eFace, this.playerSovereign.x);
+        const cavWaterAtkSpd = e.kind === 'cavalry' && eTerrain === 'water' ? 0.55 : 1;
+        e.attackTimer -= dt * cavWaterAtkSpd;
+        if (e.attackTimer <= 0) {
+          e.attackTimer = e.attackInterval;
+          e.attackAnim = 0.4;
+          const charmAtkMult = e.statuses.charm > 0 ? 0.4 : 1;
+          this.damageSovereign(
+            this.playerSovereign,
+            Math.max(1, Math.round(e.atk * charmAtkMult)),
+            e.x
+          );
+        }
       } else {
         e.blockedByUid = null;
         // Anchored waterborne ship holds strictly at the shoreline — never sails onto dry land!
         if (e.kind === 'boss_caocao_ship' && !e.isLandVariant && e.anchoredAtShore) {
+          eFace.facing = -1;
           continue;
         }
         // March with real Terrain x Unit speed modifiers + Stage Strategy Flank & Charge
@@ -14450,20 +15929,33 @@ export class GameEngine {
           const aiHoldingBeforeAssault = !this.aiDiscoveredPlayerBase || this.aiMusterCountdownSec > 0;
           const effectiveRole: EnemyAiRole =
             e.aiRole ?? (aiHoldingBeforeAssault ? 'garrison' : 'assault');
-          let goalX = this.playerCitadelPos.x;
-          let goalY = this.playerCitadelPos.y;
+          let goalX =
+            this.ownHp <= 0 && this.playerSovereign && this.playerSovereign.status !== 'captured'
+              ? this.playerSovereign.x
+              : this.playerCitadelPos.x;
+          let goalY =
+            this.ownHp <= 0 && this.playerSovereign && this.playerSovereign.status !== 'captured'
+              ? this.playerSovereign.y
+              : this.playerCitadelPos.y;
           let arriveDist = 10;
 
+          let pursuingCombatTarget = false;
+          const enemyHomeAnchor =
+            this.enemySovereign && this.enemySovereign.status !== 'captured'
+              ? { x: this.enemySovereign.x, y: this.enemySovereign.y }
+              : this.enemyCitadelPos;
+          const rescueRecallRadius = this.enemySovereignRescueActive ? 920 : 500;
+
           if (
-            this.rivalBaseUnderAttackTimer > 0 &&
-            Math.hypot(e.x - this.enemyCitadelPos.x, e.y - this.enemyCitadelPos.y) <= 500
+            (this.enemySovereignRescueActive || this.rivalBaseUnderAttackTimer > 0) &&
+            Math.hypot(e.x - enemyHomeAnchor.x, e.y - enemyHomeAnchor.y) <= rescueRecallRadius
           ) {
-            // Pull nearby defenders back to intercept player raiders attacking rival camp!
+            // Pull nearby defenders back to rescue Enemy Sovereign (`回师护驾`) or intercept camp raiders!
             let closestRaider: { x: number; y: number } | null = null;
-            let bestRaiderD = 460;
+            let bestRaiderD = this.enemySovereignRescueActive ? 540 : 460;
             for (const h of this.heroes) {
               if (h.hp <= 0) continue;
-              const d = Math.hypot(h.x - this.enemyCitadelPos.x, h.y - this.enemyCitadelPos.y);
+              const d = Math.hypot(h.x - enemyHomeAnchor.x, h.y - enemyHomeAnchor.y);
               if (d < bestRaiderD) {
                 bestRaiderD = d;
                 closestRaider = h;
@@ -14471,7 +15963,7 @@ export class GameEngine {
             }
             for (const a of this.allies) {
               if (a.hp <= 0) continue;
-              const d = Math.hypot(a.x - this.enemyCitadelPos.x, a.y - this.enemyCitadelPos.y);
+              const d = Math.hypot(a.x - enemyHomeAnchor.x, a.y - enemyHomeAnchor.y);
               if (d < bestRaiderD) {
                 bestRaiderD = d;
                 closestRaider = a;
@@ -14480,9 +15972,10 @@ export class GameEngine {
             if (closestRaider) {
               goalX = closestRaider.x;
               goalY = closestRaider.y;
+              pursuingCombatTarget = true;
             } else {
-              goalX = this.enemyCitadelPos.x;
-              goalY = this.enemyCitadelPos.y;
+              goalX = enemyHomeAnchor.x;
+              goalY = enemyHomeAnchor.y;
             }
           } else if (effectiveRole === 'garrison' || (aiHoldingBeforeAssault && effectiveRole === 'patrol')) {
             // Symmetric fog rule: camp garrisons & pre-discovery outpost patrols NEVER march toward hidden playerCitadelPos!
@@ -14541,6 +16034,7 @@ export class GameEngine {
             if (aggro) {
               goalX = aggro.x;
               goalY = aggro.y;
+              pursuingCombatTarget = true;
             } else if (isGarrison) {
               if (Math.hypot(e.patrolTargetX - e.x, e.patrolTargetY - e.y) <= 26) {
                 const nextAng =
@@ -14598,10 +16092,13 @@ export class GameEngine {
             if (aggro) {
               goalX = aggro.x;
               goalY = aggro.y;
+              pursuingCombatTarget = true;
             }
           }
 
-          this.stepUnitAlong2DPath(eFace, goalX, goalY, e.speed * speedMult, dt, arriveDist);
+          if (this.stepUnitAlong2DPath(eFace, goalX, goalY, e.speed * speedMult, dt, arriveDist) && pursuingCombatTarget) {
+            this.faceCombatTarget(eFace, goalX);
+          }
 
           // If an AI patrol unit physically stumbles within <= 320px of playerCitadelPos at t >= 35s, trigger discovery!
           if (
@@ -14613,10 +16110,12 @@ export class GameEngine {
             this.triggerAiDiscoveredPlayerBase();
           }
 
-          // Reached Player Citadel in 2D space
-          if (Math.hypot(e.x - this.playerCitadelPos.x, e.y - this.playerCitadelPos.y) <= 78) {
+          // Reached Player Citadel in 2D space (once ownHp hits 0, enemies stay alive to capture exposed Player Sovereign!)
+          if (
+            this.ownHp > 0 &&
+            Math.hypot(e.x - this.playerCitadelPos.x, e.y - this.playerCitadelPos.y) <= 78
+          ) {
             const wallDmg = Math.max(1, Math.round(e.fortressDmg * this.getSiegeWallArmorMult()));
-            this.ownHp = Math.max(0, this.ownHp - wallDmg);
             this.vfx.triggerShake(6, 0.28);
             this.vfx.addText(
               this.playerCitadelPos.x,
@@ -14636,9 +16135,7 @@ export class GameEngine {
             }
             sound.playExplosion();
             e.hp = 0; // Consumed on breach
-            if (this.ownHp <= 0) {
-              this.loseGame();
-            }
+            this.damagePlayerCitadel2D(wallDmg);
           }
         } else {
           // Smooth lane-switching when executing Flank Cavalry / Pincer strategy
@@ -14934,11 +16431,20 @@ export class GameEngine {
           }
         }
         if (!hit && this.isRts2DMap()) {
-          if (Math.hypot(this.playerCitadelPos.x - p.x, this.playerCitadelPos.y - p.y) <= 46) {
-            const wallDmg = Math.max(1, Math.round(p.dmg * 0.55 * this.getSiegeWallArmorMult()));
-            this.ownHp = Math.max(0, this.ownHp - wallDmg);
+          if (
+            this.playerSovereign &&
+            this.playerSovereign.status !== 'captured' &&
+            Math.hypot(this.playerSovereign.x - p.x, this.playerSovereign.y - p.y) <= 32
+          ) {
+            this.damageSovereign(this.playerSovereign, p.dmg, p.x);
             hit = true;
-            if (this.ownHp <= 0) this.loseGame();
+          } else if (
+            this.ownHp > 0 &&
+            Math.hypot(this.playerCitadelPos.x - p.x, this.playerCitadelPos.y - p.y) <= 46
+          ) {
+            const wallDmg = Math.max(1, Math.round(p.dmg * 0.55 * this.getSiegeWallArmorMult()));
+            hit = true;
+            this.damagePlayerCitadel2D(wallDmg);
           }
         }
         if (!hit && this.spies.length > 0) {
@@ -15045,9 +16551,20 @@ export class GameEngine {
             }
           }
         }
+        if (!hitRival && this.isRts2DMap() && this.enemySovereign && this.enemySovereign.status !== 'captured') {
+          if (
+            (this.enemyBaseDiscovered ||
+              this.getFogAtWorld(this.enemySovereign.x, this.enemySovereign.y) >= 2) &&
+            Math.hypot(this.enemySovereign.x - p.x, this.enemySovereign.y - p.y) <= 34
+          ) {
+            this.damageSovereign(this.enemySovereign, p.dmg * p.siegeMult, p.x, p.sourceHeroUid);
+            this.vfx.burst(p.x, p.y, p.color, 6, 75, 3.2);
+            hitRival = true;
+          }
+        }
         if (!hitRival) {
           for (const hd of this.guardHounds) {
-            if (hd.faction === 'enemy' && hd.hp > 0 && Math.hypot(hd.x - p.x, hd.y - p.y) <= 24) {
+            if ((hd.side ?? hd.faction) === 'enemy' && hd.hp > 0 && Math.hypot(hd.x - p.x, hd.y - p.y) <= 24) {
               hd.hp -= p.dmg;
               this.vfx.burst(p.x, p.y, '#ffb347', 5, 65, 2.8);
               if (hd.hp <= 0) {
@@ -15078,7 +16595,8 @@ export class GameEngine {
 
       // Friendly projectile: Check Enemy Fortress collision
       const hitEnemyFort = this.isRts2DMap()
-        ? (this.enemyBaseDiscovered ||
+        ? this.enemyFortressHp > 0 &&
+          (this.enemyBaseDiscovered ||
             this.getFogAtCell(this.enemyCitadelPos.row, this.enemyCitadelPos.col) >= 1) &&
           Math.hypot(p.x - this.enemyCitadelPos.x, p.y - this.enemyCitadelPos.y) <= 52
         : p.x >= this.enemyFortressX;

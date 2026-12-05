@@ -33,7 +33,7 @@ import {
   SiegeScenarioId
 } from '../data/siegeScenarios';
 import { STRATAGEM_POOL } from '../data/stratagems';
-import { BGM_THEME_LABELS, BgmTheme, sound } from '../engine/audio';
+import { BGM_THEME_LABELS, BgmTheme, resolveStageBgmTheme, sound } from '../engine/audio';
 import {
   FORMATION_PRESET_LIST,
   FORMATION_PRESETS,
@@ -268,7 +268,9 @@ export class MobileHudManager {
   private elRivalPing = document.getElementById('rival-ping')!;
   private elRivalHpFill = document.getElementById('rival-hp-fill')!;
   private elRivalHpTxt = document.getElementById('rival-hp-txt')!;
+  private elReconSovRow = document.getElementById('recon-sov-row')!;
   private elReconStatusPill = document.getElementById('recon-status-pill')!;
+  private elBtnSovereignStatus = document.getElementById('btn-sovereign-status') as HTMLButtonElement;
   private elRivalEmotes = document.getElementById('rival-emotes')!;
   private elPvpRaidBar = document.getElementById('pvp-raid-bar')!;
   private elRaidFogLockBanner = document.getElementById('raid-fog-lock-banner')!;
@@ -435,6 +437,8 @@ export class MobileHudManager {
   private elPausePrimaryRow = document.getElementById('pause-primary-row')!;
   private elBtnPauseAch = document.getElementById('btn-pause-achievements') as HTMLButtonElement;
   private elPauseBgmLabel = document.getElementById('pause-bgm-label')!;
+  private elPauseBgmMeta = document.getElementById('pause-bgm-meta')!;
+  private lastPauseBgmKey = '';
   private elOptVolume = document.getElementById('opt-volume') as HTMLInputElement;
   private elOptVolumeTxt = document.getElementById('opt-volume-txt')!;
   private elOptBgmVol = document.getElementById('opt-bgm-vol') as HTMLInputElement;
@@ -604,7 +608,9 @@ export class MobileHudManager {
       );
       this.elTroopCmdBar.classList.add('hidden');
       this.elMobileArmyBar.classList.add('hidden');
+      this.elReconSovRow.classList.add('hidden');
       this.elReconStatusPill.classList.add('hidden');
+      this.elBtnSovereignStatus.classList.add('hidden');
       this.elRaidFogLockBanner.classList.add('hidden');
       this.elPlacementHintBar.classList.add('hidden');
       this.elPlacementHintBar.classList.remove('above-troop-bar');
@@ -645,7 +651,10 @@ export class MobileHudManager {
       this.updateTitleRecord();
       this.syncArmorySummaryBadges();
       this.syncPvpChrome();
-      this.syncModals();
+      if (!this.elModalPause.classList.contains('hidden')) {
+      this.syncNowPlayingBgmUi();
+    }
+    this.syncModals();
     };
   }
 
@@ -913,7 +922,8 @@ export class MobileHudManager {
       const theme: MapTheme = c.mapTheme ?? 'loess_pass';
       const mapDef = MAP_THEME_DEFS[theme] ?? MAP_THEME_DEFS.loess_pass;
       const bgUrl = `${base}${MAP_THUMB_FILES[theme]}`;
-      const bgmLabel = BGM_THEME_LABELS[theme as BgmTheme] ?? BGM_THEME_LABELS.loess_pass;
+      const stageBgm = resolveStageBgmTheme({ mode: 'defense', campaignId: c.id, mapTheme: theme });
+      const bgmLabel = BGM_THEME_LABELS[stageBgm] ?? BGM_THEME_LABELS.loess_pass;
       const stars = '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars);
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1932,6 +1942,9 @@ export class MobileHudManager {
     });
     document.getElementById('close-armory')!.addEventListener('click', () => {
       this.elModalArmory.classList.add('hidden');
+      if (!this.isTitleVisible() && this.game.outcome !== 'playing') {
+        this.elModalResult.classList.remove('hidden');
+      }
       this.syncSystemPause();
       sound.sfxUiClick();
     });
@@ -2228,11 +2241,67 @@ export class MobileHudManager {
       sound.sfxUiClick();
     });
 
-    // v2.9 / v3.2 Left-Thumb Development Mode Unified Army + Per-Unit-Class Quick Command Bar & Formation Sheet
+    // v3.5 Compact Sovereign Status Pill Tap -> Jump Camera to Player (or Vulnerable Enemy) Sovereign
+    this.elBtnSovereignStatus.addEventListener('click', () => {
+      sound.unlock();
+      const pSov = this.game.playerSovereign;
+      const eSov = this.game.enemySovereign;
+      const pDanger = Boolean(
+        pSov &&
+          (pSov.underAttackTimer > 0 || pSov.status === 'vulnerable' || pSov.status === 'capturing')
+      );
+      const eCapturable = Boolean(
+        eSov &&
+          this.game.enemyBaseDiscovered &&
+          (eSov.status === 'vulnerable' || eSov.status === 'capturing')
+      );
+      const target = !pDanger && eCapturable ? eSov : pSov;
+      if (target) {
+        this.game.centerCameraOnWorldPos(target.x, target.y, false);
+        this.onManualCameraAction?.();
+        const isEn = getLocale() === 'en-US';
+        if (target.side === 'player') {
+          this.game.showToast(
+            pDanger
+              ? isEn
+                ? '🚨 Our Sovereign is in danger! Tap Defend to rescue!'
+                : '🚨 我方主公遇险！点击【🏯回防】全军火速护驾！'
+              : isEn
+                ? `👑 ${target.name} (${Math.round((target.hp / Math.max(1, target.maxHp)) * 100)}% HP)`
+                : `👑 我方主公【${target.name}】安全驻守 (${Math.round(target.hp)}/${target.maxHp})`,
+            2.2
+          );
+        } else {
+          const capPct = Math.round(
+            (target.captureProgress > 1 ? target.captureProgress : target.captureProgress * 100)
+          );
+          this.game.showToast(
+            isEn
+              ? `⛓ Enemy Sovereign exposed! Capture ${capPct}% — move army in!`
+              : `⛓ 敌方主公【${target.name}】受困待擒 (${capPct}%)！率军围拢即可生擒获胜！`,
+            2.4
+          );
+        }
+        try {
+          navigator.vibrate?.(10);
+        } catch {
+          // Ignore on unsupported browsers
+        }
+        sound.sfxUiClick();
+      }
+    });
+
+    // v2.9 / v3.2 / v3.5 All-Mode Left-Thumb Unified Army + Per-Unit-Class Quick Command Bar & Formation Sheet
+    const dismissInspectorForArmyCmd = (): void => {
+      this.game.inspect = null;
+      this.elInspector.classList.add('hidden');
+      this.lastInspKey = '';
+    };
+
     this.elBtnTroopSelectAll.addEventListener('click', () => {
       sound.unlock();
-      if (!this.game.isDualBaseMode()) return;
       const count = this.game.selectAllFieldArmy();
+      dismissInspectorForArmyCmd();
       if (count > 0) {
         this.game.armAttackMove();
       }
@@ -2249,7 +2318,7 @@ export class MobileHudManager {
 
     this.elBtnMabAmove.addEventListener('click', () => {
       sound.unlock();
-      if (!this.game.isRts2DMap()) return;
+      dismissInspectorForArmyCmd();
       if (this.game.attackMoveArmed) {
         this.game.cancelTargeting();
       } else {
@@ -2262,7 +2331,7 @@ export class MobileHudManager {
 
     this.elBtnMabAssault.addEventListener('click', () => {
       sound.unlock();
-      if (!this.game.isRts2DMap()) return;
+      dismissInspectorForArmyCmd();
       this.game.commandArmyAssaultEnemyBase();
       this.lastMobileArmyKey = '__dirty__';
       this.lastPlacementHintKey = '__dirty__';
@@ -2275,7 +2344,7 @@ export class MobileHudManager {
 
     this.elBtnMabHold.addEventListener('click', () => {
       sound.unlock();
-      if (!this.game.isRts2DMap()) return;
+      dismissInspectorForArmyCmd();
       this.game.commandSelectedArmyHold();
       this.lastMobileArmyKey = '__dirty__';
       this.lastPlacementHintKey = '__dirty__';
@@ -2283,7 +2352,7 @@ export class MobileHudManager {
 
     this.elBtnMabDefend.addEventListener('click', () => {
       sound.unlock();
-      if (!this.game.isRts2DMap()) return;
+      dismissInspectorForArmyCmd();
       this.game.commandArmyDefendBase();
       this.lastMobileArmyKey = '__dirty__';
       this.lastPlacementHintKey = '__dirty__';
@@ -2302,7 +2371,6 @@ export class MobileHudManager {
     const bindTroopQuickBtn = (btn: HTMLButtonElement, cls: TroopClassId): void => {
       btn.addEventListener('click', () => {
         sound.unlock();
-        if (!this.game.isDualBaseMode()) return;
         this.game.executeTroopQuickAction(cls);
         this.lastTroopBarKey = '__dirty__';
         try {
@@ -2318,7 +2386,6 @@ export class MobileHudManager {
 
     this.elBtnTroopConfig.addEventListener('click', () => {
       sound.unlock();
-      if (!this.game.isDualBaseMode()) return;
       this.openTroopConfigModal();
     });
     this.elBtnCloseTroopConfig.addEventListener('click', () => this.closeTroopConfigModal());
@@ -3039,13 +3106,28 @@ export class MobileHudManager {
     });
   }
 
+  private syncNowPlayingBgmUi(): void {
+    const meta = sound.getBgmMetadata();
+    const isEn = getLocale() === 'en-US';
+    const key = `${meta.theme}|${meta.bpm}|${meta.overdrive ? 1 : 0}|${isEn ? 'en' : 'zh'}`;
+    if (key === this.lastPauseBgmKey) return;
+    this.lastPauseBgmKey = key;
+    this.elPauseBgmLabel.textContent = meta.label;
+    this.elPauseBgmMeta.textContent = meta.overdrive
+      ? `${meta.bpm} BPM · ${isEn ? '🔥OVERDRIVE' : '🔥激燃'}`
+      : `${meta.bpm} BPM`;
+    this.elPauseBgmMeta.classList.toggle('overdrive', meta.overdrive);
+    this.elBtnTitleAudio.title = `🎵 ${meta.label} (${meta.bpm} BPM)`;
+  }
+
   private openSettingsModal(): void {
     sound.unlock();
     this.resetConfirmArmed = false;
     this.elBtnResetSave.textContent = t('settings.resetSave');
     this.elSaveJsonMsg.classList.add('hidden');
     this.elPausePrimaryRow.classList.toggle('hidden', this.isTitleVisible());
-    this.elPauseBgmLabel.textContent = sound.getBgmThemeLabel();
+    this.lastPauseBgmKey = '';
+    this.syncNowPlayingBgmUi();
     this.syncSettingsUi();
     this.elModalPause.classList.remove('hidden');
     this.syncSystemPause();
@@ -3331,7 +3413,8 @@ export class MobileHudManager {
       const rec = saveStore.getRecord(c.id);
       const theme: MapTheme = c.mapTheme ?? 'loess_pass';
       const mapDef = MAP_THEME_DEFS[theme] ?? MAP_THEME_DEFS.loess_pass;
-      const bgmName = BGM_THEME_LABELS[theme as BgmTheme] ?? '';
+      const stageBgm = resolveStageBgmTheme({ mode: 'defense', campaignId: c.id, mapTheme: theme });
+      const bgmName = BGM_THEME_LABELS[stageBgm] ?? '';
       const starStr = c.isEndless
         ? `🏆 第${saveStore.data.bestEndlessWave}波`
         : '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars);
@@ -3373,8 +3456,9 @@ export class MobileHudManager {
           <li><b>⚔ 多将合力集火</b>：多名将射程重叠锁定同一敌军时自动跨路协战并触发 <b>×1.15 / ×1.25 合力增伤</b>！</li>
           <li><b>🎯 全军集火与提前迎战</b>：点击任意存活敌军或顶部【👑Boss血条】可标记 <b>10秒全军集火目标</b>；备战期点【⚡提前迎战】立即出波并赢取额外粮钱赏金！</li>
           <li><b>🌊 真实水域与沧海天险</b>：楼船与东吴火船仅限水域航行，无水陆地自动切换陆战统帅/烈焰火轮；环海古战大陆四周为不可逾越的【🌊 沧海天险】，沿不规则海岸半岛展开攻防！</li>
-          <li><b>⛺ 行军兵营与工程士兵</b>：2D 双基地发展模式需先建造【行军兵营】训练首位【工程士兵】，方可解锁全图建筑升阶与继续招募工程士兵。</li>
-          <li><b>🎯 全军分类点选</b>：点左下【⚙ 排兵】可一键点选【全军 / 骑兵 / 步兵 / 远程 / 名将】并立即点地图进军或集火；外接键盘亦支持 Ctrl+A / Alt+1~4。</li>
+          <li><b>⛺ 行军兵营与工程士兵/侦察体系</b>：2D 发展争霸需先建造【行军兵营】，方可解锁首位【工程士兵】升阶建筑以及招募轻骑斥候、密探与营哨军犬！</li>
+          <li><b>👑 擒王决胜与领地粮仓上限</b>：2D 发展争霸最终目标为<b>生擒敌方主公</b>（击破敌城或压低主公血量后围拢生擒）；本土粮仓上限为 3 座，每占领 1 处野外/敌方领地据点 +1 上限！</li>
+          <li><b>🎯 全模式统一指路与 24 首燃曲</b>：守塔/攻城/试炼/发展全模式均支持【⚔全军】与【⚙布阵】五系分类点选行军集火，每一关均配专属魂斗罗风高燃战曲！</li>
         </ul>
       </div>
       <div class="codex-sec">
@@ -3798,12 +3882,15 @@ export class MobileHudManager {
       this.syncRaidLaneUi();
       const r = this.game.rivalState;
       const mapDef = MAP_THEME_DEFS[this.game.selectedMapTheme] ?? MAP_THEME_DEFS.frontier_bastion;
+      const crSnap = this.game.isRts2DMap() ? this.game.getCounterReconSnapshot() : null;
+      const interceptSuffix =
+        crSnap && crSnap.playerInterceptKills > 0 ? `·截${crSnap.playerInterceptKills}` : '';
       this.elRivalName.textContent = r.commanderName;
       this.elRivalMeta.textContent =
         this.game.gameMode === 'siege'
           ? `🏯 ${this.game.siegeRole === 'defender' ? '攻城敌军' : '守城名将'}·T${r.techLevel}`
           : this.game.gameMode === 'development'
-          ? `${mapDef.icon} 阶段${r.developmentEra ?? 1}·T${r.techLevel}`
+          ? `${mapDef.icon} 阶${r.developmentEra ?? 1}·T${r.techLevel}${interceptSuffix}`
           : `${mapDef.icon} T${r.techLevel}·奇袭${r.raidsSent}`;
       this.elRivalPing.textContent = isOnlinePvpMode(this.game.pvpMode)
         ? this.game.pvpPingMs > 0
@@ -3965,7 +4052,6 @@ export class MobileHudManager {
     const show =
       !this.isTitleVisible() &&
       this.game.outcome === 'playing' &&
-      this.game.isRts2DMap() &&
       (counts.total > 0 || this.game.attackMoveArmed);
 
     if (!show) {
@@ -3981,9 +4067,10 @@ export class MobileHudManager {
     }
 
     const armed = this.game.attackMoveArmed;
-    const discovered = this.game.enemyBaseDiscovered;
+    const isFogRts = this.game.isRts2DMap();
+    const discovered = !isFogRts || this.game.enemyBaseDiscovered;
     const isEn = getLocale() === 'en-US';
-    const key = `${counts.heroes}|${counts.allies}|${armed ? 1 : 0}|${discovered ? 1 : 0}|${isEn ? 'en' : 'zh'}`;
+    const key = `${counts.heroes}|${counts.allies}|${armed ? 1 : 0}|${isFogRts ? 1 : 0}|${discovered ? 1 : 0}|${isEn ? 'en' : 'zh'}`;
     if (key === this.lastMobileArmyKey) return;
     this.lastMobileArmyKey = key;
 
@@ -3994,21 +4081,36 @@ export class MobileHudManager {
       ? `Selected: ${counts.heroes} Heroes · ${counts.allies} Soldiers`
       : `已选 ${counts.heroes}名将 · ${counts.allies}士兵`;
     this.elBtnMabAmove.classList.toggle('active', armed);
-    this.elBtnMabAssault.textContent = discovered
+    if (!isFogRts) {
+      this.elBtnMabAssault.textContent = isEn ? '🔥Charge' : '🔥冲锋';
+      this.elBtnMabAssault.classList.remove('exploring');
+      this.elBtnMabAssault.title = isEn
+        ? 'Charge selected army forward against enemy forces'
+        : '率领选中大军向前全线冲锋破敌';
+    } else {
+      this.elBtnMabAssault.textContent = discovered
+        ? isEn
+          ? '🔥Attack'
+          : '🔥攻敌'
+        : isEn
+          ? '🧭Scout'
+          : '🧭探雾';
+      this.elBtnMabAssault.classList.toggle('exploring', !discovered);
+      this.elBtnMabAssault.title = discovered
+        ? isEn
+          ? 'Assault discovered enemy citadel & Sovereign'
+          : '率军强攻已探明敌军大营并生擒敌主公'
+        : isEn
+          ? 'Advance into unexplored fog to find enemy camp'
+          : '敌营未知，率军探索远方迷雾搜敌';
+    }
+    this.elBtnMabDefend.title = isFogRts
       ? isEn
-        ? '🔥Attack'
-        : '🔥攻敌'
+        ? 'Rush army back to rescue our Sovereign'
+        : '全军火速回援护驾我方主公'
       : isEn
-        ? '🧭Scout'
-        : '🧭探雾';
-    this.elBtnMabAssault.classList.toggle('exploring', !discovered);
-    this.elBtnMabAssault.title = discovered
-      ? isEn
-        ? 'Assault discovered enemy citadel'
-        : '率军强攻已探明敌军大营'
-      : isEn
-        ? 'Advance into unexplored fog to find enemy camp'
-        : '敌营未知，率军探索远方迷雾搜敌';
+        ? 'Fall back to defend our citadel'
+        : '全军回防我方本营';
   }
 
   private updateReconStatusUi(): void {
@@ -4018,9 +4120,12 @@ export class MobileHudManager {
       this.game.isRts2DMap();
 
     if (!isRts2D) {
-      if (!this.elReconStatusPill.classList.contains('hidden')) {
+      if (!this.elReconSovRow.classList.contains('hidden')) {
+        this.elReconSovRow.classList.add('hidden');
         this.elReconStatusPill.classList.add('hidden');
         this.elReconStatusPill.className = 'recon-status-pill hidden';
+        this.elBtnSovereignStatus.classList.add('hidden');
+        this.elBtnSovereignStatus.className = 'sovereign-status-pill safe hidden';
       }
       if (!this.elRaidFogLockBanner.classList.contains('hidden')) {
         this.elRaidFogLockBanner.classList.add('hidden');
@@ -4031,49 +4136,112 @@ export class MobileHudManager {
     }
 
     const recon = this.game.getMutualReconStatus();
+    const cr = this.game.getCounterReconSnapshot();
+    const pSov = this.game.playerSovereign;
+    const eSov = this.game.enemySovereign;
     const isEn = getLocale() === 'en-US';
     const graceSec = Math.ceil(recon.graceRemainingSec);
     const musterSec = Math.ceil(recon.aiMusterCountdownSec);
     const raidLocked = !recon.enemyBaseDiscovered;
+    const pHpPct = pSov ? Math.max(0, Math.min(100, Math.round((pSov.hp / Math.max(1, pSov.maxHp)) * 100))) : 100;
+    const pCapPct = pSov
+      ? Math.max(0, Math.min(100, Math.round(pSov.captureProgress > 1 ? pSov.captureProgress : pSov.captureProgress * 100)))
+      : 0;
+    const pDanger = Boolean(
+      pSov && (pSov.underAttackTimer > 0 || pSov.status === 'vulnerable' || pSov.status === 'capturing')
+    );
+    const eCapPct = eSov
+      ? Math.max(0, Math.min(100, Math.round(eSov.captureProgress > 1 ? eSov.captureProgress : eSov.captureProgress * 100)))
+      : 0;
+    const eVuln = Boolean(
+      eSov && recon.enemyBaseDiscovered && (eSov.status === 'vulnerable' || eSov.status === 'capturing')
+    );
     const key = [
       recon.playerBaseStatus,
       recon.aiDiscoveredPlayerBase ? 1 : 0,
       musterSec,
       graceSec > 0 ? graceSec : 0,
       raidLocked ? 1 : 0,
+      pSov ? `${pSov.status}:${pHpPct}:${pCapPct}:${pDanger ? 1 : 0}` : 'none',
+      eVuln ? `${eSov?.status}:${eCapPct}` : '0',
+      cr.playerInterceptKills,
+      cr.playerHounds,
+      cr.watchtowerCount,
       isEn ? 'en' : 'zh'
     ].join('|');
 
     if (key === this.lastReconStatusKey) return;
     this.lastReconStatusKey = key;
 
+    this.elReconSovRow.classList.remove('hidden');
+
     // 1. Compact Mutual Recon Status Pill tucked cleanly inside #rival-bar
+    const crTip = isEn
+      ? ` | Counter-Recon: ${cr.playerHounds} hounds, ${cr.watchtowerCount} watchtowers, ${cr.playerInterceptKills} intercepted`
+      : `｜反侦察：军犬${cr.playerHounds}只 · 烽火箭塔${cr.watchtowerCount}座 · 截杀敌探${cr.playerInterceptKills}名`;
     if (recon.playerBaseStatus === 'discovered' && musterSec > 0) {
       this.elReconStatusPill.className = 'recon-status-pill mustering';
       this.elReconStatusPill.textContent = isEn
-        ? `⚔ Muster ${musterSec}s`
-        : `⚔ 敌集结 ${musterSec}s`;
-      this.elReconStatusPill.title = t('recon.mustering', { sec: musterSec });
+        ? `⚔Muster ${musterSec}s`
+        : `⚔集结${musterSec}s`;
+      this.elReconStatusPill.title = `${t('recon.mustering', { sec: musterSec })}${crTip}`;
     } else if (recon.playerBaseStatus === 'discovered') {
       this.elReconStatusPill.className = 'recon-status-pill discovered';
-      this.elReconStatusPill.textContent = t('recon.discovered');
-      this.elReconStatusPill.title = t('recon.discovered');
+      this.elReconStatusPill.textContent = isEn ? '⚠Exposed' : '⚠已暴露';
+      this.elReconStatusPill.title = `${t('recon.discovered')}${crTip}`;
     } else if (recon.playerBaseStatus === 'scout_spotted') {
       this.elReconStatusPill.className = 'recon-status-pill spotted';
-      this.elReconStatusPill.textContent = t('recon.scoutSpotted');
-      this.elReconStatusPill.title = t('recon.hiddenTip');
+      this.elReconStatusPill.textContent = isEn ? '👁Scout!' : '👁敌探逼近!';
+      this.elReconStatusPill.title = `${t('recon.scoutSpotted')}${crTip}`;
     } else {
       this.elReconStatusPill.className = 'recon-status-pill hidden-safe';
       this.elReconStatusPill.textContent =
         graceSec > 0
           ? isEn
-            ? `🌾 Dev ${graceSec}s`
-            : `🌾 发育 ${graceSec}s`
-          : t('recon.hidden');
-      this.elReconStatusPill.title = t('recon.hiddenTip');
+            ? `🌾Dev ${graceSec}s`
+            : `🌾发育${graceSec}s`
+          : isEn
+            ? '🛡Hidden'
+            : '🛡营隐蔽';
+      this.elReconStatusPill.title = `${t('recon.hiddenTip')}${crTip}`;
     }
 
-    // 2. Symmetric Human Discovery Lock Banner inside #pvp-raid-bar
+    // 2. Compact Clickable Sovereign Status Pill side-by-side inside #recon-sov-row (0px extra bar height!)
+    if (pSov) {
+      this.elBtnSovereignStatus.classList.remove('hidden');
+      if (pDanger) {
+        this.elBtnSovereignStatus.className = 'sovereign-status-pill danger';
+        this.elBtnSovereignStatus.innerHTML =
+          pCapPct > 0
+            ? isEn
+              ? `🚨Save ${pCapPct}%`
+              : `🚨救主${pCapPct}%`
+            : isEn
+              ? `🚨${pHpPct}%`
+              : `🚨护驾${pHpPct}%`;
+        this.elBtnSovereignStatus.title = isEn
+          ? 'Our Sovereign is under threat! Tap to jump & rescue!'
+          : '我方主公遇险！点击立即跳转主公位置并调兵护驾！';
+      } else if (eVuln) {
+        this.elBtnSovereignStatus.className = 'sovereign-status-pill enemy-vuln';
+        this.elBtnSovereignStatus.innerHTML = isEn ? `⛓Cap ${eCapPct}%` : `⛓擒王${eCapPct}%`;
+        this.elBtnSovereignStatus.title = isEn
+          ? 'Enemy Sovereign vulnerable! Tap to locate & capture for Victory!'
+          : '敌方主公已暴露！点击定位并率军生擒获胜！';
+      } else {
+        this.elBtnSovereignStatus.className = 'sovereign-status-pill safe';
+        this.elBtnSovereignStatus.innerHTML = isEn
+          ? `👑<span class="sov-lbl">King</span>${pHpPct}%`
+          : `👑<span class="sov-lbl">主公</span>${pHpPct}%`;
+        this.elBtnSovereignStatus.title = isEn
+          ? `Our Sovereign (${pSov.name}): ${pHpPct}% HP — Tap to locate`
+          : `我方主公【${pSov.name}】生命 ${pHpPct}%（点击定位主公）`;
+      }
+    } else {
+      this.elBtnSovereignStatus.classList.add('hidden');
+    }
+
+    // 3. Symmetric Human Discovery Lock Banner inside #pvp-raid-bar
     this.elRaidFogLockBanner.textContent = isEn
       ? '🧭 Scout Enemy Base to Unlock Raids'
       : '🧭 先探明敌营解锁奇袭';
@@ -4082,10 +4250,7 @@ export class MobileHudManager {
   }
 
   private updateTroopCmdBar(): void {
-    const show =
-      !this.isTitleVisible() &&
-      this.game.outcome === 'playing' &&
-      this.game.isDualBaseMode();
+    const show = !this.isTitleVisible() && this.game.outcome === 'playing';
 
     if (!show) {
       if (
@@ -4257,7 +4422,10 @@ export class MobileHudManager {
           item.key === 'all'
             ? this.game.selectAllFieldArmy()
             : this.game.selectArmyByClass(item.key, { focusCamera: true });
-        if (picked > 0 && this.game.isRts2DMap()) {
+        this.game.inspect = null;
+        this.elInspector.classList.add('hidden');
+        this.lastInspKey = '';
+        if (picked > 0) {
           this.game.armAttackMove();
         }
         this.lastTroopBarKey = '__dirty__';
@@ -4481,12 +4649,16 @@ export class MobileHudManager {
       remWaste,
       dualBase ? 1 : 0,
       cavChk?.ok ? 1 : 0,
+      cavChk?.requiresBarracks ? 1 : 0,
       cavCd,
       spyChk?.ok ? 1 : 0,
+      spyChk?.requiresBarracks ? 1 : 0,
       spyCd,
       spyRev,
       houndChk?.ok ? 1 : 0,
+      houndChk?.requiresBarracks ? 1 : 0,
       houndChk?.activeCount ?? 0,
+      houndChk?.maxCount ?? 0,
       houndCd
     ].join('|');
     if (key === this.lastDevEraKey) return;
@@ -4538,47 +4710,82 @@ export class MobileHudManager {
     }
     this.elDevEspionageRow.classList.toggle('hidden', !dualBase);
     if (dualBase && cavChk && spyChk && houndChk) {
-      // 1. Light Scout Cavalry (🐎斥候)
-      if (cavCd > 0) {
+      // 1. Light Scout Cavalry (🐎斥候 — Barracks-gated in v3.5 2D RTS, stays tappable for ⛺ toast!)
+      const cavLocked = Boolean(cavChk.requiresBarracks);
+      this.elBtnDevScoutCav.classList.toggle('needs-barracks', cavLocked);
+      if (cavLocked) {
+        this.elBtnDevScoutCav.disabled = false;
+        this.elBtnDevScoutCav.setAttribute('aria-disabled', 'true');
+        this.elBtnDevScoutCav.textContent = isEn ? '🔒Scout' : '🔒斥候';
+        this.elBtnDevScoutCav.title = isEn
+          ? 'Build Marching Barracks first to recruit Light Scout Cavalry'
+          : '需先建造【行军兵营】方可招募轻骑斥候';
+      } else if (cavCd > 0) {
+        this.elBtnDevScoutCav.removeAttribute('aria-disabled');
         this.elBtnDevScoutCav.disabled = true;
         this.elBtnDevScoutCav.textContent = `🐎${cavCd}s`;
         this.elBtnDevScoutCav.title = `轻骑斥候整备中 (${cavCd}s)`;
       } else {
+        this.elBtnDevScoutCav.removeAttribute('aria-disabled');
         this.elBtnDevScoutCav.disabled = !cavChk.ok;
-        this.elBtnDevScoutCav.textContent = '🐎斥候';
+        this.elBtnDevScoutCav.textContent = isEn ? '🐎Scout' : '🐎斥候';
         this.elBtnDevScoutCav.title = cavChk.ok
           ? `派出轻骑斥候：高速大视野绕军犬，易受疑兵欺骗 (${cavChk.grainCost}粮/${cavChk.ironCost}铁)`
           : cavChk.reason ?? '资源不足';
       }
 
-      // 2. Stealth Scout Infantry (🗡密探)
-      this.elBtnDevSpy.classList.toggle('revealing', spyRev > 0);
-      if (spyRev > 0) {
+      // 2. Stealth Scout Infantry (🗡密探 — Barracks-gated in v3.5 2D RTS, stays tappable for ⛺ toast!)
+      const spyLocked = Boolean(spyChk.requiresBarracks);
+      this.elBtnDevSpy.classList.toggle('needs-barracks', spyLocked);
+      this.elBtnDevSpy.classList.toggle('revealing', !spyLocked && spyRev > 0);
+      if (spyLocked) {
+        this.elBtnDevSpy.disabled = false;
+        this.elBtnDevSpy.setAttribute('aria-disabled', 'true');
+        this.elBtnDevSpy.textContent = isEn ? '🔒Spy' : '🔒密探';
+        this.elBtnDevSpy.title = isEn
+          ? 'Build Marching Barracks first to recruit Stealth Spy'
+          : '需先建造【行军兵营】方可招募密探步兵';
+      } else if (spyRev > 0) {
+        this.elBtnDevSpy.removeAttribute('aria-disabled');
         this.elBtnDevSpy.disabled = !spyChk.ok;
         this.elBtnDevSpy.textContent = `👁${spyRev}s`;
         this.elBtnDevSpy.title = `敌营明视中（剩余 ${spyRev}s），可再派密探`;
       } else if (spyCd > 0) {
+        this.elBtnDevSpy.removeAttribute('aria-disabled');
         this.elBtnDevSpy.disabled = true;
         this.elBtnDevSpy.textContent = `🗡${spyCd}s`;
         this.elBtnDevSpy.title = `密探步兵整备中 (${spyCd}s)`;
       } else {
+        this.elBtnDevSpy.removeAttribute('aria-disabled');
         this.elBtnDevSpy.disabled = !spyChk.ok;
-        this.elBtnDevSpy.textContent = '🗡密探';
+        this.elBtnDevSpy.textContent = isEn ? '🗡Spy' : '🗡密探';
         this.elBtnDevSpy.title = spyChk.ok
           ? `派出密探步兵：潜行识破疑兵窃粮瘫塔，畏惧敌犬 (${spyChk.grainCost}粮/${spyChk.ironCost}铁)`
           : spyChk.reason ?? '资源不足';
       }
 
-      // 3. Guard Hound (🐕军犬)
-      if (houndCd > 0) {
+      // 3. Guard Hound (🐕军犬 — Barracks-gated in v3.5 2D RTS, stays tappable for ⛺ toast!)
+      const houndLocked = Boolean(houndChk.requiresBarracks);
+      this.elBtnDevHound.classList.toggle('needs-barracks', houndLocked);
+      if (houndLocked) {
+        this.elBtnDevHound.disabled = false;
+        this.elBtnDevHound.setAttribute('aria-disabled', 'true');
+        this.elBtnDevHound.textContent = isEn ? '🔒Hound' : '🔒军犬';
+        this.elBtnDevHound.title = isEn
+          ? 'Build Marching Barracks first to recruit Counter-Recon Guard Hounds'
+          : '需先建造【行军兵营】方可招募营哨军犬反侦察';
+      } else if (houndCd > 0) {
+        this.elBtnDevHound.removeAttribute('aria-disabled');
         this.elBtnDevHound.disabled = true;
         this.elBtnDevHound.textContent = `🐕${houndCd}s`;
         this.elBtnDevHound.title = `营哨军犬整备中 (${houndCd}s)`;
       } else if (houndChk.activeCount >= houndChk.maxCount) {
+        this.elBtnDevHound.removeAttribute('aria-disabled');
         this.elBtnDevHound.disabled = true;
         this.elBtnDevHound.textContent = `🐕${houndChk.activeCount}/${houndChk.maxCount}`;
         this.elBtnDevHound.title = `营哨军犬已满编 (${houndChk.activeCount}/${houndChk.maxCount})`;
       } else {
+        this.elBtnDevHound.removeAttribute('aria-disabled');
         this.elBtnDevHound.disabled = !houndChk.ok;
         this.elBtnDevHound.textContent = `🐕犬${houndChk.activeCount}/${houndChk.maxCount}`;
         this.elBtnDevHound.title = houndChk.ok
@@ -4915,7 +5122,10 @@ export class MobileHudManager {
         ? 1
         : 0
       : -1;
-    const fullKey = `${this.activeTab}|${selKey}|${barracksGateKey}|${getLocale()}|${stateSig}`;
+    const isRts2DDeck = this.game.isRts2DMap();
+    const granaryCap = isRts2DDeck ? this.game.getGranaryCapInfo() : null;
+    const granaryCapKey = granaryCap ? `${granaryCap.current}/${granaryCap.maxCap}` : '';
+    const fullKey = `${this.activeTab}|${selKey}|${barracksGateKey}|${granaryCapKey}|${getLocale()}|${stateSig}`;
     if (fullKey === this.lastDeckKey) return;
     this.lastDeckKey = fullKey;
 
@@ -4928,24 +5138,33 @@ export class MobileHudManager {
       for (const b of BUILDING_LIST) {
         const check = this.game.canPlaceBuilding(b.id);
         const isSel = this.game.selection?.kind === 'building' && this.game.selection.id === b.id;
-        const roleTag =
-          b.id === 'barracks' && needsBarracks
-            ? isEnDeck
-              ? 'Unlock Eng.'
-              : '训兵/工程兵'
-            : b.roleTag;
+        let roleTag = b.roleTag;
+        let lockReason = check.ok ? undefined : check.reason;
+        if (b.id === 'barracks' && needsBarracks) {
+          roleTag = isEnDeck ? 'Unlock Eng.' : '训兵/工程兵';
+        } else if (b.id === 'granary' && granaryCap) {
+          roleTag = `🌾 ${granaryCap.current}/${granaryCap.maxCap}`;
+          if (!granaryCap.canBuildMore) {
+            lockReason = isEnDeck ? 'Take Outpost+1' : '占领领地+1';
+          }
+        }
         const card = this.createCardElement(
           `${base}assets/portraits/bld_${b.id}.png`,
           b.name,
           roleTag,
           `${b.grainCost}粮${b.ironCost > 0 ? ` ${b.ironCost}铁` : ''}`,
           isSel,
-          check.ok ? undefined : check.reason,
+          lockReason,
           () => this.selectBuildingCard(b.id),
           (ev) => {
             if (check.ok) this.onStartCardDrag?.(ev, 'building', b.id);
           }
         );
+        if (b.id === 'granary' && granaryCap) {
+          card.title = isEnDeck
+            ? `Granary Cap ${granaryCap.current}/${granaryCap.maxCap} (Base ${granaryCap.baseCap} + ${granaryCap.territoryBonus} from captured territories)`
+            : `本土粮仓上限 ${granaryCap.current}/${granaryCap.maxCap}（基础${granaryCap.baseCap} + 占领领地+${granaryCap.territoryBonus}）`;
+        }
         this.elCardDeck.appendChild(card);
       }
     } else if (this.activeTab === 'heroes') {
@@ -5146,7 +5365,12 @@ export class MobileHudManager {
     const pillH = this.elInspector.offsetHeight || 96;
 
     const pad = 7;
-    const topSafe = 44;
+    const topSafe = 40;
+    const bottomReserve = this.stageWrap.classList.contains('army-bar-active')
+      ? 78
+      : this.stageWrap.classList.contains('troop-bar-active')
+        ? 44
+        : pad;
     const left = Math.max(pad, Math.min(sRect.width - pillW - pad, anchorX - pillW / 2));
 
     let top = anchorY - pillH - 26;
@@ -5155,7 +5379,8 @@ export class MobileHudManager {
       top = anchorY + 26;
       placeBelow = true;
     }
-    top = Math.max(topSafe, Math.min(sRect.height - pillH - pad, top));
+    const maxTop = Math.max(topSafe, sRect.height - pillH - bottomReserve);
+    top = Math.max(topSafe, Math.min(maxTop, top));
 
     this.elInspector.style.left = `${Math.round(left)}px`;
     this.elInspector.style.top = `${Math.round(top)}px`;
@@ -5166,7 +5391,7 @@ export class MobileHudManager {
   }
 
   private updateContextualPill(): void {
-    if (!this.game.inspect) {
+    if (!this.game.inspect || this.game.attackMoveArmed) {
       this.elInspector.classList.add('hidden');
       this.lastInspKey = '';
       return;

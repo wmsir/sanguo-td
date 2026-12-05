@@ -16,6 +16,7 @@ import {
   RivalBuildingInstance,
   RivalDecoyInstance,
   RivalHeroInstance,
+  SovereignUnit,
   SpyUnit,
   StatusEffect,
   TerrainType,
@@ -216,7 +217,7 @@ const heroGhostHpMap = new Map<number, HeroGhostHpTrack>();
 let lastGhostPruneTime = 0;
 
 interface UnitFacingTrack {
-  lastX: number;
+  anchorX: number;
   facing: 1 | -1;
   lastTime: number;
 }
@@ -225,8 +226,10 @@ const unitFacingMap = new Map<number, UnitFacingTrack>();
 let lastFacingPruneTime = 0;
 
 /**
- * Resolves smooth 2D horizontal facing (`1` = East, `-1` = West) from explicit override,
- * live `x` motion delta, or `cmdTargetX` so units marching West/NW/SW never moonwalk backwards.
+ * Resolves smooth 2D horizontal facing (`1` = East, `-1` = West) with strict priority:
+ * 1) Authoritative `explicitFacing` maintained by `GameEngine` (immune to crowd separation/knockback).
+ * 2) Macro target direction (`cmdTargetX`) when explicit facing is unavailable.
+ * 3) Cumulative travel displacement (`> 1.8px` against `anchorX`) so sub-pixel bumps never flip units backwards.
  */
 function resolveUnitFacing(
   uid: number,
@@ -237,26 +240,27 @@ function resolveUnitFacing(
   defaultFacing: 1 | -1
 ): 1 | -1 {
   if (explicitFacing === 1 || explicitFacing === -1) {
-    unitFacingMap.set(uid, { lastX: x, facing: explicitFacing, lastTime: time });
+    unitFacingMap.set(uid, { anchorX: x, facing: explicitFacing, lastTime: time });
     return explicitFacing;
   }
   const prev = unitFacingMap.get(uid);
   let facing: 1 | -1 = prev?.facing ?? defaultFacing;
-  if (prev) {
-    const dx = x - prev.lastX;
-    if (dx > 0.35) facing = 1;
-    else if (dx < -0.35) facing = -1;
-    else if (cmdTargetX !== undefined && Math.abs(cmdTargetX - x) > 12) {
-      facing = cmdTargetX < x ? -1 : 1;
+  if (cmdTargetX !== undefined && Math.abs(cmdTargetX - x) > 14) {
+    facing = cmdTargetX < x ? -1 : 1;
+    unitFacingMap.set(uid, { anchorX: x, facing, lastTime: time });
+  } else if (prev) {
+    const dx = x - prev.anchorX;
+    if (dx > 1.8) {
+      facing = 1;
+      prev.anchorX = x;
+    } else if (dx < -1.8) {
+      facing = -1;
+      prev.anchorX = x;
     }
-    prev.lastX = x;
     prev.facing = facing;
     prev.lastTime = time;
   } else {
-    if (cmdTargetX !== undefined && Math.abs(cmdTargetX - x) > 12) {
-      facing = cmdTargetX < x ? -1 : 1;
-    }
-    unitFacingMap.set(uid, { lastX: x, facing, lastTime: time });
+    unitFacingMap.set(uid, { anchorX: x, facing, lastTime: time });
   }
   if (unitFacingMap.size > 260 && time - lastFacingPruneTime > 8) {
     lastFacingPruneTime = time;
@@ -1084,8 +1088,8 @@ function drawHeroForegroundAccent(
     }
     ctx.restore();
   } else if (heroId === 'lubu' && h.stance === 'guard') {
-    // Crimson-gold glint on Lu Bu's Sky Piercer Halberd crescent blades in Guard stance
-    const gx = h.x + 31;
+    // Crimson-gold glint on Lu Bu's Sky Piercer Halberd crescent blades in Guard stance (aligned with `facing`!)
+    const gx = h.x + facing * 31;
     const gy = footY - 52;
     const flicker = activeCombat
       ? 0.45 + 0.25 * Math.sin(time * 11 + h.uid)
@@ -2584,14 +2588,29 @@ export function drawBuildingSprite(
 
     // Subtle sunlit top-left gravel/stone contact rim & bottom-right earth crease
     const rimGrad = ctx.createLinearGradient(b.x - 36, padY - 12, b.x + 36, padY + 12);
-    rimGrad.addColorStop(0, 'rgba(206, 178, 134, 0.32)');
+    rimGrad.addColorStop(0, 'rgba(218, 190, 144, 0.36)');
     rimGrad.addColorStop(0.5, 'rgba(128, 102, 70, 0.16)');
-    rimGrad.addColorStop(1, 'rgba(18, 12, 7, 0.44)');
+    rimGrad.addColorStop(1, 'rgba(18, 12, 7, 0.48)');
     ctx.strokeStyle = rimGrad;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.65;
     ctx.beginPath();
     ctx.ellipse(b.x, padY - 0.5, 39, 14.5, 0, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Elongated directional SE architectural cast shadow + tight under-wall AO crease
+    const castGrad = ctx.createRadialGradient(b.x + 11, padY + 4, 8, b.x + 14, padY + 5, 48);
+    castGrad.addColorStop(0, 'rgba(8, 5, 3, 0.44)');
+    castGrad.addColorStop(0.62, 'rgba(10, 7, 4, 0.22)');
+    castGrad.addColorStop(1, 'rgba(10, 7, 4, 0)');
+    ctx.fillStyle = castGrad;
+    ctx.beginPath();
+    ctx.ellipse(b.x + 13, padY + 4.5, 45, 16, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(7, 5, 3, 0.52)';
+    ctx.beginPath();
+    ctx.ellipse(b.x + 1.5, padY + 0.5, 34, 11.5, 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -3999,12 +4018,18 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     ctx.stroke();
     ctx.restore();
 
-    // Crisp leading curved bronze shield arc on left (facing player fire)
+    // Crisp leading curved bronze shield arc facing forward along `enemyFacing`
     ctx.strokeStyle = `rgba(255, 244, 186, ${0.88 * sPulse})`;
     ctx.lineWidth = 2.4;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(e.x - 4, scy, sr * 0.84, Math.PI * 0.65, Math.PI * 1.35);
+    ctx.arc(
+      e.x + enemyFacing * 4,
+      scy,
+      sr * 0.84,
+      enemyFacing === 1 ? -Math.PI * 0.35 : Math.PI * 0.65,
+      enemyFacing === 1 ? Math.PI * 0.35 : Math.PI * 1.35
+    );
     ctx.stroke();
     ctx.restore();
   }
@@ -4013,14 +4038,15 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const ccy = footY - spriteH * 0.45;
-    // Streaming amber-crimson speed wind-streaks flowing right behind leftward-charging enemy
+    // Streaming amber-crimson speed wind-streaks flowing behind `-enemyFacing`
     for (let i = 0; i < 4; i++) {
       const wp = (time * 3.8 + i * 0.25 + e.uid * 0.13) % 1;
       const sy = ccy - 18 + i * 12 + Math.sin(time * 10 + i) * 2;
-      const xStart = e.x - 14 + wp * 16;
+      const xStart = e.x + enemyFacing * (14 - wp * 16);
       const len = (24 + (i % 2) * 14) * (e.isBoss ? 1.3 : 1);
+      const xEnd = xStart - enemyFacing * len;
       const a = Math.sin(wp * Math.PI) * 0.82;
-      const wg = ctx.createLinearGradient(xStart, sy, xStart + len, sy);
+      const wg = ctx.createLinearGradient(xStart, sy, xEnd, sy);
       wg.addColorStop(0, `rgba(255, 240, 172, ${a})`);
       wg.addColorStop(0.55, `rgba(255, 146, 52, ${a * 0.72})`);
       wg.addColorStop(1, 'rgba(255, 92, 36, 0)');
@@ -4029,16 +4055,22 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(xStart, sy);
-      ctx.quadraticCurveTo(xStart + len * 0.5, sy - 3, xStart + len, sy);
+      ctx.quadraticCurveTo((xStart + xEnd) * 0.5, sy - 3, xEnd, sy);
       ctx.stroke();
     }
 
-    // Leading aerodynamic charge slipstream arc ahead of unit
+    // Leading aerodynamic charge slipstream arc ahead of unit (`+enemyFacing`)
     const coneA = 0.52 + 0.26 * Math.sin(time * 14 + e.uid);
     ctx.strokeStyle = `rgba(255, 214, 118, ${coneA})`;
     ctx.lineWidth = 1.9;
     ctx.beginPath();
-    ctx.arc(e.x - 10, ccy, e.isBoss ? 34 : 22, Math.PI * 0.72, Math.PI * 1.28);
+    ctx.arc(
+      e.x + enemyFacing * 10,
+      ccy,
+      e.isBoss ? 34 : 22,
+      enemyFacing === 1 ? -Math.PI * 0.28 : Math.PI * 0.72,
+      enemyFacing === 1 ? Math.PI * 0.28 : Math.PI * 1.28
+    );
     ctx.stroke();
     ctx.restore();
   }
@@ -4332,12 +4364,17 @@ export function drawStrategicOutpost(
     owner: 'neutral' | 'player' | 'enemy';
     label?: string;
   },
-  time: number
+  time: number,
+  showGranaryBonus = false
 ): void {
   const footY = outpost.y + 18;
   const pct = Math.min(1, Math.abs(outpost.progress) / 100);
   const leaningPlayer = outpost.owner === 'player' || (outpost.owner === 'neutral' && outpost.progress > 0);
   const leaningEnemy = outpost.owner === 'enemy' || (outpost.owner === 'neutral' && outpost.progress < 0);
+  const isContested =
+    (outpost.owner === 'neutral' && pct > 0.02) ||
+    (outpost.owner === 'player' && outpost.progress < 99) ||
+    (outpost.owner === 'enemy' && outpost.progress > -99);
 
   const ringColor = leaningPlayer
     ? '#4ee89a'
@@ -4398,8 +4435,18 @@ export function drawStrategicOutpost(
   }
   ctx.restore();
 
-  // Ground shadow under stone beacon pedestal & flagpole
-  drawGroundShadow(ctx, outpost.x, footY, 22, 8.5, 0.48);
+  // Grounded multi-layer stone-plinth contact AO shadow under beacon pedestal & flagpole
+  ctx.save();
+  const basePad = ctx.createRadialGradient(outpost.x, footY - 1, 6, outpost.x, footY - 1, 32);
+  basePad.addColorStop(0, 'rgba(32, 24, 16, 0.52)');
+  basePad.addColorStop(0.65, 'rgba(48, 38, 26, 0.24)');
+  basePad.addColorStop(1, 'rgba(48, 38, 26, 0)');
+  ctx.fillStyle = basePad;
+  ctx.beginPath();
+  ctx.ellipse(outpost.x, footY - 1, 32, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  drawGroundShadow(ctx, outpost.x, footY, 24, 9.2, 0.52);
 
   // 2. Tall weathered timber flagpole + live animated fluttering capture banner
   const poleX = outpost.x + 14;
@@ -4554,26 +4601,108 @@ export function drawStrategicOutpost(
   }
   ctx.restore();
 
-  // 4. Compact sculpted tactical status nameplate below outpost
-  const text =
+  // 4. Compact sculpted tactical status nameplate + ownership prefix + `+1粮仓` territory badge
+  const isEn = getLocale() === 'en-US';
+  const ownerPrefix =
+    outpost.owner === 'player'
+      ? isEn
+        ? 'Allied'
+        : '我方'
+      : outpost.owner === 'enemy'
+      ? isEn
+        ? 'Enemy'
+        : '敌方'
+      : isEn
+      ? 'Neutral'
+      : '无主';
+  const baseLabel =
     outpost.label ??
-    (outpost.owner === 'player' ? '汉军烽火台' : outpost.owner === 'enemy' ? '敌占烽火台' : '中立烽火台');
+    (outpost.owner === 'player'
+      ? isEn
+        ? 'Beacon'
+        : '烽火台'
+      : outpost.owner === 'enemy'
+      ? isEn
+        ? 'Beacon'
+        : '烽火台'
+      : isEn
+      ? 'Outpost'
+      : '烽火台');
+  const text = `${ownerPrefix} · ${baseLabel}`;
   ctx.save();
   ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
   ctx.textAlign = 'center';
   const tw = ctx.measureText(text).width + 12;
   const pillY = footY + 11;
-  ctx.fillStyle = 'rgba(16, 12, 8, 0.84)';
+  ctx.fillStyle = 'rgba(16, 12, 8, 0.88)';
   ctx.beginPath();
   ctx.roundRect(outpost.x - tw / 2, pillY - 7, tw, 14, 4);
   ctx.fill();
   ctx.strokeStyle = ringColor;
-  ctx.lineWidth = 1.1;
+  ctx.lineWidth = 1.15;
   ctx.stroke();
   ctx.fillStyle =
     outpost.owner === 'player' ? '#b8ffd8' : outpost.owner === 'enemy' ? '#ffb8c0' : '#eadfc8';
   ctx.textBaseline = 'middle';
   ctx.fillText(text, outpost.x, pillY + 0.5);
+
+  // Territory Granary Cap bonus pill (`🌾 +1粮仓` / `🌾 +1 Granary`) on 2D RTS strategic territory strongholds
+  if (showGranaryBonus) {
+    const bonusText =
+      outpost.owner === 'player'
+        ? isEn
+          ? '🌾 +1 Granary'
+          : '🌾 +1粮仓'
+        : outpost.owner === 'enemy'
+        ? isEn
+          ? '🌾 Enemy +1'
+          : '🌾 敌+1粮仓'
+        : isEn
+        ? '🌾 +1 Granary'
+        : '🌾 占领+1粮仓';
+    ctx.font = 'bold 9px "Microsoft YaHei", sans-serif';
+    const bw = ctx.measureText(bonusText).width + 10;
+    const bonusY = pillY + 14.5;
+    ctx.fillStyle =
+      outpost.owner === 'player'
+        ? 'rgba(16, 46, 30, 0.9)'
+        : outpost.owner === 'enemy'
+        ? 'rgba(54, 16, 20, 0.9)'
+        : 'rgba(34, 26, 14, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(outpost.x - bw / 2, bonusY - 6, bw, 12, 3.5);
+    ctx.fill();
+    ctx.strokeStyle =
+      outpost.owner === 'player'
+        ? 'rgba(255, 224, 118, 0.85)'
+        : outpost.owner === 'enemy'
+        ? 'rgba(255, 110, 120, 0.78)'
+        : 'rgba(232, 198, 126, 0.7)';
+    ctx.lineWidth = 0.95;
+    ctx.stroke();
+    ctx.fillStyle =
+      outpost.owner === 'player' ? '#ffe896' : outpost.owner === 'enemy' ? '#ffc4c4' : '#f2deb0';
+    ctx.fillText(bonusText, outpost.x, bonusY + 0.4);
+  }
+
+  // Live contested capture progress callout above brazier (`占领中 XX%`)
+  if (isContested && pct > 0.02) {
+    const capPct = Math.round(pct * 100);
+    const capLabel = isEn ? `Capturing ${capPct}%` : `争夺中 ${capPct}%`;
+    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+    const cw = ctx.measureText(capLabel).width + 10;
+    const cy = footY - 72 + Math.sin(time * 5.2 + outpost.x) * 1.4;
+    ctx.fillStyle = 'rgba(18, 12, 8, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(outpost.x - cw / 2, cy - 6.5, cw, 13, 3.5);
+    ctx.fill();
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.fillStyle = leaningPlayer ? '#b8ffd8' : leaningEnemy ? '#ffc2c8' : '#ffe8a8';
+    ctx.fillText(capLabel, outpost.x, cy + 0.4);
+  }
+
   ctx.textBaseline = 'alphabetic';
   ctx.restore();
 }
@@ -7027,6 +7156,14 @@ export function drawRivalHeroSprite(
   const heroName = h.name ?? def?.name ?? h.defId;
   const seed = h.uid ?? h.row * 37 + h.col * 19;
   const img = assets.get(`hero_${h.defId}` as AssetKey);
+  const rivalFacing = resolveUnitFacing(
+    seed + 2600000,
+    h.x,
+    time,
+    (h as { facing?: 1 | -1 }).facing,
+    undefined,
+    -1
+  );
 
   if (isGhost) {
     // Fog-of-War Memory (`fog === 1`): cyan-slate scouted hero intel silhouette
@@ -7043,7 +7180,7 @@ export function drawRivalHeroSprite(
 
     if (img) {
       ctx.globalAlpha = 0.38;
-      drawBottomAnchoredSprite(ctx, img, h.x, footY, 88, 94, -1, 1, 0);
+      drawBottomAnchoredSprite(ctx, img, h.x, footY, 88, 94, rivalFacing, 1, 0);
       ctx.globalAlpha = 1;
     }
 
@@ -7086,7 +7223,6 @@ export function drawRivalHeroSprite(
   ctx.stroke();
   ctx.restore();
 
-  const rivalFacing: 1 | -1 = (h as { facing?: 1 | -1 }).facing === 1 ? 1 : -1;
   const attackAnim = h.attackAnim ?? 0;
   const hitFlash = h.hitFlash ?? 0;
   const disabledTimer = h.disabledTimer ?? 0;
@@ -7319,14 +7455,14 @@ export function drawSpySprite(
   time: number
 ): void {
   const isEnemy = spy.faction === 'enemy';
-  const facing: 1 | -1 =
-    Math.abs(spy.targetX - spy.x) > 8
-      ? spy.targetX < spy.x
-        ? -1
-        : 1
-      : isEnemy
-      ? -1
-      : 1;
+  const facing = resolveUnitFacing(
+    spy.uid + 2400000,
+    spy.x,
+    time,
+    (spy as { facing?: 1 | -1 }).facing,
+    spy.targetX,
+    isEnemy ? -1 : 1
+  );
 
   // Enemy stealth infantry spies remain completely unseen until spotted by player hounds/watchtowers!
   if (isEnemy && spy.kind === 'scout_infantry' && spy.stealth && spy.detectionProgress <= 0.2) {
@@ -7824,7 +7960,7 @@ export function drawGuardHoundSprite(
   time: number
 ): void {
   const footY = hound.y + 13;
-  const isPlayer = hound.faction === 'player';
+  const isPlayer = (hound.side ?? hound.faction) === 'player';
   const isAlert = hound.barkTimer > 0 || hound.chasingSpyUid !== null;
   const gait = hound.phase * (isAlert ? 2.2 : 1.5) + time * (isAlert ? 13 : 8.2);
   const bob = Math.abs(Math.sin(gait)) * (isAlert ? 2.8 : 1.5);
@@ -7860,15 +7996,16 @@ export function drawGuardHoundSprite(
   ctx.restore();
 
   // Contact shadow & tiny sprint dust when chasing an intruder
+  const houndFacing: 1 | -1 = hound.facing === -1 ? -1 : 1;
   drawGroundShadow(ctx, hound.x, footY, 15, 5.2, 0.42);
   if (isAlert) {
-    drawFootDustPuffs(ctx, hound.x, footY, gait, hound.facing, 0.85, hound.uid, 0.68);
+    drawFootDustPuffs(ctx, hound.x, footY, gait, houndFacing, 0.85, hound.uid, 0.68);
   }
 
   // 2. Articulated 4-Legged Wolfhound Body
   ctx.save();
   ctx.translate(hound.x, footY);
-  ctx.scale(hound.facing, 1);
+  ctx.scale(houndFacing, 1);
 
   const drawPawLeg = (hipX: number, hipY: number, phaseOff: number, isFar: boolean) => {
     const s = Math.sin(gait + phaseOff);
@@ -7908,54 +8045,73 @@ export function drawGuardHoundSprite(
   ctx.quadraticCurveTo(-16, bodyY - 7 + wag * 0.5, -18.5, bodyY - 11 + wag);
   ctx.stroke();
 
-  // Muscular shaded brown-black wolfhound body + dark saddle coat
+  // Muscular shaded wolfhound coat: tawny-chestnut jade-gold (Player) vs dark iron-obsidian wolf (Enemy)
   const furGrad = ctx.createLinearGradient(-12, bodyY - 6, 12, bodyY + 5);
-  furGrad.addColorStop(0, '#855834');
-  furGrad.addColorStop(0.5, '#4e311c');
-  furGrad.addColorStop(1, '#1d120a');
+  if (isPlayer) {
+    furGrad.addColorStop(0, '#96653b');
+    furGrad.addColorStop(0.5, '#593820');
+    furGrad.addColorStop(1, '#24160c');
+  } else {
+    furGrad.addColorStop(0, '#4a4752');
+    furGrad.addColorStop(0.5, '#25242d');
+    furGrad.addColorStop(1, '#0d0d13');
+  }
   ctx.fillStyle = furGrad;
   ctx.beginPath();
   ctx.ellipse(0, bodyY, 12.2, 5.4, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Dark wolfhound dorsal saddle markings along spine
-  ctx.fillStyle = 'rgba(20, 13, 9, 0.65)';
+  // Armored war-hound lamellar saddle/back barding (Jade-Gold for player vs Forged Iron-Crimson for enemy)
+  ctx.fillStyle = isPlayer ? 'rgba(22, 68, 46, 0.72)' : 'rgba(54, 16, 22, 0.85)';
   ctx.beginPath();
-  ctx.ellipse(-1.5, bodyY - 2.4, 8.2, 2.6, 0, 0, Math.PI * 2);
+  ctx.ellipse(-1.2, bodyY - 2.1, 8.4, 2.9, 0, 0, Math.PI * 2);
   ctx.fill();
+  ctx.strokeStyle = isPlayer ? 'rgba(240, 206, 112, 0.68)' : 'rgba(182, 190, 204, 0.62)';
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
 
   // Near legs (in front of torso)
   drawPawLeg(-5.5, bodyY + 2.2, 0.85, false);
   drawPawLeg(8.5, bodyY + 2.2, 3.95, false);
 
-  // Faction Collar around wolfhound's neck: Emerald Jade / Sky-Cyan (Player) vs Crimson / Vivid Orange-Amber (Enemy)
+  // Faction Collar around wolfhound's neck: Emerald Jade-Gold (Player) vs Spiked Crimson-Iron (Enemy)
   ctx.strokeStyle = activeColorblindMode
     ? isPlayer
       ? '#38bdf8'
       : '#ff8c1a'
     : isPlayer
     ? '#38eb94'
-    : '#e8323e';
-  ctx.lineWidth = 3.2;
+    : '#e62e3d';
+  ctx.lineWidth = 3.4;
   ctx.beginPath();
   ctx.moveTo(8.0, bodyY - 4.8);
   ctx.lineTo(10.8, bodyY + 2.6);
   ctx.stroke();
   ctx.fillStyle = isPlayer ? '#ffd43b' : '#d2dae4';
   ctx.beginPath();
-  ctx.arc(10.6, bodyY + 2.2, 1.65, 0, Math.PI * 2);
+  ctx.arc(10.6, bodyY + 2.2, 1.7, 0, Math.PI * 2);
   ctx.fill();
+  if (!isPlayer) {
+    // Forged dark-iron collar spikes on enemy counter-recon hounds
+    ctx.fillStyle = '#c8d2de';
+    ctx.beginPath();
+    ctx.moveTo(8.2, bodyY - 4.6);
+    ctx.lineTo(6.8, bodyY - 6.8);
+    ctx.lineTo(9.4, bodyY - 4.4);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   // Alert Wolfhound Head, Upright Pointed Ears (`竖耳`) & Snout
   const headX = 12.8;
   const headY = bodyY - 5.2 + (isAlert ? -1.2 : 0);
-  ctx.fillStyle = '#5c3a21';
+  ctx.fillStyle = isPlayer ? '#633f24' : '#2a2933';
   ctx.beginPath();
   ctx.ellipse(headX, headY, 5.4, 4.1, -0.1, 0, Math.PI * 2);
   ctx.fill();
 
   // Snout + dark wet nose (+ open barking jaw when alert!)
-  ctx.fillStyle = '#3c2515';
+  ctx.fillStyle = isPlayer ? '#3e2616' : '#181820';
   ctx.beginPath();
   ctx.moveTo(headX + 3.0, headY - 2.0);
   ctx.lineTo(headX + 9.2, headY - 0.8);
@@ -7963,13 +8119,13 @@ export function drawGuardHoundSprite(
   ctx.lineTo(headX + 2.6, headY + 2.6);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = '#140e0a';
+  ctx.fillStyle = '#100d0b';
   ctx.beginPath();
   ctx.arc(headX + 9.0, headY - 0.4, 1.25, 0, Math.PI * 2);
   ctx.fill();
 
   // Two pointed upright wolfhound ears
-  ctx.fillStyle = '#2a180d';
+  ctx.fillStyle = isPlayer ? '#2a180d' : '#15141c';
   ctx.beginPath();
   ctx.moveTo(headX - 3.2, headY - 2.8);
   ctx.lineTo(headX - 4.4, headY - 8.6);
@@ -7983,10 +8139,16 @@ export function drawGuardHoundSprite(
   ctx.closePath();
   ctx.fill();
 
-  // Keen amber eye
-  ctx.fillStyle = isAlert ? '#ffe066' : '#f2b852';
+  // Keen eye (warm amber on player war hounds, glowing crimson-amber on enemy predator hounds)
+  ctx.fillStyle = isPlayer
+    ? isAlert
+      ? '#ffe066'
+      : '#f2b852'
+    : isAlert
+    ? '#ff5248'
+    : '#e84848';
   ctx.beginPath();
-  ctx.arc(headX + 2.2, headY - 1.2, 0.95, 0, Math.PI * 2);
+  ctx.arc(headX + 2.2, headY - 1.2, 1.0, 0, Math.PI * 2);
   ctx.fill();
 
   // Barking acoustic soundwave arcs radiating out from snout!
@@ -8049,6 +8211,380 @@ export function drawGuardHoundSprite(
     ctx.fillRect(hound.x - bw * 0.5 + 0.5, footY - 25.5, (bw - 1) * Math.max(0, hound.hp / Math.max(1, hound.maxHp)), 3);
   }
 
+  ctx.restore();
+}
+
+/**
+ * Renders a Three Kingdoms Grand Strategy Sovereign (`👑 我方主公` / `👑 敌方主公`, v3.5.0 Capture-the-Sovereign):
+ * - Dignified royal portrait composite (`hero_liubei` for Allied Sovereign, `hero_caocao` for Enemy Sovereign) honoring `facing`
+ * - Imperial Dragon Battle Banner (`龙旗`), Golden-Jade / Crimson-Obsidian Royal Canopy Aura (`华盖圣光`),
+ *   and protective Guard Barrier Dome when `status === 'guarded'`
+ * - Urgent expanding crimson-gold distress ripples when `underAttackTimer > 0`
+ * - Dramatic pulsing `⛓ 生擒中 XX%` circular 2.5D capture ring & status pill when `vulnerable` / `capturing` / `captured`!
+ */
+export function drawSovereignSprite(
+  ctx: CanvasRenderingContext2D,
+  sovereign: SovereignUnit,
+  time: number
+): void {
+  const isPlayer = sovereign.side === 'player';
+  const facing: 1 | -1 = sovereign.facing === -1 ? -1 : 1;
+  const footY = sovereign.y + 32;
+  const isEn = getLocale() === 'en-US';
+  const hpPct = Math.max(0, Math.min(1, sovereign.hp / Math.max(1, sovereign.maxHp)));
+  const rawCap = Math.max(0, sovereign.captureProgress || 0);
+  const capRatio =
+    sovereign.status === 'captured'
+      ? 1
+      : rawCap > 1
+      ? Math.min(1, rawCap / 100)
+      : Math.min(1, rawCap);
+  const capPct = Math.round(capRatio * 100);
+  const isVulnerable =
+    sovereign.status === 'vulnerable' ||
+    sovereign.status === 'capturing' ||
+    sovereign.status === 'captured';
+  const isUnderAttack = sovereign.underAttackTimer > 0 || sovereign.status === 'capturing';
+
+  const primaryCol = activeColorblindMode
+    ? isPlayer
+      ? '#38bdf8'
+      : '#ff8c1a'
+    : isPlayer
+    ? '#4ee89a'
+    : '#ff4858';
+  const goldCol = '#ffd452';
+
+  // 1. Grounded shadow & dark-gold depth contrast halo
+  drawGroundShadow(ctx, sovereign.x, footY, 34, 12.5, 0.54);
+  drawHeroDepthContrastHalo(ctx, sovereign.x, footY, true);
+
+  // 2. Royal Imperial Ground Emblem (Rotating 8-petal Golden-Jade / Crimson-Obsidian Seal)
+  ctx.save();
+  const auraPulse = 0.68 + 0.32 * Math.sin(time * 4.4 + sovereign.uid);
+  const auraRx = 42;
+  const auraRy = 16;
+  const gAura = ctx.createRadialGradient(sovereign.x, footY - 2, 6, sovereign.x, footY - 2, auraRx * 1.18);
+  if (isPlayer) {
+    gAura.addColorStop(0, `rgba(255, 232, 136, ${0.34 * auraPulse})`);
+    gAura.addColorStop(0.58, activeColorblindMode ? `rgba(56, 189, 248, ${0.26 * auraPulse})` : `rgba(56, 224, 148, ${0.26 * auraPulse})`);
+    gAura.addColorStop(1, 'rgba(32, 160, 108, 0)');
+  } else {
+    gAura.addColorStop(0, `rgba(255, 198, 96, ${0.28 * auraPulse})`);
+    gAura.addColorStop(0.58, activeColorblindMode ? `rgba(255, 140, 26, ${0.28 * auraPulse})` : `rgba(218, 36, 56, ${0.3 * auraPulse})`);
+    gAura.addColorStop(1, 'rgba(130, 12, 24, 0)');
+  }
+  ctx.fillStyle = gAura;
+  ctx.beginPath();
+  ctx.ellipse(sovereign.x, footY - 2, auraRx * 1.18, auraRy * 1.18, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Rotating 8-point imperial throne ring flat on battlefield ground
+  ctx.save();
+  ctx.translate(sovereign.x, footY - 2);
+  ctx.scale(1, auraRy / auraRx);
+  ctx.rotate(time * 0.45 * (isPlayer ? 1 : -1));
+  ctx.strokeStyle = isPlayer ? 'rgba(255, 224, 118, 0.78)' : 'rgba(255, 116, 98, 0.8)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.arc(0, 0, auraRx, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = primaryCol;
+  ctx.globalAlpha = 0.52;
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.arc(0, 0, auraRx * 0.78, 0, Math.PI * 2);
+  ctx.stroke();
+
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI * 2) / 8;
+    ctx.fillStyle = i % 2 === 0 ? goldCol : primaryCol;
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * auraRx * 0.9, Math.sin(a) * auraRx * 0.9, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // 3. Urgent Expanding Distress Shockwave Ripples when Sovereign is under attack or being captured!
+  if (isUnderAttack) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let k = 0; k < 2; k++) {
+      const rp = (time * 1.65 + k * 0.5) % 1;
+      const rx = 36 + rp * 44;
+      const ry = 13 + rp * 16;
+      const ra = Math.sin(rp * Math.PI) * 0.88;
+      ctx.strokeStyle = k === 0 ? `rgba(255, 72, 72, ${ra})` : `rgba(255, 214, 96, ${ra * 0.85})`;
+      ctx.lineWidth = 2.6 - rp * 1.2;
+      ctx.beginPath();
+      ctx.ellipse(sovereign.x, footY - 2, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 4. Dramatic Pulsing 2.5D Circular Capture Ring (`vulnerable` / `capturing` / `captured`)
+  if (isVulnerable) {
+    const capPulse = 0.65 + 0.35 * Math.sin(time * 9.5);
+    ctx.save();
+    ctx.translate(sovereign.x, footY - 2);
+    ctx.scale(1, 0.39);
+
+    // Dark recessed capture ring track
+    ctx.strokeStyle = 'rgba(18, 8, 8, 0.78)';
+    ctx.lineWidth = 7.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 52, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Dashed amber vulnerability boundary
+    ctx.strokeStyle = `rgba(255, 198, 78, ${0.58 * capPulse})`;
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -time * 32;
+    ctx.beginPath();
+    ctx.arc(0, 0, 52, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Active radial capture progress sweep (-PI/2 clockwise) + luminous glow tip
+    if (capRatio > 0.005) {
+      // Soft radial capture heat glow underneath Sovereign
+      const capGlow = ctx.createRadialGradient(0, 0, 12, 0, 0, 56);
+      capGlow.addColorStop(0, isPlayer ? `rgba(255, 68, 82, ${0.12 + capRatio * 0.24})` : `rgba(255, 222, 92, ${0.12 + capRatio * 0.24})`);
+      capGlow.addColorStop(1, 'rgba(255, 160, 60, 0)');
+      ctx.fillStyle = capGlow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 56, 0, Math.PI * 2);
+      ctx.fill();
+
+      const endAng = -Math.PI / 2 + capRatio * Math.PI * 2;
+      ctx.strokeStyle = isPlayer ? '#ff4d5a' : '#ffe066';
+      ctx.lineWidth = 6.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, 52, -Math.PI / 2, endAng);
+      ctx.stroke();
+
+      // Luminous leading-edge capture spark bead
+      ctx.fillStyle = '#fff9d6';
+      ctx.beginPath();
+      ctx.arc(Math.cos(endAng) * 52, Math.sin(endAng) * 52, 4.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // 5. Tall Gilded Imperial Dragon Battle Banner (`龙旗`) behind trailing shoulder (`-facing`)
+  ctx.save();
+  const poleX = sovereign.x - facing * 24;
+  const poleTopY = footY - 122;
+  const poleGrad = ctx.createLinearGradient(poleX - 1.5, 0, poleX + 2, 0);
+  poleGrad.addColorStop(0, '#c89e48');
+  poleGrad.addColorStop(0.5, '#6b471c');
+  poleGrad.addColorStop(1, '#2c190a');
+  ctx.fillStyle = poleGrad;
+  ctx.fillRect(poleX - 1.6, poleTopY, 3.2, 96);
+
+  // Carved gilded bronze dragon finial orb atop imperial standard
+  ctx.fillStyle = '#ffe588';
+  ctx.beginPath();
+  ctx.arc(poleX, poleTopY - 2, 3.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#9e681c';
+  ctx.lineWidth = 1.0;
+  ctx.stroke();
+
+  drawFlutteringPennant(
+    ctx,
+    poleX - facing * 1.2,
+    poleTopY + 3,
+    34,
+    18,
+    (-facing) as 1 | -1,
+    time,
+    sovereign.uid * 1.37,
+    isPlayer ? '#104c34' : '#3a0e18',
+    isPlayer ? '#28a86c' : '#b82234',
+    '#ffe484'
+  );
+
+  // Subtle sunlit silk banner wave sheen accent gliding along dragon pennant fold
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const foldWave = Math.sin(time * 6.4 + sovereign.uid * 1.37) * 2.4;
+  const silkG = ctx.createLinearGradient(
+    poleX - facing * 2,
+    poleTopY + 9,
+    poleX - facing * 28,
+    poleTopY + 12 + foldWave
+  );
+  silkG.addColorStop(0, 'rgba(255, 246, 198, 0.55)');
+  silkG.addColorStop(0.55, 'rgba(255, 218, 120, 0.25)');
+  silkG.addColorStop(1, 'rgba(255, 218, 120, 0)');
+  ctx.strokeStyle = silkG;
+  ctx.lineWidth = 1.45;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(poleX - facing * 3, poleTopY + 9);
+  ctx.quadraticCurveTo(
+    poleX - facing * 16,
+    poleTopY + 6 + foldWave * 0.6,
+    poleX - facing * 29,
+    poleTopY + 12 + foldWave
+  );
+  ctx.stroke();
+  ctx.restore();
+  ctx.restore();
+
+  // 6. Photorealistic Royal Sovereign Figure (`hero_liubei` / `hero_caocao`) honoring `facing`
+  const img = assets.get((isPlayer ? 'hero_liubei' : 'hero_caocao') as AssetKey);
+  const breath = Math.sin(time * 2.8 + sovereign.uid);
+  const atkPulse =
+    sovereign.attackTimer > 0 && sovereign.attackTimer < 0.25
+      ? Math.sin((1 - sovereign.attackTimer / 0.25) * Math.PI)
+      : 0;
+  const lungeX = facing * atkPulse * 6.5;
+
+  if (img) {
+    drawBottomAnchoredSprite(
+      ctx,
+      img,
+      sovereign.x + lungeX,
+      footY,
+      102,
+      110,
+      facing * (1 - breath * 0.01),
+      1 + breath * 0.016,
+      facing * atkPulse * 0.07
+    );
+  } else {
+    // Dignified imperial robe fallback while asset preloads
+    ctx.save();
+    ctx.fillStyle = isPlayer ? '#1d6b47' : '#6c1624';
+    ctx.beginPath();
+    ctx.roundRect(sovereign.x - 16, footY - 68, 32, 66, 8);
+    ctx.fill();
+    ctx.strokeStyle = goldCol;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Warm sunlit imperial rim-light + floating royal canopy shimmer (`华盖圣光`)
+  drawHeroSunRimAccent(ctx, sovereign.x, footY, true, time, sovereign.uid);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const canopyY = footY - 96;
+  const cg = ctx.createRadialGradient(sovereign.x, canopyY, 3, sovereign.x, canopyY, 34);
+  cg.addColorStop(0, `rgba(255, 240, 168, ${0.34 * auraPulse})`);
+  cg.addColorStop(0.55, isPlayer ? `rgba(76, 232, 160, ${0.18 * auraPulse})` : `rgba(255, 86, 78, ${0.2 * auraPulse})`);
+  cg.addColorStop(1, 'rgba(255, 196, 72, 0)');
+  ctx.fillStyle = cg;
+  ctx.beginPath();
+  ctx.ellipse(sovereign.x, canopyY, 34, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Protective Imperial Guard Barrier Dome while `status === 'guarded'`
+  if (sovereign.status === 'guarded') {
+    const shA = 0.34 + 0.16 * Math.sin(time * 3.8 + sovereign.uid);
+    ctx.strokeStyle = isPlayer ? `rgba(148, 255, 206, ${shA})` : `rgba(255, 178, 128, ${shA})`;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(sovereign.x, footY - 48, 44, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.stroke();
+  }
+
+  // Hit flash rim glow
+  if (sovereign.hitFlash > 0) {
+    const fg = ctx.createRadialGradient(sovereign.x, footY - 48, 4, sovereign.x, footY - 48, 44);
+    fg.addColorStop(0, 'rgba(255, 224, 178, 0.62)');
+    fg.addColorStop(1, 'rgba(255, 76, 56, 0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.arc(sovereign.x, footY - 48, 44, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // 7. Royal Nameplate (`👑 我方主公` / `👑 敌方主公`), Gold-Framed HP Bar & Live Capture Pill!
+  const barW = 78;
+  const bx = sovereign.x - barW * 0.5;
+  const by = Math.max(32, footY - 114);
+
+  ctx.save();
+  const titlePrefix = isPlayer
+    ? isEn
+      ? '👑 Allied Lord'
+      : '👑 我方主公'
+    : isEn
+    ? '👑 Enemy Lord'
+    : '👑 敌方主公';
+  const cleanName = sovereign.name && !sovereign.name.includes('主公') ? ` · ${sovereign.name}` : '';
+  const nameLabel = `${titlePrefix}${cleanName}`;
+  ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(nameLabel).width + 14;
+  ctx.fillStyle = isPlayer ? 'rgba(12, 34, 24, 0.92)' : 'rgba(42, 10, 16, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(sovereign.x - tw * 0.5, by - 18, tw, 15.5, 4.5);
+  ctx.fill();
+  ctx.strokeStyle = isUnderAttack ? '#ff5858' : goldCol;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.fillStyle = '#fff3c4';
+  ctx.fillText(nameLabel, sovereign.x, by - 10);
+
+  // Gold-framed Sovereign HP Bar
+  ctx.fillStyle = 'rgba(10, 6, 4, 0.94)';
+  ctx.fillRect(bx - 1.5, by - 1, barW + 3, 9);
+  ctx.strokeStyle = goldCol;
+  ctx.lineWidth = 1.1;
+  ctx.strokeRect(bx - 1.5, by - 1, barW + 3, 9);
+  const hpGrad = ctx.createLinearGradient(bx, by, bx + barW, by);
+  if (isPlayer) {
+    hpGrad.addColorStop(0, activeColorblindMode ? '#0284c7' : '#1fa866');
+    hpGrad.addColorStop(1, activeColorblindMode ? '#38bdf8' : '#6ef5a8');
+  } else {
+    hpGrad.addColorStop(0, activeColorblindMode ? '#c25100' : '#b81d34');
+    hpGrad.addColorStop(1, activeColorblindMode ? '#ff922b' : '#ff5264');
+  }
+  ctx.fillStyle = hpGrad;
+  ctx.fillRect(bx, by + 0.5, barW * hpPct, 6);
+
+  // Dramatic Capture / Vulnerability Status Pill above nameplate!
+  if (isVulnerable) {
+    const capText =
+      sovereign.status === 'captured'
+        ? isEn
+          ? '⛓ Captured!'
+          : '⛓ 主公已被生擒!'
+        : sovereign.status === 'capturing' || capPct > 0
+        ? isEn
+          ? `⛓ Capturing ${capPct}%`
+          : `⛓ 生擒中 ${capPct}%`
+        : isEn
+        ? '⚠ Exposed · Capturable!'
+        : '⚠ 护卫溃散 · 可生擒!';
+    const pulseY = Math.sin(time * 8.5) * 1.8;
+    ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
+    const cw = ctx.measureText(capText).width + 14;
+    const cy = Math.max(14, by - 31 + pulseY);
+    ctx.fillStyle = isPlayer ? 'rgba(116, 14, 22, 0.95)' : 'rgba(66, 38, 6, 0.95)';
+    ctx.beginPath();
+    ctx.roundRect(sovereign.x - cw * 0.5, cy - 8, cw, 16, 4.5);
+    ctx.fill();
+    ctx.strokeStyle = isPlayer ? '#ff6b6b' : '#ffe066';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#fff5cc';
+    ctx.fillText(capText, sovereign.x, cy + 0.4);
+  }
+  ctx.textBaseline = 'alphabetic';
   ctx.restore();
 }
 

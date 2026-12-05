@@ -661,9 +661,8 @@ canvas.addEventListener('pointerup', (ev) => {
     }
   }
 
-  // v3.2 2D RTS: 1-tap friendly soldier selects nearby same-type squad effortlessly on mobile!
+  // v3.5 All-Mode RTS: 1-tap friendly soldier selects nearby same-type squad effortlessly on mobile!
   if (
-    game.isRts2DMap() &&
     !game.selection &&
     !game.activeCommanderSkill &&
     game.repositionHeroUid === null &&
@@ -768,7 +767,8 @@ window.addEventListener('keydown', (ev) => {
   if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'a') {
     ev.preventDefault();
     const count = game.selectAllFieldArmy();
-    if (count > 0 && game.isRts2DMap()) {
+    game.inspect = null;
+    if (count > 0) {
       game.armAttackMove();
     }
     return;
@@ -784,7 +784,8 @@ window.addEventListener('keydown', (ev) => {
     if (cls) {
       ev.preventDefault();
       const count = game.selectArmyByClass(cls, { focusCamera: true });
-      if (count > 0 && game.isRts2DMap()) {
+      game.inspect = null;
+      if (count > 0) {
         game.armAttackMove();
       }
     }
@@ -879,7 +880,7 @@ function loop(ts: number): void {
         game.repositionHeroUid === null &&
         game.rallyPlacementClass === null &&
         !game.attackMoveArmed &&
-        !(game.isRts2DMap() && game.getTotalSelectedArmyCount().total > 0) &&
+        !(game.getTotalSelectedArmyCount().total > 0) &&
         !game.inspect
       ) {
         const smooth = 1 - Math.exp(-2.6 * dt);

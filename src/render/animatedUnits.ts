@@ -1000,15 +1000,15 @@ export function drawArticulatedHumanoid(
     ctx.scale(1 - idleBreath * 0.5, 1 + idleBreath);
 
     // Outer transform already applies `ctx.scale(facing, 1)`, so local `+X` ALWAYS points in `facing`!
-    // Therefore, PNGs whose artwork natively faces LEFT (`nativeFacing === -1`) MUST be flipped
-    // unconditionally (`ctx.scale(-1, 1)`) so local `+X` aligns with their weapon/face forward direction;
-    // PNGs natively facing RIGHT (`+1`) need NO extra flip!
+    // Native-LEFT PNGs (`nativeFacing === -1`) are flipped unconditionally (`ctx.scale(-1, 1)`) so their
+    // face/weapon aligns with local `+X`. Placing the PNG at `drawX = -hipNormX * drawW` puts pixel
+    // `u = hipNormX` at exact `localX = 0`, which stays invariant (`-0 === 0`) under `ctx.scale(-1, 1)`!
     const nativeFacing = getAssetNativeFacing(assetKey);
-    const offsetX = (0.5 - hipNormX) * drawW;
+    const drawX = -hipNormX * drawW;
     if (nativeFacing === -1) {
       ctx.scale(-1, 1);
     }
-    ctx.drawImage(cutout, -drawW / 2 + offsetX, -drawH, drawW, drawH);
+    ctx.drawImage(cutout, drawX, -drawH, drawW, drawH);
     ctx.restore();
   }
 

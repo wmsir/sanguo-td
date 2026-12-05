@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Sanguo Frontline TD v3.4.0 — Studio Automated Regression Test Suite
+ * Sanguo Frontline TD v3.5.0 — Studio Automated Regression Test Suite
  *
  * Zero external dependencies beyond Node built-ins + Vite's installed esbuild.
  * Runs headless verification of Save v1->v2 migration, 24 Steam achievements & VDF parity,
@@ -8,8 +8,10 @@
  * espionage/formations/quick-commands/barracks toggle, land/water ship physics invariants,
  * accessibility guards, Steam Store PNG dimensions, zero forbidden legacy terms,
  * procedural 2D sea-bound 12x20 irregular historical continents, random unknown spawn peninsulas,
- * unified Hero+Soldier RTS army controls, symmetric Human & AI fog-of-war scout discovery,
- * Barracks->Engineer prerequisite, per-class army selection, and live directional facing.
+ * unified Hero+Soldier RTS army controls across ALL modes, symmetric Human & AI fog-of-war scout discovery,
+ * Barracks->Engineer/Scout/Hound prerequisite, per-class army selection, zero-moonwalk facing,
+ * PC camera min-zoom floor, Territory Granary Cap, Capture-the-Sovereign, symmetric counter-recon,
+ * and 24-track per-stage arcade action BGM.
  */
 
 import assert from 'node:assert/strict';
@@ -201,6 +203,8 @@ function buildEngineBundle() {
     export * from './src/data/campaigns.ts';
     export * from './src/data/devMapGenerator.ts';
     export * from './src/data/siegeScenarios.ts';
+    export * from './src/engine/audio.ts';
+    export * from './src/engine/rivalAi.ts';
     export * from './src/engine/storage.ts';
     export * from './src/i18n/index.ts';
     export * from './src/platform/steamBridge.ts';
@@ -338,7 +342,7 @@ async function main() {
     }
   }
 
-  console.log('\n=== Sanguo Frontline TD v3.4.0 — Studio Automated Regression Suite ===\n');
+  console.log('\n=== Sanguo Frontline TD v3.5.0 — Studio Automated Regression Suite ===\n');
 
   try {
     const mod = await import(pathToFileURL(tmpBundle).href);
@@ -624,6 +628,31 @@ async function main() {
         'Expected rival decoy fortifications seeded in Development Mode'
       );
 
+      // v3.5 Barracks prerequisite: construct Tier-1 Barracks first to unlock scouts, hounds & training toggle
+      let buildCell = null;
+      for (let r = 0; r < engine.gridRows && !buildCell; r++) {
+        for (let c = 0; c < engine.gridCols && !buildCell; c++) {
+          if (r === engine.playerCitadelPos.row && c === engine.playerCitadelPos.col) continue;
+          const tile = engine.tiles[r]?.[c];
+          if (
+            tile &&
+            tile.playable !== false &&
+            tile.terrain === 'plain' &&
+            tile.occupantKind === 'none' &&
+            engine.isInPlayerBuildZone(r, c)
+          ) {
+            buildCell = { r, c };
+          }
+        }
+      }
+      assert.ok(buildCell, 'Could not find open build-zone plain tile near playerCitadelPos for barracks');
+      engine.selection = { kind: 'building', id: 'barracks' };
+      assert.equal(engine.placeOnTile(buildCell.r, buildCell.c), true, 'Failed to place Tier-1 barracks');
+      const barracks = engine.buildings.find(
+        (b) => b.defId === 'barracks' && b.row === buildCell.r && b.col === buildCell.c
+      );
+      assert.ok(barracks && barracks.level === 1, 'Expected Tier-1 barracks instance');
+
       // Dual scouts: scout_cavalry & scout_infantry
       assert.equal(engine.deployScout('scout_cavalry', 1), true, 'deployScout(scout_cavalry) failed');
       assert.equal(engine.deployScout('scout_infantry', 3), true, 'deployScout(scout_infantry) failed');
@@ -664,29 +693,6 @@ async function main() {
       assert.equal(engine.troopStates.cavalry.rallyCol, rallyTarget.col);
 
       // Tier-1 Barracks training preference toggle ('cavalry') spawns cavalry at Tier 1
-      let buildCell = null;
-      for (let r = 0; r < engine.gridRows && !buildCell; r++) {
-        for (let c = 0; c < engine.gridCols && !buildCell; c++) {
-          if (r === engine.playerCitadelPos.row && c === engine.playerCitadelPos.col) continue;
-          const tile = engine.tiles[r]?.[c];
-          if (
-            tile &&
-            tile.playable !== false &&
-            tile.terrain === 'plain' &&
-            tile.occupantKind === 'none' &&
-            engine.isInPlayerBuildZone(r, c)
-          ) {
-            buildCell = { r, c };
-          }
-        }
-      }
-      assert.ok(buildCell, 'Could not find open build-zone plain tile near playerCitadelPos for barracks');
-      engine.selection = { kind: 'building', id: 'barracks' };
-      assert.equal(engine.placeOnTile(buildCell.r, buildCell.c), true, 'Failed to place Tier-1 barracks');
-      const barracks = engine.buildings.find(
-        (b) => b.defId === 'barracks' && b.row === buildCell.r && b.col === buildCell.c
-      );
-      assert.ok(barracks && barracks.level === 1, 'Expected Tier-1 barracks instance');
       assert.equal(engine.setBarracksTrainPref(barracks.uid, 'cavalry'), true);
       assert.equal(barracks.trainPref, 'cavalry');
 
@@ -1284,7 +1290,11 @@ async function main() {
         'Defend-base order must steer army back toward playerCitadelPos'
       );
 
-      // Discover enemy base by sending a scout onto enemyCitadelPos & verify focus-attack order
+      // Build Barracks first (v3.5 prerequisite) then dispatch scout to discover enemyCitadelPos & verify focus-attack order
+      assert.ok(spawnSlots.length >= 3, 'Need open build-zone slot for barracks before scout dispatch');
+      engine.selection = { kind: 'building', id: 'barracks' };
+      assert.equal(engine.placeOnTile(spawnSlots[2].r, spawnSlots[2].c), true, 'Failed to place barracks before scout');
+      engine.selectAllFieldArmy();
       assert.equal(engine.deployScout('scout_cavalry', engine.enemyCitadelPos.row), true);
       const scout = engine.spies.find((s) => s.kind === 'scout_cavalry');
       assert.ok(scout);
@@ -1398,7 +1408,26 @@ async function main() {
         'sendRaid must return false while enemyBaseDiscovered === false'
       );
 
-      // Scout discovers enemy citadel -> raid cards unlock immediately
+      // Build Barracks first (v3.5 prerequisite), then dispatch scout to discover enemy citadel -> raid cards unlock immediately
+      let s11BarracksSpot = null;
+      for (let r = 0; r < engine.gridRows && !s11BarracksSpot; r++) {
+        for (let c = 0; c < engine.gridCols && !s11BarracksSpot; c++) {
+          if (r === engine.playerCitadelPos.row && c === engine.playerCitadelPos.col) continue;
+          const tile = engine.tiles[r]?.[c];
+          if (
+            tile &&
+            tile.playable !== false &&
+            tile.terrain === 'plain' &&
+            tile.occupantKind === 'none' &&
+            engine.isInPlayerBuildZone(r, c)
+          ) {
+            s11BarracksSpot = { r, c };
+          }
+        }
+      }
+      assert.ok(s11BarracksSpot, 'Suite 11b: missing open build-zone plain tile for barracks');
+      engine.selection = { kind: 'building', id: 'barracks' };
+      assert.equal(engine.placeOnTile(s11BarracksSpot.r, s11BarracksSpot.c), true, 'Suite 11b: failed to place barracks');
       assert.equal(engine.deployScout('scout_cavalry', engine.enemyCitadelPos.row), true);
       const pScout = engine.spies.find((s) => s.faction === 'player');
       assert.ok(pScout);
@@ -2112,6 +2141,539 @@ async function main() {
 
       return `7 sea-bound 12x20 maps (${totalDeepSeaVerified} deep_sea, >=65% edges, 100% BFS, 0 void steps), Barracks->Engineer lifecycle + classic compat, 5 class selections & E/W directional facing verified`;
     });
+
+    // ------------------------------------------------------------------
+    // 13. v3.5.0 Zero-Moonwalk, PC Zoom Floor, All-Mode RTS, Barracks->Scout/Hound,
+    //     Territory Granary Cap, Capture-the-Sovereign, Counter-Recon & 24-Track BGM
+    // ------------------------------------------------------------------
+    await runCheck(
+      '13. v3.5.0 Zero-Moonwalk, Zoom Floor, All-Mode RTS, Granary Cap, Sovereign Capture, Counter-Recon & 24-Track BGM',
+      () => {
+        const findOpenBuildPlainCells = (count = 6) => {
+          const out = [];
+          for (let r = 0; r < engine.gridRows && out.length < count; r++) {
+            for (let c = 0; c < engine.gridCols && out.length < count; c++) {
+              if (r === engine.playerCitadelPos.row && c === engine.playerCitadelPos.col) continue;
+              const tile = engine.tiles[r]?.[c];
+              if (
+                tile &&
+                tile.playable !== false &&
+                tile.terrain === 'plain' &&
+                tile.occupantKind === 'none' &&
+                engine.isInPlayerBuildZone(r, c)
+              ) {
+                out.push({ r, c });
+              }
+            }
+          }
+          return out;
+        };
+
+        // 13a. Zero-Moonwalk Facing Under Dense Crowd & Knockback + Classic 5-Row All-Mode RTS
+        engine.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'hanzhong_basin',
+          devMapSeed: 0x3501
+        });
+        engine.systemPaused = false;
+        engine.paused = false;
+        engine.enemies = [];
+        engine.rivalHeroes = [];
+        engine.rivalBuildings = [];
+        engine.guardHounds = [];
+        engine.spies = [];
+        engine.heroes = [];
+        engine.allies = [];
+
+        let corridor = null;
+        for (let r = 1; r < engine.gridRows - 1 && !corridor; r++) {
+          let runStart = -1;
+          for (let c = 1; c < engine.gridCols - 1; c++) {
+            const t = engine.tiles[r][c];
+            const openDry =
+              t &&
+              t.playable !== false &&
+              t.terrain !== 'water' &&
+              t.terrain !== 'mountain' &&
+              t.occupantKind === 'none';
+            if (openDry) {
+              if (runStart < 0) runStart = c;
+              if (c - runStart + 1 >= 5) {
+                corridor = { row: r, westCol: runStart, eastCol: c };
+                break;
+              }
+            } else {
+              runStart = -1;
+            }
+          }
+        }
+        assert.ok(corridor, '13a: expected >= 5-tile horizontal playable corridor');
+        const westPt = engine.cellCenter(corridor.row, corridor.westCol);
+        const eastPt = engine.cellCenter(corridor.row, corridor.eastCol);
+
+        // Spawn dense 12-soldier pack tightly stacked at westPt -> march East (ZERO moonwalk flips!)
+        for (let k = 0; k < 12; k++) {
+          const kind = k % 2 === 0 ? 'footman' : 'cavalry';
+          engine.spawnAllyUnit(kind, corridor.row, westPt.x + (k % 3) * 2, 1, westPt.y + ((k % 4) - 1.5) * 2);
+        }
+        for (const a of engine.allies) a.facing = -1;
+        engine.selectAllFieldArmy();
+        engine.issueArmyMoveOrder(eastPt.x, eastPt.y, 'move');
+        for (let f = 0; f < 18; f++) {
+          engine.update(0.05);
+          if (f >= 2) {
+            for (const a of engine.allies) {
+              if (a.hp > 0) {
+                assert.equal(a.facing, 1, `13a East dense crowd frame ${f}: ally#${a.uid} moonwalked facing=${a.facing}`);
+              }
+            }
+          }
+        }
+        assert.ok(
+          engine.allies.every((a) => a.x > westPt.x + 25 && a.facing === 1),
+          '13a: all 12 densely packed soldiers must march East facing +1'
+        );
+
+        // Stack all 12 at eastPt -> march West (ZERO moonwalk flips!)
+        for (let k = 0; k < engine.allies.length; k++) {
+          const a = engine.allies[k];
+          a.x = eastPt.x - (k % 3) * 2;
+          a.y = eastPt.y + ((k % 4) - 1.5) * 2;
+          a.facing = 1;
+        }
+        engine.selectAllFieldArmy();
+        engine.issueArmyMoveOrder(westPt.x, westPt.y, 'move');
+        for (let f = 0; f < 18; f++) {
+          engine.update(0.05);
+          if (f >= 2) {
+            for (const a of engine.allies) {
+              if (a.hp > 0) {
+                assert.equal(a.facing, -1, `13a West dense crowd frame ${f}: ally#${a.uid} moonwalked facing=${a.facing}`);
+              }
+            }
+          }
+        }
+        assert.ok(
+          engine.allies.every((a) => a.x < eastPt.x - 25 && a.facing === -1),
+          '13a: all 12 densely packed soldiers must march West facing -1'
+        );
+
+        // Knockback immunity: ally engaging enemy on its right stays facing === 1 even after being knocked left
+        engine.allies = [];
+        engine.enemies = [];
+        engine.spawnAllyUnit('footman', corridor.row, westPt.x + 120, 1, westPt.y);
+        engine.spawnEnemy('infantry', corridor.row);
+        const kbAlly = engine.allies[0];
+        const kbEnemy = engine.enemies[0];
+        kbAlly.facing = 1;
+        kbEnemy.x = kbAlly.x + 28;
+        kbEnemy.y = kbAlly.y;
+        kbEnemy.row = corridor.row;
+        kbAlly.x -= 14; // simulated knockback push opposite to facing
+        engine.update(0.05);
+        assert.equal(kbAlly.facing, 1, '13a: knockback push while fighting target on right must not flip facing to -1');
+
+        // Classic 5-row Defense Mode All-Mode Mouse+Keyboard RTS + E/W facing obedience
+        const hulaoCamp = mod.CAMPAIGNS.find((c) => c.id === 'hulao');
+        assert.ok(hulaoCamp);
+        engine.startCampaign(hulaoCamp, false);
+        engine.systemPaused = false;
+        engine.paused = false;
+        engine.grain = 5000;
+        engine.iron = 2500;
+        engine.techLevel = 3;
+        engine.enemies = [];
+        engine.allies = [];
+        engine.heroes = [];
+
+        const classicSlots = [];
+        for (let c = engine.gridCols - 2; c >= 2 && classicSlots.length < 2; c--) {
+          const t = engine.tiles[2]?.[c];
+          if (t && t.terrain === 'plain' && t.occupantKind === 'none' && engine.isInPlayerBuildZone(2, c)) {
+            classicSlots.push({ r: 2, c });
+          }
+        }
+        assert.equal(classicSlots.length, 2, '13a: need 2 legal mid-lane plain tiles on hulao');
+        engine.selection = { kind: 'hero', id: 'guanyu' };
+        assert.equal(engine.placeOnTile(classicSlots[0].r, classicSlots[0].c), true, 'Failed to place guanyu on hulao');
+        engine.selection = { kind: 'hero', id: 'zhangfei' };
+        assert.equal(engine.placeOnTile(classicSlots[1].r, classicSlots[1].c), true, 'Failed to place zhangfei on hulao');
+        const midY = engine.cellCenter(2, classicSlots[0].c).y;
+        const startX = engine.cellCenter(2, classicSlots[0].c).x;
+        engine.spawnAllyUnit('cavalry', 2, startX, 1, midY);
+        engine.spawnAllyUnit('footman', 2, startX + 24, 1, midY);
+
+        assert.equal(engine.isRts2DMap(), false);
+        assert.equal(engine.selectAllFieldArmy(), 4, 'Classic Defense selectAllFieldArmy must grab heroes + soldiers');
+        assert.equal(engine.selectArmyByClass('cavalry'), 1, 'Classic Defense selectArmyByClass(cavalry) failed');
+        assert.equal(engine.selectArmyByClass('heroes'), 2, 'Classic Defense selectArmyByClass(heroes) failed');
+        assert.equal(engine.selectAllFieldArmy(), 4);
+        assert.equal(engine.saveCustomSquad(1), 4, 'Classic Defense saveCustomSquad(1) failed');
+        engine.clearSquadSelection();
+        assert.equal(engine.recallCustomSquad(1), 4, 'Classic Defense recallCustomSquad(1) failed');
+
+        // Classic Westward Defend-Base / Attack-Move -> units move West & face -1
+        const classicBeforeWest = engine.heroes.map((h) => h.x);
+        assert.ok(engine.commandSelectedArmyDefendBase() >= 4, 'Classic Defense commandSelectedArmyDefendBase failed');
+        for (let f = 0; f < 28; f++) engine.update(0.05);
+        assert.ok(
+          engine.heroes.every((h, idx) => h.x < classicBeforeWest[idx] - 25 && h.facing === -1),
+          'Classic Defense heroes must march West facing -1 on Shift+D defend_base'
+        );
+        assert.ok(
+          engine.allies.every((a) => a.x < startX - 25 && a.facing === -1),
+          'Classic Defense soldiers must march West facing -1 on Shift+D defend_base'
+        );
+
+        // Hold (G) & Stance Toggle (V) & Per-Class Quick Order (T)
+        assert.ok(engine.commandSelectedArmyHold() >= 4);
+        assert.ok(engine.heroes.every((h) => h.cmdMode === 'hold'));
+        const toggledStance = engine.cycleSelectedArmyStance();
+        assert.ok(
+          toggledStance === 'guard' || toggledStance === 'assault',
+          `Classic Defense cycleSelectedArmyStance() returned ${toggledStance}`
+        );
+        engine.triggerTroopQuickOrder('cavalry');
+
+        // Classic Eastward Assault (K) -> never fog-blocked in non-fog classic mode; units march East & face +1
+        const classicBeforeEast = engine.heroes.map((h) => h.x);
+        const allyBeforeEast = engine.allies.map((a) => a.x);
+        assert.ok(engine.commandSelectedArmyAssaultEnemy() >= 4, 'Classic Defense K assault must work without fog discovery');
+        for (let f = 0; f < 28; f++) engine.update(0.05);
+        assert.ok(
+          engine.heroes.some((h, idx) => h.x > classicBeforeEast[idx] + 25 && h.facing === 1),
+          'Classic Defense heroes must advance East facing +1 on K assault'
+        );
+        assert.ok(
+          engine.allies.some((a, idx) => a.x > allyBeforeEast[idx] + 25 && a.facing === 1),
+          'Classic Defense soldiers must advance East facing +1 on K assault'
+        );
+
+        // 13b. PC Camera Min-Zoom Floor (0.72 in 2D RTS, 0.80 in Classic 5-row, max 1.45)
+        assert.equal(engine.getMinCameraZoom(), 0.8, 'Classic 5-row min zoom floor must be 0.80');
+        engine.setCameraZoom(0.2, 640, 280, true);
+        assert.ok(engine.cameraZoom >= 0.8 && engine.targetZoom >= 0.8, 'Classic setCameraZoom(0.2) breached 0.80 floor');
+        engine.zoomCameraBy(0.25);
+        assert.ok(engine.targetZoom >= 0.8, 'Classic zoomCameraBy(0.25) breached 0.80 floor');
+        engine.toggleCameraOverview();
+        assert.ok(engine.targetZoom >= 0.8, 'Classic toggleCameraOverview() breached 0.80 floor');
+
+        engine.startDevelopmentMode('ai', 'normal', { devMapArchetype: 'guandu_bend', devMapSeed: 0x3502 });
+        assert.equal(engine.getMinCameraZoom(), 0.72, '2D RTS min zoom floor must be 0.72');
+        engine.setCameraZoom(0.2, 640, 280, true);
+        assert.ok(engine.cameraZoom >= 0.72 && engine.targetZoom >= 0.72, '2D RTS setCameraZoom(0.2) breached 0.72 floor');
+        engine.zoomCameraBy(0.25);
+        assert.ok(engine.targetZoom >= 0.72, '2D RTS zoomCameraBy(0.25) breached 0.72 floor');
+        engine.toggleCameraOverview();
+        assert.ok(engine.targetZoom >= 0.72, '2D RTS toggleCameraOverview() breached 0.72 floor');
+        engine.setCameraZoom(3.5, 640, 280, true);
+        assert.ok(engine.cameraZoom <= 1.45 + 1e-6 && engine.targetZoom <= 1.45 + 1e-6, 'Camera max zoom must clamp at 1.45');
+
+        // 13c. Barracks Prerequisite for Scouts (C), Spies (I) & Guard Hounds (B)
+        engine.systemPaused = false;
+        engine.paused = false;
+        engine.grain = 5000;
+        engine.iron = 2500;
+        engine.techLevel = 3;
+        assert.equal(engine.hasPlayerBarracks(), false);
+        assert.equal(engine.getCounterReconSnapshot().playerHounds, 0, 'Dev Mode must start with 0 player Guard Hounds');
+        assert.equal(engine.canDeployScout('scout_cavalry').ok, false);
+        assert.equal(engine.canDeployScout('scout_cavalry').requiresBarracks, true);
+        assert.equal(engine.deployScout('scout_cavalry'), false);
+        assert.equal(engine.canDeployScout('scout_infantry').ok, false);
+        assert.equal(engine.canDeployScout('scout_infantry').requiresBarracks, true);
+        assert.equal(engine.deployScout('scout_infantry'), false);
+        assert.equal(engine.canDeployPlayerHound().ok, false);
+        assert.equal(engine.canDeployPlayerHound().requiresBarracks, true);
+        assert.equal(engine.deployPlayerHound(), false);
+
+        const campSpots = findOpenBuildPlainCells(6);
+        assert.ok(campSpots.length >= 5, '13c/d: expected >= 5 open plain cells in player build zone');
+        engine.selection = { kind: 'building', id: 'barracks' };
+        assert.equal(engine.placeOnTile(campSpots[0].r, campSpots[0].c), true);
+        const brks = engine.getPlayerBarracks()[0];
+        assert.ok(brks);
+
+        assert.equal(engine.canDeployScout('scout_cavalry').ok, true);
+        assert.equal(engine.canDeployScout('scout_infantry').ok, true);
+        assert.equal(engine.canDeployPlayerHound().ok, true);
+        assert.equal(engine.deployScout('scout_cavalry'), true);
+        assert.equal(engine.deployScout('scout_infantry'), true);
+        assert.equal(engine.deployPlayerHound(), true);
+
+        const cavSc = engine.spies.find((s) => s.faction === 'player' && s.kind === 'scout_cavalry');
+        const infSc = engine.spies.find((s) => s.faction === 'player' && s.kind === 'scout_infantry');
+        const pHound = engine.guardHounds.find((h) => (h.side ?? h.faction) === 'player');
+        assert.ok(cavSc && infSc && pHound, 'All 3 recon/counter-recon units must spawn after Barracks');
+        assert.ok(Math.hypot(cavSc.x - brks.x, cavSc.y - brks.y) <= 130, 'Cavalry scout must spawn near Barracks');
+        assert.ok(Math.hypot(infSc.x - brks.x, infSc.y - brks.y) <= 130, 'Stealth spy must spawn near Barracks');
+        assert.ok(Math.hypot(pHound.x - brks.x, pHound.y - brks.y) <= 130, 'Guard hound must spawn near Barracks');
+
+        // Selling sole Barracks immediately re-locks Scout/Spy/Hound deployment
+        assert.equal(engine.sellBuilding(brks.uid), true);
+        engine.scoutCavCooldown = 0;
+        engine.spyCooldown = 0;
+        engine.houndCooldown = 0;
+        assert.equal(engine.canDeployScout('scout_cavalry').requiresBarracks, true);
+        assert.equal(engine.canDeployScout('scout_infantry').requiresBarracks, true);
+        assert.equal(engine.canDeployPlayerHound().requiresBarracks, true);
+        assert.equal(engine.deployScout('scout_cavalry'), false);
+        assert.equal(engine.deployScout('scout_infantry'), false);
+        assert.equal(engine.deployPlayerHound(), false);
+
+        // 13d. Territory-Based Granary Cap (3 base -> capture 1 territory outpost -> 4 max!)
+        assert.ok(
+          engine.outposts.length >= 4 && engine.outposts.length <= 5,
+          `Expected 4..5 territory outposts on 12x20 map, got ${engine.outposts.length}`
+        );
+        const capInit = engine.getGranaryCapInfo();
+        assert.equal(capInit.baseCap, 3);
+        assert.equal(capInit.maxCap, 3);
+        assert.equal(capInit.current, 0);
+        assert.equal(capInit.canBuildMore, true);
+
+        const granarySpots = findOpenBuildPlainCells(5);
+        assert.ok(granarySpots.length >= 4, 'Need >= 4 open build-zone cells for Granary Cap test');
+        for (let g = 0; g < 3; g++) {
+          engine.selection = { kind: 'building', id: 'granary' };
+          assert.equal(engine.placeOnTile(granarySpots[g].r, granarySpots[g].c), true, `Granary #${g + 1} failed`);
+        }
+        const capFull = engine.getGranaryCapInfo();
+        assert.equal(capFull.current, 3);
+        assert.equal(capFull.maxCap, 3);
+        assert.equal(capFull.canBuildMore, false);
+        assert.equal(engine.canPlaceBuilding('granary').ok, false, '4th granary must be blocked at base cap 3');
+        engine.selection = { kind: 'building', id: 'granary' };
+        assert.equal(engine.placeOnTile(granarySpots[3].r, granarySpots[3].c), false, 'placeOnTile must refuse 4th granary');
+
+        // Capture neutral outpost #0 using a player hero -> raises Granary Cap from 3 to 4!
+        const targetOp = engine.outposts[0];
+        engine.enemies = [];
+        engine.selection = { kind: 'hero', id: 'guanyu' };
+        assert.equal(engine.placeOnTile(granarySpots[4].r, granarySpots[4].c), true);
+        const capHero = engine.heroes.find((h) => h.defId === 'guanyu');
+        assert.ok(capHero);
+        capHero.cmdMode = 'hold';
+        for (let step = 0; step < 60 && targetOp.owner !== 'player'; step++) {
+          capHero.x = targetOp.x;
+          capHero.y = targetOp.y;
+          engine.update(0.15);
+        }
+        assert.equal(targetOp.owner, 'player', 'Player hero holding outpost must capture territory');
+        const capExpanded = engine.getGranaryCapInfo();
+        assert.equal(capExpanded.capturedTerritories, 1);
+        assert.equal(capExpanded.territoryBonus, 1);
+        assert.equal(capExpanded.maxCap, 4);
+        assert.equal(capExpanded.canBuildMore, true);
+        engine.selection = { kind: 'building', id: 'granary' };
+        assert.equal(engine.placeOnTile(granarySpots[3].r, granarySpots[3].c), true, '4th granary must succeed after capturing 1 territory');
+        assert.equal(engine.getGranaryCapInfo().current, 4);
+        assert.equal(mod.computeAiGranaryCap(1, 99), 4, 'Symmetric AI granary cap must never exceed 3 + captured');
+
+        // 13e. Capture-the-Sovereign Objective (Citadel 0 HP exposes Sovereign; capture triggers Victory / Defeat)
+        engine.startDevelopmentMode('ai', 'normal', { devMapArchetype: 'chibi_shoals', devMapSeed: 0x3505 });
+        engine.systemPaused = false;
+        engine.paused = false;
+        engine.grain = 5000;
+        engine.iron = 2500;
+        engine.techLevel = 3;
+
+        assert.ok(engine.playerSovereign && engine.enemySovereign, 'Both Sovereigns must exist in 2D RTS');
+        assert.equal(engine.playerSovereign.maxHp, 1800);
+        assert.equal(engine.enemySovereign.maxHp, 1800);
+        assert.equal(engine.playerSovereign.status, 'guarded');
+        assert.equal(engine.enemySovereign.status, 'guarded');
+
+        // Enemy Citadel hitting 0 HP exposes Enemy Sovereign in 'vulnerable' WITHOUT premature victory
+        engine.enemyFortressHp = 0;
+        engine.update(0.05);
+        assert.equal(engine.outcome, 'playing', 'Citadel 0 HP must NOT prematurely end match before Sovereign capture');
+        assert.equal(engine.enemySovereign.status, 'vulnerable', 'Enemy Sovereign must become vulnerable when Citadel HP === 0');
+
+        // Place 2 player heroes within capture radius of Enemy Sovereign -> captureProgress 0 -> 1 -> Victory!
+        engine.enemies = [];
+        engine.rivalHeroes = [];
+        engine.rivalBuildings = [];
+        const sovHeroSpots = findOpenBuildPlainCells(2);
+        engine.selection = { kind: 'hero', id: 'zhaoyun' };
+        assert.equal(engine.placeOnTile(sovHeroSpots[0].r, sovHeroSpots[0].c), true);
+        engine.selection = { kind: 'hero', id: 'guanyu' };
+        assert.equal(engine.placeOnTile(sovHeroSpots[1].r, sovHeroSpots[1].c), true);
+        let sawCapturing = false;
+        for (let step = 0; step < 65 && engine.outcome === 'playing'; step++) {
+          for (const h of engine.heroes) {
+            h.x = engine.enemySovereign.x + 28;
+            h.y = engine.enemySovereign.y;
+            h.hp = h.maxHp;
+            h.cmdMode = 'hold';
+          }
+          engine.update(0.1);
+          if (engine.enemySovereign.status === 'capturing' && engine.enemySovereign.captureProgress > 0) {
+            sawCapturing = true;
+          }
+        }
+        assert.equal(sawCapturing, true, 'Enemy Sovereign must transition through capturing status');
+        assert.equal(engine.enemySovereign.status, 'captured', 'Enemy Sovereign must reach captured');
+        assert.equal(engine.outcome, 'won', 'Capturing Enemy Sovereign must immediately trigger Victory');
+
+        // Symmetric Player Sovereign capture -> immediate Defeat!
+        engine.startDevelopmentMode('ai', 'normal', { devMapArchetype: 'jiange_gorge', devMapSeed: 0x3506 });
+        engine.systemPaused = false;
+        engine.paused = false;
+        engine.heroes = [];
+        engine.allies = [];
+        engine.buildings = [];
+        engine.enemies = [];
+        engine.ownHp = 0;
+        engine.update(0.05);
+        assert.equal(engine.outcome, 'playing', 'Player Citadel 0 HP must expose Player Sovereign without premature defeat');
+        assert.equal(engine.playerSovereign.status, 'vulnerable');
+
+        engine.spawnEnemy('infantry', engine.playerCitadelPos.row);
+        engine.spawnEnemy('infantry', engine.playerCitadelPos.row);
+        for (let step = 0; step < 80 && engine.outcome === 'playing'; step++) {
+          for (const e of engine.enemies) {
+            e.x = engine.playerSovereign.x + 28;
+            e.y = engine.playerSovereign.y;
+            e.hp = e.maxHp;
+            e.aiRole = 'assault';
+          }
+          engine.update(0.1);
+        }
+        assert.equal(engine.playerSovereign.status, 'captured', 'Player Sovereign must reach captured');
+        assert.equal(engine.outcome, 'lost', 'Capturing Player Sovereign must immediately trigger Defeat');
+
+        // 13f. Symmetric Recon <-> Counter-Recon (Lv.2 Watchtower 220px reveal, Player Hound +60 coin bounty, Enemy Hound intercept)
+        engine.startDevelopmentMode('ai', 'normal', { devMapArchetype: 'yiling_forests', devMapSeed: 0x3507 });
+        engine.systemPaused = false;
+        engine.paused = false;
+        engine.grain = 5000;
+        engine.iron = 2500;
+        engine.techLevel = 3;
+        const crSpots = findOpenBuildPlainCells(3);
+        engine.selection = { kind: 'building', id: 'barracks' };
+        assert.equal(engine.placeOnTile(crSpots[0].r, crSpots[0].c), true);
+        engine.selection = { kind: 'building', id: 'arrow_tower' };
+        assert.equal(engine.placeOnTile(crSpots[1].r, crSpots[1].c), true);
+        const watchtower = engine.buildings.find((b) => b.defId === 'arrow_tower');
+        assert.ok(watchtower);
+        watchtower.level = 2;
+        assert.equal(engine.deployPlayerHound(), true);
+
+        const crSnap0 = engine.getCounterReconSnapshot();
+        assert.ok(crSnap0.playerHounds >= 1, 'Expected >= 1 player hound in CounterReconSnapshot');
+        assert.ok(crSnap0.enemyHounds >= 1, 'Expected >= 1 enemy hound in CounterReconSnapshot');
+        assert.equal(crSnap0.watchtowerCount, 1, 'Expected watchtowerCount === 1 for Lv.2 arrow_tower');
+
+        // Lv.2 Watchtower 220px auto-reveal of stealth enemy spy
+        const stealthSpy = {
+          uid: 995501,
+          kind: 'scout_infantry',
+          faction: 'enemy',
+          row: watchtower.row,
+          x: watchtower.x + 120,
+          y: watchtower.y,
+          targetX: watchtower.x,
+          targetY: watchtower.y,
+          hp: 120,
+          maxHp: 120,
+          speed: 110,
+          visionTiles: 2.5,
+          stealth: true,
+          detectionProgress: 0,
+          infiltrated: false,
+          lifeTimer: 30,
+          phase: 0,
+          facing: -1
+        };
+        engine.spies.push(stealthSpy);
+        engine.update(0.05);
+        assert.equal(stealthSpy.stealth, false, 'Lv.2 arrow_tower must immediately reveal stealth enemy spy within 220px');
+        assert.equal(stealthSpy.detectionProgress, 1);
+
+        // Player Guard Hound captures enemy spy -> playerInterceptKills++ & +60 coins bounty!
+        const playerHound = engine.guardHounds.find((h) => (h.side ?? h.faction) === 'player');
+        assert.ok(playerHound);
+        const coinsBeforeBounty = engine.coins;
+        stealthSpy.x = playerHound.x + 14;
+        stealthSpy.y = playerHound.y;
+        engine.update(0.05);
+        assert.ok(
+          engine.getCounterReconSnapshot().playerInterceptKills >= 1,
+          'Player Guard Hound must increment playerInterceptKills on spy capture'
+        );
+        assert.ok(
+          engine.coins >= coinsBeforeBounty + 60,
+          `Expected >= +60 coin bounty on scout intercept (before=${coinsBeforeBounty}, after=${engine.coins})`
+        );
+
+        // Symmetric Enemy Guard Hound captures unescorted player spy -> enemyInterceptKills++!
+        const enemyHound = engine.guardHounds.find((h) => (h.side ?? h.faction) === 'enemy');
+        assert.ok(enemyHound, 'Expected enemy counter-recon Guard Hound');
+        const midOp = engine.outposts[0];
+        enemyHound.x = midOp.x;
+        enemyHound.y = midOp.y;
+        enemyHound.row = midOp.row;
+        const lonePlayerSpy = {
+          uid: 995502,
+          kind: 'scout_infantry',
+          faction: 'player',
+          row: midOp.row,
+          x: midOp.x + 14,
+          y: midOp.y,
+          targetX: engine.enemyCitadelPos.x,
+          targetY: engine.enemyCitadelPos.y,
+          hp: 120,
+          maxHp: 120,
+          speed: 110,
+          visionTiles: 3.0,
+          stealth: true,
+          detectionProgress: 0,
+          infiltrated: false,
+          lifeTimer: 30,
+          phase: 0,
+          facing: 1
+        };
+        engine.spies.push(lonePlayerSpy);
+        for (let f = 0; f < 5 && engine.getCounterReconSnapshot().enemyInterceptKills < 1; f++) {
+          engine.update(0.05);
+        }
+        assert.ok(
+          engine.getCounterReconSnapshot().enemyInterceptKills >= 1,
+          'Enemy Guard Hound must symmetrically intercept lone player spy and increment enemyInterceptKills'
+        );
+
+        // 13g. 24-Track Per-Stage Contra-Style BGM Distinctness
+        assert.equal(mod.BGM_THEME_LIST.length, 24, `Expected 24 BGM tracks, got ${mod.BGM_THEME_LIST.length}`);
+        for (const theme of mod.BGM_THEME_LIST) {
+          const label = mod.BGM_THEME_LABELS[theme];
+          assert.ok(typeof label === 'string' && label.trim().length > 0, `Missing BGM label for ${theme}`);
+          for (const fp of FORBIDDEN_PATTERNS) {
+            assert.ok(!fp.regex.test(label), `Forbidden term in BGM label[${theme}]`);
+          }
+        }
+        const resolvedStageTracks = [
+          mod.resolveStageBgmTheme({ mode: 'title' }),
+          mod.resolveStageBgmTheme({ mode: 'trial' }),
+          mod.resolveStageBgmTheme({ mode: 'pvp' }),
+          ...['hulao', 'bowang', 'changban', 'chibi', 'sandbox', 'endless'].map((campaignId) =>
+            mod.resolveStageBgmTheme({ mode: 'defense', campaignId })
+          ),
+          ...['hefei_215', 'chencang_228', 'fancheng_219', 'xicheng_228'].map((siegeId) =>
+            mod.resolveStageBgmTheme({ mode: 'siege', siegeId })
+          ),
+          ...mod.CONCRETE_DEV_MAP_ARCHETYPES.map((devArchetype) =>
+            mod.resolveStageBgmTheme({ mode: 'development', devArchetype })
+          )
+        ];
+        assert.equal(
+          new Set(resolvedStageTracks).size,
+          resolvedStageTracks.length,
+          `Every stage/siege/dev-map must map to a distinct BGM track (got ${new Set(resolvedStageTracks).size}/${resolvedStageTracks.length})`
+        );
+
+        return `dense-crowd 0-moonwalk + classic 5-row RTS, 0.72/0.80 zoom floor, Barracks->Scout/Hound gate, 3->4 Granary Cap, Sovereign Win/Loss, Watchtower/Hound counter-recon & 24-track (${resolvedStageTracks.length} unique stages) BGM verified`;
+      }
+    );
   } finally {
     try {
       fs.rmSync(tmpBundle, { force: true });

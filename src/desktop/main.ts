@@ -372,14 +372,12 @@ function handleCanvasDoubleActivate(worldX: number, worldY: number): boolean {
     game.upgradeBuilding(ent.building.uid);
     return true;
   }
-  if (game.isRts2DMap()) {
-    const ally = game.getAllyAtWorld(worldX, worldY);
-    if (ally) {
-      const cls = ally.kind === 'cavalry' ? 'cavalry' : 'infantry';
-      const cnt = game.selectArmyByClass(cls);
-      if (cnt > 0) {
-        return true;
-      }
+  const ally = game.getAllyAtWorld(worldX, worldY);
+  if (ally) {
+    const cls = ally.kind === 'cavalry' ? 'cavalry' : 'infantry';
+    const cnt = game.selectArmyByClass(cls);
+    if (cnt > 0) {
+      return true;
     }
   }
   const cell = game.worldToCell(worldX, worldY);
@@ -584,7 +582,7 @@ canvas.addEventListener('pointerup', (ev) => {
         const pos = clientToStage(ev.clientX, ev.clientY);
         if (pos) {
           const world = stageToWorld(pos);
-          if (game.isRts2DMap() && game.getTotalSelectedArmyCount().total > 0) {
+          if (game.getTotalSelectedArmyCount().total > 0) {
             game.issueArmyTargetOrder(world.x, world.y);
           } else {
             const toggled = game.toggleHeroStanceAtPoint(world.x, world.y);
@@ -623,8 +621,8 @@ canvas.addEventListener('pointerup', (ev) => {
     const rect = game.marqueeRect;
     game.marqueeRect = null;
     if (rect) {
-      const count = game.selectHeroesInWorldRect(rect.startX, rect.startY, rect.curX, rect.curY);
-      if (game.isRts2DMap() && count > 0) {
+      const count = game.selectUnitsInWorldRect(rect.startX, rect.startY, rect.curX, rect.curY);
+      if (count > 0) {
         const sel = game.getTotalSelectedArmyCount();
         const label =
           sel.heroes > 0 && sel.allies > 0
@@ -632,9 +630,7 @@ canvas.addEventListener('pointerup', (ev) => {
             : sel.heroes > 0
             ? `${sel.heroes}名将`
             : `${sel.allies}士兵`;
-        game.showToast(`🎖 已选 ${label} — 右键地图进军/集火 · G固守 · Shift+D回防！`, 2.5);
-      } else if (count >= 2) {
-        game.showToast(`🎖 已框选 ${count} 位名将 — 按 G 固守 / X 突击 / Shift+F1~F3 存编队！`, 2.4);
+        game.showToast(`🎖 已选 ${label} — 右键地图进军/集火 · G固守 · K冲锋 · Shift+D回防！`, 2.5);
       }
     }
     syncCanvasCursor();
@@ -716,7 +712,7 @@ canvas.addEventListener('contextmenu', (ev) => {
   ev.preventDefault();
 });
 
-// Mouse Wheel: Smooth Cursor-Anchored Free Zoom (0.22x..4.00x) | Shift+Wheel or Horizontal Trackpad Pans Camera
+// Mouse Wheel: Smooth Cursor-Anchored Zoom (clamped cleanly to game.getMinCameraZoom()..1.45) | Shift+Wheel Pans
 canvas.addEventListener(
   'wheel',
   (ev) => {
@@ -726,13 +722,13 @@ canvas.addEventListener(
 
     if (ev.shiftKey || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) {
       const panDelta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
-      game.panCamera((panDelta * 1.15) / Math.max(0.25, game.cameraZoom));
+      game.panCamera((panDelta * 1.15) / Math.max(game.getMinCameraZoom(), game.cameraZoom));
       return;
     }
 
     const pos = clientToStage(ev.clientX, ev.clientY) ?? { x: VIEW_W / 2, y: STAGE_H / 2 };
     const zoomFactor = ev.deltaY < 0 ? 1.14 : 1 / 1.14;
-    game.zoomBy(zoomFactor, pos.x, pos.y);
+    game.zoomCameraBy(zoomFactor, pos.x, pos.y);
   },
   { passive: false }
 );
@@ -785,9 +781,8 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
 
-  // Customizable Troop Hotkeys F4 / F5 / F6 in Development Mode
+  // Customizable Troop Hotkeys F4 / F5 / F6 (All Modes!)
   if (
-    game.isDualBaseMode() &&
     (ev.code === 'F4' || ev.code === 'F5' || ev.code === 'F6') &&
     Object.values(game.troopConfigs).some((c) => c.hotkey === ev.code)
   ) {
@@ -803,52 +798,50 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
 
-  // 2D RTS Army Hotkeys (checked BEFORE WASD pan & 1..9 cards so Ctrl+A / Alt+1..4 / Shift+A / Shift+D never conflict!)
-  if (game.isRts2DMap()) {
-    if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
-      if (ev.code === 'Digit1' || ev.key === '1') {
-        ev.preventDefault();
-        game.selectArmyByClass('cavalry');
-        syncCanvasCursor();
-        return;
-      }
-      if (ev.code === 'Digit2' || ev.key === '2') {
-        ev.preventDefault();
-        game.selectArmyByClass('infantry');
-        syncCanvasCursor();
-        return;
-      }
-      if (ev.code === 'Digit3' || ev.key === '3') {
-        ev.preventDefault();
-        game.selectArmyByClass('ranged');
-        syncCanvasCursor();
-        return;
-      }
-      if (ev.code === 'Digit4' || ev.key === '4') {
-        ev.preventDefault();
-        game.selectArmyByClass('heroes');
-        syncCanvasCursor();
-        return;
-      }
-    }
-    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.code === 'KeyA') {
+  // All-Mode RTS Army Hotkeys (checked BEFORE WASD pan & 1..9 cards so Ctrl+A / Alt+1..4 / Shift+A / Shift+D never conflict!)
+  if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+    if (ev.code === 'Digit1' || ev.key === '1') {
       ev.preventDefault();
-      game.selectAllFieldArmy();
+      game.selectArmyByClass('cavalry');
       syncCanvasCursor();
       return;
     }
-    if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.code === 'KeyA') {
+    if (ev.code === 'Digit2' || ev.key === '2') {
       ev.preventDefault();
-      game.armAttackMove();
+      game.selectArmyByClass('infantry');
       syncCanvasCursor();
       return;
     }
-    if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.code === 'KeyD') {
+    if (ev.code === 'Digit3' || ev.key === '3') {
       ev.preventDefault();
-      game.commandArmyDefendBase();
+      game.selectArmyByClass('ranged');
       syncCanvasCursor();
       return;
     }
+    if (ev.code === 'Digit4' || ev.key === '4') {
+      ev.preventDefault();
+      game.selectArmyByClass('heroes');
+      syncCanvasCursor();
+      return;
+    }
+  }
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.code === 'KeyA') {
+    ev.preventDefault();
+    game.selectAllFieldArmy();
+    syncCanvasCursor();
+    return;
+  }
+  if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.code === 'KeyA') {
+    ev.preventDefault();
+    game.armAttackMove();
+    syncCanvasCursor();
+    return;
+  }
+  if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.code === 'KeyD') {
+    ev.preventDefault();
+    game.commandArmyDefendBase();
+    syncCanvasCursor();
+    return;
   }
 
   // 2D Camera Pan Keys (WASD / Arrow Keys — kept 100% intact for non-modified presses!)
@@ -896,11 +889,11 @@ window.addEventListener('keydown', (ev) => {
     sound.playClick();
   } else if (ev.key === '+' || ev.key === '=' || ev.code === 'NumpadAdd') {
     ev.preventDefault();
-    game.zoomBy(1.14);
+    game.zoomCameraBy(1.14);
     sound.playClick();
   } else if (ev.key === '-' || ev.key === '_' || ev.code === 'NumpadSubtract') {
     ev.preventDefault();
-    game.zoomBy(1 / 1.14);
+    game.zoomCameraBy(1 / 1.14);
     sound.playClick();
   } else if (ev.key === ' ') {
     ev.preventDefault();
@@ -917,7 +910,7 @@ window.addEventListener('keydown', (ev) => {
     if (ev.shiftKey && game.inspect?.kind === 'hero') {
       game.startRepositionHero(game.inspect.uid);
     } else {
-      game.toggleOverviewZoom();
+      game.toggleCameraOverview();
       sound.playClick();
     }
   } else if (ev.key === 'c' || ev.key === 'C') {
@@ -933,13 +926,15 @@ window.addEventListener('keydown', (ev) => {
       game.deployPlayerHound();
     }
   } else if (ev.key === 'p' || ev.key === 'P') {
-    if (game.isDualBaseMode()) {
-      game.cycleFormationPreset();
-    }
+    game.cycleFormationPreset();
   } else if (ev.key === 'n' || ev.key === 'N') {
     game.callNextWaveEarly();
   } else if (ev.key === 'v' || ev.key === 'V') {
-    game.castSiegeTactic();
+    if (game.gameMode === 'siege') {
+      game.castSiegeTactic();
+    } else {
+      game.cycleSelectedArmyStance();
+    }
   } else if (ev.key === 'u' || ev.key === 'U') {
     if (game.inspect?.kind === 'building') {
       game.upgradeBuilding(game.inspect.uid);
@@ -950,14 +945,14 @@ window.addEventListener('keydown', (ev) => {
     hud.cycleDockTab();
     sound.playClick();
   } else if (ev.key === 'g' || ev.key === 'G' || ev.key === 'z' || ev.key === 'Z') {
-    if (game.isRts2DMap() && game.getTotalSelectedArmyCount().total > 0) {
+    if (game.getTotalSelectedArmyCount().total > 0) {
       game.commandSelectedArmyHold();
     } else {
       game.setSelectedHeroesStance('guard');
     }
   } else if (ev.key === 'x' || ev.key === 'X') {
-    if (game.isRts2DMap() && game.getTotalSelectedArmyCount().total > 0) {
-      game.commandArmyAssaultEnemyBase();
+    if (game.getTotalSelectedArmyCount().total > 0) {
+      game.commandSelectedArmyAssaultEnemy();
     } else {
       game.setSelectedHeroesStance('assault');
     }
@@ -975,17 +970,15 @@ window.addEventListener('keydown', (ev) => {
     game.centerCameraOnWorldX(game.getFrontlineWorldX());
     sound.playClick();
   } else if (ev.key === 'k' || ev.key === 'K') {
-    game.jumpToEnemyBase();
-    sound.playClick();
+    if (game.getTotalSelectedArmyCount().total > 0) {
+      game.commandSelectedArmyAssaultEnemy();
+    } else {
+      game.jumpToEnemyBase();
+      sound.playClick();
+    }
   } else if (!ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key >= '1' && ev.key <= '9') {
     hud.selectSlotByIndex(Number(ev.key) - 1);
-  } else if (
-    !ev.ctrlKey &&
-    !ev.altKey &&
-    !ev.metaKey &&
-    ev.key.length === 1 &&
-    game.isDualBaseMode()
-  ) {
+  } else if (!ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.key.length === 1) {
     game.executeTroopHotkey(ev.key.toUpperCase());
   }
 });
@@ -1052,7 +1045,7 @@ function loop(ts: number): void {
   }
 
   try {
-    // Smooth 2D keyboard camera panning (works even while paused, adapts to 0.22x..4.00x free zoom!)
+    // Smooth 2D keyboard camera panning (works even while paused, adapts to comfortable 0.72x..1.45x / 0.80x..1.45x zoom!)
     if (!hud.isTitleVisible()) {
       const panSpeed = 820 / Math.max(0.28, game.cameraZoom);
       const panLeft = heldPanKeys.has('ArrowLeft') || heldPanKeys.has('KeyA');

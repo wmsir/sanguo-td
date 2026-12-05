@@ -85,28 +85,28 @@
             <button
               id="btn-zoom-out"
               class="btn-hud btn-zoom-step"
-              title="缩小视野 (快捷键 -，最低可缩至全图 22%)"
+              title="缩小视野 (快捷键 -，舒适缩放下限 72% / 80%)"
             >
               －
             </button>
             <button
               id="btn-zoom"
               class="btn-hud btn-zoom"
-              title="鼠标滚轮自由缩放视野 (22%~400%)，点击或按 0 恢复 100%"
+              title="鼠标滚轮自由缩放视野 (72%~145% / 80%~145%)，点击或按 0 恢复 100%"
             >
               <span class="zoom-ico">🔍</span><span id="zoom-pct-txt">100%</span>
             </button>
             <button
               id="btn-zoom-in"
               class="btn-hud btn-zoom-step"
-              title="放大视野 (快捷键 +，最高可放大至 400% 特写)"
+              title="放大视野 (快捷键 +，最高可放大至 145% 战术特写)"
             >
               ＋
             </button>
             <button
               id="btn-zoom-overview"
               class="btn-hud btn-zoom-overview"
-              title="一键切换全图俯瞰视野 / 恢复局部视野 (快捷键 M)"
+              title="一键切换最大视野 / 恢复 100% 标准视野 (快捷键 M)"
             >
               🗺<span class="btn-txt-hide-sm"> 全景</span>
             </button>
@@ -144,9 +144,9 @@
               <span id="dev-era-rival" class="dev-era-rival hidden">对手 E1</span>
               <button id="btn-dev-reclaim" class="dev-reclaim-btn hidden" title="一键开垦最近一块荒地，转化为高产沃土良田">🌱 一键开荒</button>
               <div id="dev-intel-group" class="dev-intel-group hidden" role="group" aria-label="侦察与反间指令">
-                <button id="btn-dev-scout-cav" class="dev-scout-btn" title="派遣轻骑斥候高速突进侦察东营（40粮/10铁，快捷键 C）：快马大视野可绕军犬，但易受疑兵假营欺骗！">🐎 轻骑斥候 [C]</button>
-                <button id="btn-dev-spy" class="dev-spy-btn" title="派遣密探步兵潜行渗透东营（50粮/20铁，快捷键 I）：隐身潜入可识破疑兵、核实真情报并窃粮瘫痪敌塔，但畏惧敌营军犬！">🗡 密探步兵 [I]</button>
-                <button id="btn-dev-hound" class="dev-hound-btn" title="部署我方营哨巡逻军犬（35粮/10铁，上限2只，快捷键 B）：自动嗅探并擒获敌方隐身密探，防止我方粮仓被窃！">🐕 营哨军犬 0/2 [B]</button>
+                <button id="btn-dev-scout-cav" class="dev-scout-btn" title="派遣轻骑斥候高速突进侦察敌营（需先建造【行军兵营】，40粮/10铁，快捷键 C）：快马大视野可绕军犬，但易受疑兵假营欺骗！">🐎 轻骑斥候 [C]</button>
+                <button id="btn-dev-spy" class="dev-spy-btn" title="派遣密探步兵潜行渗透敌营（需先建造【行军兵营】，50粮/20铁，快捷键 I）：隐身潜入可识破疑兵、核实真情报并窃粮瘫痪敌塔，但畏惧敌营军犬！">🗡 密探步兵 [I]</button>
+                <button id="btn-dev-hound" class="dev-hound-btn" title="部署我方营哨巡逻军犬（需先建造【行军兵营】，35粮/10铁，上限3只，快捷键 B）：自动嗅探并擒获敌方隐身密探，防止我方粮仓被窃！">🐕 营哨军犬 0/3 [B]</button>
               </div>
               <button id="btn-dev-advance" class="dev-era-btn hidden" title="达成里程碑，点击立即晋升下一发展阶段！">⬆ 晋升阶段</button>
             </div>
@@ -224,6 +224,10 @@
               <span id="rival-hp-txt" class="rival-hp-num">1200</span>
             </div>
             <div id="recon-status-pill" class="recon-status-pill recon-hidden hidden" title="敌军尚未探明我营方位，善用营哨军犬拦截敌方斥候可延缓敌军进攻！">🛡 我营隐蔽 · 敌未察觉</div>
+            <div id="sovereign-status-row" class="sovereign-status-row hidden">
+              <button id="btn-sovereign-jump" class="sov-jump-btn" title="点击定位我方主公位置 · 遇险按 Shift+D 全军回援护驾">👑 主公 1800</button>
+              <span id="counter-recon-pill" class="counter-recon-pill" title="对称反侦察战绩：我方营哨军犬与箭塔成功拦截敌方斥候/密探击杀数">🛡 截探 0</span>
+            </div>
             <div id="rival-emotes" class="rival-emotes"></div>
           </aside>
 
@@ -521,7 +525,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Achievements, Armory, Codex, Settings & Audio -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.4</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.5</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill" data-diff="easy">🌿 <span data-i18n="diff.easy">休闲</span></button>
                 <button class="diff-pill active" data-diff="normal">⚔ <span data-i18n="diff.normal">铁血</span> <small>★</small></button>
@@ -571,24 +575,24 @@
           <!-- 5 Prominent Core Game Mode Entry Cards -->
           <div class="title-modes-grid">
             <button id="btn-title-start" class="btn-title-primary mode-card-btn active" data-showcase="defense">
-              <span class="mc-title">🛡 <span data-i18n="mode.defense">战役守关</span></span>
-              <span class="mc-sub">4大历史名战 · 专属配乐</span>
+              <span class="mc-title">🏰 <span data-i18n="mode.defense">剧情战役</span></span>
+              <span class="mc-sub">逐关破阵 · 专属燃曲</span>
             </button>
             <button id="btn-title-siege" class="btn-title-siege mode-card-btn" data-showcase="siege">
-              <span class="mc-title">🏯 <span data-i18n="mode.siege">名城攻防</span></span>
-              <span class="mc-sub">合肥·陈仓·樊城·西城</span>
+              <span class="mc-title">⚔ <span data-i18n="mode.siege">名城攻防</span></span>
+              <span class="mc-sub">攻城夺寨 · 四大名战</span>
             </button>
             <button id="btn-title-dev" class="btn-title-dev mode-card-btn" data-showcase="development">
-              <span class="mc-title">🌾 <span data-i18n="mode.development">发展争霸</span></span>
-              <span class="mc-sub">12×20环海大陆 · 统领全军</span>
+              <span class="mc-title">👑 <span data-i18n="mode.development">发展争霸</span></span>
+              <span class="mc-sub">擒王拓土 · 12×20环海</span>
             </button>
             <button id="btn-title-pvp" class="btn-title-pvp mode-card-btn" data-showcase="pvp">
-              <span class="mc-title">⚔ <span data-i18n="mode.pvp">1v1 奇袭对战</span></span>
-              <span class="mc-sub">双线战线奇袭 · AI/P2P</span>
+              <span class="mc-title">🤝 <span data-i18n="mode.pvp">诸侯联机</span></span>
+              <span class="mc-sub">双雄对弈 · AI/跨端P2P</span>
             </button>
             <button id="btn-title-trial" class="btn-title-trial mode-card-btn" data-showcase="trial">
-              <span class="mc-title">🔥 <span data-i18n="mode.trial">无尽与试炼</span></span>
-              <span class="mc-sub">四Boss速通 · 双倍神兵</span>
+              <span class="mc-title">🔥 <span data-i18n="mode.trial">无双试炼</span></span>
+              <span class="mc-sub">极限冲榜 · 双倍神兵</span>
             </button>
           </div>
 
@@ -596,10 +600,10 @@
           <div class="title-showcase-box">
             <div class="showcase-head">
               <div id="showcase-tabs" class="showcase-tabs">
-                <button class="sc-tab active" data-sc="defense">🛡 经典战役</button>
-                <button class="sc-tab" data-sc="siege">🏯 史实守城</button>
-                <button class="sc-tab" data-sc="development">🌾 发展地图</button>
-                <button class="sc-tab" data-sc="pvp">⚔ 1v1战场</button>
+                <button class="sc-tab active" data-sc="defense">🏰 剧情战役</button>
+                <button class="sc-tab" data-sc="siege">⚔ 名城攻防</button>
+                <button class="sc-tab" data-sc="development">👑 发展争霸</button>
+                <button class="sc-tab" data-sc="pvp">🤝 诸侯联机</button>
                 <button class="sc-tab" data-sc="trial">🔥 无双试炼</button>
               </div>
               <span id="showcase-bgm-hint" class="showcase-bgm-hint">🎵 厅堂曲目：《风云大厅·古筝雅乐》</span>
@@ -798,7 +802,7 @@
             <button id="close-multiplayer" class="btn-close-modal">✕</button>
           </div>
           <p class="modal-desc">
-            15格极速对战 / 12×20 环海不规则历史古战图（未知出生方位、迷雾寻敌、行军兵营出工程兵、名将士兵统一框选与 Alt+1~4 分类选兵）：防守或进攻的同时可切换右侧<b>【⚔ 奇袭】</b>页签施压，发展模式更可派<b>【🐎 轻骑斥候】</b>与<b>【🗡 密探步兵】</b>探雾寻敌，并布<b>【🐕 营哨军犬】</b>严防敌细作！
+            15格极速对战 / 12×20 环海不规则历史古战图（擒王拓土双胜局、每占1处中立领地+1粮仓上限、行军兵营统训工程兵与斥候/密探/军犬、全模式名将士兵统一框选与 Alt+1~4 分类选兵）：防守或进攻的同时可切换右侧<b>【⚔ 奇袭】</b>页签施压，发展模式更可派<b>【🐎 轻骑斥候】</b>与<b>【🗡 密探步兵】</b>探雾寻敌、布<b>【🐕 营哨军犬】</b>严防敌细作，并攻破敌垒活捉敌方主公决胜！
           </p>
 
           <div class="mp-variant-bar">
@@ -937,6 +941,7 @@
           <div class="settings-body">
             <!-- Tab 1: 4-Channel Commercial Audio Mixer -->
             <div class="settings-panel" data-spanel="audio">
+              <div id="settings-now-playing" class="settings-now-playing" title="根据当前战场模式与波次自动切换三国专属古风配乐">🎵 当前曲目：《风云大厅·古筝雅乐》</div>
               <div class="setting-row mixer-row">
                 <span data-i18n="settings.masterVol">主音量</span>
                 <input id="opt-volume" type="range" min="0" max="100" value="80" />
@@ -1044,15 +1049,15 @@
             <!-- Tab 4: Controls Cheat Sheet & Credits -->
             <div class="settings-panel hidden" data-spanel="about">
               <div class="setting-shortcuts">
-                <div><b>PC 2D RTS 键鼠操作总览：</b></div>
+                <div><b>PC 全模式键鼠统军操作总览：</b></div>
                 <div>· <code>左键拖拽</code> 框选名将与士兵 · <code>双击士兵</code> 全选同兵种 · <code>Ctrl+A</code> 全选野战大军 · <code>Alt+1/2/3/4</code> 分类选骑/步/弓/名将</div>
-                <div>· <code>右键地图/舆图</code> 进军集火 · <code>Shift+A</code> 进军强攻 · <code>Shift+D</code> 回防主城 · <code>G/X</code> 固守 / 攻敌探雾 · <code>F1~F3 / Ctrl+1~3</code> 混合编队</div>
-                <div>· <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 2D滚屏 · <code>鼠标滚轮</code> / <code>+ -</code> 缩放 (0.22x~4.00x) · <code>M</code> 全景 · <code>0</code> 重置</div>
-                <div>· <code>C / I / B</code> 轻骑斥候 / 密探步兵 / 营哨军犬 · <code>T / Y / O</code> 骑/步/弓军令 · <code>P</code> 排兵布阵 · <code>Shift+左键</code> 连建 · <code>Tab</code> 实时DPS</div>
-                <div>· <code>F11 / Alt+Enter</code> 全屏 · <code>N</code> 提前迎战 · <code>U</code> 快捷升阶 · <code>V</code> 守城秘计 · <code>H/J/K</code> 我营/前线/寻敌 · <code>E/R</code> 炮火/急援 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
+                <div>· <code>右键地图/舆图</code> 进军集火 · <code>Shift+A</code> 进军强攻 · <code>Shift+D</code> 回防护驾 · <code>G/Z</code> 固守 · <code>X/K</code> 冲锋/攻敌 · <code>F1~F3 / Ctrl+1~3</code> 混合编队</div>
+                <div>· <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 滚屏 · <code>鼠标滚轮</code> / <code>+ -</code> 舒适缩放 (72%~145% / 80%~145%) · <code>M</code> 最大视野 · <code>0</code> 重置</div>
+                <div>· <code>C / I / B</code> 斥候/密探/军犬(需兵营) · <code>T / Y / O</code> 骑/步/弓军令 · <code>P</code> 排兵布阵 · <code>V</code> 守城秘计/姿态 · <code>Shift+左键</code> 连建 · <code>Tab</code> 实时DPS</div>
+                <div>· <code>F11 / Alt+Enter</code> 全屏 · <code>N</code> 提前迎战 · <code>U</code> 快捷升阶 · <code>H/J</code> 我营/前线 · <code>E/R</code> 炮火/急援 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
               </div>
               <div class="setting-footer">
-                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.4.0 版本信息</button>
+                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.5.0 版本信息</button>
               </div>
             </div>
           </div>
@@ -1090,13 +1095,13 @@
       <div id="modal-credits" class="modal hidden">
         <div class="modal-card credits-card">
           <div class="modal-head">
-            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.4.0</h2>
+            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.5.0</h2>
             <button id="close-credits" class="btn-close-modal">✕</button>
           </div>
           <div class="credits-body">
             <div class="credits-badge-row">
               <span class="credits-edition-pill" data-i18n="app.edition">Steam 商业典藏版</span>
-              <span class="credits-ver-pill">v3.4.0 Gold Master</span>
+              <span class="credits-ver-pill">v3.5.0 Gold Master</span>
             </div>
             <p class="credits-studio" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</p>
             <p class="credits-tech" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</p>

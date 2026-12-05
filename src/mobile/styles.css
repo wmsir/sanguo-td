@@ -3898,13 +3898,13 @@ body {
   color: #ffd4d4;
 }
 
-/* Classical Ancient-Scroll Hero Voice Subtitle (#voice-subtitle) */
+/* Classical Ancient-Scroll Hero Voice Subtitle (#voice-subtitle) — strictly centered clear of left bars & #minimap-dock */
 .voice-subtitle {
   position: absolute;
   top: 52px;
-  left: 50%;
+  left: 49%;
   transform: translateX(-50%);
-  max-width: min(440px, 68vw);
+  max-width: min(330px, calc(100% - 496px));
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -3921,6 +3921,15 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+#stage-wrap.dev-active .voice-subtitle,
+#stage-wrap.siege-active .voice-subtitle {
+  top: 70px;
+}
+
+#stage-wrap.radar-expanded .voice-subtitle {
+  top: 108px;
 }
 
 .vs-speaker {
@@ -4153,6 +4162,15 @@ body {
     top: 46px;
     font-size: 10px;
     padding: 3px 10px;
+  }
+}
+
+@media (max-width: 760px) {
+  .voice-subtitle {
+    left: 48%;
+    max-width: min(244px, calc(100% - 416px));
+    font-size: 9.5px;
+    padding: 3px 8px;
   }
 }
 
@@ -6395,7 +6413,7 @@ body {
     bottom: 80px;
   }
   #stage-wrap.troop-bar-active.placement-active .stage-toast {
-    bottom: 78px;
+    bottom: 84px;
   }
   .troop-formation-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -7739,5 +7757,159 @@ body.colorblind-mode .ctx-btn.gold.locked-barracks {
     padding: 2px 4px;
     font-size: 9px;
     letter-spacing: -0.25px;
+  }
+}
+
+/* ==================== v3.5 Sovereign + Recon Row, Barracks Scout/Hound Lock, BGM Meta & All-Mode Tutorial Stacking ==================== */
+
+.recon-sov-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+}
+
+.recon-sov-row .recon-status-pill {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sovereign-status-pill {
+  flex: 0 0 auto;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.sovereign-status-pill:active {
+  transform: scale(0.93);
+}
+
+.sovereign-status-pill.safe {
+  border: 1px solid #e6b95c;
+  background: linear-gradient(180deg, rgba(84, 58, 22, 0.88) 0%, rgba(44, 29, 11, 0.92) 100%);
+  color: #fff2c2;
+}
+
+.sovereign-status-pill.enemy-vuln {
+  border: 1px solid #5ee69f;
+  background: linear-gradient(180deg, rgba(22, 106, 68, 0.94) 0%, rgba(12, 58, 38, 0.96) 100%);
+  color: #e2fff0;
+  animation: pulse-gold 0.85s infinite;
+}
+
+.sovereign-status-pill.danger {
+  border: 1px solid #ff6b6b;
+  background: linear-gradient(90deg, rgba(178, 26, 26, 0.96), rgba(128, 18, 18, 0.96));
+  color: #fff0ed;
+  box-shadow: 0 0 8px rgba(255, 82, 82, 0.55);
+  animation: pulse-gold 0.65s infinite;
+}
+
+.dev-esp-btn.needs-barracks {
+  border-color: #c2873a;
+  background: linear-gradient(180deg, #4b3118 0%, #26170b 100%);
+  color: #f4d6a0;
+  opacity: 0.92;
+  box-shadow: none;
+}
+
+.pause-bgm-meta {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(201, 154, 74, 0.45);
+  background: rgba(44, 28, 14, 0.86);
+  color: #f4d793;
+  font-size: 9.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+.pause-bgm-meta.overdrive {
+  border-color: #ff8a4c;
+  background: linear-gradient(90deg, rgba(148, 38, 18, 0.92), rgba(108, 48, 12, 0.92));
+  color: #fff2d4;
+}
+
+/* All-Mode Campaign Tutorial + Troop Bar + Mobile Army Bar zero-overlap toast stacking */
+#stage-wrap.troop-bar-active.tutorial-active:not(.army-bar-active):not(.placement-active) .stage-toast {
+  bottom: 96px;
+}
+
+#stage-wrap.troop-bar-active.tutorial-active.placement-active:not(.army-bar-active) .stage-toast {
+  bottom: 128px;
+}
+
+#stage-wrap.army-bar-active.tutorial-active:not(.placement-active) .stage-toast {
+  bottom: 122px;
+}
+
+#stage-wrap.army-bar-active.tutorial-active.placement-active .stage-toast {
+  bottom: 156px;
+}
+
+body.colorblind-mode .sovereign-status-pill.danger {
+  border-color: #ffd8a8;
+  background: linear-gradient(90deg, #c2410c, #9a3412);
+  color: #fff4e6;
+}
+
+body.colorblind-mode .sovereign-status-pill.enemy-vuln {
+  border-color: #7dd3fc;
+  background: linear-gradient(180deg, #0369a1, #0c4a6e);
+  color: #e0f2fe;
+}
+
+body.colorblind-mode .dev-esp-btn.needs-barracks {
+  border-color: #f59e0b;
+  color: #fef3c7;
+}
+
+@media (max-width: 760px) {
+  .tutorial-bar {
+    padding: 3px 7px;
+    gap: 4px;
+  }
+  .tut-text {
+    font-size: 9.5px;
+    line-height: 1.24;
+  }
+  .sovereign-status-pill {
+    height: 15px;
+    padding: 0 4px;
+    font-size: 8.5px;
+  }
+  .sovereign-status-pill .sov-lbl {
+    display: none;
+  }
+  #stage-wrap.army-bar-active.tutorial-active .placement-hint-bar.above-troop-bar {
+    bottom: 112px;
+  }
+  #stage-wrap.troop-bar-active.tutorial-active:not(.army-bar-active):not(.placement-active) .stage-toast {
+    bottom: 90px;
+  }
+  #stage-wrap.troop-bar-active.tutorial-active.placement-active:not(.army-bar-active) .stage-toast {
+    bottom: 120px;
+  }
+  #stage-wrap.army-bar-active.tutorial-active:not(.placement-active) .stage-toast {
+    bottom: 116px;
+  }
+  #stage-wrap.army-bar-active.tutorial-active.placement-active .stage-toast {
+    bottom: 150px;
   }
 }

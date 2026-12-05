@@ -1,5 +1,12 @@
-const CACHE_NAME = 'sanguo-td-v3.4.0';
-const CORE_URLS = ['./', './index.html', './manifest.json', './icons/icon-192.png'];
+const CACHE_NAME = 'sanguo-td-v3.5.0';
+const CORE_URLS = [
+  './',
+  './index.html',
+  './manifest.json',
+  './icons/icon-192.png',
+  './assets/terrain/mountain_range.jpg',
+  './assets/terrain/ravine_forest.jpg'
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

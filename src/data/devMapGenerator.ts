@@ -772,7 +772,8 @@ function buildJiangeGorgeSea2D(rng: () => number): ArchetypeBlueprint {
     { row: midR, col: midC, label: '剑门险隘' },
     { row: 3, col: clampCol(midC - 4, cols), label: '翠云哨台' },
     { row: 8, col: clampCol(midC + 4, cols), label: '白水关口' },
-    { row: clampRow(midR + 1, rows), col: clampCol(midC - 4, cols), label: '昭化古寨' }
+    { row: clampRow(midR + 1, rows), col: clampCol(midC - 4, cols), label: '昭化古寨' },
+    { row: clampRow(midR - 2, rows), col: clampCol(midC + 4, cols), label: '桔柏津渡' }
   ];
 
   const landmarks: MapLandmark[] = [
@@ -859,7 +860,8 @@ function buildGuanduBendSea2D(rng: () => number): ArchetypeBlueprint {
     { row: 3, col: clampCol(upperRiverCol - 2, cols), label: '白马古渡' },
     { row: 8, col: clampCol(lowerRiverCol + 2, cols), label: '延津浮桥' },
     { row: 5, col: clampCol(midC + 4, cols), label: '乌巢粮坡' },
-    { row: 6, col: clampCol(midC - 4, cols), label: '官渡高垒' }
+    { row: 6, col: clampCol(midC - 4, cols), label: '官渡高垒' },
+    { row: clampRow(Math.floor(rows / 2), rows), col: clampCol(midC, cols), label: '阳武营盘' }
   ];
 
   const landmarks: MapLandmark[] = [
@@ -930,7 +932,8 @@ function buildQishanRidgeSea2D(rng: () => number): ArchetypeBlueprint {
     { row: 2, col: midC, label: '街亭高台' },
     { row: 9, col: midC, label: '卤城南道' },
     { row: midR, col: clampCol(midC - 5, cols), label: '西县隘口' },
-    { row: midR, col: clampCol(midC + 5, cols), label: '上邽东关' }
+    { row: midR, col: clampCol(midC + 5, cols), label: '上邽东关' },
+    { row: 3, col: clampCol(midC + 4, cols), label: '冀城北寨' }
   ];
 
   const landmarks: MapLandmark[] = [
@@ -1013,7 +1016,8 @@ function buildHanzhongBasinSea2D(rng: () => number): ArchetypeBlueprint {
     { row: midR, col: midC, label: '褒斜栈道' },
     { row: clampRow(midR - 2, rows), col: clampCol(midC - 2, cols), label: '定军高坡' },
     { row: clampRow(midR + 2, rows), col: clampCol(midC + 2, cols), label: '阳平古关' },
-    { row: clampRow(midR + 1, rows), col: clampCol(midC - 4, cols), label: '南郑粮谷' }
+    { row: clampRow(midR + 1, rows), col: clampCol(midC - 4, cols), label: '南郑粮谷' },
+    { row: clampRow(midR - 1, rows), col: clampCol(midC + 4, cols), label: '米仓古道' }
   ];
 
   const landmarks: MapLandmark[] = [
@@ -1097,7 +1101,8 @@ function buildChibiShoalsSea2D(rng: () => number): ArchetypeBlueprint {
     { row: midR, col: midC, label: '江心沙洲' },
     { row: 3, col: clampCol(midC + 2, cols), label: '乌林芦泽' },
     { row: 8, col: clampCol(midC - 2, cols), label: '赤壁水寨' },
-    { row: midR, col: clampCol(leftCh - 1, cols), label: '连舟渡口' }
+    { row: midR, col: clampCol(leftCh - 1, cols), label: '连舟渡口' },
+    { row: midR, col: clampCol(rightCh + 1, cols), label: '华容岸口' }
   ];
 
   const landmarks: MapLandmark[] = [
@@ -1183,7 +1188,8 @@ function buildYilingForestsSea2D(rng: () => number): ArchetypeBlueprint {
     { row: flip ? 6 : 5, col: b2, label: '猇亭林隘' },
     { row: flip ? 4 : 7, col: b1, label: '七百里连营' },
     { row: flip ? 4 : 7, col: b3, label: '夷道林口' },
-    { row: flip ? 8 : 3, col: b2, label: '马鞍山坡' }
+    { row: flip ? 8 : 3, col: b2, label: '马鞍山坡' },
+    { row: flip ? 8 : 3, col: b1, label: '秭归山寨' }
   ];
 
   const landmarks: MapLandmark[] = [
@@ -1414,6 +1420,26 @@ function pickNearestPlayableOutpost2D(
     return { row: best.row, col: best.col, label: cand.label };
   }
 
+  // Secondary relaxed pass (smaller inter-outpost spacing, strictly avoiding exact duplicates & spawns)
+  let fallback: { row: number; col: number; score: number } | null = null;
+  for (let r = 2; r < rows - 2; r++) {
+    for (let c = 2; c < cols - 2; c++) {
+      if (!grid.playable[r][c]) continue;
+      const t = grid.terrains[r][c];
+      if (t === 'mountain' || t === 'water') continue;
+      if (spawns.some((sp) => dist2d(r, c, sp.row, sp.col) < 3.0)) continue;
+      if (used.some((u) => u.row === r && u.col === c)) continue;
+      const d = dist2d(r, c, targetR, targetC);
+      if (!fallback || d < fallback.score) {
+        fallback = { row: r, col: c, score: d };
+      }
+    }
+  }
+  if (fallback) {
+    used.push({ row: fallback.row, col: fallback.col });
+    return { row: fallback.row, col: fallback.col, label: cand.label };
+  }
+
   restorePlayable(grid, targetR, targetC, 'plain');
   used.push({ row: targetR, col: targetC });
   return { row: targetR, col: targetC, label: cand.label };
@@ -1596,8 +1622,8 @@ export function generateDevBattleMap(
   const playerCampRows = enforceFortifiedCampClearing(grid, playerSpawn);
   const rivalCampRows = enforceFortifiedCampClearing(grid, rivalSpawn);
 
-  // 2. Place 3..4 guaranteed playable inland neutral strategic outposts
-  const desiredOutposts = randInt(rng, 3, 4);
+  // 2. Place 4..5 guaranteed playable inland neutral territory strongholds (3..5 contract)
+  const desiredOutposts = Math.min(bp.outpostTargets.length, randInt(rng, 4, 5));
   const usedOutposts: Array<{ row: number; col: number }> = [];
   const outpostCells = bp.outpostTargets
     .slice(0, desiredOutposts)

@@ -41,7 +41,7 @@ import {
   SiegeScenarioId
 } from '../data/siegeScenarios';
 import { STRATAGEM_POOL } from '../data/stratagems';
-import { BGM_THEME_LABELS, BgmTheme, sound } from '../engine/audio';
+import { BGM_THEME_LABELS, BgmTheme, resolveStageBgmTheme, sound } from '../engine/audio';
 import {
   FORMATION_PRESETS,
   FORMATION_PRESET_LIST,
@@ -133,6 +133,8 @@ export class HudManager {
   private lastRadarMetaKey = '';
   private lastEnemyDiscoveredState: boolean | null = null;
   private lastReconStatusKey = '';
+  private lastSovereignKey = '';
+  private lastBgmLabelKey = '';
   private lastRadarAlertKey = '';
   private lastSpyIntelKey = '';
   private lastStrategyKey = '';
@@ -248,6 +250,9 @@ export class HudManager {
   private elRivalHpFill = document.getElementById('rival-hp-fill')!;
   private elRivalHpTxt = document.getElementById('rival-hp-txt')!;
   private elReconStatusPill = document.getElementById('recon-status-pill')!;
+  private elSovereignStatusRow = document.getElementById('sovereign-status-row')!;
+  private elBtnSovereignJump = document.getElementById('btn-sovereign-jump') as HTMLButtonElement;
+  private elCounterReconPill = document.getElementById('counter-recon-pill')!;
   private elRivalEmotes = document.getElementById('rival-emotes')!;
   private elEmotePopup = document.getElementById('emote-popup')!;
 
@@ -498,6 +503,7 @@ export class HudManager {
   private elCampList = document.getElementById('campaign-list')!;
   private elModalSettings = document.getElementById('modal-settings')!;
   private elSettingsTabs = document.getElementById('settings-tabs')!;
+  private elSettingsNowPlaying = document.getElementById('settings-now-playing')!;
   private elOptVolume = document.getElementById('opt-volume') as HTMLInputElement;
   private elOptVolumeTxt = document.getElementById('opt-volume-txt')!;
   private elOptBgmVol = document.getElementById('opt-bgm-vol') as HTMLInputElement;
@@ -721,6 +727,13 @@ export class HudManager {
     for (const m of modals) {
       if (!m.classList.contains('hidden')) {
         m.classList.add('hidden');
+        if (m === this.elModalArmory) {
+          this.elArmoryForgeResult.classList.add('hidden');
+          if (!this.isTitleVisible() && this.game.outcome !== 'playing') {
+            this.elModalResult.classList.remove('hidden');
+          }
+          this.updateTitleRecord();
+        }
         this.syncSystemPause();
         sound.playClick();
         return true;
@@ -979,8 +992,16 @@ export class HudManager {
       <div class="tt-desc">${b.desc}</div>
       <div class="tt-synergy">✨ 4阶进阶：${t1.outputBadge} → ${t4.outputBadge}</div>
       ${
+        id === 'granary' && this.game.isRts2DMap()
+          ? (() => {
+              const gCap = this.game.getGranaryCapInfo();
+              return `<div class="tt-synergy">🌾 领地粮仓上限：<b>${gCap.current}/${gCap.maxCap}</b>（本土上限 ${gCap.baseCap} · 已占领地 ${gCap.capturedTerritories}/${gCap.totalTerritories}，每占领 1 处中立领地 +1 粮仓上限！）</div>`;
+            })()
+          : ''
+      }
+      ${
         id === 'barracks'
-          ? '<div class="tt-synergy">👷 发展模式核心：建成自动出营首位【工程士兵】，解锁全图建筑升阶与招募更多工程兵！</div>'
+          ? '<div class="tt-synergy">👷 发展模式核心：建成自动出营首位【工程士兵】，并解锁轻骑斥候 [C]、密探步兵 [I]、营哨军犬 [B] 与全图建筑升阶！</div>'
           : ''
       }
     `;
@@ -1474,7 +1495,7 @@ export class HudManager {
       };
       btn.addEventListener('click', (ev) => {
         sound.unlock();
-        if ((ev.shiftKey || ev.altKey) && this.game.isRts2DMap()) {
+        if (ev.shiftKey || ev.altKey) {
           this.game.selectArmyByClass(cls);
           this.lastSquadKey = '';
           return;
@@ -1649,10 +1670,10 @@ export class HudManager {
       this.openMultiplayerModal(undefined, variant);
     });
 
-    // PC Free Zoom Group (－ / 100% / ＋ / 全景) & DPS Telemetry Overlay
+    // PC Comfortable Zoom Group (－ / 100% / ＋ / 全景) & DPS Telemetry Overlay
     this.elBtnZoomOut.addEventListener('click', () => {
       sound.unlock();
-      this.game.zoomBy(1 / 1.14);
+      this.game.zoomCameraBy(1 / 1.14);
       sound.playClick();
     });
     this.elBtnZoom.addEventListener('click', () => {
@@ -1662,12 +1683,22 @@ export class HudManager {
     });
     this.elBtnZoomIn.addEventListener('click', () => {
       sound.unlock();
-      this.game.zoomBy(1.14);
+      this.game.zoomCameraBy(1.14);
       sound.playClick();
     });
     this.elBtnZoomOverview.addEventListener('click', () => {
       sound.unlock();
-      this.game.toggleOverviewZoom();
+      this.game.toggleCameraOverview();
+      sound.playClick();
+    });
+    this.elBtnSovereignJump.addEventListener('click', () => {
+      sound.unlock();
+      const s = this.game.playerSovereign;
+      if (s && s.hp > 0) {
+        this.game.centerCameraOnWorldPos(s.x, s.y, false);
+      } else {
+        this.game.jumpToHomeBase(false);
+      }
       sound.playClick();
     });
     this.elBtnDps.addEventListener('click', () => {
@@ -1703,20 +1734,12 @@ export class HudManager {
     });
     this.elBtnSqGuard.addEventListener('click', () => {
       sound.unlock();
-      if (this.game.isRts2DMap()) {
-        this.game.commandSelectedArmyHold();
-      } else {
-        this.game.setSelectedHeroesStance('guard');
-      }
+      this.game.commandSelectedArmyHold();
       this.lastSquadKey = '';
     });
     this.elBtnSqAssault.addEventListener('click', () => {
       sound.unlock();
-      if (this.game.isRts2DMap()) {
-        this.game.commandArmyAssaultEnemyBase();
-      } else {
-        this.game.setSelectedHeroesStance('assault');
-      }
+      this.game.commandSelectedArmyAssaultEnemy();
       this.lastSquadKey = '';
     });
     this.elBtnSqDefend.addEventListener('click', () => {
@@ -2178,6 +2201,8 @@ export class HudManager {
         this.lastDevEraKey = '';
         this.lastRadarMetaKey = '';
         this.lastReconStatusKey = '';
+        this.lastSovereignKey = '';
+        this.lastBgmLabelKey = '';
         this.lastRaidLaneKey = '';
         this.lastSquadKey = '';
         this.lastArtisanKey = '';
@@ -2575,6 +2600,9 @@ export class HudManager {
     document.getElementById('close-armory')!.addEventListener('click', () => {
       this.elModalArmory.classList.add('hidden');
       this.elArmoryForgeResult.classList.add('hidden');
+      if (!this.isTitleVisible() && this.game.outcome !== 'playing') {
+        this.elModalResult.classList.remove('hidden');
+      }
       this.syncSystemPause();
       this.updateTitleRecord();
       sound.playClick();
@@ -3499,7 +3527,17 @@ export class HudManager {
     this.elOptColorblind.textContent = disp.colorblindMode ? onTxt : offTxt;
     this.elOptColorblind.classList.toggle('active', Boolean(disp.colorblindMode));
 
+    const bgmMeta = sound.getBgmMetadata();
+    const overdriveSuffix = bgmMeta.overdrive ? (en ? ' · 🔥Overdrive' : ' · 🔥危机加速') : '';
+    this.elSettingsNowPlaying.textContent = en
+      ? `🎵 Now Playing: ${bgmMeta.label} · ${bgmMeta.bpm} BPM${overdriveSuffix}`
+      : `🎵 当前曲目：${bgmMeta.label} · ${bgmMeta.bpm} BPM${overdriveSuffix}`;
+    this.elOptBgm.title = en ? `Now Playing: ${bgmMeta.label}` : `当前配乐：${bgmMeta.label}`;
+
     this.elTitleAudio.textContent = sound.isMuted() ? (en ? '🔇 Muted' : '🔇 静音') : (en ? '🔊 Audio' : '🔊 音律');
+    this.elTitleAudio.title = en
+      ? `Toggle Audio · Now Playing: ${bgmMeta.label}`
+      : `开启或静音古风配乐与音效 · 当前曲目：${bgmMeta.label}`;
     this.elTitleAudio.classList.toggle('muted', sound.isMuted());
     this.syncDifficultyUi();
     this.syncPauseModalUi();
@@ -3525,8 +3563,8 @@ export class HudManager {
     if (this.showcaseMode === 'development') {
       const en = getLocale() === 'en-US';
       this.elShowcaseBgmHint.textContent = en
-        ? '🌊 12×20 irregular sea-bound continent & unknown spawn every match — build Barracks for Engineers, Alt+1..4 select classes!'
-        : '🌊 每局随机 12×20 环海不规则古战图与未知出生方位：建兵营出工程兵、探雾寻敌、Alt+1~4 分类统军！';
+        ? '👑 12×20 sea-bound continent: Capture Enemy Sovereign, claim territories (+1 Granary cap each), build Barracks for Scouts/Spies/Hounds!'
+        : '👑 12×20 环海古战图：擒王拓土双胜局 · 占领领地+1粮仓上限 · 建兵营解锁工程兵/斥候/密探/军犬 · Alt+1~4统军！';
       this.buildDevMapPickers();
 
       for (const archId of CONCRETE_DEV_MAP_ARCHETYPES) {
@@ -3621,7 +3659,15 @@ export class HudManager {
         const stars = c.isEndless
           ? `♾ 第${saveStore.data.bestEndlessWave}波`
           : '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars);
-        const bgmLabel = BGM_THEME_LABELS[c.mapTheme as BgmTheme] ?? BGM_THEME_LABELS.loess_pass;
+        const stageTheme = resolveStageBgmTheme({
+          mode: c.isEndless ? 'endless' : 'defense',
+          campaignId: c.id,
+          mapTheme: c.mapTheme
+        });
+        const bgmLabel =
+          BGM_THEME_LABELS[stageTheme] ??
+          BGM_THEME_LABELS[c.mapTheme as BgmTheme] ??
+          BGM_THEME_LABELS.loess_pass;
         const card = document.createElement('button');
         card.className = 'sc-map-card';
         const stratLine = c.strategyName ? `<div class="sc-strategy">${c.strategyName}</div>` : '';
@@ -3651,9 +3697,9 @@ export class HudManager {
     const bestTrialSec = saveStore.getBestTrialTimeSec();
     const trialBestStr = bestTrialSec !== null ? ` · ⏱ 最快 ${formatMinSec(bestTrialSec)}` : '';
     const modeHintMap = {
-      development: '🌾 26格诸侯双营开荒争霸：派【🐎 轻骑斥候】【🗡 密探步兵】破雾识疑兵，布【🐕 营哨军犬】防反间（人机/联机）',
-      pvp: '⚔ 择一河山开启双线战线奇袭 1v1 群雄对决（支持 AI 与跨端 WebRTC P2P）',
-      trial: `🔥 全 12 名将上阵挑战四大名将 Boss 连战，双倍神兵掉率${trialBestStr}`
+      development: '👑 12×20 环海双营争霸：占领领地扩展粮仓上限，建兵营派斥候/密探/军犬反侦察，攻破敌垒活捉敌方主公决胜！',
+      pvp: '🤝 择一河山开启诸侯 1v1 双雄对弈与战线奇袭（支持 AI 与 PC↔手机跨端 WebRTC P2P）',
+      trial: `🔥 全 12 名将上阵挑战四大名将 Boss 极限速通冲榜，双倍神兵掉率${trialBestStr}`
     };
     this.elShowcaseBgmHint.textContent = modeHintMap[this.showcaseMode];
 
@@ -3842,7 +3888,7 @@ export class HudManager {
           <li><b>行军兵营解锁工程士兵</b>：2D 发展模式开局需先修建 <b>⛺ 行军兵营</b> 免费出营首位 <b>👷 工程士兵</b>，方可升阶全图建筑并招募更多工程兵；若兵营全毁，重建后立即恢复！</li>
           <li><b>12 件传世神兵</b>：每局自动清扫战场宝箱/粮包结算铜钱、精铁与神兵掉落，在【⚔ 军库】佩戴可激活专属特效与战场发光护体特效！</li>
           <li><b>未知出生方位与对称迷雾侦察</b>：12×20 古战图每局随机未知出生方位，开局前 28 秒安心发育，实体敌斥候踏入视野时速派军犬/箭塔拦截可保我营隐蔽！</li>
-          <li><b>自由缩放与实景舆图</b>：鼠标滚轮缩放 <b>0.22x~4.00x</b>，右键拖拽或 <code>WASD</code> 滚屏，<code>M</code> 一键俯瞰全图，<code>Tab</code> 看实时 DPS！</li>
+          <li><b>舒适缩放与实景舆图</b>：鼠标滚轮缩放 <b>72%~145%（经典战役 80%~145%）</b>，右键拖拽或 <code>WASD</code> 滚屏，<code>M</code> 一键切换最大视野，<code>Tab</code> 看实时 DPS！</li>
           <li><b>诸侯谍战与反间</b>：双营发展模式支持 <code>C</code> 轻骑斥候（快马绕犬、易中疑兵）、<code>I</code> 密探步兵（隐身识疑兵窃粮、畏敌犬）、<code>B</code> 营哨军犬（嗅探擒获敌细作）！</li>
           <li><b>分兵种排兵布阵 (T/Y/O &amp; P)</b>：双营发展模式支持 <code>T / Y / O</code>（可在设置中自定义安全热键与快捷动作）分别号令 🐎骑兵 / 🛡步兵 / 🏹弓弩，按 <code>P</code> 一键循环切换四大经典三国阵型，并可点 🚩 在战场竖旗集结！</li>
           <li><b>四大玩法模式</b>：守塔战役、从0发展模式（AI/联机）、1v1 极速联机、神兵无双试炼！</li>
@@ -4361,6 +4407,102 @@ export class HudManager {
       }
     }
 
+    // Live Now-Playing Track Badge sync (Audio Settings tab, Pause Modal & Title Audio tooltip)
+    const bgmMeta = sound.getBgmMetadata();
+    const bgmKey = `${bgmMeta.theme}|${bgmMeta.label}|${bgmMeta.bpm}|${bgmMeta.overdrive ? 1 : 0}|${enLoc ? 'en' : 'zh'}`;
+    if (bgmKey !== this.lastBgmLabelKey) {
+      this.lastBgmLabelKey = bgmKey;
+      const odTxt = bgmMeta.overdrive ? (enLoc ? ' · 🔥Overdrive' : ' · 🔥危机加速') : '';
+      this.elSettingsNowPlaying.textContent = enLoc
+        ? `🎵 Now Playing: ${bgmMeta.label} · ${bgmMeta.bpm} BPM${odTxt}`
+        : `🎵 当前曲目：${bgmMeta.label} · ${bgmMeta.bpm} BPM${odTxt}`;
+      this.elPauseBgmName.textContent = bgmMeta.label;
+      this.elOptBgm.title = enLoc ? `Now Playing: ${bgmMeta.label}` : `当前配乐：${bgmMeta.label}`;
+      this.elTitleAudio.title = enLoc
+        ? `Toggle Audio · Now Playing: ${bgmMeta.label}`
+        : `开启或静音古风配乐与音效 · 当前曲目：${bgmMeta.label}`;
+    }
+
+    // Capture-the-Sovereign (👑 主公) & Symmetric Counter-Recon (🛡 截探) Status inside #rival-bar
+    const pSov = this.game.playerSovereign;
+    const eSov = this.game.enemySovereign;
+    const showSovRow = showRecon && Boolean(pSov);
+    if (!showSovRow) {
+      if (this.lastSovereignKey !== 'hidden') {
+        this.lastSovereignKey = 'hidden';
+        this.elSovereignStatusRow.classList.add('hidden');
+      }
+    } else if (pSov) {
+      const cr = this.game.getCounterReconSnapshot();
+      const pHp = Math.max(0, Math.round(pSov.hp));
+      const pCapPct =
+        pSov.captureProgress > 1
+          ? Math.min(100, Math.round(pSov.captureProgress))
+          : Math.min(100, Math.round(pSov.captureProgress * 100));
+      const pDanger =
+        pSov.status === 'capturing' || pSov.status === 'vulnerable' || pSov.underAttackTimer > 0;
+      const eDisc = this.game.enemyBaseDiscovered;
+      const eTargetReady =
+        Boolean(eSov) &&
+        eDisc &&
+        (eSov!.status === 'vulnerable' || eSov!.status === 'capturing');
+      const eCapPct = eSov
+        ? eSov.captureProgress > 1
+          ? Math.min(100, Math.round(eSov.captureProgress))
+          : Math.min(100, Math.round(eSov.captureProgress * 100))
+        : 0;
+      const sovKey = `${pSov.status}|${pHp}|${pCapPct}|${pDanger ? 1 : 0}|${eTargetReady ? eSov!.status : 'ok'}|${eCapPct}|${cr.playerInterceptKills}|${cr.playerHounds}|${cr.watchtowerCount}|${enLoc ? 'en' : 'zh'}`;
+      if (sovKey !== this.lastSovereignKey) {
+        this.lastSovereignKey = sovKey;
+        this.elSovereignStatusRow.classList.remove('hidden');
+        this.elBtnSovereignJump.classList.toggle('danger', pDanger);
+        if (pSov.status === 'capturing') {
+          this.elBtnSovereignJump.textContent = enLoc
+            ? `🚨 Capturing ${pCapPct}%! Rescue`
+            : `🚨 生擒中 ${pCapPct}%! 护驾`;
+          this.elBtnSovereignJump.title = enLoc
+            ? 'Enemy is capturing your Sovereign! Click to jump and press Shift+D to rescue!'
+            : '敌军正在生擒我方主公！点击定位并按 Shift+D 全军火速回援护驾！';
+        } else if (pDanger) {
+          this.elBtnSovereignJump.textContent = enLoc
+            ? `🚨 Lord Danger! Shift+D`
+            : `🚨 主公遇险! Shift+D护驾`;
+          this.elBtnSovereignJump.title = enLoc
+            ? `Your Sovereign (${pHp}/${pSov.maxHp}) is exposed or under attack! Click to jump.`
+            : `我方主公（${pHp}/${pSov.maxHp}）已暴露或遇袭！点击定位并速派兵护驾！`;
+        } else {
+          this.elBtnSovereignJump.textContent = enLoc
+            ? `👑 Lord ${pHp}`
+            : `👑 主公 ${pHp}`;
+          this.elBtnSovereignJump.title = enLoc
+            ? `Sovereign ${pSov.name} (${pHp}/${pSov.maxHp}) guarded inside citadel · Click to center camera`
+            : `我方主公【${pSov.name}】（${pHp}/${pSov.maxHp}）由大营守卫 · 点击定位镜头 · 破营擒王即决胜`;
+        }
+
+        this.elCounterReconPill.classList.toggle('target-ready', eTargetReady);
+        if (eTargetReady && eSov) {
+          this.elCounterReconPill.textContent =
+            eSov.status === 'capturing'
+              ? enLoc
+                ? `⛓ ${eCapPct}%`
+                : `⛓ 擒王 ${eCapPct}%`
+              : enLoc
+              ? `👑 Capture!`
+              : `👑 敌王可擒`;
+          this.elCounterReconPill.title = enLoc
+            ? `Enemy citadel breached! Send troops to capture ${eSov.name} (${Math.round(eSov.hp)} HP) for instant Victory!`
+            : `敌军大营已破！派兵贴近生擒敌方主公【${eSov.name}】（剩余血量 ${Math.round(eSov.hp)}）立即获胜！`;
+        } else {
+          this.elCounterReconPill.textContent = enLoc
+            ? `🛡 Intc ${cr.playerInterceptKills}`
+            : `🛡 截探 ${cr.playerInterceptKills}`;
+          this.elCounterReconPill.title = enLoc
+            ? `Counter-Recon: ${cr.playerInterceptKills} enemy scouts/spies intercepted (+60 coins each) · Active Hounds ${cr.playerHounds}/3 · Lv.2+ Watchtowers ${cr.watchtowerCount}`
+            : `对称反侦察战绩：已截杀敌探 ${cr.playerInterceptKills} 名（每次赏 +60 铜钱）· 在岗军犬 ${cr.playerHounds}/3 · 2阶瞭望箭塔 ${cr.watchtowerCount} 座`;
+        }
+      }
+    }
+
     const em = this.game.activeEmoteBanner ? null : this.game.activeEmotePopup;
     const emKey = em ? `${em.from}|${em.text}` : '';
     if (emKey !== this.lastEmoteKey) {
@@ -4432,14 +4574,17 @@ export class HudManager {
     const cavOk = cavChk ? cavChk.ok : false;
     const spyOk = spyChk ? spyChk.ok : false;
     const houndOk = houndChk ? houndChk.ok : false;
+    const cavReqB = Boolean(cavChk?.requiresBarracks);
+    const spyReqB = Boolean(spyChk?.requiresBarracks);
+    const houndReqB = Boolean(houndChk?.requiresBarracks);
     const houndCnt = houndChk ? houndChk.activeCount : 0;
-    const houndMax = houndChk ? houndChk.maxCount : 2;
+    const houndMax = houndChk ? houndChk.maxCount : 3;
     const devInfo = this.game.getActiveDevMapInfo();
     const en = getLocale() === 'en-US';
     const mapKey = devInfo
       ? `${devInfo.archetype}:${devInfo.seedCode}:${devInfo.playerCorner}:${devInfo.enemyBaseDiscovered ? 1 : 0}:${en ? 'en' : 'zh'}`
       : '';
-    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${rivalEra}|${remWaste}|${dualBase ? 1 : 0}|${spyRevealInt}|${cavCdInt}|${cavOk ? 1 : 0}|${spyCdInt}|${spyOk ? 1 : 0}|${houndCdInt}|${houndOk ? 1 : 0}|${houndCnt}/${houndMax}|${mapKey}`;
+    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${rivalEra}|${remWaste}|${dualBase ? 1 : 0}|${spyRevealInt}|${cavCdInt}|${cavOk ? 1 : 0}|${cavReqB ? 1 : 0}|${spyCdInt}|${spyOk ? 1 : 0}|${spyReqB ? 1 : 0}|${houndCdInt}|${houndOk ? 1 : 0}|${houndReqB ? 1 : 0}|${houndCnt}/${houndMax}|${mapKey}`;
     if (key === this.lastDevEraKey) return;
     this.lastDevEraKey = key;
 
@@ -4478,62 +4623,86 @@ export class HudManager {
     this.elDevIntelGroup.classList.toggle('hidden', !dualBase);
     if (dualBase && cavChk && spyChk && houndChk) {
       // 1. Scout Cavalry [C]
-      if (cavCdInt > 0) {
+      if (cavReqB) {
+        this.elBtnDevScoutCav.textContent = en ? '🔒Scout [C]' : '🔒🐎斥候 [C]';
+        this.elBtnDevScoutCav.classList.add('needs-barracks');
+        this.elBtnDevScoutCav.classList.remove('ready', 'cooling');
+        this.elBtnDevScoutCav.disabled = false;
+        this.elBtnDevScoutCav.title = en
+          ? 'Build a Marching Barracks first to train Scout Cavalry (Click for guidance)'
+          : '需先建造【行军兵营】方可派遣轻骑斥候（点击查看指引）';
+      } else if (cavCdInt > 0) {
         this.elBtnDevScoutCav.textContent = `🐎 备马 ${cavCdInt}s`;
         this.elBtnDevScoutCav.classList.add('cooling');
-        this.elBtnDevScoutCav.classList.remove('ready');
+        this.elBtnDevScoutCav.classList.remove('ready', 'needs-barracks');
         this.elBtnDevScoutCav.disabled = true;
         this.elBtnDevScoutCav.title = `轻骑斥候冷却中（${cavCdInt}s），消耗 ${cavChk.grainCost}粮/${cavChk.ironCost}铁`;
       } else {
         this.elBtnDevScoutCav.textContent = '🐎 轻骑斥候 [C]';
         this.elBtnDevScoutCav.classList.toggle('ready', cavOk);
-        this.elBtnDevScoutCav.classList.remove('cooling');
+        this.elBtnDevScoutCav.classList.remove('cooling', 'needs-barracks');
         this.elBtnDevScoutCav.disabled = !cavOk;
         this.elBtnDevScoutCav.title = cavOk
-          ? `派遣轻骑斥候高速突进侦察东营（${cavChk.grainCost}粮/${cavChk.ironCost}铁，快捷键 C）：快马大视野可绕军犬，但易受敌方疑兵假营欺骗！`
+          ? `派遣轻骑斥候高速突进侦察敌营（${cavChk.grainCost}粮/${cavChk.ironCost}铁，快捷键 C）：快马大视野可绕军犬，但易受敌方疑兵假营欺骗！`
           : `${cavChk.reason ?? '资源不足'}（需要 ${cavChk.grainCost}粮/${cavChk.ironCost}铁）`;
       }
 
       // 2. Scout Infantry [I]
-      if (spyRevealInt > 0) {
+      if (spyReqB) {
+        this.elBtnDevSpy.textContent = en ? '🔒Spy [I]' : '🔒🗡密探 [I]';
+        this.elBtnDevSpy.classList.add('needs-barracks');
+        this.elBtnDevSpy.classList.remove('ready', 'cooling', 'revealing');
+        this.elBtnDevSpy.disabled = false;
+        this.elBtnDevSpy.title = en
+          ? 'Build a Marching Barracks first to deploy Stealth Spy Infantry (Click for guidance)'
+          : '需先建造【行军兵营】方可派遣隐身密探步兵（点击查看指引）';
+      } else if (spyRevealInt > 0) {
         this.elBtnDevSpy.textContent = `👁 明视 ${spyRevealInt}s`;
         this.elBtnDevSpy.classList.add('revealing');
-        this.elBtnDevSpy.classList.remove('ready', 'cooling');
+        this.elBtnDevSpy.classList.remove('ready', 'cooling', 'needs-barracks');
         this.elBtnDevSpy.disabled = !spyOk;
-        this.elBtnDevSpy.title = `东侧敌营战争迷雾已破除（剩余 ${spyRevealInt}s）${spyOk ? ' · 可再派密探步兵识疑兵并窃粮瘫痪敌塔' : ''}`;
+        this.elBtnDevSpy.title = `敌营战争迷雾已破除（剩余 ${spyRevealInt}s）${spyOk ? ' · 可再派密探步兵识疑兵并窃粮瘫痪敌塔' : ''}`;
       } else if (spyCdInt > 0) {
         this.elBtnDevSpy.textContent = `🗡 整备 ${spyCdInt}s`;
         this.elBtnDevSpy.classList.add('cooling');
-        this.elBtnDevSpy.classList.remove('ready', 'revealing');
+        this.elBtnDevSpy.classList.remove('ready', 'revealing', 'needs-barracks');
         this.elBtnDevSpy.disabled = true;
         this.elBtnDevSpy.title = `密探步兵冷却中（${spyCdInt}s），消耗 ${spyChk.grainCost}粮/${spyChk.ironCost}铁`;
       } else {
         this.elBtnDevSpy.textContent = '🗡 密探步兵 [I]';
         this.elBtnDevSpy.classList.toggle('ready', spyOk);
-        this.elBtnDevSpy.classList.remove('revealing', 'cooling');
+        this.elBtnDevSpy.classList.remove('revealing', 'cooling', 'needs-barracks');
         this.elBtnDevSpy.disabled = !spyOk;
         this.elBtnDevSpy.title = spyOk
-          ? `派遣密探步兵潜行渗透东营（${spyChk.grainCost}粮/${spyChk.ironCost}铁，快捷键 I）：隐身识破疑兵假营、核实真情报并窃粮瘫痪敌塔，但畏惧敌营军犬！`
+          ? `派遣密探步兵潜行渗透敌营（${spyChk.grainCost}粮/${spyChk.ironCost}铁，快捷键 I）：隐身识破疑兵假营、核实真情报并窃粮瘫痪敌塔，但畏惧敌营军犬！`
           : `${spyChk.reason ?? '资源不足'}（需要 ${spyChk.grainCost}粮/${spyChk.ironCost}铁）`;
       }
 
       // 3. Camp Guard Hound [B]
-      if (houndCnt >= houndMax) {
+      if (houndReqB) {
+        this.elBtnDevHound.textContent = en ? '🔒Hound [B]' : '🔒🐕军犬 [B]';
+        this.elBtnDevHound.classList.add('needs-barracks');
+        this.elBtnDevHound.classList.remove('ready', 'cooling', 'full');
+        this.elBtnDevHound.disabled = false;
+        this.elBtnDevHound.title = en
+          ? 'Build a Marching Barracks first to train Camp Guard Hounds (Click for guidance)'
+          : '需先建造【行军兵营】方可训练营哨军犬反侦察（点击查看指引）';
+      } else if (houndCnt >= houndMax) {
         this.elBtnDevHound.textContent = `🐕 营哨军犬 ${houndCnt}/${houndMax}`;
         this.elBtnDevHound.classList.add('full');
-        this.elBtnDevHound.classList.remove('ready', 'cooling');
+        this.elBtnDevHound.classList.remove('ready', 'cooling', 'needs-barracks');
         this.elBtnDevHound.disabled = true;
         this.elBtnDevHound.title = `我方营哨军犬已满编（${houndCnt}/${houndMax}），正在巡逻警戒敌方隐身密探！`;
       } else if (houndCdInt > 0) {
         this.elBtnDevHound.textContent = `🐕 整备 ${houndCdInt}s`;
         this.elBtnDevHound.classList.add('cooling');
-        this.elBtnDevHound.classList.remove('ready', 'full');
+        this.elBtnDevHound.classList.remove('ready', 'full', 'needs-barracks');
         this.elBtnDevHound.disabled = true;
         this.elBtnDevHound.title = `军犬冷却中（${houndCdInt}s），当前 ${houndCnt}/${houndMax} 只`;
       } else {
         this.elBtnDevHound.textContent = `🐕 营哨军犬 ${houndCnt}/${houndMax} [B]`;
         this.elBtnDevHound.classList.toggle('ready', houndOk);
-        this.elBtnDevHound.classList.remove('cooling', 'full');
+        this.elBtnDevHound.classList.remove('cooling', 'full', 'needs-barracks');
         this.elBtnDevHound.disabled = !houndOk;
         this.elBtnDevHound.title = houndOk
           ? `部署我方营哨巡逻军犬（${houndChk.grainCost}粮/${houndChk.ironCost}铁，${houndCnt}/${houndMax}，快捷键 B）：自动嗅探识破并擒获敌方隐身密探，防窃粮！`
@@ -4735,7 +4904,7 @@ export class HudManager {
   }
 
   private updateTroopCommandBar(): void {
-    const show = !this.isTitleVisible() && this.game.isDualBaseMode();
+    const show = !this.isTitleVisible();
     if (!show) {
       if (this.lastTroopBarKey !== 'hidden') {
         this.lastTroopBarKey = 'hidden';
@@ -4767,12 +4936,10 @@ export class HudManager {
     if (key !== this.lastTroopBarKey) {
       this.lastTroopBarKey = key;
       this.elTroopCmdBar.classList.remove('hidden');
-      this.elBtnTroopSelectAll.classList.toggle('hidden', !isRts2D);
-      this.elBtnTroopDefendBase.classList.toggle('hidden', !isRts2D);
-      if (isRts2D) {
-        this.elBtnTroopSelectAll.textContent = en ? '⚔All' : '⚔全军';
-        this.elBtnTroopDefendBase.textContent = en ? '🏯Def' : '🏯回防';
-      }
+      this.elBtnTroopSelectAll.classList.remove('hidden');
+      this.elBtnTroopDefendBase.classList.remove('hidden');
+      this.elBtnTroopSelectAll.textContent = en ? '⚔All' : '⚔全军';
+      this.elBtnTroopDefendBase.textContent = en ? '🏯Def' : '🏯回防';
 
       const shortTag: Record<TroopClassId, string> = {
         cavalry: '骑',
@@ -5309,13 +5476,12 @@ export class HudManager {
       });
     }
 
-    // 2. Unified Hero + Soldier Army Command Bar (visible in 2D RTS when total >= 1, or classic when 2+ heroes)
+    // 2. Unified Hero + Soldier Army Command Bar (available across ALL modes when total >= 1)
     const isRts2D = this.game.isRts2DMap();
     const selectedHeroes = this.game.getSelectedHeroes();
-    const selectedAllies = isRts2D ? this.game.getSelectedAllies() : [];
+    const selectedAllies = this.game.getSelectedAllies();
     const totalSel = selectedHeroes.length + selectedAllies.length;
-    const shouldShow =
-      !this.isTitleVisible() && (isRts2D ? totalSel >= 1 : selectedHeroes.length >= 2);
+    const shouldShow = !this.isTitleVisible() && totalSel >= 1;
     if (!shouldShow) {
       if (this.lastSquadKey !== '') {
         this.lastSquadKey = '';
@@ -5379,10 +5545,10 @@ export class HudManager {
         : '';
     this.elSquadAvatars.innerHTML = `${heroChips}${extraHeroesChip}${soldierChip}`;
 
-    this.elBtnSqAmove.classList.toggle('hidden', !isRts2D);
+    this.elBtnSqAmove.classList.remove('hidden');
     this.elBtnSqAmove.classList.toggle('active', this.game.attackMoveArmed);
     this.elBtnSqAmove.textContent = en ? '⚔ Move' : '⚔ 进军';
-    this.elBtnSqDefend.classList.toggle('hidden', !isRts2D);
+    this.elBtnSqDefend.classList.remove('hidden');
     this.elBtnSqDefend.textContent = en ? '🏯 Defend' : '🏯 回防';
     this.elBtnSqAssault.classList.toggle('explore', isRts2D && !enemyFound);
     this.elBtnSqAssault.textContent = isRts2D
@@ -5394,17 +5560,19 @@ export class HudManager {
         ? '🧭 Explore Fog'
         : '🧭 探雾'
       : en
-      ? '⚔ Assault'
-      : '⚔ 突击';
+      ? '🔥 Charge K'
+      : '🔥 冲锋 K';
     this.elBtnSqAssault.title = isRts2D
       ? enemyFound
         ? en
-          ? 'Assault discovered Enemy Base (X)'
-          : '率军直扑已探明敌军大营 (快捷键 X)'
+          ? 'Assault discovered Enemy Base (X / K)'
+          : '率军直扑已探明敌军大营 (快捷键 X / K)'
         : en
-        ? 'Enemy base hidden — march into unexplored fog to discover it (X)'
-        : '敌营尚未探明：率军向未知迷雾推进侦察 (快捷键 X)'
-      : '全组突击压进推营 (X)';
+        ? 'Enemy base hidden — march into unexplored fog to discover it (X / K)'
+        : '敌营尚未探明：率军向未知迷雾推进侦察 (快捷键 X / K)'
+      : en
+      ? 'Charge selected army forward against enemy frontline & camp (X / K)'
+      : '率所选名将与士兵全速冲锋压进推营 (快捷键 X / K)';
     this.elBtnSqGuard.textContent = en ? '🛡 Hold' : '🛡 固守';
     this.elBtnSqSkills.classList.toggle('hidden', selectedHeroes.length === 0);
     this.elBtnSqSkills.textContent = en ? '⚡ Ults' : '⚡ 齐放';
@@ -5558,12 +5726,15 @@ export class HudManager {
       ? `${this.game.selection.kind}:${this.game.selection.id}`
       : 'none';
 
+    const isRts2D = this.game.isRts2DMap();
+    const gCap = this.activeTab === 'buildings' && isRts2D ? this.game.getGranaryCapInfo() : null;
+    const granarySig = gCap ? `|gcap:${gCap.current}/${gCap.maxCap}:${gCap.capturedTerritories}` : '';
     const stateSig =
       this.activeTab === 'buildings'
         ? BUILDING_LIST.map((b) => {
             const chk = this.game.canPlaceBuilding(b.id);
             return `${b.id}:${chk.ok ? 1 : chk.reason}`;
-          }).join('|')
+          }).join('|') + granarySig
         : this.activeTab === 'heroes'
         ? HERO_LIST.map((h) => {
             const chk = this.game.canPlaceHero(h.id);
@@ -5585,10 +5756,12 @@ export class HudManager {
       BUILDING_LIST.forEach((b, idx) => {
         const check = this.game.canPlaceBuilding(b.id);
         const isSel = this.game.selection?.kind === 'building' && this.game.selection.id === b.id;
+        const cardTag =
+          b.id === 'granary' && gCap ? `🌾 ${gCap.current}/${gCap.maxCap}` : b.roleTag;
         const card = this.createCardElement(
           `${base}assets/portraits/bld_${b.id}.png`,
           b.name,
-          b.roleTag,
+          cardTag,
           `${b.grainCost}粮${b.ironCost > 0 ? `/${b.ironCost}铁` : ''}`,
           idx < 9 ? String(idx + 1) : undefined,
           isSel,

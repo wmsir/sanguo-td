@@ -8,7 +8,7 @@ import {
   ROWS
 } from '../engine/game';
 import { getLocale } from '../i18n';
-import { BuildingId, DevGeneratedMap, MapTheme, TroopClassId, VoidTerrainKind } from '../types';
+import { BuildingId, DevGeneratedMap, MapTheme, SovereignUnit, TroopClassId, VoidTerrainKind } from '../types';
 import { AssetKey, assets } from './assets';
 
 type MiniBuildingFaction = 'player' | 'enemy' | 'ghost';
@@ -343,7 +343,10 @@ export class MinimapController {
     const rows = devMap.gridRows ?? ROWS;
     const cw = Math.max(220, Math.round(outW * this.dpr));
     const ch = Math.max(72, Math.round(outH * this.dpr));
-    const key = `${devMap.archetype}|${theme}|${devMap.seed}|${rows}x${devMap.gridCols}|${worldW}x${worldH}|${cw}x${ch}|${colorblind ? 1 : 0}`;
+    const mtnImg = assets.get('terrain_mountain_range');
+    const ravImg = assets.get('terrain_ravine_forest');
+    const texSig = `m${mtnImg ? 1 : 0}r${ravImg ? 1 : 0}`;
+    const key = `${devMap.archetype}|${theme}|${devMap.seed}|${rows}x${devMap.gridCols}|${worldW}x${worldH}|${cw}x${ch}|${colorblind ? 1 : 0}|${texSig}`;
     const hit = this.carvedCache.get(key);
     if (hit) return hit;
 
@@ -353,6 +356,19 @@ export class MinimapController {
     const octx = off.getContext('2d')!;
     octx.save();
     octx.scale(this.dpr, this.dpr);
+
+    const makeMiniPattern = (img: HTMLImageElement | null, tilePx: number): CanvasPattern | null => {
+      if (!img) return null;
+      const tc = document.createElement('canvas');
+      tc.width = tilePx;
+      tc.height = tilePx;
+      const tctx = tc.getContext('2d');
+      if (!tctx) return null;
+      tctx.drawImage(img, 0, 0, tilePx, tilePx);
+      return octx.createPattern(tc, 'repeat');
+    };
+    const mtnPattern = makeMiniPattern(mtnImg, 96);
+    const ravPattern = makeMiniPattern(ravImg, 88);
 
     const sx = outW / worldW;
     const sy = outH / worldH;
@@ -668,94 +684,65 @@ export class MinimapController {
           if (dryW) octx.fillRect(rawX, ry, rim, rh);
           if (dryE) octx.fillRect(rawX + cellPxW - rim, ry, rim, rh);
         } else if (kind === 'ravine') {
-          const rg = octx.createLinearGradient(rx, ry, rx + rw, ry + rh);
-          rg.addColorStop(0, '#0b1b15');
-          rg.addColorStop(0.55, '#132d22');
-          rg.addColorStop(1, '#091512');
-          octx.fillStyle = rg;
-          octx.fillRect(rx, ry, rw, rh);
-
-          // 密林深涧古松树冠集群（含季节点色：秋谷赤枫 / 江南修竹碧冠）
-          const treeCount = 4 + (h1 > 0.48 ? 1 : 0);
-          for (let t = 0; t < treeCount; t++) {
-            const tx = rx + rw * (0.16 + this.hash2d(r, c, devMap.seed, 40 + t * 3) * 0.68);
-            const ty = ry + rh * (0.18 + this.hash2d(r, c, devMap.seed, 60 + t * 3) * 0.64);
-            const tr = Math.max(1.7, Math.min(rw, rh) * (0.22 + this.hash2d(r, c, devMap.seed, 80 + t) * 0.15));
-            const thv = this.hash2d(r, c, devMap.seed, 110 + t);
-            octx.fillStyle = 'rgba(6, 12, 10, 0.72)';
-            octx.beginPath();
-            octx.arc(tx + 0.7, ty + 0.8, tr, 0, Math.PI * 2);
-            octx.fill();
-            octx.fillStyle =
-              theme === 'mountain_valley' && thv > 0.66
-                ? '#b84226'
-                : theme === 'yangtze_river' && thv > 0.64
-                ? '#367448'
-                : t % 2 === 0
-                ? '#1d442d'
-                : '#2b5d3e';
-            octx.beginPath();
-            octx.arc(tx, ty, tr, 0, Math.PI * 2);
-            octx.fill();
-            octx.fillStyle =
-              theme === 'mountain_valley' && thv > 0.66
-                ? 'rgba(248, 198, 108, 0.45)'
-                : 'rgba(136, 206, 138, 0.36)';
-            octx.beginPath();
-            octx.arc(tx - tr * 0.28, ty - tr * 0.28, tr * 0.44, 0, Math.PI * 2);
-            octx.fill();
+          if (ravPattern) {
+            octx.save();
+            octx.fillStyle = ravPattern;
+            octx.fillRect(rx, ry, rw, rh);
+            // 深壑林荫压暗立体层次
+            const rvDepth = shoreDist[r]?.[c] ?? 1;
+            const rg = octx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+            rg.addColorStop(0, 'rgba(18, 36, 22, 0.14)');
+            rg.addColorStop(1, `rgba(6, 14, 10, ${rvDepth >= 2 ? 0.42 : 0.24})`);
+            octx.fillStyle = rg;
+            octx.fillRect(rx, ry, rw, rh);
+            octx.restore();
+          } else {
+            const rg = octx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+            rg.addColorStop(0, '#0f251b');
+            rg.addColorStop(0.55, '#173626');
+            rg.addColorStop(1, '#0a1812');
+            octx.fillStyle = rg;
+            octx.fillRect(rx, ry, rw, rh);
           }
         } else {
-          // 山水画绝壁山脉：暖金赭西北受光岭 + 靛青黛东南峭壁阴影 + 细腻等高线
-          const cg = octx.createLinearGradient(rx, ry, rx + rw, ry + rh);
-          cg.addColorStop(0, '#3a3228');
-          cg.addColorStop(0.52, '#24252d');
-          cg.addColorStop(1, '#12151e');
-          octx.fillStyle = cg;
-          octx.fillRect(rx, ry, rw, rh);
+          // 写实航拍秦岭花岗岩群峰实景纹理 + 西北暖金受光/东南深黛立体海拔起伏（彻底告别几何三角锥）
+          const clDepth = shoreDist[r]?.[c] ?? 1;
+          if (mtnPattern) {
+            octx.save();
+            octx.fillStyle = mtnPattern;
+            octx.fillRect(rx, ry, rw, rh);
+            const rel = octx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+            rel.addColorStop(0, `rgba(255, 228, 176, ${clDepth >= 2 ? 0.14 : 0.06})`);
+            rel.addColorStop(0.52, 'rgba(18, 22, 30, 0.06)');
+            rel.addColorStop(1, `rgba(10, 14, 22, ${clDepth >= 2 ? 0.36 : 0.22})`);
+            octx.fillStyle = rel;
+            octx.fillRect(rx, ry, rw, rh);
+            octx.restore();
+          } else {
+            const cg = octx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+            cg.addColorStop(0, '#4d4132');
+            cg.addColorStop(0.52, '#2d2b2e');
+            cg.addColorStop(1, '#161922');
+            octx.fillStyle = cg;
+            octx.fillRect(rx, ry, rw, rh);
+          }
 
-          // 暖金等高线椭圆纹
-          octx.strokeStyle = 'rgba(226, 194, 136, 0.26)';
-          octx.lineWidth = 0.6;
-          octx.beginPath();
-          octx.ellipse(
-            rx + rw * (0.48 + (h1 - 0.5) * 0.18),
-            ry + rh * (0.52 + (h2 - 0.5) * 0.18),
-            rw * 0.42,
-            rh * 0.34,
-            (h1 - 0.5) * 0.5,
-            0,
-            Math.PI * 2
-          );
-          octx.stroke();
-
-          // 2.5D 山水微缩山峰棱脊（西北暖金赭受光面 vs 东南靛青黛深影面）
-          const peakX = rx + rw * (0.36 + h1 * 0.28);
-          const peakY = ry + rh * (0.14 + h2 * 0.22);
-          const baseY = ry + rh * 0.9;
-          octx.fillStyle = 'rgba(20, 26, 40, 0.86)';
-          octx.beginPath();
-          octx.moveTo(peakX, peakY);
-          octx.lineTo(rx + rw * 0.96, baseY);
-          octx.lineTo(peakX - rw * 0.05, baseY);
-          octx.closePath();
-          octx.fill();
-
-          octx.fillStyle = 'rgba(198, 168, 118, 0.78)';
-          octx.beginPath();
-          octx.moveTo(peakX, peakY);
-          octx.lineTo(peakX - rw * 0.04, baseY);
-          octx.lineTo(rx + rw * 0.06, baseY);
-          octx.closePath();
-          octx.fill();
-
-          // 西北暖金峰脊高光线
-          octx.strokeStyle = 'rgba(255, 236, 186, 0.56)';
-          octx.lineWidth = 0.75;
-          octx.beginPath();
-          octx.moveTo(peakX, peakY);
-          octx.lineTo(rx + rw * 0.12, baseY * 0.96);
-          octx.stroke();
+          // 极淡暖金战图等高线微纹（保留古舆图可读性而不遮挡真实山脉质感）
+          if (clDepth >= 2 && (r + c) % 2 === 0) {
+            octx.strokeStyle = 'rgba(232, 206, 152, 0.18)';
+            octx.lineWidth = 0.55;
+            octx.beginPath();
+            octx.ellipse(
+              rx + rw * (0.48 + (h1 - 0.5) * 0.14),
+              ry + rh * (0.52 + (h2 - 0.5) * 0.14),
+              rw * 0.4,
+              rh * 0.32,
+              (h1 - 0.5) * 0.45,
+              0,
+              Math.PI * 2
+            );
+            octx.stroke();
+          }
         }
       }
     }
@@ -1445,6 +1432,70 @@ export class MinimapController {
     ctx.restore();
   }
 
+  /** 绘制舆图微缩帝王冠冕标 (`👑 我方主公 / 敌方主公`)，遇险/生擒中附脉冲警示环 */
+  private drawMiniSovereignCrown(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    sov: SovereignUnit,
+    timeSec: number,
+    cb: boolean
+  ): void {
+    const isPlayer = sov.side === 'player';
+    const urgent =
+      sov.underAttackTimer > 0 ||
+      sov.status === 'vulnerable' ||
+      sov.status === 'capturing' ||
+      sov.status === 'captured';
+    ctx.save();
+    ctx.translate(x, y);
+
+    if (urgent) {
+      const rp = (timeSec * 1.9) % 1;
+      ctx.strokeStyle = isPlayer
+        ? `rgba(255, 76, 86, ${Math.sin(rp * Math.PI) * 0.95})`
+        : `rgba(255, 224, 96, ${Math.sin(rp * Math.PI) * 0.95})`;
+      ctx.lineWidth = 1.45;
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.2 + rp * 6.8, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 深色圆底衬托王冠剪影
+    ctx.fillStyle = isPlayer ? 'rgba(10, 32, 22, 0.88)' : 'rgba(42, 8, 14, 0.88)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = urgent
+      ? '#ff5858'
+      : cb
+      ? isPlayer
+        ? '#38bdf8'
+        : '#ff922b'
+      : isPlayer
+      ? '#ffe066'
+      : '#ff6470';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // 三峰鎏金王冠剪影
+    ctx.fillStyle = isPlayer ? '#ffe270' : cb ? '#ff922b' : '#ff5a66';
+    ctx.beginPath();
+    ctx.moveTo(-3.6, 2.4);
+    ctx.lineTo(-4.0, -2.0);
+    ctx.lineTo(-1.8, 0.2);
+    ctx.lineTo(0, -3.2);
+    ctx.lineTo(1.8, 0.2);
+    ctx.lineTo(4.0, -2.0);
+    ctx.lineTo(3.6, 2.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#fff5cc';
+    ctx.lineWidth = 0.55;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   render(timeSec: number): void {
     const { w, h } = this.ensureSize();
     const ctx = this.ctx;
@@ -1853,22 +1904,43 @@ export class MinimapController {
       }
     }
 
-    // 6. 中场战略据点（烽火台 + 己方已占据点柔和古金领地圈）
+    // 6. 中场战略领地据点（烽火台 + 领地归属旗标 + 实时争夺进度环 + +1粮仓金点）
     for (const op of this.game.outposts) {
       const ox = op.x * sx;
       const oy = op.y * sy;
-      if (op.owner === 'player') {
+      if (op.owner === 'player' || op.owner === 'enemy') {
         const opAuraR = 10.5;
+        const isOwn = op.owner === 'player';
         const og = ctx.createRadialGradient(ox, oy, 2, ox, oy, opAuraR);
-        og.addColorStop(0, cb ? 'rgba(56, 189, 248, 0.22)' : 'rgba(246, 208, 108, 0.2)');
-        og.addColorStop(0.7, cb ? 'rgba(255, 212, 59, 0.1)' : 'rgba(78, 224, 156, 0.11)');
-        og.addColorStop(1, 'rgba(78, 224, 156, 0)');
+        og.addColorStop(
+          0,
+          isOwn
+            ? cb
+              ? 'rgba(56, 189, 248, 0.24)'
+              : 'rgba(246, 208, 108, 0.22)'
+            : cb
+            ? 'rgba(255, 146, 43, 0.24)'
+            : 'rgba(255, 78, 92, 0.22)'
+        );
+        og.addColorStop(
+          0.7,
+          isOwn
+            ? cb
+              ? 'rgba(255, 212, 59, 0.1)'
+              : 'rgba(78, 224, 156, 0.12)'
+            : 'rgba(220, 42, 58, 0.1)'
+        );
+        og.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = og;
         ctx.beginPath();
         ctx.arc(ox, oy, opAuraR, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.strokeStyle = cb ? 'rgba(255, 212, 59, 0.42)' : 'rgba(242, 204, 114, 0.42)';
+        ctx.strokeStyle = isOwn
+          ? cb
+            ? 'rgba(255, 212, 59, 0.48)'
+            : 'rgba(242, 204, 114, 0.46)'
+          : 'rgba(255, 102, 112, 0.44)';
         ctx.lineWidth = 0.75;
         ctx.beginPath();
         ctx.arc(ox, oy, opAuraR - 1.4, 0, Math.PI * 2);
@@ -1888,10 +1960,65 @@ export class MinimapController {
       ctx.strokeStyle = cb ? '#ffffff' : col;
       ctx.lineWidth = 1.1;
       ctx.beginPath();
-      ctx.arc(ox, oy, 4.0, 0, Math.PI * 2);
+      ctx.arc(ox, oy, 4.1, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 实时争夺进度弧
+      const opPct = Math.min(1, Math.abs(op.progress) / 100);
+      if (opPct > 0.02 && opPct < 0.995) {
+        ctx.strokeStyle = op.progress >= 0 ? '#5ef5a8' : '#ff5864';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(ox, oy, 5.5, -Math.PI * 0.5, -Math.PI * 0.5 + opPct * Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 微缩领地令旗
+      ctx.fillStyle = col;
+      ctx.fillRect(ox - 1.5, oy - 1.5, 3.0, 3.0);
+      ctx.strokeStyle = '#ffe8a2';
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      ctx.moveTo(ox + 0.6, oy + 1.2);
+      ctx.lineTo(ox + 0.6, oy - 5.2);
       ctx.stroke();
       ctx.fillStyle = col;
-      ctx.fillRect(ox - 1.6, oy - 1.6, 3.2, 3.2);
+      ctx.beginPath();
+      ctx.moveTo(ox + 0.8, oy - 5.2);
+      ctx.lineTo(ox + 4.8, oy - 3.8);
+      ctx.lineTo(ox + 0.8, oy - 2.3);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 6b. 2D 争霸主公王冠标 (`👑 我方主公 / 敌方主公`，敌方主公严格遵守战争迷雾！)
+    const sovView = this.game as unknown as {
+      playerSovereign?: SovereignUnit | null;
+      enemySovereign?: SovereignUnit | null;
+    };
+    if (sovView.playerSovereign) {
+      this.drawMiniSovereignCrown(
+        ctx,
+        sovView.playerSovereign.x * sx,
+        sovView.playerSovereign.y * sy,
+        sovView.playerSovereign,
+        timeSec,
+        cb
+      );
+    }
+    if (
+      sovView.enemySovereign &&
+      enemyBaseVisible &&
+      (!fogActive || this.game.getFogAtWorld(sovView.enemySovereign.x, sovView.enemySovereign.y) >= 1)
+    ) {
+      this.drawMiniSovereignCrown(
+        ctx,
+        sovView.enemySovereign.x * sx,
+        sovView.enemySovereign.y * sy,
+        sovView.enemySovereign,
+        timeSec,
+        cb
+      );
     }
 
     // 7. 军需宝箱
@@ -2123,7 +2250,8 @@ export class MinimapController {
     // 14. 巡逻军犬（琥珀/赤红猎犬标 + 极淡嗅探环；敌犬受战争迷雾遮蔽）
     for (const hd of this.game.guardHounds) {
       if (hd.hp <= 0) continue;
-      if (hd.faction === 'enemy' && fogActive && this.game.getFogAtWorld(hd.x, hd.y) < 2) continue;
+      const isPlayerHound = (hd.side ?? hd.faction) === 'player';
+      if (!isPlayerHound && fogActive && this.game.getFogAtWorld(hd.x, hd.y) < 2) continue;
       const hx = hd.x * sx;
       const hy = hd.y * sy;
       const alerting = hd.barkTimer > 0 || hd.chasingSpyUid !== null;
@@ -2132,14 +2260,14 @@ export class MinimapController {
       ctx.save();
       ctx.setLineDash([1.8, 1.8]);
       ctx.strokeStyle = cb
-        ? hd.faction === 'player'
+        ? isPlayerHound
           ? alerting
             ? 'rgba(56, 189, 248, 0.9)'
             : 'rgba(56, 189, 248, 0.42)'
           : alerting
           ? 'rgba(255, 146, 43, 0.92)'
           : 'rgba(255, 146, 43, 0.44)'
-        : hd.faction === 'player'
+        : isPlayerHound
         ? alerting
           ? 'rgba(255, 224, 102, 0.75)'
           : 'rgba(246, 198, 96, 0.30)'
@@ -2154,10 +2282,10 @@ export class MinimapController {
 
       // 微缩巡逻犬点与竖耳剪影
       ctx.fillStyle = cb
-        ? hd.faction === 'player'
+        ? isPlayerHound
           ? '#38bdf8'
           : '#ff922b'
-        : hd.faction === 'player'
+        : isPlayerHound
         ? '#f5b841'
         : '#e84855';
       ctx.beginPath();
@@ -2171,7 +2299,7 @@ export class MinimapController {
       ctx.lineTo(hx + 1.2, hy - 3.3);
       ctx.lineTo(hx + 0.1, hy - 1.7);
       ctx.fill();
-      ctx.strokeStyle = cb ? '#ffffff' : hd.faction === 'player' ? '#4ee09c' : '#26080b';
+      ctx.strokeStyle = cb ? '#ffffff' : isPlayerHound ? '#4ee09c' : '#26080b';
       ctx.lineWidth = cb ? 0.9 : 0.7;
       ctx.beginPath();
       ctx.arc(hx, hy, 2.2, 0, Math.PI * 2);

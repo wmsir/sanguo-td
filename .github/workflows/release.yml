@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.4.0)'
+        description: 'Release tag (e.g. v3.5.0)'
         required: false
-        default: 'v3.4.0'
+        default: 'v3.5.0'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -168,7 +168,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -303,7 +303,7 @@ jobs:
           exit 1
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -345,7 +345,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -355,7 +355,7 @@ jobs:
 
           ### 🖥 PC 端游版（Windows & macOS 独立原生桌面客户端 · Tauri v2）
 
-          - **🪟 Windows 10/11 (x64)**：
+          - **💻 Windows 10/11 (x64)**：
             - **`SanguoTD-Windows-x64-Setup-__TAG__.exe`**：一键安装版（NSIS，无需管理员权限，自动创建快捷方式）。
             - **`SanguoTD-Windows-x64-Portable-__TAG__.zip`**：绿色免安装便携版，解压即双击 `SanguoTD.exe` 畅玩。
           - **🍎 macOS (Apple Silicon arm64)**：
@@ -371,6 +371,18 @@ jobs:
           - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### 👑 v3.5.0 擒贼擒王·抓主公决胜 × 领地粮仓上限 × 全模式鼠键统军 × 24首燃系原声 × 写实山脉光影
+
+          - **👑 目标：活捉主公（擒贼擒王 · 主公被俘即决胜负）**：
+            - 2D 发展争霸双方各坐镇 1 位 **皇家主公 (`1800 HP`)**（龙旗华盖 + 皇座阵印 + 护卫减伤罩）；摧毁敌城或打残主公即进入 **受困待擒**，敌军抵近读条生擒或击倒即刻决出胜负！我方主公遇险立即拉响危机警报、加速燃曲并支持点击状态栏/按 **`Shift+D` 全军火速回援护驾**，敌方 AI 亦会自动回师护驾！
+          - **🌾 领地驱动粮仓上限 (`3 + 占领领地数`) × 兵营前置侦查与对称反侦察**：
+            - 本土限建 3 座屯田粮仓，必须向外争夺 **4~5 处野外领地据点**（每占 1 处 `+1` 粮仓上限 + 拓展建造区）；
+            - 轻骑斥候 (`C`)、密探步兵 (`I`) 与营哨军犬 (`B`) 均需建造 **行军兵营** 后出营招募；双方对称巡逻军犬（240px 嗅探减速咬杀）+ Lv.2+ 箭塔反隐，拦截敌探立赏 `+60` 铜钱！
+          - **⚔ 全模式鼠键选兵攻防 × 舒适缩放下限 × 零倒步滑步修复**：
+            - **剧情战役 / 攻城夺寨 / 无双试炼 / 诸侯联机 / 发展争霸** 全模式全面开放左键框选、右键进军集火、双击同选与 `Ctrl+A / Alt+1~4 / T·Y·O / G / X / K / Shift+D / V / F1~F3` 统军微操；PC 缩放锁定舒适下限（2D `>=72%`、5 路 `>=80%`），彻底杜绝倒步滑步！
+          - **🎵 24 首魂斗罗风五声高燃原声 & 写实级山脉林涧光照**：
+            - 每关每图均配专属独立燃系曲目与危机加速（音律设置与静音提示实时显示当前曲目），搭配写实级 `mountain_range` / `ravine_forest` 山脉峡谷与 AAA 晨昏光影！
 
           ### 🌊 v3.4.0 环海不规则古战图大陆 × 兵营工程士兵体系 × 分类选兵热键 × 全兵种精准朝向
 
@@ -433,9 +445,9 @@ jobs:
             - 支持在 **排兵布阵设置弹窗** 中为三类兵种自由绑定安全快捷键（`T / Y / O / L / F4 / F5 / F6`，冲突自动对调）、自定义一键动作（冲锋集结切换、侧翼绕袭弱路、齐放大招、选中聚焦等）、设置开局默认军令及骑兵自动避水，配置自动持久化保存；
             - 发展模式兵营检视面板新增 **「训练兵种：自动 / 🛡 步兵 / 🐎 骑兵」** 三态切换，1–2 阶即可按需专精训练轻骑兵或重步兵！
 
-          ### 🪨 v2.8.0 写实飞石质感 × 斥候密探反间谍 × 实景沙盘舆图 × 全量三国化
+          ### ⛰ v2.8.0 写实飞石质感 × 斥候密探反间谍 × 实景沙盘舆图 × 全量三国化
 
-          - **🪨 写实多面体花岗岩巨石 & 实体弹道 & 地表弹坑留痕**：
+          - **⛰ 写实多面体花岗岩巨石 & 实体弹道 & 地表弹坑留痕**：
             - 抛石车弹丸升级为 9–11 边不规则立体多面体巨石：Lv.1 为纯正灰褐自然花岗岩（左上受光棱面 + 岩纹裂隙 + 斑点颗粒 + 抛物线近大远小透视 + 投石兜内静置待发原石）；Lv.2–3 为炭黑裹火烧石；Lv.4 为黑曜岩熔核陨石；砸地迸裂旋转多边形碎岩并留下渐隐地表弹坑/焦痕！
             - 箭矢、火箭、狙击羽箭、旋风刃、雷球、冰锥与刀光全部实体化重绘，新增鼠标语义光标、建筑/抛石车/高地加成实时预览、`Shift+左键` 连续建造、双击设施快捷升级/名将放技与点击波纹反馈！
           - **🐎 轻骑斥候 × 🗡 密探步兵 × 🐕 营哨军犬 × 🎭 疑兵草人假营**：

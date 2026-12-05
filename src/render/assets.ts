@@ -7,6 +7,8 @@ export type AssetKey =
   | 'terrain_oilgrass'
   | 'terrain_highland'
   | 'terrain_mountain'
+  | 'terrain_mountain_range'
+  | 'terrain_ravine_forest'
   | 'bld_granary'
   | 'bld_foundry'
   | 'bld_barricade'
@@ -58,6 +60,8 @@ const ASSET_PATHS: Record<AssetKey, string> = {
   terrain_oilgrass: 'assets/terrain/oilgrass.webp',
   terrain_highland: 'assets/terrain/highland.png',
   terrain_mountain: 'assets/terrain/mountain.png',
+  terrain_mountain_range: 'assets/terrain/mountain_range.jpg',
+  terrain_ravine_forest: 'assets/terrain/ravine_forest.jpg',
   bld_granary: 'assets/buildings/granary.png',
   bld_foundry: 'assets/buildings/foundry.png',
   bld_barricade: 'assets/buildings/barricade.png',

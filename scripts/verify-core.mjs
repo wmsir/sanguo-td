@@ -43,7 +43,9 @@ const requiredBiomeAndTerrainAssets = [
   'assets/terrain/water.webp',
   'assets/terrain/oilgrass.webp',
   'assets/terrain/highland.png',
-  'assets/terrain/mountain.png'
+  'assets/terrain/mountain.png',
+  'assets/terrain/mountain_range.jpg',
+  'assets/terrain/ravine_forest.jpg'
 ];
 
 const requiredHeroVoiceAssets = HERO_IDS.map((id) => `assets/voices/${id}.mp3`);
@@ -192,6 +194,8 @@ const desktopOnlyHooks = [
   'recon-status-pill',
   'raid-fog-lock-banner',
   'troop-class-select-panel',
+  'sovereign-status-row',
+  'settings-now-playing',
   'mobile.html'
 ];
 for (const hook of desktopOnlyHooks) {
