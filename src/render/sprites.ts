@@ -17,7 +17,8 @@ import {
   RivalHeroInstance,
   SpyUnit,
   StatusEffect,
-  TerrainType
+  TerrainType,
+  UnitOrderMode
 } from '../types';
 import {
   CavalryRenderParams,
@@ -155,6 +156,10 @@ export interface AllyRenderOptions {
   cavalryOrder?: CavalryOrder | null;
   /** Active Infantry order in Dual-Base Development Mode */
   infantryOrder?: InfantryOrder | null;
+  /** Unified RTS selection state (`game.selectedAllyUids.has(a.uid)`) */
+  isSelected?: boolean;
+  /** Optional explicit directional facing override (`1` = East, `-1` = West) */
+  facing?: 1 | -1;
 }
 
 export interface ResourceOrbRenderInput {
@@ -208,6 +213,154 @@ interface HeroGhostHpTrack {
 
 const heroGhostHpMap = new Map<number, HeroGhostHpTrack>();
 let lastGhostPruneTime = 0;
+
+interface UnitFacingTrack {
+  lastX: number;
+  facing: 1 | -1;
+  lastTime: number;
+}
+
+const unitFacingMap = new Map<number, UnitFacingTrack>();
+let lastFacingPruneTime = 0;
+
+/**
+ * Resolves smooth 2D horizontal facing (`1` = East, `-1` = West) from explicit override,
+ * live `x` motion delta, or `cmdTargetX` so units marching West/NW/SW never moonwalk backwards.
+ */
+function resolveUnitFacing(
+  uid: number,
+  x: number,
+  time: number,
+  explicitFacing: 1 | -1 | undefined,
+  cmdTargetX: number | undefined,
+  defaultFacing: 1 | -1
+): 1 | -1 {
+  if (explicitFacing === 1 || explicitFacing === -1) {
+    unitFacingMap.set(uid, { lastX: x, facing: explicitFacing, lastTime: time });
+    return explicitFacing;
+  }
+  const prev = unitFacingMap.get(uid);
+  let facing: 1 | -1 = prev?.facing ?? defaultFacing;
+  if (prev) {
+    const dx = x - prev.lastX;
+    if (dx > 0.35) facing = 1;
+    else if (dx < -0.35) facing = -1;
+    else if (cmdTargetX !== undefined && Math.abs(cmdTargetX - x) > 12) {
+      facing = cmdTargetX < x ? -1 : 1;
+    }
+    prev.lastX = x;
+    prev.facing = facing;
+    prev.lastTime = time;
+  } else {
+    if (cmdTargetX !== undefined && Math.abs(cmdTargetX - x) > 12) {
+      facing = cmdTargetX < x ? -1 : 1;
+    }
+    unitFacingMap.set(uid, { lastX: x, facing, lastTime: time });
+  }
+  if (unitFacingMap.size > 260 && time - lastFacingPruneTime > 8) {
+    lastFacingPruneTime = time;
+    for (const [k, v] of unitFacingMap) {
+      if (time - v.lastTime > 12) unitFacingMap.delete(k);
+    }
+  }
+  return facing;
+}
+
+/**
+ * Draws the unified RTS selection ring beneath a selected soldier or hero (emerald-gold default,
+ * Sky-Cyan + Gold in colorblind mode) so mixed Hero + Soldier armies look completely cohesive.
+ */
+function drawUnifiedSelectionRing(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  footY: number,
+  rx: number,
+  ry: number,
+  time: number,
+  uid: number
+): void {
+  const pulse = 0.72 + 0.28 * Math.sin(time * 6.0 + uid * 0.37);
+  const ringStroke = activeColorblindMode ? '#38bdf8' : '#58f2a8';
+  const rimGold = activeColorblindMode ? '#ffd43b' : '#ffd166';
+  ctx.save();
+  // Soft inner selection ground wash
+  ctx.fillStyle = activeColorblindMode
+    ? `rgba(56, 189, 248, ${0.14 * pulse})`
+    : `rgba(88, 242, 168, ${0.14 * pulse})`;
+  ctx.beginPath();
+  ctx.ellipse(x, footY - 1.5, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp outer RTS selection ring
+  ctx.strokeStyle = ringStroke;
+  ctx.lineWidth = 2.1;
+  ctx.beginPath();
+  ctx.ellipse(x, footY - 1.5, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Delicate golden inner rim accent
+  ctx.strokeStyle = rimGold;
+  ctx.globalAlpha = 0.75 * pulse;
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.ellipse(x, footY - 1.5, rx * 0.86, ry * 0.84, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draws subtle per-unit RTS stance micro-cues (`hold` shield anchor pip / `defend_base` home-shield echo).
+ */
+function drawUnitOrderMicroCue(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  footY: number,
+  cmdMode: UnitOrderMode | undefined,
+  time: number,
+  uid: number,
+  isMounted: boolean
+): void {
+  if (cmdMode !== 'hold' && cmdMode !== 'defend_base') return;
+  const pulse = 0.7 + 0.3 * Math.sin(time * 5.2 + uid);
+  ctx.save();
+  if (cmdMode === 'hold') {
+    // Crisp miniature gilded-bronze shield pip tucked beside front base edge
+    const px = x + (isMounted ? 22 : 16);
+    const py = footY - 8;
+    ctx.fillStyle = 'rgba(20, 14, 8, 0.88)';
+    ctx.strokeStyle = activeColorblindMode ? '#ffd43b' : '#f2c66d';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(px, py - 5.5);
+    ctx.lineTo(px + 4.4, py - 3.6);
+    ctx.lineTo(px + 3.8, py + 1.8);
+    ctx.lineTo(px, py + 5.2);
+    ctx.lineTo(px - 3.8, py + 1.8);
+    ctx.lineTo(px - 4.4, py - 3.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = activeColorblindMode ? '#38bdf8' : '#58f2a8';
+    ctx.beginPath();
+    ctx.arc(px, py - 0.3, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // `defend_base`: gentle emerald-gold (or Sky-Cyan) home-shield pulse ring
+    const rx = isMounted ? 28 : 20;
+    const ry = rx * 0.36;
+    ctx.strokeStyle = activeColorblindMode
+      ? `rgba(56, 189, 248, ${0.52 * pulse})`
+      : `rgba(82, 232, 162, ${0.52 * pulse})`;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 4]);
+    ctx.lineDashOffset = -time * 16;
+    ctx.beginPath();
+    ctx.ellipse(x, footY - 1.5, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
 
 function sampleHeroGhostHpRatio(uid: number, hpRatio: number, time: number): number {
   const clamped = Math.max(0, Math.min(1, hpRatio));
@@ -1610,14 +1763,19 @@ export function drawHeroSprite(
     drawHeroGearGroundAura(ctx, h.x, footY, h.uid, time, gearVisual, isMountedHero);
   }
 
-  // Selection golden (or Sky-Cyan in colorblind mode) tactical ring
+  // Selection golden (or unified emerald-gold / Sky-Cyan in colorblind mode) tactical ring
   if (isSelected) {
-    ctx.beginPath();
-    ctx.ellipse(h.x, footY - 2, isMountedHero ? 39 : 34, isMountedHero ? 14.5 : 13, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = activeColorblindMode ? '#38bdf8' : '#ffd166';
-    ctx.lineWidth = 2.6;
-    ctx.stroke();
+    drawUnifiedSelectionRing(
+      ctx,
+      h.x,
+      footY,
+      isMountedHero ? 39 : 34,
+      isMountedHero ? 14.5 : 13,
+      time,
+      h.uid
+    );
   }
+  drawUnitOrderMicroCue(ctx, h.x, footY, h.cmdMode, time, h.uid, isMountedHero);
 
   // Stance tactical ground emblem (Guard = Sapphire Shield Ring, Assault = Crimson War Ring)
   ctx.beginPath();
@@ -3083,6 +3241,15 @@ export function drawAllySprite(
   const footY = a.y + 18;
   const rawTier = (a as { tier?: number }).tier ?? (a.kind === 'cavalry' ? 3 : a.kind === 'elite' ? 2 : 1);
   const tier = Math.max(1, Math.min(4, Math.round(rawTier))) as 1 | 2 | 3 | 4;
+  const facing = resolveUnitFacing(
+    a.uid + 900000,
+    a.x,
+    time,
+    options?.facing ?? (a as { facing?: 1 | -1 }).facing,
+    a.cmdTargetX,
+    1
+  );
+  const isSelected = Boolean(options?.isSelected);
 
   // Route Ally Cavalry (Tier 1–4 Light/Armored/Tiger-Leopard/Royal Obsidian-Gold Cavalry)
   if (a.kind === 'cavalry') {
@@ -3093,6 +3260,12 @@ export function drawAllySprite(
     const shadowRx = isRoyal ? 32 : tier === 3 ? 28 : 25;
     drawGroundShadow(ctx, a.x, footY, shadowRx, shadowRx * 0.33, isRoyal ? 0.46 : 0.38);
 
+    // Unified RTS Selection Ring & Stance Micro-Cue
+    if (isSelected) {
+      drawUnifiedSelectionRing(ctx, a.x, footY, shadowRx + 6, (shadowRx + 6) * 0.36, time, a.uid);
+    }
+    drawUnitOrderMicroCue(ctx, a.x, footY, a.cmdMode, time, a.uid, true);
+
     // Subtle wind-streak speed lines & warm golden-crimson hoof dust tint during `flank` / `charge`!
     if (isFastAssault) {
       ctx.save();
@@ -3100,10 +3273,10 @@ export function drawAllySprite(
       for (let s = 0; s < 3; s++) {
         const sp = (time * 3.6 + s * 0.33 + a.uid * 0.17) % 1;
         const lineY = footY - 14 - s * 13 + Math.sin(time * 6 + s + a.uid) * 1.4;
-        const startX = a.x - 14 - sp * 10;
+        const startX = a.x - facing * (14 + sp * 10);
         const len = 18 + (s % 2) * 10;
         const alpha = Math.sin(sp * Math.PI) * 0.56;
-        const streakGrad = ctx.createLinearGradient(startX, lineY, startX - len, lineY);
+        const streakGrad = ctx.createLinearGradient(startX, lineY, startX - facing * len, lineY);
         streakGrad.addColorStop(
           0,
           isFlank ? `rgba(255, 226, 138, ${alpha})` : `rgba(255, 142, 92, ${alpha})`
@@ -3118,13 +3291,13 @@ export function drawAllySprite(
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(startX, lineY);
-        ctx.lineTo(startX - len, lineY + 1.5);
+        ctx.lineTo(startX - facing * len, lineY + 1.5);
         ctx.stroke();
       }
       // Golden-crimson tinted hoof dust cloud trailing hooves
       for (let d = 0; d < 2; d++) {
         const dp = (time * 2.8 + d * 0.5 + a.uid * 0.23) % 1;
-        const dx = a.x - 12 - dp * 24;
+        const dx = a.x - facing * (12 + dp * 24);
         const dy = footY - 2 - dp * 7;
         const dr = 4.2 + dp * 6.5;
         const da = (1 - dp) * 0.34;
@@ -3182,13 +3355,13 @@ export function drawAllySprite(
       attackInterval: a.attackInterval,
       attackAnim: a.attackAnim,
       hitFlash: a.hitFlash,
-      facing: 1,
+      facing,
       scale: cavScale
     });
 
     // Primed First-Strike Flank Burst Gleam (`a.flankBurstReady`)
     if (a.flankBurstReady) {
-      const gx = a.x + 21 * cavScale;
+      const gx = a.x + facing * 21 * cavScale;
       const gy = footY - 36 * cavScale + Math.sin(time * 9 + a.uid) * 1.6;
       const gp = 0.72 + 0.28 * Math.sin(time * 8.5 + a.uid);
       ctx.save();
@@ -3235,8 +3408,12 @@ export function drawAllySprite(
 
   // Footmen & Heavy Infantry (Tier 1 Light Footman .. Tier 4 Imperial Heavy Guard)
   const isEliteVisual = tier >= 2 || a.kind === 'elite';
-  const isHoldingLine = Boolean(a.holdingLine) || options?.infantryOrder === 'hold';
+  const isHoldingLine = Boolean(a.holdingLine) || a.cmdMode === 'hold' || options?.infantryOrder === 'hold';
   drawGroundShadow(ctx, a.x, footY, tier >= 4 ? 20 : isEliteVisual ? 17 : 15, 7, 0.42);
+  if (isSelected) {
+    drawUnifiedSelectionRing(ctx, a.x, footY, tier >= 4 ? 24 : 21, 8.2, time, a.uid);
+  }
+  drawUnitOrderMicroCue(ctx, a.x, footY, a.cmdMode, time, a.uid, false);
   if (tier >= 4) {
     ctx.save();
     const pulse = 0.78 + 0.22 * Math.sin(time * 5 + a.uid);
@@ -3273,7 +3450,7 @@ export function drawAllySprite(
     uid: a.uid,
     time,
     assetKey: (isEliteVisual ? 'ally_elite' : 'ally_footman') as AssetKey,
-    facing: 1,
+    facing,
     spriteH: h,
     maxW: h * 1.25,
     attackTimer: a.attackTimer,
@@ -3291,12 +3468,12 @@ export function drawAllySprite(
   });
 
   if (res.moveAmp > 0.15) {
-    drawFootDustPuffs(ctx, a.x, footY, res.stridePhase, 1, res.moveAmp, a.uid, isEliteVisual ? 0.92 : 0.82);
+    drawFootDustPuffs(ctx, a.x, footY, res.stridePhase, facing, res.moveAmp, a.uid, isEliteVisual ? 0.92 : 0.82);
   }
 
   // Jade-Gold Shield Wall Barrier Arc in front of Infantry holding the defensive line (-28% dmg stance!)
   if (isHoldingLine) {
-    const sx = a.x + 12;
+    const sx = a.x + facing * 12;
     const midY = footY - h * 0.44;
     const shieldH = h * 0.34;
     const pulse = 0.78 + 0.22 * Math.sin(time * 4.6 + a.uid);
@@ -3308,11 +3485,19 @@ export function drawAllySprite(
       : `rgba(92, 232, 168, ${0.46 * pulse})`;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.ellipse(a.x + 3, footY - 1, 18, 6.8, 0, -Math.PI * 0.42, Math.PI * 0.42);
+    ctx.ellipse(
+      a.x + facing * 3,
+      footY - 1,
+      18,
+      6.8,
+      0,
+      facing === 1 ? -Math.PI * 0.42 : Math.PI * 0.58,
+      facing === 1 ? Math.PI * 0.42 : Math.PI * 1.42
+    );
     ctx.stroke();
 
     // Translucent curved jade-emerald (or Sky-Cyan in colorblind mode) energy shield barrier pane
-    const paneGrad = ctx.createLinearGradient(sx - 3, midY - shieldH, sx + 9, midY + shieldH);
+    const paneGrad = ctx.createLinearGradient(sx - facing * 3, midY - shieldH, sx + facing * 9, midY + shieldH);
     if (activeColorblindMode) {
       paneGrad.addColorStop(0, `rgba(186, 230, 253, ${0.18 * pulse})`);
       paneGrad.addColorStop(0.5, `rgba(56, 189, 248, ${0.38 * pulse})`);
@@ -3324,9 +3509,9 @@ export function drawAllySprite(
     }
     ctx.fillStyle = paneGrad;
     ctx.beginPath();
-    ctx.moveTo(sx - 2, midY - shieldH);
-    ctx.quadraticCurveTo(sx + 10.5, midY, sx - 2, midY + shieldH);
-    ctx.quadraticCurveTo(sx + 4.5, midY, sx - 2, midY - shieldH);
+    ctx.moveTo(sx - facing * 2, midY - shieldH);
+    ctx.quadraticCurveTo(sx + facing * 10.5, midY, sx - facing * 2, midY + shieldH);
+    ctx.quadraticCurveTo(sx + facing * 4.5, midY, sx - facing * 2, midY - shieldH);
     ctx.closePath();
     ctx.fill();
 
@@ -3335,8 +3520,8 @@ export function drawAllySprite(
     ctx.lineWidth = 2.0;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(sx - 1.5, midY - shieldH);
-    ctx.quadraticCurveTo(sx + 10.5, midY, sx - 1.5, midY + shieldH);
+    ctx.moveTo(sx - facing * 1.5, midY - shieldH);
+    ctx.quadraticCurveTo(sx + facing * 10.5, midY, sx - facing * 1.5, midY + shieldH);
     ctx.stroke();
 
     // Inner luminous jade/cyan highlight ridge
@@ -3345,17 +3530,17 @@ export function drawAllySprite(
       : `rgba(148, 255, 206, ${0.72 * pulse})`;
     ctx.lineWidth = 1.05;
     ctx.beginPath();
-    ctx.moveTo(sx - 1, midY - shieldH * 0.76);
-    ctx.quadraticCurveTo(sx + 7.6, midY, sx - 1, midY + shieldH * 0.76);
+    ctx.moveTo(sx - facing * 1, midY - shieldH * 0.76);
+    ctx.quadraticCurveTo(sx + facing * 7.6, midY, sx - facing * 1, midY + shieldH * 0.76);
     ctx.stroke();
 
     // Small embossed bronze shield boss diamond at center of arc
     ctx.fillStyle = '#f5d47a';
     ctx.beginPath();
-    ctx.moveTo(sx + 6.8, midY);
-    ctx.lineTo(sx + 3.6, midY - 3.2);
-    ctx.lineTo(sx + 1.4, midY);
-    ctx.lineTo(sx + 3.6, midY + 3.2);
+    ctx.moveTo(sx + facing * 6.8, midY);
+    ctx.lineTo(sx + facing * 3.6, midY - 3.2);
+    ctx.lineTo(sx + facing * 1.4, midY);
+    ctx.lineTo(sx + facing * 3.6, midY + 3.2);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -3428,6 +3613,14 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
 
   const isMoving = e.blockedByUid === null && e.stunTimer <= 0 && !anchoredAtShore;
   const isStunned = e.stunTimer > 0;
+  const enemyFacing = resolveUnitFacing(
+    e.uid + 1800000,
+    e.x,
+    time,
+    (e as { facing?: 1 | -1 }).facing,
+    undefined,
+    -1
+  );
 
   // 1. Route Enemy Tiger-Leopard Cavalry through true 4-beat articulated galloping black warhorse renderer!
   if (isCavalry) {
@@ -3445,7 +3638,7 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       attackInterval: e.attackInterval,
       attackAnim: e.attackAnim,
       hitFlash: e.hitFlash,
-      facing: -1
+      facing: enemyFacing
     });
   } else if (isRam) {
     // 2. Route Enemy Heavy Siege Ram through rotating spoked-wheel + slamming ramming-log renderer!
@@ -3492,7 +3685,7 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       uid: e.uid,
       time,
       assetKey,
-      facing: -1,
+      facing: enemyFacing,
       spriteH,
       maxW,
       attackTimer: e.attackTimer,
@@ -3511,7 +3704,7 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     });
 
     if (res.moveAmp > 0.15) {
-      drawFootDustPuffs(ctx, e.x, footY, res.stridePhase, -1, res.moveAmp, e.uid, e.isBoss ? 1.2 : 0.85);
+      drawFootDustPuffs(ctx, e.x, footY, res.stridePhase, enemyFacing, res.moveAmp, e.uid, e.isBoss ? 1.2 : 0.85);
     }
   } else if (isCaocaoLandBoss) {
     // 4a. Land-Campaign Supreme Commander Cao Cao (`魏武曹操·亲征`, ZERO wooden boat on dry land!)
@@ -6980,7 +7173,14 @@ export function drawSpySprite(
   time: number
 ): void {
   const isEnemy = spy.faction === 'enemy';
-  const facing: 1 | -1 = isEnemy ? -1 : 1;
+  const facing: 1 | -1 =
+    Math.abs(spy.targetX - spy.x) > 8
+      ? spy.targetX < spy.x
+        ? -1
+        : 1
+      : isEnemy
+      ? -1
+      : 1;
 
   // Enemy stealth infantry spies remain completely unseen until spotted by player hounds/watchtowers!
   if (isEnemy && spy.kind === 'scout_infantry' && spy.stealth && spy.detectionProgress <= 0.2) {

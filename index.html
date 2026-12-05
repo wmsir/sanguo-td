@@ -281,22 +281,24 @@
             </button>
           </div>
 
-          <!-- Multi-Hero Box-Selection Squad Command Bar (Bottom-Center of Stage) -->
+          <!-- Unified Hero + Soldier Box-Selection Army Command Bar (Bottom-Center of Stage) -->
           <div id="squad-bar" class="squad-bar hidden">
             <div class="squad-bar-head">
-              <span id="squad-count-label" class="squad-count-label">🎖 已框选 2 位名将</span>
+              <span id="squad-count-label" class="squad-count-label">🎖 已选 2 将 · 4 兵</span>
               <div id="squad-avatars" class="squad-avatars"></div>
             </div>
             <div class="squad-bar-actions">
-              <button id="btn-sq-guard" class="sq-act-btn guard" title="全组固守抗线回血 (G)">🛡 全组固守</button>
-              <button id="btn-sq-assault" class="sq-act-btn assault" title="全组突击压进推营 (X)">⚔ 全组突击</button>
-              <button id="btn-sq-skills" class="sq-act-btn skill" title="齐放选中编队内所有满怒名将绝技">⚡ 齐放大招</button>
+              <button id="btn-sq-amove" class="sq-act-btn amove hidden" title="进军强攻：点击地图或敌军率军推进交战 (快捷键 Shift+A)">⚔ 进军</button>
+              <button id="btn-sq-assault" class="sq-act-btn assault" title="攻敌/探雾：进击敌军大营或探索迷雾 (快捷键 X)">🔥 攻敌</button>
+              <button id="btn-sq-guard" class="sq-act-btn guard" title="原地固守：全组固守抗线减伤回血 (快捷键 G)">🛡 固守</button>
+              <button id="btn-sq-defend" class="sq-act-btn defend hidden" title="紧急回防：全军火速回援护卫我方主城 (快捷键 Shift+D)">🏯 回防</button>
+              <button id="btn-sq-skills" class="sq-act-btn skill" title="齐放选中编队内所有满怒名将绝技">⚡ 齐放</button>
               <div class="sq-save-group">
-                <button class="sq-save-btn" data-save="1" title="将当前框选名将存为第1编队 (Shift+F1)">存1</button>
-                <button class="sq-save-btn" data-save="2" title="将当前框选名将存为第2编队 (Shift+F2)">存2</button>
-                <button class="sq-save-btn" data-save="3" title="将当前框选名将存为第3编队 (Shift+F3)">存3</button>
+                <button class="sq-save-btn" data-save="1" title="将当前选中名将与士兵存为第1编队 (Shift+F1 / Ctrl+1)">存1</button>
+                <button class="sq-save-btn" data-save="2" title="将当前选中名将与士兵存为第2编队 (Shift+F2 / Ctrl+2)">存2</button>
+                <button class="sq-save-btn" data-save="3" title="将当前选中名将与士兵存为第3编队 (Shift+F3 / Ctrl+3)">存3</button>
               </div>
-              <button id="btn-sq-clear" class="sq-act-btn clear" title="取消框选 (Esc)">✕</button>
+              <button id="btn-sq-clear" class="sq-act-btn clear" title="取消选中 (Esc)">✕</button>
             </div>
           </div>
 
@@ -317,6 +319,8 @@
               <div id="troop-orders-matrix" class="troop-orders-matrix"></div>
             </div>
 
+            <button id="btn-troop-select-all" class="troop-rts-btn all" title="全选场上全部名将与士兵统一微操 (快捷键 Ctrl+A)">⚔全军</button>
+            <button id="btn-troop-defend-base" class="troop-rts-btn defend" title="命选中或全军火速回援护卫我方主城 (快捷键 Shift+D)">🏯回防</button>
             <div class="troop-cluster cav">
               <button id="btn-troop-cav" class="troop-main-btn cav">🐎 骑(0)·集结 [T]</button>
               <button id="btn-rally-cav" class="troop-rally-btn cav" title="点击战场任意格设立【骑兵】集结战旗">🚩</button>
@@ -330,7 +334,7 @@
               <button id="btn-rally-rng" class="troop-rally-btn rng" title="点击战场任意格设立【弓弩炮】火力焦点旗">🚩</button>
             </div>
             <button id="btn-troop-formation" class="troop-form-btn" title="展开四大经典三国阵型与分兵种军令面板（按 P 键快速循环变阵）">⚔ 鱼鳞阵 [P]</button>
-            <button id="btn-troop-config" class="troop-cfg-btn" title="自定义骑/步/弓三兵种快捷键、快捷动作与开局默认军令">⚙ 设置</button>
+            <button id="btn-troop-config" class="troop-cfg-btn" title="自定义骑/步/弓三兵种快捷键、快捷动作与开局默认军令">⚙<span class="troop-cfg-txt"> 设置</span></button>
           </div>
 
           <!-- Non-intrusive Guided Onboarding Bar (Easy Mode First Run) -->
@@ -515,7 +519,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Achievements, Armory, Codex, Settings & Audio -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.1</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.2</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill" data-diff="easy">🌿 <span data-i18n="diff.easy">休闲</span></button>
                 <button class="diff-pill active" data-diff="normal">⚔ <span data-i18n="diff.normal">铁血</span> <small>★</small></button>
@@ -574,7 +578,7 @@
             </button>
             <button id="btn-title-dev" class="btn-title-dev mode-card-btn" data-showcase="development">
               <span class="mc-title">🌾 <span data-i18n="mode.development">发展争霸</span></span>
-              <span class="mc-sub">随机非矩形古战图 · 排兵布阵</span>
+              <span class="mc-sub">2D未知出生 · 统领全军</span>
             </button>
             <button id="btn-title-pvp" class="btn-title-pvp mode-card-btn" data-showcase="pvp">
               <span class="mc-title">⚔ <span data-i18n="mode.pvp">1v1 奇袭对战</span></span>
@@ -792,7 +796,7 @@
             <button id="close-multiplayer" class="btn-close-modal">✕</button>
           </div>
           <p class="modal-desc">
-            15格极速对战 / 22~28格随机非矩形历史古战图双营争霸：防守敌军的同时切换右侧三国战术指挥台<b>【⚔ 奇袭】</b>页签向对手战线投放虎豹骑、冲车与猛将，发展模式更可派<b>【🐎 轻骑斥候】</b>与<b>【🗡 密探步兵】</b>破雾识疑兵，并布<b>【🐕 营哨军犬】</b>严防敌细作！
+            15格极速对战 / 10×16~18 真2D随机古战图（未知出生方位、迷雾寻敌、名将士兵统一框选与右键进军）：防守或进攻的同时可切换右侧<b>【⚔ 奇袭】</b>页签施压，发展模式更可派<b>【🐎 轻骑斥候】</b>与<b>【🗡 密探步兵】</b>探雾寻敌，并布<b>【🐕 营哨军犬】</b>严防敌细作！
           </p>
 
           <div class="mp-variant-bar">
@@ -1038,14 +1042,15 @@
             <!-- Tab 4: Controls Cheat Sheet & Credits -->
             <div class="settings-panel hidden" data-spanel="about">
               <div class="setting-shortcuts">
-                <div><b>PC RTS 键鼠操作总览：</b></div>
-                <div>· <code>左键点敌军</code> 切换🎯全军集火 · <code>左键拖拽</code> 框选多名武将 · <code>Shift+左键</code> 连续建造同种建筑 · <code>双击建筑/满怒名将</code> 快捷升阶/放大招</div>
-                <div>· <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 滚屏 · <code>右键空地</code> 取消建造/选中 · <code>鼠标滚轮</code> / <code>+ -</code> 自由缩放 (0.22x~4.00x) · <code>M</code> 全景 · <code>0</code> 重置</div>
-                <div>· <code>C / I / B</code> 轻骑斥候 / 密探步兵 / 营哨军犬（双营模式） · <code>T / Y / O</code> 骑/步/弓快捷军令（可自定义） · <code>P</code> 循环排兵布阵 · <code>Tab</code> 实时DPS战报</div>
-                <div>· <code>F11 / Alt+Enter</code> 切换全屏 · <code>N</code> 提前迎战 · <code>U</code> 快捷升阶 · <code>V</code> 守城秘计 · <code>F1~F3</code> 编队 · <code>H/J/K</code> 镜位 · <code>G/X</code> 固守/突击 · <code>E/R</code> 炮火/急援 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
+                <div><b>PC 2D RTS 键鼠操作总览：</b></div>
+                <div>· <code>左键拖拽</code> 框选名将与士兵 · <code>单击/双击士兵</code> 选中/同选同兵种 · <code>Ctrl+A</code> 全军选定 · <code>右键地图/舆图</code> 率军进军集火</div>
+                <div>· <code>Shift+A</code> 进军强攻 · <code>Shift+D</code> 紧急回防主城 · <code>G/X</code> 原地固守 / 猛攻敌营 · <code>F1~F3 / Ctrl+1~3</code> 混合编队</div>
+                <div>· <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 2D滚屏 · <code>鼠标滚轮</code> / <code>+ -</code> 缩放 (0.22x~4.00x) · <code>M</code> 全景 · <code>0</code> 重置</div>
+                <div>· <code>C / I / B</code> 轻骑斥候 / 密探步兵 / 营哨军犬 · <code>T / Y / O</code> 骑/步/弓军令 · <code>P</code> 排兵布阵 · <code>Shift+左键</code> 连建 · <code>Tab</code> 实时DPS</div>
+                <div>· <code>F11 / Alt+Enter</code> 全屏 · <code>N</code> 提前迎战 · <code>U</code> 快捷升阶 · <code>V</code> 守城秘计 · <code>H/J/K</code> 我营/前线/寻敌 · <code>E/R</code> 炮火/急援 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
               </div>
               <div class="setting-footer">
-                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.1.0 版本信息</button>
+                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.2.0 版本信息</button>
               </div>
             </div>
           </div>
@@ -1083,13 +1088,13 @@
       <div id="modal-credits" class="modal hidden">
         <div class="modal-card credits-card">
           <div class="modal-head">
-            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.1.0</h2>
+            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.2.0</h2>
             <button id="close-credits" class="btn-close-modal">✕</button>
           </div>
           <div class="credits-body">
             <div class="credits-badge-row">
               <span class="credits-edition-pill" data-i18n="app.edition">Steam 商业典藏版</span>
-              <span class="credits-ver-pill">v3.1.0 Gold Master</span>
+              <span class="credits-ver-pill">v3.2.0 Gold Master</span>
             </div>
             <p class="credits-studio" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</p>
             <p class="credits-tech" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</p>

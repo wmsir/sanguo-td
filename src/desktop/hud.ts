@@ -130,6 +130,7 @@ export class HudManager {
   private lastSiegeKey = '';
   private lastBossHudKey = '';
   private lastRadarMetaKey = '';
+  private lastEnemyDiscoveredState: boolean | null = null;
   private lastRadarAlertKey = '';
   private lastSpyIntelKey = '';
   private lastStrategyKey = '';
@@ -180,6 +181,7 @@ export class HudManager {
   private elRadarZoomTxt = document.getElementById('radar-zoom-txt')!;
   private elRadarAlertPill = document.getElementById('radar-alert-pill') as HTMLButtonElement;
   private elRadarAlertTxt = document.getElementById('radar-alert-txt')!;
+  private elBtnCamEnemy = document.getElementById('btn-cam-enemy') as HTMLButtonElement;
   private elBtnCamExtra = document.getElementById('btn-cam-extra') as HTMLButtonElement;
   private elBtnDps = document.getElementById('btn-dps') as HTMLButtonElement;
   private elBtnSpeed = document.getElementById('btn-speed') as HTMLButtonElement;
@@ -201,10 +203,17 @@ export class HudManager {
   private elSquadBar = document.getElementById('squad-bar')!;
   private elSquadCountLabel = document.getElementById('squad-count-label')!;
   private elSquadAvatars = document.getElementById('squad-avatars')!;
+  private elBtnSqAmove = document.getElementById('btn-sq-amove') as HTMLButtonElement;
+  private elBtnSqAssault = document.getElementById('btn-sq-assault') as HTMLButtonElement;
+  private elBtnSqGuard = document.getElementById('btn-sq-guard') as HTMLButtonElement;
+  private elBtnSqDefend = document.getElementById('btn-sq-defend') as HTMLButtonElement;
+  private elBtnSqSkills = document.getElementById('btn-sq-skills') as HTMLButtonElement;
   private elPlacementHintBar = document.getElementById('placement-hint-bar')!;
   private elPlacementHintText = document.getElementById('placement-hint-text')!;
   private elBtnPlacementCancel = document.getElementById('btn-placement-cancel') as HTMLButtonElement;
   private elTroopCmdBar = document.getElementById('troop-cmd-bar')!;
+  private elBtnTroopSelectAll = document.getElementById('btn-troop-select-all') as HTMLButtonElement;
+  private elBtnTroopDefendBase = document.getElementById('btn-troop-defend-base') as HTMLButtonElement;
   private elBtnTroopCav = document.getElementById('btn-troop-cav') as HTMLButtonElement;
   private elBtnTroopInf = document.getElementById('btn-troop-inf') as HTMLButtonElement;
   private elBtnTroopRng = document.getElementById('btn-troop-rng') as HTMLButtonElement;
@@ -1654,18 +1663,37 @@ export class HudManager {
       });
     });
 
-    // Multi-Hero Box-Selection Squad Command Bar Actions
-    document.getElementById('btn-sq-guard')!.addEventListener('click', () => {
+    // Unified Hero + Soldier Army Command Bar Actions
+    this.elBtnSqAmove.addEventListener('click', () => {
       sound.unlock();
-      this.game.setSelectedHeroesStance('guard');
+      this.game.armAttackMove();
+      this.lastSquadKey = '';
+      this.lastPlacementKey = '';
+    });
+    this.elBtnSqGuard.addEventListener('click', () => {
+      sound.unlock();
+      if (this.game.isRts2DMap()) {
+        this.game.commandSelectedArmyHold();
+      } else {
+        this.game.setSelectedHeroesStance('guard');
+      }
       this.lastSquadKey = '';
     });
-    document.getElementById('btn-sq-assault')!.addEventListener('click', () => {
+    this.elBtnSqAssault.addEventListener('click', () => {
       sound.unlock();
-      this.game.setSelectedHeroesStance('assault');
+      if (this.game.isRts2DMap()) {
+        this.game.commandArmyAssaultEnemyBase();
+      } else {
+        this.game.setSelectedHeroesStance('assault');
+      }
       this.lastSquadKey = '';
     });
-    document.getElementById('btn-sq-skills')!.addEventListener('click', () => {
+    this.elBtnSqDefend.addEventListener('click', () => {
+      sound.unlock();
+      this.game.commandArmyDefendBase();
+      this.lastSquadKey = '';
+    });
+    this.elBtnSqSkills.addEventListener('click', () => {
       sound.unlock();
       this.game.triggerSelectedHeroesSkills();
       this.lastSquadKey = '';
@@ -1674,6 +1702,16 @@ export class HudManager {
     document.getElementById('btn-sq-clear')!.addEventListener('click', () => {
       this.game.clearSquadSelection();
       sound.playClick();
+    });
+    this.elBtnTroopSelectAll.addEventListener('click', () => {
+      sound.unlock();
+      this.game.selectAllFieldArmy();
+      this.lastSquadKey = '';
+    });
+    this.elBtnTroopDefendBase.addEventListener('click', () => {
+      sound.unlock();
+      this.game.commandArmyDefendBase();
+      this.lastSquadKey = '';
     });
     this.elSquadBar.querySelectorAll<HTMLButtonElement>('.sq-save-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3452,8 +3490,8 @@ export class HudManager {
     if (this.showcaseMode === 'development') {
       const en = getLocale() === 'en-US';
       this.elShowcaseBgmHint.textContent = en
-        ? '🗺 6 procedural non-rectangular Three Kingdoms battlefields (22–28 cols) — cliffs, river bends, bridges & BFS pathing!'
-        : '🗺 六大三国非矩形程序化古战图（22~28格动态地貌）：绝壁峡谷·曲水渡桥·流场寻路，每局随机不同！';
+        ? '🧭 Random 2D continent (10×16–18) & unknown spawn quadrant every match — scout fog, unify heroes & soldiers!'
+        : '🧭 每局随机 2D 大地图与未知出生方位，探雾寻敌、统领士兵名将攻守！';
       this.buildDevMapPickers();
 
       for (const archId of CONCRETE_DEV_MAP_ARCHETYPES) {
@@ -3764,7 +3802,8 @@ export class HudManager {
         <h3>⚔ 军库神兵 & PC RTS 微操</h3>
         <ul>
           <li><b>12 件传世神兵</b>：每局自动清扫战场宝箱/粮包结算铜钱、精铁与神兵掉落，在【⚔ 军库】佩戴可激活专属特效与战场发光护体特效！</li>
-          <li><b>框选编队 (F1~F3)</b>：左键拖拽框选多名武将，统一切换固守/突击或齐放大招，<code>Shift+F1~F3</code> 存入编队！</li>
+          <li><b>名将与士兵统一微操 (Ctrl+A / 右键 / F1~F3)</b>：发展模式支持 <b>左键框选 / 单击双击士兵 / <code>Ctrl+A</code> 全军选定</b> 同时指挥名将与士兵！选军状态下 <b>右键地图或实景舆图</b> 直接进军集火，<code>Shift+A</code> 进军强攻，<code>G</code> 原地固守，<code>X</code> 攻敌/探雾，<code>Shift+D</code> 急援回防主城，<code>Shift+F1~F3 / Ctrl+1~3</code> 存入混合编队！</li>
+          <li><b>未知出生方位与迷雾探敌</b>：真 2D 古战图每局随机将我方与敌方主城投放至不同方位，敌营开局隐匿于战争迷雾（舆图显示 <code>❓ 寻敌</code>），占领野外战略据点即可前线扩建！</li>
           <li><b>自由缩放与实景舆图</b>：鼠标滚轮缩放 <b>0.22x~4.00x</b>，右键拖拽或 <code>WASD</code> 滚屏，<code>M</code> 一键俯瞰全图，<code>Tab</code> 看实时 DPS！</li>
           <li><b>诸侯谍战与反间</b>：双营发展模式支持 <code>C</code> 轻骑斥候（快马绕犬、易中疑兵）、<code>I</code> 密探步兵（隐身识疑兵窃粮、畏敌犬）、<code>B</code> 营哨军犬（嗅探擒获敌细作）！</li>
           <li><b>分兵种排兵布阵 (T/Y/O &amp; P)</b>：双营发展模式支持 <code>T / Y / O</code>（可在设置中自定义安全热键与快捷动作）分别号令 🐎骑兵 / 🛡步兵 / 🏹弓弩，按 <code>P</code> 一键循环切换四大经典三国阵型，并可点 🚩 在战场竖旗集结！</li>
@@ -4272,7 +4311,9 @@ export class HudManager {
     const houndMax = houndChk ? houndChk.maxCount : 2;
     const devInfo = this.game.getActiveDevMapInfo();
     const en = getLocale() === 'en-US';
-    const mapKey = devInfo ? `${devInfo.archetype}:${devInfo.seedCode}:${en ? 'en' : 'zh'}` : '';
+    const mapKey = devInfo
+      ? `${devInfo.archetype}:${devInfo.seedCode}:${devInfo.playerCorner}:${devInfo.enemyBaseDiscovered ? 1 : 0}:${en ? 'en' : 'zh'}`
+      : '';
     const key = `${info.era}|${info.goalText}|${info.canAdvance}|${rivalEra}|${remWaste}|${dualBase ? 1 : 0}|${spyRevealInt}|${cavCdInt}|${cavOk ? 1 : 0}|${spyCdInt}|${spyOk ? 1 : 0}|${houndCdInt}|${houndOk ? 1 : 0}|${houndCnt}/${houndMax}|${mapKey}`;
     if (key === this.lastDevEraKey) return;
     this.lastDevEraKey = key;
@@ -4286,13 +4327,19 @@ export class HudManager {
         .replace('River Archipelago', 'Shoals')
         .replace('River Bend', 'Bend')
         .replace('Twin Passes', 'Passes');
+      const enemyHintZh = devInfo.enemyBaseDiscovered && devInfo.rivalCornerZh
+        ? `敌营已探明：${devInfo.rivalCornerZh}`
+        : '敌营方位未知（探索迷雾寻敌）';
+      const enemyHintEn = devInfo.enemyBaseDiscovered && devInfo.rivalCornerEn
+        ? `Enemy Base: ${devInfo.rivalCornerEn}`
+        : 'Enemy Base Unknown (Scout Fog)';
       this.elDevMapPill.classList.remove('hidden');
       this.elDevMapPill.textContent = en
-        ? `🗺 ${compactEn} #${devInfo.seedCode}`
-        : `🗺 ${devInfo.nameZh} #${devInfo.seedCode}`;
+        ? `🗺 ${compactEn} · ${devInfo.playerCornerEn} #${devInfo.seedCode}`
+        : `🗺 ${devInfo.nameZh} · 我营${devInfo.playerCornerZh} #${devInfo.seedCode}`;
       this.elDevMapPill.title = en
-        ? `${devInfo.nameEn} (#${devInfo.seedCode}) · ${devInfo.gridCols}-col Theater — ${devInfo.subtitleEn}`
-        : `${devInfo.nameZh}（图号 #${devInfo.seedCode} · ${devInfo.gridCols}格古战图）— ${devInfo.subtitleZh}`;
+        ? `${devInfo.nameEn} (#${devInfo.seedCode}) · ${devInfo.gridRows}×${devInfo.gridCols} 2D RTS · Spawn: ${devInfo.playerCornerEn} · ${enemyHintEn} — ${devInfo.subtitleEn}`
+        : `${devInfo.nameZh}（图号 #${devInfo.seedCode} · ${devInfo.gridRows}×${devInfo.gridCols} 真2D古战图 · 我营${devInfo.playerCornerZh} · ${enemyHintZh}）— ${devInfo.subtitleZh}`;
     } else {
       this.elDevMapPill.classList.add('hidden');
     }
@@ -4379,8 +4426,12 @@ export class HudManager {
     const spyCdInt = spyChk ? Math.ceil(spyChk.cooldown) : 0;
     const spyOk = spyChk ? spyChk.ok : false;
     const devInfo = this.game.getActiveDevMapInfo();
+    const isRts2D = this.game.isRts2DMap();
+    const enemyFound = !isRts2D || this.game.enemyBaseDiscovered;
     const en = getLocale() === 'en-US';
-    const mapTag = devInfo ? `${devInfo.archetype}:${devInfo.seedCode}:${en ? 'en' : 'zh'}` : '';
+    const mapTag = devInfo
+      ? `${devInfo.archetype}:${devInfo.seedCode}:${devInfo.playerCorner}:${enemyFound ? 1 : 0}:${en ? 'en' : 'zh'}`
+      : `${isRts2D ? 1 : 0}:${enemyFound ? 1 : 0}:${en ? 'en' : 'zh'}`;
     const metaKey = `${this.game.gridCols}|${dualBase ? 1 : 0}|${isOverview ? 1 : 0}|${spyRevealInt}|${spyCdInt}|${spyOk ? 1 : 0}|${mapTag}`;
     if (metaKey !== this.lastRadarMetaKey) {
       this.lastRadarMetaKey = metaKey;
@@ -4390,12 +4441,20 @@ export class HudManager {
           .replace('River Archipelago', 'Shoals')
           .replace('River Bend', 'Bend')
           .replace('Twin Passes', 'Passes');
+        const enemyNoteZh =
+          devInfo.enemyBaseDiscovered && devInfo.rivalCornerZh
+            ? `敌营：${devInfo.rivalCornerZh}`
+            : '敌营未知';
+        const enemyNoteEn =
+          devInfo.enemyBaseDiscovered && devInfo.rivalCornerEn
+            ? `Enemy: ${devInfo.rivalCornerEn}`
+            : 'Enemy Unknown';
         this.elRadarTitle.textContent = en
-          ? `🗺 ${compactEn} · #${devInfo.seedCode}`
-          : `🗺 ${devInfo.nameZh} · #${devInfo.seedCode}`;
+          ? `🗺 ${compactEn} · ${devInfo.playerCornerEn} #${devInfo.seedCode}`
+          : `🗺 ${devInfo.nameZh} · ${devInfo.playerCornerZh} #${devInfo.seedCode}`;
         this.elRadarTitle.title = en
-          ? `${devInfo.nameEn} (#${devInfo.seedCode}) · ${devInfo.gridCols}-col Theater — ${devInfo.subtitleEn}`
-          : `${devInfo.nameZh}（图号 #${devInfo.seedCode} · ${devInfo.gridCols}格古战图）— ${devInfo.subtitleZh}`;
+          ? `${devInfo.nameEn} (#${devInfo.seedCode}) · ${devInfo.gridRows}×${devInfo.gridCols} · Spawn ${devInfo.playerCornerEn} · ${enemyNoteEn} — ${devInfo.subtitleEn}`
+          : `${devInfo.nameZh}（#${devInfo.seedCode} · ${devInfo.gridRows}×${devInfo.gridCols} · 我营${devInfo.playerCornerZh} · ${enemyNoteZh}）— ${devInfo.subtitleZh}`;
       } else {
         this.elRadarTitle.textContent = dualBase
           ? en
@@ -4406,6 +4465,27 @@ export class HudManager {
           : `🗺 实景舆图 · ${this.game.gridCols}格沙盘`;
         this.elRadarTitle.title = '';
       }
+
+      if (isRts2D && !enemyFound) {
+        this.elBtnCamEnemy.textContent = en ? '❓ Find K' : '❓ 寻敌 K';
+        this.elBtnCamEnemy.title = en
+          ? 'Enemy base hidden in fog — send scouts or march your army to discover it! (K)'
+          : '敌军大营方位尚未探明，请派斥候或大军探索迷雾！(快捷键 K)';
+        this.elBtnCamEnemy.classList.add('enemy-unknown');
+        this.elBtnCamEnemy.classList.remove('enemy-found-pulse');
+      } else {
+        this.elBtnCamEnemy.textContent = en ? '🚩 Base K' : '🚩 敌营 K';
+        this.elBtnCamEnemy.title = en
+          ? 'Jump camera to Enemy Base (K)'
+          : '视野推至敌方大营 (快捷键 K)';
+        this.elBtnCamEnemy.classList.remove('enemy-unknown');
+        if (isRts2D && this.lastEnemyDiscoveredState === false && enemyFound) {
+          this.elBtnCamEnemy.classList.remove('enemy-found-pulse');
+          void this.elBtnCamEnemy.offsetWidth;
+          this.elBtnCamEnemy.classList.add('enemy-found-pulse');
+        }
+      }
+      this.lastEnemyDiscoveredState = isRts2D ? enemyFound : null;
 
       if (dualBase && spyChk) {
         this.elBtnCamExtra.classList.remove('active');
@@ -4554,12 +4634,20 @@ export class HudManager {
     const summaries = this.game.getTroopClassSummaries();
     const activeForm = this.game.activeFormation;
     const arming = this.game.rallyPlacementClass ?? '';
-    const key = `${activeForm ?? 'custom'}|${arming}|${this.formationPopOpen ? 1 : 0}|${summaries
+    const isRts2D = this.game.isRts2DMap();
+    const en = getLocale() === 'en-US';
+    const key = `${activeForm ?? 'custom'}|${arming}|${isRts2D ? 1 : 0}|${en ? 'en' : 'zh'}|${this.formationPopOpen ? 1 : 0}|${summaries
       .map((s) => `${s.classId}:${s.order}:${s.hotkey}:${s.allyCount}:${s.heroCount}:${s.readySkills}:${s.rallyActive ? 1 : 0}`)
       .join('|')}`;
     if (key !== this.lastTroopBarKey) {
       this.lastTroopBarKey = key;
       this.elTroopCmdBar.classList.remove('hidden');
+      this.elBtnTroopSelectAll.classList.toggle('hidden', !isRts2D);
+      this.elBtnTroopDefendBase.classList.toggle('hidden', !isRts2D);
+      if (isRts2D) {
+        this.elBtnTroopSelectAll.textContent = en ? '⚔All' : '⚔全军';
+        this.elBtnTroopDefendBase.textContent = en ? '🏯Def' : '🏯回防';
+      }
 
       const shortTag: Record<TroopClassId, string> = {
         cavalry: '骑',
@@ -4864,7 +4952,8 @@ export class HudManager {
   private updatePlacementHintBar(): void {
     const sel = !this.isTitleVisible() ? this.game.selection : null;
     const rallyCls = !this.isTitleVisible() ? this.game.rallyPlacementClass : null;
-    if (!sel && !rallyCls) {
+    const amoveArmed = !this.isTitleVisible() && this.game.attackMoveArmed;
+    if (!sel && !rallyCls && !amoveArmed) {
       if (this.lastPlacementKey !== 'hidden') {
         this.lastPlacementKey = 'hidden';
         this.elPlacementHintBar.classList.add('hidden');
@@ -4882,8 +4971,14 @@ export class HudManager {
     const tutVisible = !this.elTutorialBar.classList.contains('hidden');
     const inspVisible = !this.elInspector.classList.contains('hidden');
     const troopVisible = !this.elTroopCmdBar.classList.contains('hidden');
-    const modeSig = rallyCls ? `rally:${rallyCls}` : `${sel!.kind}:${sel!.id}`;
-    const key = `${modeSig}|${squadVisible ? 1 : 0}|${tutVisible ? 1 : 0}|${inspVisible ? 1 : 0}|${troopVisible ? 1 : 0}`;
+    const isRts2D = this.game.isRts2DMap();
+    const en = getLocale() === 'en-US';
+    const modeSig = amoveArmed
+      ? 'amove'
+      : rallyCls
+      ? `rally:${rallyCls}`
+      : `${sel!.kind}:${sel!.id}:${isRts2D ? 1 : 0}`;
+    const key = `${modeSig}|${en ? 'en' : 'zh'}|${squadVisible ? 1 : 0}|${tutVisible ? 1 : 0}|${inspVisible ? 1 : 0}|${troopVisible ? 1 : 0}`;
     if (key === this.lastPlacementKey) return;
     this.lastPlacementKey = key;
 
@@ -4892,15 +4987,27 @@ export class HudManager {
     this.elPlacementHintBar.classList.toggle('above-squad', squadVisible);
     this.elPlacementHintBar.classList.toggle('above-tutorial', !squadVisible && tutVisible);
     this.elPlacementHintBar.classList.toggle('avoid-inspector', !squadVisible && inspVisible);
-    if (rallyCls) {
+    if (amoveArmed) {
+      this.elPlacementHintText.textContent = en
+        ? '⚔ Attack-Move · Left-click map or enemy to march & engage · Right-click/Esc cancel'
+        : '⚔ 进军模式 · 左键点击地图或敌军率部出击 · 右键/Esc 取消';
+    } else if (rallyCls) {
       const meta = TROOP_CLASS_META[rallyCls];
       this.elPlacementHintText.textContent = `🚩 点击战场任意格设立【${meta.shortLabel}】集结阵位 · 右键/Esc 取消`;
     } else if (sel!.kind === 'building') {
       const name = BUILDING_DEFS[sel!.id].name;
-      this.elPlacementHintText.textContent = `🔨 放置【${name}】 · 左键落子 · Shift 连建 · 右键/Esc 取消`;
+      this.elPlacementHintText.textContent = isRts2D
+        ? en
+          ? `🔨 Build ${name} · Only near your Citadel or captured Outposts · Shift chain · Right-click/Esc cancel`
+          : `🔨 放置【${name}】 · 仅可建在我营或已占烽火据点附近 · Shift 连建 · 右键/Esc 取消`
+        : `🔨 放置【${name}】 · 左键落子 · Shift 连建 · 右键/Esc 取消`;
     } else {
       const name = HERO_DEFS[sel!.id].name;
-      this.elPlacementHintText.textContent = `⚔ 部署【${name}】 · 左键落子 · 右键/Esc 取消`;
+      this.elPlacementHintText.textContent = isRts2D
+        ? en
+          ? `⚔ Deploy ${name} · Place near Citadel/Outposts · Right-click map to march · Esc cancel`
+          : `⚔ 部署【${name}】 · 可部署在我营或已占据点附近 · 右键/Esc 取消`
+        : `⚔ 部署【${name}】 · 左键落子 · 右键/Esc 取消`;
     }
   }
 
@@ -5016,11 +5123,18 @@ export class HudManager {
   }
 
   private updateSquadUi(): void {
-    // 1. Update Control Group Pill Counts (F1 / F2 / F3)
-    const aliveSet = new Set(this.game.heroes.filter((h) => h.hp > 0).map((h) => h.uid));
-    const c1 = this.game.squadGroups[1].filter((uid) => aliveSet.has(uid)).length;
-    const c2 = this.game.squadGroups[2].filter((uid) => aliveSet.has(uid)).length;
-    const c3 = this.game.squadGroups[3].filter((uid) => aliveSet.has(uid)).length;
+    // 1. Update Control Group Pill Counts (F1 / F2 / F3 — counts BOTH living heroes + living soldiers!)
+    const aliveHeroSet = new Set(this.game.heroes.filter((h) => h.hp > 0).map((h) => h.uid));
+    const aliveAllySet = new Set(this.game.allies.filter((a) => a.hp > 0).map((a) => a.uid));
+    const c1 =
+      this.game.squadGroups[1].filter((uid) => aliveHeroSet.has(uid)).length +
+      this.game.squadAllyGroups[1].filter((uid) => aliveAllySet.has(uid)).length;
+    const c2 =
+      this.game.squadGroups[2].filter((uid) => aliveHeroSet.has(uid)).length +
+      this.game.squadAllyGroups[2].filter((uid) => aliveAllySet.has(uid)).length;
+    const c3 =
+      this.game.squadGroups[3].filter((uid) => aliveHeroSet.has(uid)).length +
+      this.game.squadAllyGroups[3].filter((uid) => aliveAllySet.has(uid)).length;
     const cntKey = `${c1}|${c2}|${c3}`;
     if (cntKey !== this.lastGroupCountsKey) {
       this.lastGroupCountsKey = cntKey;
@@ -5034,9 +5148,14 @@ export class HudManager {
       });
     }
 
-    // 2. Multi-Hero Box-Selection Squad Command Bar (visible when 2+ heroes selected)
-    const selected = this.game.getSelectedHeroes();
-    if (selected.length < 2 || this.isTitleVisible()) {
+    // 2. Unified Hero + Soldier Army Command Bar (visible in 2D RTS when total >= 1, or classic when 2+ heroes)
+    const isRts2D = this.game.isRts2DMap();
+    const selectedHeroes = this.game.getSelectedHeroes();
+    const selectedAllies = isRts2D ? this.game.getSelectedAllies() : [];
+    const totalSel = selectedHeroes.length + selectedAllies.length;
+    const shouldShow =
+      !this.isTitleVisible() && (isRts2D ? totalSel >= 1 : selectedHeroes.length >= 2);
+    if (!shouldShow) {
       if (this.lastSquadKey !== '') {
         this.lastSquadKey = '';
         this.elSquadBar.classList.add('hidden');
@@ -5044,14 +5163,39 @@ export class HudManager {
       return;
     }
 
-    const sig = selected.map((h) => `${h.uid}:${h.stance}:${h.rage >= 100 ? 1 : 0}`).join('|');
+    let infCnt = 0;
+    let cavCnt = 0;
+    for (const a of selectedAllies) {
+      if (a.kind === 'cavalry') cavCnt++;
+      else infCnt++;
+    }
+    const en = getLocale() === 'en-US';
+    const inspVisible = !this.elInspector.classList.contains('hidden');
+    const sig = `${isRts2D ? 1 : 0}|${en ? 'en' : 'zh'}|${inspVisible ? 1 : 0}|${this.game.attackMoveArmed ? 1 : 0}|${infCnt}:${cavCnt}|${selectedHeroes
+      .map((h) => `${h.uid}:${h.stance}:${h.rage >= 100 ? 1 : 0}`)
+      .join(',')}`;
     if (sig === this.lastSquadKey) return;
     this.lastSquadKey = sig;
 
     this.elSquadBar.classList.remove('hidden');
-    this.elSquadCountLabel.textContent = `🎖 已框选 ${selected.length} 位名将`;
+    this.elSquadBar.classList.toggle('avoid-inspector', inspVisible);
+    if (selectedHeroes.length > 0 && selectedAllies.length > 0) {
+      this.elSquadCountLabel.textContent = en
+        ? `🎖 ${selectedHeroes.length}H · ${selectedAllies.length}S`
+        : `🎖 已选 ${selectedHeroes.length}将 · ${selectedAllies.length}兵`;
+    } else if (selectedAllies.length > 0) {
+      this.elSquadCountLabel.textContent = en
+        ? `🎖 ${selectedAllies.length} Soldiers`
+        : `🎖 已选 ${selectedAllies.length}名士兵`;
+    } else {
+      this.elSquadCountLabel.textContent = en
+        ? `🎖 ${selectedHeroes.length} Heroes`
+        : `🎖 已选 ${selectedHeroes.length}位名将`;
+    }
+
     const base = import.meta.env.BASE_URL || './';
-    this.elSquadAvatars.innerHTML = selected
+    const heroChips = selectedHeroes
+      .slice(0, 4)
       .map((h) => {
         const def = HERO_DEFS[h.defId];
         return `<span class="squad-avatar-chip${h.stance === 'assault' ? ' assault' : ''}">
@@ -5060,6 +5204,34 @@ export class HudManager {
         </span>`;
       })
       .join('');
+    const extraHeroesChip =
+      selectedHeroes.length > 4
+        ? `<span class="squad-soldier-pill">+${selectedHeroes.length - 4}将</span>`
+        : '';
+    const soldierParts: string[] = [];
+    if (infCnt > 0) soldierParts.push(`🛡${infCnt}`);
+    if (cavCnt > 0) soldierParts.push(`🐎${cavCnt}`);
+    const soldierChip =
+      soldierParts.length > 0
+        ? `<span class="squad-soldier-pill">${soldierParts.join(' ')}</span>`
+        : '';
+    this.elSquadAvatars.innerHTML = `${heroChips}${extraHeroesChip}${soldierChip}`;
+
+    this.elBtnSqAmove.classList.toggle('hidden', !isRts2D);
+    this.elBtnSqAmove.classList.toggle('active', this.game.attackMoveArmed);
+    this.elBtnSqAmove.textContent = en ? '⚔ Move' : '⚔ 进军';
+    this.elBtnSqDefend.classList.toggle('hidden', !isRts2D);
+    this.elBtnSqDefend.textContent = en ? '🏯 Defend' : '🏯 回防';
+    this.elBtnSqAssault.textContent = isRts2D
+      ? en
+        ? '🔥 Attack'
+        : '🔥 攻敌'
+      : en
+      ? '⚔ Assault'
+      : '⚔ 突击';
+    this.elBtnSqGuard.textContent = en ? '🛡 Hold' : '🛡 固守';
+    this.elBtnSqSkills.classList.toggle('hidden', selectedHeroes.length === 0);
+    this.elBtnSqSkills.textContent = en ? '⚡ Ults' : '⚡ 齐放';
   }
 
   private updateBattleLog(): void {

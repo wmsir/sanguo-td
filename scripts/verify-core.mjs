@@ -185,6 +185,10 @@ const desktopOnlyHooks = [
   'dev-map-pill',
   'btn-pause-reroll-map',
   'btn-result-reroll-map',
+  'btn-sq-amove',
+  'btn-sq-defend',
+  'btn-troop-select-all',
+  'btn-troop-defend-base',
   'mobile.html'
 ];
 for (const hook of desktopOnlyHooks) {

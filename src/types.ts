@@ -260,6 +260,12 @@ export interface HeroInstance {
   inMedicalCamp?: boolean;
   autoMedicCooldown?: number;
   woundedWarned?: boolean;
+  /** v3.2 Unified 2D RTS Army Command fields (optional, Development Mode) */
+  cmdMode?: UnitOrderMode;
+  cmdTargetX?: number;
+  cmdTargetY?: number;
+  cmdTargetUid?: number | null;
+  cmdTargetKind?: 'enemy' | 'rival_building' | 'rival_hero' | 'enemy_citadel' | null;
 }
 
 export interface HeroHealInfo {
@@ -332,6 +338,12 @@ export interface AllyUnit {
   flankBurstReady?: boolean;
   holdingLine?: boolean;
   targetRow?: number;
+  /** v3.2 Unified 2D RTS Army Command fields (optional, Development Mode) */
+  cmdMode?: UnitOrderMode;
+  cmdTargetX?: number;
+  cmdTargetY?: number;
+  cmdTargetUid?: number | null;
+  cmdTargetKind?: 'enemy' | 'rival_building' | 'rival_hero' | 'enemy_citadel' | null;
 }
 
 export interface EnemyInstance {
@@ -502,6 +514,10 @@ export interface SpyIntelReport {
   sabotageText: string;
   outcomeNote: string;
   scoutedCount: number;
+  /** v3.2 2D RTS unknown-spawn discovery fields */
+  enemyBaseDiscovered?: boolean;
+  enemyCornerZh?: string;
+  enemyCornerEn?: string;
 }
 
 export interface RadarPing {
@@ -812,7 +828,34 @@ export interface TroopClassSummary {
   rallyActive: boolean;
 }
 
-// ==================== v3.1 Procedural Non-Rectangular Historical War Maps ====================
+// ==================== v3.1/v3.2 Procedural Non-Rectangular 2D RTS Historical War Maps ====================
+export type SpawnCornerId = 'nw' | 'ne' | 'sw' | 'se' | 'w' | 'e';
+
+export interface DevBaseAnchor {
+  corner: SpawnCornerId;
+  row: number;
+  col: number;
+  labelZh: string;
+  labelEn: string;
+}
+
+export type UnitOrderMode =
+  | 'auto'
+  | 'attack_move'
+  | 'move'
+  | 'hold'
+  | 'defend_base'
+  | 'attack_target';
+
+export interface MarchWaypointEffect {
+  id: number;
+  x: number;
+  y: number;
+  kind: 'move' | 'attack' | 'defend' | 'hold';
+  age: number;
+  maxAge: number;
+}
+
 export type DevMapArchetypeId =
   | 'random'
   | 'jiange_gorge'
@@ -848,17 +891,21 @@ export interface DevGeneratedMap {
   subtitleZh: string;
   subtitleEn: string;
   mapTheme: MapTheme;
-  gridCols: number; // varies organically 22..28
-  playableMask: boolean[][]; // [ROWS][gridCols] — false carves non-rectangular edges/islands/canyons
-  voidKinds: (VoidTerrainKind | null)[][]; // [ROWS][gridCols]
-  terrains: TerrainType[][]; // [ROWS][gridCols]
-  roads: MapRoadSegment[]; // winding military roads connecting west citadel -> outposts -> east citadel
+  gridRows: number; // 10 in Development Mode 2D RTS continent
+  gridCols: number; // varies organically 16..18
+  playerSpawn: DevBaseAnchor; // randomly rolled unknown starting corner/quadrant
+  rivalSpawn: DevBaseAnchor; // opposite/distant quadrant hidden in fog at start
+  neutralCrates: Array<{ row: number; col: number; kind: 'resources' | 'combo' }>; // 3..5 exploration supply caches
+  playableMask: boolean[][]; // [gridRows][gridCols] — false carves non-rectangular coastlines/massifs/bays
+  voidKinds: (VoidTerrainKind | null)[][]; // [gridRows][gridCols]
+  terrains: TerrainType[][]; // [gridRows][gridCols]
+  roads: MapRoadSegment[]; // winding military roads connecting playerSpawn -> outposts -> rivalSpawn
   bridges: Array<{ row: number; col: number }>; // stone/pontoon bridges where road crosses water
   landmarks: MapLandmark[]; // 3..5 classical Chinese historical cartographic landmarks
-  wastelandPlots: Array<{ row: number; col: number }>; // 6..8 guaranteed playable western reclaimable plots
-  outpostCells: Array<{ row: number; col: number; label: string }>; // 2..3 guaranteed playable mid-field choke outposts
-  playerCampRows: number[]; // passable western camp anchor rows
-  rivalCampRows: number[]; // passable eastern camp anchor rows
+  wastelandPlots: Array<{ row: number; col: number }>; // 6..8 guaranteed playable plots near playerSpawn
+  outpostCells: Array<{ row: number; col: number; label: string }>; // 3..4 guaranteed playable mid-map/flank outposts
+  playerCampRows: number[]; // passable camp anchor rows near playerSpawn
+  rivalCampRows: number[]; // passable camp anchor rows near rivalSpawn
 }
 
 // Re-export Steam Gold Master v3.0 types for unified engine/UI imports

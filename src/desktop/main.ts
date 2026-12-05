@@ -337,7 +337,8 @@ function syncCanvasCursor(): void {
     (game.selection ||
       game.activeCommanderSkill ||
       game.repositionHeroUid !== null ||
-      game.rallyPlacementClass !== null)
+      game.rallyPlacementClass !== null ||
+      game.attackMoveArmed)
   ) {
     nextCursor = 'crosshair';
   }
@@ -354,7 +355,8 @@ function handleCanvasDoubleActivate(worldX: number, worldY: number): boolean {
     game.selection ||
     game.activeCommanderSkill ||
     game.repositionHeroUid !== null ||
-    game.rallyPlacementClass !== null
+    game.rallyPlacementClass !== null ||
+    game.attackMoveArmed
   ) {
     return false;
   }
@@ -369,6 +371,16 @@ function handleCanvasDoubleActivate(worldX: number, worldY: number): boolean {
     game.inspect = { kind: 'building', uid: ent.building.uid };
     game.upgradeBuilding(ent.building.uid);
     return true;
+  }
+  if (game.isRts2DMap()) {
+    const ally = game.getAllyAtWorld(worldX, worldY);
+    if (ally) {
+      const cnt = game.selectSingleAlly(ally.uid, true);
+      if (cnt > 0) {
+        game.showToast(`🎖 已同选附近 ${cnt} 名同兵种精兵 — 右键地图进军/集火！`, 2.2);
+        return true;
+      }
+    }
   }
   const cell = game.worldToCell(worldX, worldY);
   if (cell) {
@@ -413,6 +425,15 @@ canvas.addEventListener('pointerdown', (ev) => {
   }
 
   if (ev.button !== 0) return;
+
+  // Armed 2D RTS Attack-Move order executes immediately on left-click!
+  if (game.attackMoveArmed) {
+    hud.hideTooltip();
+    game.issueArmyMoveOrder(world.x, world.y, 'attack_move');
+    game.attackMoveArmed = false;
+    syncCanvasCursor();
+    return;
+  }
 
   // When placing a card, planting a rally banner, aiming a Commander Skill, or Repositioning a hero, left-click executes immediately!
   // Hold Shift while placing a building to keep the build tool selected for rapid chain building!
@@ -480,11 +501,11 @@ canvas.addEventListener('pointermove', (ev) => {
     hud.hideTooltip('field');
   }
 
-  // Handle Right/Middle-Drag Camera Panning
+  // Handle Right/Middle-Drag Camera Panning (<6px stays quick right-click march/attack order)
   if (rightPan && rightPan.pointerId === ev.pointerId) {
     const dx = ev.clientX - rightPan.startClientX;
     const dy = ev.clientY - rightPan.startClientY;
-    if (!rightPan.moved && Math.hypot(dx, dy) > 8) {
+    if (!rightPan.moved && Math.hypot(dx, dy) >= 6) {
       rightPan.moved = true;
       canvas.classList.add('panning');
     }
@@ -549,12 +570,13 @@ canvas.addEventListener('pointerup', (ev) => {
       // Ignore
     }
     if (!wasMoved && btn === 2) {
-      // Classic RTS Right-Click: cancel targeting/rally placement, toggle hero stance, or clear selection on empty ground!
+      // Classic RTS Right-Click: cancel active tool, issue 2D RTS army attack/march order, toggle hero stance, or clear selection!
       if (
         game.selection ||
         game.activeCommanderSkill ||
         game.repositionHeroUid !== null ||
-        game.rallyPlacementClass !== null
+        game.rallyPlacementClass !== null ||
+        game.attackMoveArmed
       ) {
         game.cancelTargeting();
         sound.playClick();
@@ -562,16 +584,27 @@ canvas.addEventListener('pointerup', (ev) => {
         const pos = clientToStage(ev.clientX, ev.clientY);
         if (pos) {
           const world = stageToWorld(pos);
-          const toggled = game.toggleHeroStanceAtPoint(world.x, world.y);
-          if (!toggled && (game.inspect || game.selectedHeroUids.size > 0 || game.focusEnemyUid !== null)) {
-            game.inspect = null;
-            game.clearSquadSelection();
-            game.setFocusEnemy(null);
-            sound.playClick();
+          if (game.isRts2DMap() && game.getTotalSelectedArmyCount().total > 0) {
+            game.issueArmyTargetOrder(world.x, world.y);
+          } else {
+            const toggled = game.toggleHeroStanceAtPoint(world.x, world.y);
+            if (
+              !toggled &&
+              (game.inspect ||
+                game.selectedHeroUids.size > 0 ||
+                game.selectedAllyUids.size > 0 ||
+                game.focusEnemyUid !== null)
+            ) {
+              game.inspect = null;
+              game.clearSquadSelection();
+              game.setFocusEnemy(null);
+              sound.playClick();
+            }
           }
         }
       }
     }
+    syncCanvasCursor();
     return;
   }
 
@@ -591,10 +624,20 @@ canvas.addEventListener('pointerup', (ev) => {
     game.marqueeRect = null;
     if (rect) {
       const count = game.selectHeroesInWorldRect(rect.startX, rect.startY, rect.curX, rect.curY);
-      if (count >= 2) {
+      if (game.isRts2DMap() && count > 0) {
+        const sel = game.getTotalSelectedArmyCount();
+        const label =
+          sel.heroes > 0 && sel.allies > 0
+            ? `${sel.heroes}名将 · ${sel.allies}士兵`
+            : sel.heroes > 0
+            ? `${sel.heroes}名将`
+            : `${sel.allies}士兵`;
+        game.showToast(`🎖 已选 ${label} — 右键地图进军/集火 · G固守 · Shift+D回防！`, 2.5);
+      } else if (count >= 2) {
         game.showToast(`🎖 已框选 ${count} 位名将 — 按 G 固守 / X 突击 / Shift+F1~F3 存编队！`, 2.4);
       }
     }
+    syncCanvasCursor();
     return;
   }
 
@@ -760,16 +803,42 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
 
-  // 2D Camera Pan Keys (WASD / Arrow Keys)
+  // 2D RTS Army Hotkeys (checked BEFORE WASD pan so Ctrl+A / Shift+A / Shift+D never stick a pan key!)
+  if (game.isRts2DMap()) {
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.code === 'KeyA') {
+      ev.preventDefault();
+      game.selectAllFieldArmy();
+      syncCanvasCursor();
+      return;
+    }
+    if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.code === 'KeyA') {
+      ev.preventDefault();
+      game.armAttackMove();
+      syncCanvasCursor();
+      return;
+    }
+    if (ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.code === 'KeyD') {
+      ev.preventDefault();
+      game.commandArmyDefendBase();
+      syncCanvasCursor();
+      return;
+    }
+  }
+
+  // 2D Camera Pan Keys (WASD / Arrow Keys — kept 100% intact for non-modified presses!)
   if (
-    ev.code === 'ArrowLeft' ||
-    ev.code === 'ArrowRight' ||
-    ev.code === 'ArrowUp' ||
-    ev.code === 'ArrowDown' ||
-    ev.code === 'KeyA' ||
-    ev.code === 'KeyD' ||
-    ev.code === 'KeyW' ||
-    ev.code === 'KeyS'
+    !ev.ctrlKey &&
+    !ev.altKey &&
+    !ev.metaKey &&
+    !(ev.shiftKey && (ev.code === 'KeyA' || ev.code === 'KeyD')) &&
+    (ev.code === 'ArrowLeft' ||
+      ev.code === 'ArrowRight' ||
+      ev.code === 'ArrowUp' ||
+      ev.code === 'ArrowDown' ||
+      ev.code === 'KeyA' ||
+      ev.code === 'KeyD' ||
+      ev.code === 'KeyW' ||
+      ev.code === 'KeyS')
   ) {
     heldPanKeys.add(ev.code);
     return;
@@ -781,8 +850,10 @@ window.addEventListener('keydown', (ev) => {
         game.activeCommanderSkill ||
         game.repositionHeroUid !== null ||
         game.rallyPlacementClass !== null ||
+        game.attackMoveArmed ||
         game.inspect ||
-        game.selectedHeroUids.size > 0
+        game.selectedHeroUids.size > 0 ||
+        game.selectedAllyUids.size > 0
     );
     if (hadActiveTool) {
       game.cancelTargeting();
@@ -790,6 +861,7 @@ window.addEventListener('keydown', (ev) => {
       game.inspect = null;
       hud.closeDpsOverlay();
       hud.hideTooltip();
+      syncCanvasCursor();
     } else {
       hud.togglePauseMenu();
     }
@@ -852,9 +924,17 @@ window.addEventListener('keydown', (ev) => {
     hud.cycleDockTab();
     sound.playClick();
   } else if (ev.key === 'g' || ev.key === 'G' || ev.key === 'z' || ev.key === 'Z') {
-    game.setSelectedHeroesStance('guard');
+    if (game.isRts2DMap() && game.getTotalSelectedArmyCount().total > 0) {
+      game.commandSelectedArmyHold();
+    } else {
+      game.setSelectedHeroesStance('guard');
+    }
   } else if (ev.key === 'x' || ev.key === 'X') {
-    game.setSelectedHeroesStance('assault');
+    if (game.isRts2DMap() && game.getTotalSelectedArmyCount().total > 0) {
+      game.commandArmyAssaultEnemyBase();
+    } else {
+      game.setSelectedHeroesStance('assault');
+    }
   } else if (ev.key === 'h' || ev.key === 'H') {
     if (game.inspect?.kind === 'hero') {
       const hi = game.getHeroHealInfo(game.inspect.uid);

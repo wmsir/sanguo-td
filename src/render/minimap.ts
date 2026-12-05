@@ -5,8 +5,7 @@ import {
   GRID_X,
   GRID_Y,
   PLAYER_CITADEL_X,
-  ROWS,
-  STAGE_H
+  ROWS
 } from '../engine/game';
 import { getLocale } from '../i18n';
 import { BuildingId, DevGeneratedMap, MapTheme, TroopClassId, VoidTerrainKind } from '../types';
@@ -15,18 +14,17 @@ import { AssetKey, assets } from './assets';
 type MiniBuildingFaction = 'player' | 'enemy' | 'ghost';
 
 /**
- * 仿真写实三国地形实景舆图控制器 (v2.8).
- * 动态适配 15 格经典沙盘与 26 格诸侯双营大战场，采用真实航拍拼接底图与微缩地貌纹理。
+ * 仿真写实三国地形实景舆图控制器 (v3.2).
+ * 动态适配 5×15 经典沙盘与 10×16..18 真2D随机角点大沙盘，采用真实航拍拼接底图与微缩地貌纹理。
  *
  * 交互方式：
  * - 左键点击/拖拽：2D 视角自由漫游 (`game.centerCameraOnWorldPos(worldX, worldY, true)`)
  * - 鼠标滚轮：平滑缩放战场 (`game.zoomBy(...)`, 0.22x..4.00x)
  * - 右键战术指令 (`contextmenu`)：
  *   1) 若统帅令技能就绪 -> 直接朝舆图坐标释放 `game.castCommanderSkillAt(worldX, worldY)`
- *   2) 若处于双营发展模式且点击东半场 (`worldX >= GRID_X + 10 * CELL_W`)：
- *      - `Shift + 右键` -> 派出密探步兵 (`deployScout('scout_infantry', row)`)
- *      - 默认右键 -> 优先派出轻骑斥候（冷却中则自动改派密探步兵）
- *   3) 其余情况 -> 平滑移动主战场视角至点击坐标
+ *   2) 若处于 2D RTS 发展模式且已选中我军名将/士兵 -> 立即下达全军 `attack_move` 进军指令
+ *   3) 若处于双营发展模式且点击未探明迷雾区 -> 派出轻骑斥候/密探步兵侦察
+ *   4) 其余情况 -> 平滑移动主战场视角至点击坐标
  */
 export class MinimapController {
   private ctx: CanvasRenderingContext2D;
@@ -55,8 +53,8 @@ export class MinimapController {
     const rx = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const ry = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
     const worldX = rx * this.game.worldW;
-    const worldY = ry * STAGE_H;
-    const row = Math.max(0, Math.min(ROWS - 1, Math.floor((worldY - GRID_Y) / CELL_H)));
+    const worldY = ry * this.game.worldHeight;
+    const row = Math.max(0, Math.min(this.game.gridRows - 1, Math.floor((worldY - GRID_Y) / CELL_H)));
     return { rx, ry, worldX, worldY, row };
   }
 
@@ -137,6 +135,31 @@ export class MinimapController {
         return;
       }
 
+      if (this.game.isRts2DMap()) {
+        // 1) If any army units (heroes or soldiers) are selected, right-click minimap issues 2D attack-move!
+        if (this.game.getTotalSelectedArmyCount().total > 0) {
+          this.game.issueArmyMoveOrder(pos.worldX, pos.worldY, 'attack_move');
+          return;
+        }
+        // 2) Shift+Right-click or clicking unexplored fog dispatches scouts
+        if (ev.shiftKey) {
+          this.game.deployScout('scout_infantry', pos.row);
+          return;
+        }
+        if (this.game.getFogAtWorld(pos.worldX, pos.worldY) === 0) {
+          if (this.game.canDeployScout('scout_cavalry').ok) {
+            this.game.deployScout('scout_cavalry', pos.row);
+            return;
+          }
+          if (this.game.canDeployScout('scout_infantry').ok) {
+            this.game.deployScout('scout_infantry', pos.row);
+            return;
+          }
+        }
+        this.game.centerCameraOnWorldPos(pos.worldX, pos.worldY, false);
+        return;
+      }
+
       const eastScoutThresholdX = GRID_X + Math.floor(this.game.gridCols * 0.42) * CELL_W;
       if (this.game.isDualBaseMode() && pos.worldX >= eastScoutThresholdX) {
         if (ev.shiftKey) {
@@ -188,11 +211,12 @@ export class MinimapController {
     worldW: number,
     enemyFortressX: number,
     outW: number,
-    outH: number
+    outH: number,
+    isRts2D = false
   ): HTMLCanvasElement {
     const cw = Math.max(220, Math.round(outW * this.dpr));
     const ch = Math.max(72, Math.round(outH * this.dpr));
-    const key = `${theme}|${worldW}|${enemyFortressX}|${cw}x${ch}|${mapImg.src}`;
+    const key = `${theme}|${worldW}|${enemyFortressX}|${isRts2D ? '2d' : '1d'}|${cw}x${ch}|${mapImg.src}`;
     const hit = this.baseCache.get(key);
     if (hit) return hit;
 
@@ -205,17 +229,29 @@ export class MinimapController {
     const iw = mapImg.naturalWidth;
     const ih = mapImg.naturalHeight;
 
-    // 1. 中央旷野镜像无缝拼接
+    // 1. 中央旷野镜像无缝拼接（2D RTS 大陆全铺旷野，不绘固定左右城墙带）
     const srcMidX = Math.round(iw * 0.22);
     const srcMidW = Math.round(iw * 0.54);
-    const fieldStart = Math.floor(148 * msx);
-    const fieldEnd = Math.min(cw, Math.ceil((enemyFortressX + 60) * msx));
+    const fieldStart = isRts2D ? 0 : Math.floor(148 * msx);
+    const fieldEnd = isRts2D ? cw : Math.min(cw, Math.ceil((enemyFortressX + 60) * msx));
     const segWorldW = 425;
     const segPxW = Math.max(24, segWorldW * msx);
     let segIdx = 0;
     for (let dx = fieldStart; dx < fieldEnd; dx += segPxW) {
       const drawW = Math.min(segPxW + 1.2, fieldEnd - dx);
-      if (segIdx % 2 === 0) {
+      if (isRts2D) {
+        const halfH = Math.ceil(ch * 0.52);
+        for (let rowTile = 0; rowTile < 2; rowTile++) {
+          const dy = rowTile === 0 ? 0 : ch - halfH;
+          octx.save();
+          const flipX = segIdx % 2 === 1;
+          const flipY = rowTile === 1;
+          octx.translate(flipX ? dx + drawW : dx, flipY ? dy + halfH : dy);
+          octx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+          octx.drawImage(mapImg, srcMidX, 0, srcMidW, ih, 0, 0, drawW, halfH);
+          octx.restore();
+        }
+      } else if (segIdx % 2 === 0) {
         octx.drawImage(mapImg, srcMidX, 0, srcMidW, ih, dx, 0, drawW, ch);
       } else {
         octx.save();
@@ -227,40 +263,42 @@ export class MinimapController {
       segIdx++;
     }
 
-    // 2. 西侧汉军城垣羽化融合
-    const leftDstW = Math.max(18, Math.round(232 * msx));
-    const srcLeftW = Math.round(iw * 0.19);
-    const leftTmp = document.createElement('canvas');
-    leftTmp.width = leftDstW;
-    leftTmp.height = ch;
-    const lctx = leftTmp.getContext('2d')!;
-    lctx.drawImage(mapImg, 0, 0, srcLeftW, ih, 0, 0, leftDstW, ch);
-    lctx.globalCompositeOperation = 'destination-in';
-    const leftFade = lctx.createLinearGradient(0, 0, leftDstW, 0);
-    leftFade.addColorStop(0, 'rgba(0, 0, 0, 1)');
-    leftFade.addColorStop(0.76, 'rgba(0, 0, 0, 1)');
-    leftFade.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    lctx.fillStyle = leftFade;
-    lctx.fillRect(0, 0, leftDstW, ch);
-    octx.drawImage(leftTmp, 0, 0);
+    if (!isRts2D) {
+      // 2. 西侧汉军城垣羽化融合
+      const leftDstW = Math.max(18, Math.round(232 * msx));
+      const srcLeftW = Math.round(iw * 0.19);
+      const leftTmp = document.createElement('canvas');
+      leftTmp.width = leftDstW;
+      leftTmp.height = ch;
+      const lctx = leftTmp.getContext('2d')!;
+      lctx.drawImage(mapImg, 0, 0, srcLeftW, ih, 0, 0, leftDstW, ch);
+      lctx.globalCompositeOperation = 'destination-in';
+      const leftFade = lctx.createLinearGradient(0, 0, leftDstW, 0);
+      leftFade.addColorStop(0, 'rgba(0, 0, 0, 1)');
+      leftFade.addColorStop(0.76, 'rgba(0, 0, 0, 1)');
+      leftFade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      lctx.fillStyle = leftFade;
+      lctx.fillRect(0, 0, leftDstW, ch);
+      octx.drawImage(leftTmp, 0, 0);
 
-    // 3. 东侧敌营寨墙羽化融合
-    const rightDstX = Math.max(leftDstW, Math.floor((enemyFortressX - 24) * msx));
-    const rightDstW = Math.max(18, cw - rightDstX);
-    const srcRightX = Math.round(iw * 0.785);
-    const rightTmp = document.createElement('canvas');
-    rightTmp.width = rightDstW;
-    rightTmp.height = ch;
-    const rctx = rightTmp.getContext('2d')!;
-    rctx.drawImage(mapImg, srcRightX, 0, iw - srcRightX, ih, 0, 0, rightDstW, ch);
-    rctx.globalCompositeOperation = 'destination-in';
-    const rightFade = rctx.createLinearGradient(0, 0, rightDstW, 0);
-    rightFade.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    rightFade.addColorStop(0.28, 'rgba(0, 0, 0, 1)');
-    rightFade.addColorStop(1, 'rgba(0, 0, 0, 1)');
-    rctx.fillStyle = rightFade;
-    rctx.fillRect(0, 0, rightDstW, ch);
-    octx.drawImage(rightTmp, rightDstX, 0);
+      // 3. 东侧敌营寨墙羽化融合
+      const rightDstX = Math.max(leftDstW, Math.floor((enemyFortressX - 24) * msx));
+      const rightDstW = Math.max(18, cw - rightDstX);
+      const srcRightX = Math.round(iw * 0.785);
+      const rightTmp = document.createElement('canvas');
+      rightTmp.width = rightDstW;
+      rightTmp.height = ch;
+      const rctx = rightTmp.getContext('2d')!;
+      rctx.drawImage(mapImg, srcRightX, 0, iw - srcRightX, ih, 0, 0, rightDstW, ch);
+      rctx.globalCompositeOperation = 'destination-in';
+      const rightFade = rctx.createLinearGradient(0, 0, rightDstW, 0);
+      rightFade.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      rightFade.addColorStop(0.28, 'rgba(0, 0, 0, 1)');
+      rightFade.addColorStop(1, 'rgba(0, 0, 0, 1)');
+      rctx.fillStyle = rightFade;
+      rctx.fillRect(0, 0, rightDstW, ch);
+      octx.drawImage(rightTmp, rightDstX, 0);
+    }
 
     // 4. 暖古铜舆图柔光压暗边缘，凸显微缩兵马与建筑剪影
     const vignette = octx.createLinearGradient(0, 0, 0, ch);
@@ -295,13 +333,15 @@ export class MinimapController {
   private getCarvedCartographyCanvas(
     devMap: DevGeneratedMap,
     worldW: number,
+    worldH: number,
     outW: number,
     outH: number,
     colorblind: boolean
   ): HTMLCanvasElement {
+    const rows = devMap.gridRows ?? ROWS;
     const cw = Math.max(220, Math.round(outW * this.dpr));
     const ch = Math.max(72, Math.round(outH * this.dpr));
-    const key = `${devMap.archetype}|${devMap.seed}|${worldW}|${cw}x${ch}|${colorblind ? 1 : 0}`;
+    const key = `${devMap.archetype}|${devMap.seed}|${rows}x${devMap.gridCols}|${worldW}x${worldH}|${cw}x${ch}|${colorblind ? 1 : 0}`;
     const hit = this.carvedCache.get(key);
     if (hit) return hit;
 
@@ -313,13 +353,13 @@ export class MinimapController {
     octx.scale(this.dpr, this.dpr);
 
     const sx = outW / worldW;
-    const sy = outH / STAGE_H;
+    const sy = outH / worldH;
     const cols = devMap.gridCols;
     const cellPxW = CELL_W * sx;
     const cellPxH = CELL_H * sy;
 
     const isVoidAt = (r: number, c: number): boolean => {
-      if (r < 0 || r >= ROWS || c < 0 || c >= cols) return false;
+      if (r < 0 || r >= rows || c < 0 || c >= cols) return false;
       return devMap.playableMask[r]?.[c] === false;
     };
 
@@ -395,17 +435,17 @@ export class MinimapController {
     }
 
     // 3. 雕琢非矩形天然险阻地形（绝壁 / 深水大江湾 / 密林深涧）
-    for (let r = 0; r < ROWS; r++) {
+    for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (!isVoidAt(r, c)) continue;
         const kind: VoidTerrainKind = devMap.voidKinds[r]?.[c] ?? 'cliff';
         const rawX = (GRID_X + c * CELL_W) * sx;
         const rawY = (GRID_Y + r * CELL_H) * sy;
-        // 顶部 row 0 / 底部 row 4 延伸至舆图画布边缘，彻底打破矩形边框
+        // 顶部 row 0 / 底部最后一行延伸至舆图画布边缘，彻底打破矩形边框
         const topY = r === 0 ? 0 : rawY - 0.6;
-        const botY = r === ROWS - 1 ? outH : rawY + cellPxH + 0.6;
-        const leftX = c === 0 ? Math.max(0, rawX - 3) : rawX - 0.5;
-        const rightX = c === cols - 1 ? Math.min(outW, rawX + cellPxW + 3) : rawX + cellPxW + 0.5;
+        const botY = r === rows - 1 ? outH : rawY + cellPxH + 0.6;
+        const leftX = c === 0 ? 0 : rawX - 0.5;
+        const rightX = c === cols - 1 ? outW : rawX + cellPxW + 0.5;
         const rx = leftX;
         const ry = topY;
         const rw = rightX - leftX;
@@ -438,7 +478,7 @@ export class MinimapController {
           octx.fillStyle = 'rgba(214, 188, 134, 0.52)';
           const rim = Math.max(1.2, Math.min(2.2, cellPxW * 0.2));
           if (r > 0 && !isVoidAt(r - 1, c)) octx.fillRect(rx, rawY, rw, rim);
-          if (r < ROWS - 1 && !isVoidAt(r + 1, c)) octx.fillRect(rx, rawY + cellPxH - rim, rw, rim);
+          if (r < rows - 1 && !isVoidAt(r + 1, c)) octx.fillRect(rx, rawY + cellPxH - rim, rw, rim);
           if (c > 0 && !isVoidAt(r, c - 1)) octx.fillRect(rawX, ry, rim, rh);
           if (c < cols - 1 && !isVoidAt(r, c + 1)) octx.fillRect(rawX + cellPxW - rim, ry, rim, rh);
         } else if (kind === 'ravine') {
@@ -564,7 +604,7 @@ export class MinimapController {
 
     octx.save();
     octx.lineCap = 'round';
-    for (let r = 0; r < ROWS; r++) {
+    for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (!isVoidAt(r, c)) continue;
         const kind: VoidTerrainKind = devMap.voidKinds[r]?.[c] ?? 'cliff';
@@ -575,7 +615,7 @@ export class MinimapController {
         if (r > 0 && !isVoidAt(r - 1, c)) {
           strokeBoundaryEdge(tx, ty, tx + cellPxW, ty, kind, 0, -1, hv);
         }
-        if (r < ROWS - 1 && !isVoidAt(r + 1, c)) {
+        if (r < rows - 1 && !isVoidAt(r + 1, c)) {
           strokeBoundaryEdge(tx, ty + cellPxH, tx + cellPxW, ty + cellPxH, kind, 0, 1, hv);
         }
         if (c > 0 && !isVoidAt(r, c - 1)) {
@@ -795,6 +835,104 @@ export class MinimapController {
       ctx.lineWidth = 0.55;
       ctx.strokeRect(hpX, wallTop, barW, wallH);
     }
+
+    ctx.restore();
+  }
+
+  /** 绘制 2D 大沙盘主城城寨徽章（动态位于任意四角/东西边，含环形耐久圈与旌旗） */
+  private drawMini2DCitadelCrest(
+    ctx: CanvasRenderingContext2D,
+    side: 'player' | 'enemy',
+    cx: number,
+    cy: number,
+    hpRatio: number,
+    timeSec: number,
+    colorblind = false
+  ): void {
+    const isPlayer = side === 'player';
+    const primary = colorblind
+      ? isPlayer
+        ? '#38bdf8'
+        : '#ff922b'
+      : isPlayer
+      ? '#3fe08e'
+      : '#ff4757';
+    const roof = colorblind
+      ? isPlayer
+        ? '#0284c7'
+        : '#c2590a'
+      : isPlayer
+      ? '#217a52'
+      : '#9e202c';
+    const pulse = 0.65 + 0.35 * Math.sin(timeSec * (isPlayer ? 4.2 : 6.4));
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // 柔和领地护环
+    ctx.strokeStyle = isPlayer
+      ? colorblind
+        ? `rgba(56, 189, 248, ${0.42 * pulse})`
+        : `rgba(78, 224, 156, ${0.42 * pulse})`
+      : colorblind
+      ? `rgba(255, 146, 43, ${0.52 * pulse})`
+      : `rgba(255, 71, 87, ${0.52 * pulse})`;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(0, 0, 9.2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 城寨黑曜底盘
+    ctx.fillStyle = 'rgba(14, 10, 7, 0.86)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 6.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 环形耐久度进度弧
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1.65;
+    ctx.beginPath();
+    ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 1.75;
+    ctx.beginPath();
+    ctx.arc(
+      0,
+      0,
+      6.2,
+      -Math.PI / 2,
+      -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, Math.min(1, hpRatio))
+    );
+    ctx.stroke();
+
+    // 微缩古风城楼屋顶
+    ctx.fillStyle = roof;
+    ctx.beginPath();
+    ctx.moveTo(0, -4.4);
+    ctx.lineTo(4.4, 0.6);
+    ctx.lineTo(3.2, 0.6);
+    ctx.lineTo(3.2, 3.6);
+    ctx.lineTo(-3.2, 3.6);
+    ctx.lineTo(-3.2, 0.6);
+    ctx.lineTo(-4.4, 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = colorblind ? '#ffffff' : '#ffe8a8';
+    ctx.lineWidth = 0.75;
+    ctx.stroke();
+
+    // 城楼旗尖
+    const flutter = Math.sin(timeSec * 8 + (isPlayer ? 0 : 2)) * 0.8;
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.moveTo(0, -4.5);
+    ctx.lineTo(0, -8.2);
+    ctx.lineTo(4.0, -6.8 + flutter);
+    ctx.lineTo(0, -5.4);
+    ctx.closePath();
+    ctx.fill();
 
     ctx.restore();
   }
@@ -1054,15 +1192,23 @@ export class MinimapController {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
     const worldW = this.game.worldW;
+    const worldH = this.game.worldHeight;
     const gridCols = this.game.gridCols;
+    const gridRows = this.game.gridRows;
     const enemyFortressX = this.game.enemyFortressX;
     const dualBase = this.game.isDualBaseMode();
+    const isRts2D = this.game.isRts2DMap();
     const fogActive = this.game.isFogActive();
     const cb = Boolean(this.game.displaySettings?.colorblindMode);
     const devMap = this.game.activeDevMap;
+    const enemyBaseVisible =
+      !isRts2D ||
+      this.game.enemyBaseDiscovered ||
+      this.game.spyRevealTimer > 0 ||
+      this.game.getFogAtCell(this.game.enemyCitadelPos.row, this.game.enemyCitadelPos.col) >= 1;
 
     const sx = w / worldW;
-    const sy = h / STAGE_H;
+    const sy = h / worldH;
 
     // 1. 真实航拍写实战场底图（离屏无缝拼接缓存）
     const mapKey = this.getMapAssetKey(this.game.selectedMapTheme);
@@ -1074,7 +1220,8 @@ export class MinimapController {
         worldW,
         enemyFortressX,
         w,
-        h
+        h,
+        isRts2D
       );
       ctx.drawImage(stitched, 0, 0, stitched.width, stitched.height, 0, 0, w, h);
     } else {
@@ -1092,7 +1239,7 @@ export class MinimapController {
     const oilImg = assets.get('terrain_oilgrass');
     const highlandImg = assets.get('terrain_highland');
 
-    for (let r = 0; r < ROWS; r++) {
+    for (let r = 0; r < gridRows; r++) {
       for (let c = 0; c < gridCols; c++) {
         const tile = this.game.tiles[r]?.[c];
         if (!tile || tile.playable === false) continue;
@@ -1237,7 +1384,7 @@ export class MinimapController {
 
     // 2a. 非矩形三国古战图雕琢层（蜿蜒古驰道 + 古渡桥梁 + 绝壁/深水湾/密林深涧 + 有机轮廓边界）
     if (devMap) {
-      const carved = this.getCarvedCartographyCanvas(devMap, worldW, w, h, cb);
+      const carved = this.getCarvedCartographyCanvas(devMap, worldW, worldH, w, h, cb);
       ctx.drawImage(carved, 0, 0, carved.width, carved.height, 0, 0, w, h);
 
       // 深水大江湾轻微波光动效
@@ -1245,7 +1392,7 @@ export class MinimapController {
       const cellPxH = CELL_H * sy;
       ctx.save();
       ctx.lineWidth = 0.7;
-      for (let r = 0; r < ROWS; r++) {
+      for (let r = 0; r < gridRows; r++) {
         for (let c = 0; c < gridCols; c++) {
           if (devMap.playableMask[r]?.[c] !== false || devMap.voidKinds[r]?.[c] !== 'deep_water') {
             continue;
@@ -1265,7 +1412,7 @@ export class MinimapController {
     }
 
     // 2b. 敌军变阵战线柔光警示带
-    if (this.game.activeStrategyLane >= 0 && this.game.activeStrategyAlertTimer > 0) {
+    if (!isRts2D && this.game.activeStrategyLane >= 0 && this.game.activeStrategyAlertTimer > 0) {
       const ly = (GRID_Y + this.game.activeStrategyLane * CELL_H) * sy;
       const lh = CELL_H * sy;
       const alpha = 0.16 + 0.14 * Math.sin(timeSec * 12);
@@ -1273,10 +1420,10 @@ export class MinimapController {
       ctx.fillRect(GRID_X * sx, ly, (enemyFortressX - GRID_X) * sx, lh);
     }
 
-    // 3. 极淡帛书战线与战区标线（仅在可通行战区绘出，严禁越界绘至绝壁/江湾上）
-    ctx.strokeStyle = 'rgba(244, 214, 152, 0.10)';
-    ctx.lineWidth = 0.55;
-    for (let r = 1; r < ROWS; r++) {
+    // 3. 极淡帛书战线与战区标线（2D RTS 跳过左右条状分区线；经典模式保留西/中/东标线）
+    ctx.strokeStyle = 'rgba(244, 214, 152, 0.08)';
+    ctx.lineWidth = 0.5;
+    for (let r = 1; r < gridRows; r++) {
       const ly = (GRID_Y + r * CELL_H) * sy;
       if (devMap) {
         for (let c = 0; c < gridCols; c++) {
@@ -1299,51 +1446,56 @@ export class MinimapController {
 
     const midStart = dualBase ? Math.max(7, Math.floor(gridCols * 0.35)) : 5;
     const eastStart = dualBase ? Math.max(midStart + 4, this.game.getRivalCampStartCol()) : 10;
-    const sectorCols = [midStart, eastStart];
-    ctx.save();
-    ctx.setLineDash([2.5, 2.5]);
-    ctx.lineWidth = 0.85;
-    sectorCols.forEach((sc, idx) => {
-      const lx = (GRID_X + sc * CELL_W) * sx;
-      ctx.strokeStyle =
-        dualBase && idx === 0
-          ? 'rgba(130, 232, 176, 0.44)'
-          : dualBase && idx === 1
-          ? 'rgba(246, 134, 128, 0.48)'
-          : 'rgba(240, 206, 132, 0.28)';
-      ctx.beginPath();
-      ctx.moveTo(lx, 2.5);
-      ctx.lineTo(lx, h - 2.5);
-      ctx.stroke();
-    });
-    ctx.restore();
-
-    // 4. 西侧我军城池 & 东侧敌军城池（微缩城垛+双角楼+飘旗+细血槽）
-    const ownW = Math.max(9.5, PLAYER_CITADEL_X * sx);
-    const ownRatio = Math.max(0, Math.min(1, this.game.ownHp / Math.max(1, this.game.ownMaxHp)));
-    this.drawMiniCitadel(ctx, 'west', 0.5, ownW, h, ownRatio, timeSec, false, cb);
-
     const foeX = enemyFortressX * sx;
-    const foeW = Math.max(9.5, w - foeX - 0.5);
+
+    if (!isRts2D) {
+      const sectorCols = [midStart, eastStart];
+      ctx.save();
+      ctx.setLineDash([2.5, 2.5]);
+      ctx.lineWidth = 0.85;
+      sectorCols.forEach((sc, idx) => {
+        const lx = (GRID_X + sc * CELL_W) * sx;
+        ctx.strokeStyle =
+          dualBase && idx === 0
+            ? 'rgba(130, 232, 176, 0.44)'
+            : dualBase && idx === 1
+            ? 'rgba(246, 134, 128, 0.48)'
+            : 'rgba(240, 206, 132, 0.28)';
+        ctx.beginPath();
+        ctx.moveTo(lx, 2.5);
+        ctx.lineTo(lx, h - 2.5);
+        ctx.stroke();
+      });
+      ctx.restore();
+    }
+
+    // 4. 城池主营（经典模式绘制西/东城墙带；2D RTS 绘制任意角点动态城寨徽章，严守迷雾绝不泄露敌营）
+    const ownRatio = Math.max(0, Math.min(1, this.game.ownHp / Math.max(1, this.game.ownMaxHp)));
     const foeRatio = Math.max(
       0,
       Math.min(1, this.game.enemyFortressHp / Math.max(1, this.game.enemyFortressMaxHp))
     );
-    let eastCitadelVeiled = false;
-    if (fogActive && this.game.spyRevealTimer <= 0) {
-      eastCitadelVeiled = true;
-      for (let r = 0; r < ROWS; r++) {
-        if (this.game.getFogAtCell(r, gridCols - 1) >= 1) {
-          eastCitadelVeiled = false;
-          break;
+    if (!isRts2D) {
+      const ownW = Math.max(9.5, PLAYER_CITADEL_X * sx);
+      this.drawMiniCitadel(ctx, 'west', 0.5, ownW, h, ownRatio, timeSec, false, cb);
+
+      const foeW = Math.max(9.5, w - foeX - 0.5);
+      let eastCitadelVeiled = false;
+      if (fogActive && this.game.spyRevealTimer <= 0) {
+        eastCitadelVeiled = true;
+        for (let r = 0; r < gridRows; r++) {
+          if (this.game.getFogAtCell(r, gridCols - 1) >= 1) {
+            eastCitadelVeiled = false;
+            break;
+          }
         }
       }
+      this.drawMiniCitadel(ctx, 'east', foeX, foeW, h, foeRatio, timeSec, eastCitadelVeiled, cb);
     }
-    this.drawMiniCitadel(ctx, 'east', foeX, foeW, h, foeRatio, timeSec, eastCitadelVeiled, cb);
 
     // 5. 古风暗墨云雾（发展模式战争迷雾，柔和遮蔽未探明区）
     if (fogActive) {
-      for (let r = 0; r < ROWS; r++) {
+      for (let r = 0; r < gridRows; r++) {
         for (let c = 0; c < gridCols; c++) {
           const fog = this.game.getFogAtCell(r, c);
           if (fog === 2) continue;
@@ -1353,11 +1505,10 @@ export class MinimapController {
           const th = CELL_H * sy;
           const isCarvedVoid = devMap?.playableMask[r]?.[c] === false;
           if (fog === 0) {
-            // 天然绝壁/深水湾轻覆烟岚以保留非矩形山河轮廓，可通行敌营保持厚重暗墨迷雾严防泄密
-            ctx.fillStyle = isCarvedVoid ? 'rgba(15, 13, 12, 0.34)' : 'rgba(15, 13, 12, 0.78)';
+            // 天然绝壁/深水湾轻覆烟岚以保留非矩形山河轮廓，可通行区保持厚重暗墨迷雾严防泄密
+            ctx.fillStyle = isCarvedVoid ? 'rgba(15, 13, 12, 0.34)' : 'rgba(15, 13, 12, 0.82)';
             ctx.fillRect(tx - 0.2, ty - 0.2, tw + 0.5, th + 0.5);
             if (!isCarvedVoid) {
-              // 古风墨云轻卷层次
               const drift = Math.sin(timeSec * 0.8 + c * 0.7 + r * 1.4) * 0.9;
               ctx.fillStyle = 'rgba(34, 29, 25, 0.45)';
               ctx.beginPath();
@@ -1371,15 +1522,32 @@ export class MinimapController {
           }
         }
       }
-      // 密探全图明视期间：东营绘制翠金军情视界框
+      // 密探全图明视期间：绘制翠金军情视界框
       if (this.game.spyRevealTimer > 0) {
-        const revealStartCol = Math.max(0, this.game.getRivalCampStartCol() - 2);
-        const rx = (GRID_X + revealStartCol * CELL_W) * sx;
-        const rw = Math.max(10, w - rx - 2);
         const pulse = 0.58 + 0.32 * Math.sin(timeSec * 7);
         ctx.strokeStyle = `rgba(116, 236, 206, ${pulse})`;
-        ctx.lineWidth = 1.2;
-        ctx.strokeRect(rx, 2.2, rw, h - 4.4);
+        ctx.lineWidth = 1.25;
+        if (isRts2D) {
+          ctx.strokeRect(2.2, 2.2, w - 4.4, h - 4.4);
+        } else {
+          const revealStartCol = Math.max(0, this.game.getRivalCampStartCol() - 2);
+          const rx = (GRID_X + revealStartCol * CELL_W) * sx;
+          const rw = Math.max(10, w - rx - 2);
+          ctx.strokeRect(rx, 2.2, rw, h - 4.4);
+        }
+      }
+    }
+
+    // 5b. 2D RTS 动态角点主营城寨（绘制于战争迷雾之上；敌营未探明前严格隐藏！）
+    if (isRts2D) {
+      const pCx = this.game.playerCitadelPos.x * sx;
+      const pCy = this.game.playerCitadelPos.y * sy;
+      this.drawMini2DCitadelCrest(ctx, 'player', pCx, pCy, ownRatio, timeSec, cb);
+
+      if (enemyBaseVisible) {
+        const eCx = this.game.enemyCitadelPos.x * sx;
+        const eCy = this.game.enemyCitadelPos.y * sy;
+        this.drawMini2DCitadelCrest(ctx, 'enemy', eCx, eCy, foeRatio, timeSec, cb);
       }
     }
 
@@ -1535,10 +1703,18 @@ export class MinimapController {
       ctx.fillRect(ax - 1.2, ay - 1.2, 2.4, 2.4);
     }
 
-    // 11. 己方兵团（步卒翠绿 / 铁骑紫金；色盲模式高对比天青+白描边）
+    // 11. 己方兵团（步卒翠绿 / 铁骑紫金；选中单位亮金描边光环）
     for (const a of this.game.allies) {
       const ax = a.x * sx;
       const ay = a.y * sy;
+      const isSelected = this.game.selectedAllyUids.has(a.uid);
+      if (isSelected) {
+        ctx.strokeStyle = cb ? '#ffffff' : '#ffe066';
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        ctx.arc(ax, ay, a.kind === 'cavalry' ? 3.5 : 3.0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.fillStyle = cb
         ? a.kind === 'cavalry'
           ? '#7dd3fc'
@@ -1556,10 +1732,18 @@ export class MinimapController {
       }
     }
 
-    // 12. 己方名将（固守青玉菱 / 突击金煌菱；色盲模式天青/浅蓝+白边）
+    // 12. 己方名将（固守青玉菱 / 突击金煌菱；选中名将亮白金框）
     for (const hero of this.game.heroes) {
       const hx = hero.x * sx;
       const hy = hero.y * sy;
+      const isSelected = this.game.selectedHeroUids.has(hero.uid);
+      if (isSelected) {
+        ctx.strokeStyle = '#fff5b8';
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 5.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.fillStyle = cb
         ? hero.stance === 'assault'
           ? '#7dd3fc'
@@ -1766,16 +1950,20 @@ export class MinimapController {
     // 15b. 双营排兵布阵：各兵种微缩集结战旗 + 骑兵侧翼/冲锋虚线战术箭矢
     if (dualBase) {
       const cavSt = this.game.troopStates.cavalry;
-      if (cavSt && (cavSt.order === 'flank' || cavSt.order === 'charge')) {
+      if (cavSt && (cavSt.order === 'flank' || cavSt.order === 'charge') && (!isRts2D || enemyBaseVisible)) {
         const startX = (GRID_X + (cavSt.rallyCol + 0.5) * CELL_W) * sx;
         const startY = (GRID_Y + cavSt.rallyRow * CELL_H + CELL_H / 2) * sy;
         const destRow = cavSt.order === 'flank' ? this.game.resolveBestFlankRow() : cavSt.rallyRow;
-        const endX = Math.min(foeX - 6, Math.max(startX + 26, (GRID_X + (gridCols - 4.5) * CELL_W) * sx));
-        const endY = (GRID_Y + destRow * CELL_H + CELL_H / 2) * sy;
+        const endX = isRts2D
+          ? this.game.enemyCitadelPos.x * sx
+          : Math.min(foeX - 6, Math.max(startX + 26, (GRID_X + (gridCols - 4.5) * CELL_W) * sx));
+        const endY = isRts2D
+          ? this.game.enemyCitadelPos.y * sy
+          : (GRID_Y + destRow * CELL_H + CELL_H / 2) * sy;
         const midX = (startX + endX) * 0.5;
         const ctrlY =
           cavSt.order === 'flank'
-            ? Math.max(8, Math.min(h - 8, endY + (destRow <= 1 ? -7 : 7)))
+            ? Math.max(8, Math.min(h - 8, (startY + endY) * 0.5 + (destRow <= Math.floor(gridRows / 2) ? -7 : 7)))
             : (startY + endY) * 0.5;
 
         ctx.save();
@@ -1875,6 +2063,37 @@ export class MinimapController {
       }
     }
 
+    // 15c. 2D RTS 行军/进军指令落点标（右键舆图或主战场的实时战术反馈）
+    if (this.game.marchWaypoints.length > 0) {
+      ctx.save();
+      for (const wp of this.game.marchWaypoints) {
+        const frac = Math.max(0, Math.min(1, wp.age / Math.max(0.1, wp.maxAge)));
+        const wx = wp.x * sx;
+        const wy = wp.y * sy;
+        const col =
+          wp.kind === 'attack'
+            ? cb
+              ? '#ff922b'
+              : '#ff5c66'
+            : wp.kind === 'defend' || wp.kind === 'hold'
+            ? '#ffe066'
+            : cb
+            ? '#38bdf8'
+            : '#5ef098';
+        ctx.globalAlpha = Math.max(0.15, 1 - frac);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(wx, wy, 2.4 + frac * 6.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(wx, wy, 1.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // 16. 战场实时军情告警扩散圈
     for (const ping of this.game.radarPings) {
       if (ping.age >= ping.maxAge) continue;
@@ -1903,9 +2122,9 @@ export class MinimapController {
       ctx.restore();
     }
 
-    // 17. 敌营来袭战线预警点
+    // 17. 敌营来袭战线预警点（2D RTS 敌营未探明前绝不泄露敌军出兵坐标！）
     const warns = this.game.getIncomingLaneWarnings();
-    if (warns.length > 0) {
+    if (warns.length > 0 && !isRts2D) {
       ctx.fillStyle = `rgba(255, 209, 102, ${0.55 + 0.45 * Math.sin(timeSec * 14)})`;
       for (const row of warns) {
         const wy = (GRID_Y + row * CELL_H + CELL_H / 2) * sy;
@@ -1920,39 +2139,62 @@ export class MinimapController {
       this.drawCartographicLandmarks(ctx, devMap, sx, sy, w, h, fogActive);
     }
 
-    // 18. 顶部古风舆图分区标字（西·我营 / 中场 / 东·敌营）
+    // 18. 顶部古风舆图分区标字（经典模式显 西·我营/中场/东·敌营；2D RTS 敌营未探明时显示「❓ 敌营未知」）
     const compact = w < 195;
     const labelFontPx = h >= 78 ? 9.5 : 8;
     const labelY = h >= 78 ? 10.5 : 8.5;
-    const zones: Array<{ text: string; cx: number; color: string }> = [
-      {
-        text: compact ? '我营' : '西·我营',
-        cx: (GRID_X + midStart * 0.5 * CELL_W) * sx,
-        color: cb ? 'rgba(125, 211, 252, 0.94)' : 'rgba(182, 246, 208, 0.84)'
-      },
-      {
-        text: '中场',
-        cx: (GRID_X + (midStart + eastStart) * 0.5 * CELL_W) * sx,
-        color: 'rgba(252, 228, 168, 0.80)'
-      },
-      {
-        text: compact ? '敌营' : '东·敌营',
-        cx: (GRID_X + (eastStart + gridCols) * 0.5 * CELL_W) * sx,
-        color: cb ? 'rgba(253, 186, 116, 0.94)' : 'rgba(255, 172, 174, 0.86)'
+    if (isRts2D) {
+      if (!enemyBaseVisible) {
+        const isEn = getLocale() === 'en-US';
+        const pillText = isEn ? '❓ Base Unknown' : '❓ 敌营未知';
+        ctx.save();
+        ctx.font = `700 ${Math.max(8, labelFontPx - 0.5)}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+        const tw = ctx.measureText(pillText).width + 10;
+        const ph = labelFontPx + 4.5;
+        const px = (w - tw) * 0.5;
+        const py = 3.2;
+        ctx.fillStyle = 'rgba(18, 12, 8, 0.78)';
+        ctx.fillRect(px, py, tw, ph);
+        ctx.strokeStyle = 'rgba(240, 198, 112, 0.62)';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(px, py, tw, ph);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffe39c';
+        ctx.fillText(pillText, w * 0.5, py + ph * 0.5 + 0.3);
+        ctx.restore();
       }
-    ];
-    ctx.save();
-    ctx.font = `700 ${labelFontPx}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.strokeStyle = 'rgba(14, 9, 5, 0.88)';
-    ctx.lineWidth = 2.4;
-    for (const z of zones) {
-      ctx.strokeText(z.text, z.cx, labelY);
-      ctx.fillStyle = z.color;
-      ctx.fillText(z.text, z.cx, labelY);
+    } else {
+      const zones: Array<{ text: string; cx: number; color: string }> = [
+        {
+          text: compact ? '我营' : '西·我营',
+          cx: (GRID_X + midStart * 0.5 * CELL_W) * sx,
+          color: cb ? 'rgba(125, 211, 252, 0.94)' : 'rgba(182, 246, 208, 0.84)'
+        },
+        {
+          text: '中场',
+          cx: (GRID_X + (midStart + eastStart) * 0.5 * CELL_W) * sx,
+          color: 'rgba(252, 228, 168, 0.80)'
+        },
+        {
+          text: compact ? '敌营' : '东·敌营',
+          cx: (GRID_X + (eastStart + gridCols) * 0.5 * CELL_W) * sx,
+          color: cb ? 'rgba(253, 186, 116, 0.94)' : 'rgba(255, 172, 174, 0.86)'
+        }
+      ];
+      ctx.save();
+      ctx.font = `700 ${labelFontPx}px "Noto Sans SC", "Microsoft YaHei", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.strokeStyle = 'rgba(14, 9, 5, 0.88)';
+      ctx.lineWidth = 2.4;
+      for (const z of zones) {
+        ctx.strokeText(z.text, z.cx, labelY);
+        ctx.fillStyle = z.color;
+        ctx.fillText(z.text, z.cx, labelY);
+      }
+      ctx.restore();
     }
-    ctx.restore();
 
     // 19. 四角古铜卷轴压角纹 + 右下微型古铜罗盘
     ctx.save();

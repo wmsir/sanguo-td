@@ -168,6 +168,24 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'devMap.chibi_shoals': '赤壁江洲营',
     'devMap.yiling_forests': '夷陵连营谷',
 
+    // v3.2 True 2D RTS Exploration, Unknown Enemy Spawn & Unified Army Orders
+    'hud.enemyBaseUnknown': '❓ 敌营未知 · 派兵探索',
+    'hud.enemyBaseFound': '🎯 已发现敌营：{corner}',
+    'spawn.nw': '西北',
+    'spawn.ne': '东北',
+    'spawn.sw': '西南',
+    'spawn.se': '东南',
+    'spawn.w': '正西',
+    'spawn.e': '正东',
+    'rts.selectAllArmy': '全军集结',
+    'rts.attackMove': '进攻行军',
+    'rts.holdPosition': '原地固守',
+    'rts.defendBase': '回防主城',
+    'rts.attackEnemyBase': '总攻敌营',
+    'rts.mixedSquadCount': '已选 {heroes}将 {soldiers}兵',
+    'rts.tapTargetHint': '点击地图目标点或敌军下达行军/进攻军令',
+    'rts.buildZoneHint': '仅可在主城或已占据点附近建造',
+
     // Error Recovery Overlay
     'error.title': '战场引擎遇到意外中断',
     'error.desc': '您的存档与战功已安全保护，可尝试安全恢复或重新载入战局。',
@@ -342,6 +360,24 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'devMap.hanzhong_basin': 'Hanzhong Slanted Valley',
     'devMap.chibi_shoals': 'Chibi River Archipelago',
     'devMap.yiling_forests': 'Yiling Serpentine Ravines',
+
+    // v3.2 True 2D RTS Exploration, Unknown Enemy Spawn & Unified Army Orders
+    'hud.enemyBaseUnknown': '❓ Enemy Unknown · Scout Fog',
+    'hud.enemyBaseFound': '🎯 Enemy Found: {corner}',
+    'spawn.nw': 'Northwest',
+    'spawn.ne': 'Northeast',
+    'spawn.sw': 'Southwest',
+    'spawn.se': 'Southeast',
+    'spawn.w': 'West',
+    'spawn.e': 'East',
+    'rts.selectAllArmy': 'Select All Army',
+    'rts.attackMove': 'Attack-Move',
+    'rts.holdPosition': 'Hold Position',
+    'rts.defendBase': 'Defend Base',
+    'rts.attackEnemyBase': 'Assault Enemy Base',
+    'rts.mixedSquadCount': '{heroes}H + {soldiers}T Selected',
+    'rts.tapTargetHint': 'Click or tap any map point or enemy to issue march/attack orders',
+    'rts.buildZoneHint': 'Build within command radius of your Citadel or captured Outposts',
 
     // Error Recovery Overlay
     'error.title': 'Battle Engine Interrupted',

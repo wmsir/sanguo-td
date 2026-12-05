@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * Sanguo Frontline TD v3.1.0 — Studio Automated Regression Test Suite
+ * Sanguo Frontline TD v3.2.0 — Studio Automated Regression Test Suite
  *
  * Zero external dependencies beyond Node built-ins + Vite's installed esbuild.
  * Runs headless verification of Save v1->v2 migration, 24 Steam achievements & VDF parity,
  * bilingual i18n, all 5 game modes (incl. 4 Historical Sieges x 2 roles), Development Mode
  * espionage/formations/quick-commands/barracks toggle, land/water ship physics invariants,
- * accessibility guards, Steam Store PNG dimensions, zero forbidden legacy terms, and
- * procedural non-rectangular historical war maps with flow-field pathfinding.
+ * accessibility guards, Steam Store PNG dimensions, zero forbidden legacy terms,
+ * procedural 2D non-rectangular 10x16..18 historical war maps, random unknown spawn quadrants,
+ * anti-leak fog discovery, and unified Hero+Soldier RTS army controls.
  */
 
 import assert from 'node:assert/strict';
@@ -335,7 +336,7 @@ async function main() {
     }
   }
 
-  console.log('\n=== Sanguo Frontline TD v3.1.0 — Studio Automated Regression Suite ===\n');
+  console.log('\n=== Sanguo Frontline TD v3.2.0 — Studio Automated Regression Suite ===\n');
 
   try {
     const mod = await import(pathToFileURL(tmpBundle).href);
@@ -538,15 +539,18 @@ async function main() {
       assert.equal(engine.gameMode, 'defense');
       stepAndAssertHealthy(engine, 'defense:hulao', 30, 0.05);
 
-      // 4b. Development (Dynamic 22..28-col Non-Rectangular Dual-Base)
+      // 4b. Development (True 2D 10x16..18 Non-Rectangular Continent RTS)
       engine.startDevelopmentMode('ai', 'normal', { mapTheme: 'frontier_bastion' });
       assert.equal(engine.gameMode, 'development');
+      assert.equal(engine.isRts2DMap(), true);
+      assert.equal(engine.gridRows, 10, `Expected 2D RTS gridRows === 10, got ${engine.gridRows}`);
       assert.ok(
-        engine.gridCols >= 22 && engine.gridCols <= 28,
-        `Expected dynamic gridCols in 22..28, got ${engine.gridCols}`
+        engine.gridCols >= 16 && engine.gridCols <= 18,
+        `Expected 2D RTS gridCols in 16..18, got ${engine.gridCols}`
       );
+      assert.equal(engine.worldHeight, 1060, `Expected 2D RTS worldHeight === 1060, got ${engine.worldHeight}`);
       assert.equal(engine.isDualBaseMode(), true);
-      stepAndAssertHealthy(engine, 'development:dynamic', 30, 0.05);
+      stepAndAssertHealthy(engine, 'development:rts2d', 30, 0.05);
 
       // 4c. 1v1 PvP vs AI
       engine.startPvpMatch('pvp_ai', { difficulty: 'normal', mapTheme: 'loess_pass' });
@@ -571,7 +575,7 @@ async function main() {
         }
       }
 
-      return '12 headless simulations (Defense, Dev 22-28col, PvP, Trial, 4x2 Sieges) x 30 frames clean';
+      return '12 headless simulations (Defense, Dev 2D 10x16-18, PvP, Trial, 4x2 Sieges) x 30 frames clean';
     });
 
     // ------------------------------------------------------------------
@@ -585,16 +589,31 @@ async function main() {
       engine.iron = 1500;
       engine.techLevel = 1;
 
-      // Dynamic 22..28-col war fog active: west visible (2), deep east hidden (< 2)
+      // True 2D 10x16..18 continent war fog active: own citadel visible (2), enemy citadel hidden (0)
+      assert.equal(engine.isRts2DMap(), true);
+      assert.equal(engine.gridRows, 10);
       assert.ok(
-        engine.gridCols >= 22 && engine.gridCols <= 28,
-        `Expected dynamic gridCols in 22..28, got ${engine.gridCols}`
+        engine.gridCols >= 16 && engine.gridCols <= 18,
+        `Expected 2D RTS gridCols in 16..18, got ${engine.gridCols}`
       );
+      assert.equal(engine.worldHeight, 1060);
       assert.equal(engine.isFogActive(), true);
-      assert.equal(engine.getFogAtCell(2, 1), 2, 'Own west base should be visible');
-      assert.ok(
-        engine.getFogAtCell(2, engine.gridCols - 2) < 2,
-        'Deep rival east base should start under fog'
+      assert.equal(engine.enemyBaseDiscovered, false, 'Enemy base must start undiscovered in 2D RTS');
+      assert.equal(
+        engine.getFogAtCell(engine.playerCitadelPos.row, engine.playerCitadelPos.col),
+        2,
+        'Own citadel must be live-visible'
+      );
+      assert.equal(
+        engine.getFogAtCell(engine.enemyCitadelPos.row, engine.enemyCitadelPos.col),
+        0,
+        'Hidden enemy citadel must start under unexplored fog (0)'
+      );
+      // Verify dynamic RTS build zone: open near playerCitadelPos, rejected at enemyCitadelPos
+      assert.equal(
+        engine.isInPlayerBuildZone(engine.enemyCitadelPos.row, engine.enemyCitadelPos.col),
+        false,
+        'isInPlayerBuildZone must reject enemy citadel anchor'
       );
 
       // Seeded enemy guard hounds & rival decoys
@@ -648,15 +667,22 @@ async function main() {
 
       // Tier-1 Barracks training preference toggle ('cavalry') spawns cavalry at Tier 1
       let buildCell = null;
-      for (let r = 0; r < 5 && !buildCell; r++) {
-        for (let c = 1; c <= 6 && !buildCell; c++) {
+      for (let r = 0; r < engine.gridRows && !buildCell; r++) {
+        for (let c = 0; c < engine.gridCols && !buildCell; c++) {
+          if (r === engine.playerCitadelPos.row && c === engine.playerCitadelPos.col) continue;
           const tile = engine.tiles[r]?.[c];
-          if (tile && tile.playable !== false && tile.terrain === 'plain' && tile.occupantKind === 'none') {
+          if (
+            tile &&
+            tile.playable !== false &&
+            tile.terrain === 'plain' &&
+            tile.occupantKind === 'none' &&
+            engine.isInPlayerBuildZone(r, c)
+          ) {
             buildCell = { r, c };
           }
         }
       }
-      assert.ok(buildCell, 'Could not find open west plain tile for barracks');
+      assert.ok(buildCell, 'Could not find open build-zone plain tile near playerCitadelPos for barracks');
       engine.selection = { kind: 'building', id: 'barracks' };
       assert.equal(engine.placeOnTile(buildCell.r, buildCell.c), true, 'Failed to place Tier-1 barracks');
       const barracks = engine.buildings.find(
@@ -862,9 +888,9 @@ async function main() {
     });
 
     // ------------------------------------------------------------------
-    // 9. Procedural Non-Rectangular Historical War Maps & Flow-Field Pathfinding
+    // 9. Procedural 2D Non-Rectangular Continent Maps (10x16..18) & 2D Pathfinding
     // ------------------------------------------------------------------
-    await runCheck('9. Procedural Non-Rectangular War Maps & Flow-Field Pathfinding', () => {
+    await runCheck('9. Procedural 2D Non-Rectangular War Maps & 2D Pathfinding', () => {
       const archetypes = [
         'jiange_gorge',
         'guandu_bend',
@@ -889,25 +915,48 @@ async function main() {
         const dm = engine.activeDevMap;
         assert.ok(dm !== null, `${arch}: activeDevMap must be populated`);
         assert.equal(dm.archetype, arch, `${arch}: archetype mismatch`);
+        assert.equal(engine.isRts2DMap(), true, `${arch}: isRts2DMap must be true`);
+        assert.equal(engine.gridRows, 10, `${arch}: expected gridRows === 10`);
+        assert.equal(engine.worldHeight, 1060, `${arch}: expected worldHeight === 1060`);
         assert.ok(
-          engine.gridCols >= 22 && engine.gridCols <= 28,
-          `${arch}: gridCols=${engine.gridCols} out of 22..28`
+          engine.gridCols >= 16 && engine.gridCols <= 18,
+          `${arch}: gridCols=${engine.gridCols} out of 16..18`
+        );
+        assert.equal(engine.enemyBaseDiscovered, false, `${arch}: enemy base must start undiscovered`);
+        assert.equal(
+          engine.getFogAtCell(engine.enemyCitadelPos.row, engine.enemyCitadelPos.col),
+          0,
+          `${arch}: enemy citadel cell must start in unexplored fog (0)`
         );
         assert.ok(dm.roads.length >= 2, `${arch}: expected >= 2 military roads`);
         assert.ok(dm.landmarks.length >= 3, `${arch}: expected >= 3 landmarks`);
         assert.ok(dm.wastelandPlots.length >= 6, `${arch}: expected >= 6 wasteland plots`);
-        assert.ok(engine.outposts.length >= 2, `${arch}: expected >= 2 outposts`);
+        assert.ok(dm.neutralCrates.length >= 3, `${arch}: expected >= 3 neutral crates`);
+        assert.ok(engine.outposts.length >= 3, `${arch}: expected >= 3 outposts`);
 
-        // Count carved void cells & locate a sample void tile for rejection test
+        // Count carved void cells, verify camp buildable zones around BOTH citadels, locate void cell
         let voidCount = 0;
+        let playerCampBuildable = 0;
+        let rivalCampBuildable = 0;
         let sampleVoid = null;
-        for (let r = 0; r < 5; r++) {
+        for (let r = 0; r < engine.gridRows; r++) {
           for (let c = 0; c < engine.gridCols; c++) {
             const tile = engine.tiles[r]?.[c];
             assert.ok(tile, `${arch}: missing tile (${r},${c})`);
             if (tile.playable === false) {
               voidCount++;
               if (!sampleVoid) sampleVoid = { r, c };
+            } else {
+              const buildable =
+                tile.terrain === 'plain' || tile.terrain === 'highland' || tile.terrain === 'grass_oil';
+              if (buildable) {
+                if (Math.hypot(r - engine.playerCitadelPos.row, c - engine.playerCitadelPos.col) <= 3.5) {
+                  playerCampBuildable++;
+                }
+                if (Math.hypot(r - engine.enemyCitadelPos.row, c - engine.enemyCitadelPos.col) <= 3.5) {
+                  rivalCampBuildable++;
+                }
+              }
             }
             if (tile.wasteland) {
               assert.ok(
@@ -918,11 +967,26 @@ async function main() {
           }
         }
         assert.ok(
-          voidCount >= 12,
-          `${arch}: expected >= 12 carved void cells for non-rectangular map, got ${voidCount}`
+          voidCount >= 28,
+          `${arch}: expected >= 28 carved void cells for 2D non-rectangular continent, got ${voidCount}`
+        );
+        assert.ok(
+          playerCampBuildable >= 16,
+          `${arch}: player camp buildable=${playerCampBuildable} < 16`
+        );
+        assert.ok(
+          rivalCampBuildable >= 16,
+          `${arch}: rival camp buildable=${rivalCampBuildable} < 16`
         );
         totalVoidCellsChecked += voidCount;
         assert.ok(sampleVoid, `${arch}: missing sample void cell`);
+
+        // Build-zone checks: allowed near playerCitadelPos, rejected on void & enemy camp
+        assert.equal(engine.isInPlayerBuildZone(sampleVoid.r, sampleVoid.c), false);
+        assert.equal(
+          engine.isInPlayerBuildZone(engine.enemyCitadelPos.row, engine.enemyCitadelPos.col),
+          false
+        );
 
         // Every rival building, rival hero, guard hound, decoy & outpost must sit on playable tiles
         for (const rb of engine.rivalBuildings) {
@@ -981,21 +1045,24 @@ async function main() {
         );
         engine.rallyPlacementClass = null;
 
-        // Spawn allies + enemy wave and tick 60 frames: 0 NaN, 0 void clips, active movement
+        // Spawn allies at playerCitadelPos + enemies at enemyCitadelPos and tick 60 frames
         engine.allies = [];
         engine.enemies = [];
-        const pRow0 = dm.playerCampRows[0] ?? 2;
-        const pRow1 = dm.playerCampRows[dm.playerCampRows.length - 1] ?? 2;
-        const eRow0 = dm.rivalCampRows[0] ?? 2;
-        const eRow1 = dm.rivalCampRows[dm.rivalCampRows.length - 1] ?? 2;
+        const pPos = engine.playerCitadelPos;
+        const ePos = engine.enemyCitadelPos;
+        engine.spawnAllyUnit('footman', pPos.row, pPos.x, 1, pPos.y);
+        engine.spawnAllyUnit('cavalry', pPos.row, pPos.x, 1, pPos.y);
+        engine.spawnEnemy('infantry', ePos.row);
+        engine.spawnEnemy('cavalry', ePos.row);
 
-        engine.spawnAllyUnit('footman', pRow0, 180, 1);
-        engine.spawnAllyUnit('cavalry', pRow1, 180, 1);
-        engine.spawnEnemy('infantry', eRow0);
-        engine.spawnEnemy('cavalry', eRow1);
+        // Give allies an explicit attack-move order toward mid-map outpost so they march across 2D terrain
+        const midOp = dm.outpostCells[0];
+        const midWorld = engine.cellCenter(midOp.row, midOp.col);
+        engine.selectAllFieldArmy();
+        engine.issueArmyMoveOrder(midWorld.x, midWorld.y, 'attack_move');
 
-        const initialAllyXs = new Map(engine.allies.map((a) => [a.uid, a.x]));
-        const initialEnemyXs = new Map(engine.enemies.map((e) => [e.uid, e.x]));
+        const initialAllyPos = new Map(engine.allies.map((a) => [a.uid, { x: a.x, y: a.y }]));
+        const initialEnemyPos = new Map(engine.enemies.map((e) => [e.uid, { x: e.x, y: e.y }]));
 
         for (let frame = 0; frame < 60; frame++) {
           engine.update(0.05);
@@ -1022,57 +1089,247 @@ async function main() {
         }
         stepAndAssertHealthy(engine, `devMap:${arch}`, 1, 0.05);
 
-        const allyAdvanced = engine.allies.some(
-          (a) => initialAllyXs.has(a.uid) && a.x > (initialAllyXs.get(a.uid) ?? 0) + 20
-        );
-        const enemyAdvanced = engine.enemies.some(
-          (e) => initialEnemyXs.has(e.uid) && e.x < (initialEnemyXs.get(e.uid) ?? 0) - 20
-        );
-        assert.equal(allyAdvanced, true, `${arch}: allies failed to advance cleanly`);
-        assert.equal(enemyAdvanced, true, `${arch}: enemies failed to advance cleanly`);
+        const allyMoved = engine.allies.some((a) => {
+          const p0 = initialAllyPos.get(a.uid);
+          return p0 && Math.hypot(a.x - p0.x, a.y - p0.y) > 20;
+        });
+        const enemyMoved = engine.enemies.some((e) => {
+          const p0 = initialEnemyPos.get(e.uid);
+          return p0 && Math.hypot(e.x - p0.x, e.y - p0.y) > 20;
+        });
+        assert.equal(allyMoved, true, `${arch}: allies failed to advance cleanly in 2D`);
+        assert.equal(enemyMoved, true, `${arch}: enemies failed to advance cleanly in 2D`);
       }
 
-      // Random-mode rolls produce distinct seeds across consecutive matches
-      const rolledSeeds = new Set();
-      for (let i = 0; i < 5; i++) {
-        engine.setDevMapSelection('random', null);
-        engine.startDevelopmentMode('ai', 'normal', { devMapArchetype: 'random' });
-        assert.ok(engine.activeDevMap, 'Random roll must populate activeDevMap');
-        rolledSeeds.add(engine.activeDevMap.seedCode);
-      }
-      assert.ok(
-        rolledSeeds.size >= 3,
-        `Random dev map rolls should vary seeds across matches, got ${Array.from(rolledSeeds).join(',')}`
-      );
-
-      // Deterministic P2P seed equality: identical (archetype, seed) -> identical map layout
+      // Deterministic P2P seed equality: identical (archetype, seed) -> identical 2D map
       engine.startDevelopmentMode('ai', 'normal', {
         devMapArchetype: 'guandu_bend',
         devMapSeed: 0xa7f3
       });
       const snapA = {
+        gridRows: engine.gridRows,
         gridCols: engine.gridCols,
         seedCode: engine.activeDevMap?.seedCode,
+        playerSpawn: engine.activeDevMap?.playerSpawn,
+        rivalSpawn: engine.activeDevMap?.rivalSpawn,
         playableMask: engine.activeDevMap?.playableMask,
         terrains: engine.activeDevMap?.terrains,
-        bridges: engine.activeDevMap?.bridges,
-        outpostCells: engine.activeDevMap?.outpostCells
+        bridges: engine.activeDevMap?.bridges
       };
       engine.startDevelopmentMode('ai', 'normal', {
         devMapArchetype: 'guandu_bend',
         devMapSeed: 0xa7f3
       });
       const snapB = {
+        gridRows: engine.gridRows,
         gridCols: engine.gridCols,
         seedCode: engine.activeDevMap?.seedCode,
+        playerSpawn: engine.activeDevMap?.playerSpawn,
+        rivalSpawn: engine.activeDevMap?.rivalSpawn,
         playableMask: engine.activeDevMap?.playableMask,
         terrains: engine.activeDevMap?.terrains,
-        bridges: engine.activeDevMap?.bridges,
-        outpostCells: engine.activeDevMap?.outpostCells
+        bridges: engine.activeDevMap?.bridges
       };
-      assert.deepEqual(snapA, snapB, 'Deterministic P2P seed must generate identical war maps');
+      assert.deepEqual(snapA, snapB, 'Deterministic P2P seed must generate identical 2D continents');
 
-      return `6/6 archetypes (${totalVoidCellsChecked} carved void cells), 60-frame 0-void-clip steering, random rolls & P2P seed determinism verified`;
+      return `6/6 2D archetypes (${totalVoidCellsChecked} void cells), 60-frame 0-void-clip pathfinding & P2P determinism verified`;
+    });
+
+    // ------------------------------------------------------------------
+    // 10. 2D Random Spawn Quadrants, Anti-Leak Fog Discovery & Unified Army RTS Commands
+    // ------------------------------------------------------------------
+    await runCheck('10. 2D Spawn Quadrants, Anti-Leak Fog & Unified Hero+Soldier RTS Controls', () => {
+      // 10a. Multiple random seeds roll varied starting corners across the 6 quadrants
+      const seenCorners = new Set();
+      for (let i = 1; i <= 24; i++) {
+        const m = mod.generateDevBattleMap('random', (i * 10937 + 31) & 0xffff);
+        seenCorners.add(m.playerSpawn.corner);
+      }
+      assert.ok(
+        seenCorners.size >= 4,
+        `Expected >= 4 distinct spawn corners across random seeds, got ${Array.from(seenCorners).join(',')}`
+      );
+
+      // Guest perspective spawn swap parity
+      const hostMap = mod.generateDevBattleMap('guandu_bend', 0xa7f3);
+      const guestMap = mod.swapDevMapSpawnsForGuest(hostMap);
+      assert.equal(guestMap.playerSpawn.corner, hostMap.rivalSpawn.corner);
+      assert.equal(guestMap.rivalSpawn.corner, hostMap.playerSpawn.corner);
+      assert.ok(guestMap.wastelandPlots.length >= 6);
+
+      // 10b. Anti-Leak Fog & Live Enemy Base Discovery
+      engine.startDevelopmentMode('ai', 'normal', {
+        devMapArchetype: 'jiange_gorge',
+        devMapSeed: 0xa7f3
+      });
+      engine.systemPaused = false;
+      engine.paused = false;
+      engine.grain = 3000;
+      engine.iron = 1500;
+      engine.techLevel = 3;
+
+      assert.equal(engine.enemyBaseDiscovered, false);
+      assert.equal(
+        engine.getFogAtCell(engine.enemyCitadelPos.row, engine.enemyCitadelPos.col),
+        0,
+        'Enemy citadel must start completely fogged (0)'
+      );
+      const camBeforeX = engine.targetCameraX;
+      const camBeforeY = engine.targetCameraY;
+      engine.jumpToEnemyBase(true);
+      assert.equal(engine.targetCameraX, camBeforeX, 'jumpToEnemyBase must NOT leak enemy X before discovery');
+      assert.equal(engine.targetCameraY, camBeforeY, 'jumpToEnemyBase must NOT leak enemy Y before discovery');
+
+      // 10c. Unified Hero + Soldier Selection, Control Groups & Full 2D RTS Orders
+      const spawnSlots = [];
+      for (let r = 0; r < engine.gridRows && spawnSlots.length < 3; r++) {
+        for (let c = 0; c < engine.gridCols && spawnSlots.length < 3; c++) {
+          if (r === engine.playerCitadelPos.row && c === engine.playerCitadelPos.col) continue;
+          const tile = engine.tiles[r]?.[c];
+          if (
+            tile &&
+            tile.playable !== false &&
+            tile.terrain === 'plain' &&
+            tile.occupantKind === 'none' &&
+            engine.isInPlayerBuildZone(r, c)
+          ) {
+            spawnSlots.push({ r, c });
+          }
+        }
+      }
+      assert.ok(spawnSlots.length >= 2, 'Need >= 2 build-zone cells near playerCitadelPos to place heroes');
+
+      engine.selection = { kind: 'hero', id: 'guanyu' };
+      assert.equal(engine.placeOnTile(spawnSlots[0].r, spawnSlots[0].c), true, 'Failed to deploy Guan Yu');
+      engine.selection = { kind: 'hero', id: 'zhaoyun' };
+      assert.equal(engine.placeOnTile(spawnSlots[1].r, spawnSlots[1].c), true, 'Failed to deploy Zhao Yun');
+
+      engine.allies = [];
+      engine.spawnAllyUnit('footman', engine.playerCitadelPos.row, engine.playerCitadelPos.x, 1, engine.playerCitadelPos.y);
+      engine.spawnAllyUnit('cavalry', engine.playerCitadelPos.row, engine.playerCitadelPos.x, 1, engine.playerCitadelPos.y);
+
+      // Select all mixed army + marquee box select
+      const selCount = engine.selectAllFieldArmy();
+      assert.ok(selCount >= 4, `Expected >= 4 selected mixed units, got ${selCount}`);
+      assert.ok(engine.selectedHeroUids.size >= 2, 'Expected >= 2 heroes selected');
+      assert.ok(engine.selectedAllyUids.size >= 2, 'Expected >= 2 soldiers selected');
+
+      engine.clearSquadSelection();
+      assert.equal(engine.getTotalSelectedArmyCount().total, 0);
+      engine.selectHeroesInWorldRect(0, 0, engine.worldWidth, engine.worldHeight);
+      assert.ok(engine.selectedHeroUids.size >= 2 && engine.selectedAllyUids.size >= 2, 'Box select must grab both heroes & soldiers');
+
+      // Store & recall mixed control group 1
+      assert.ok(engine.assignSquadGroup(1) >= 4);
+      engine.clearSquadSelection();
+      assert.equal(engine.getTotalSelectedArmyCount().total, 0);
+      assert.ok(engine.recallSquadGroup(1) >= 4);
+      assert.ok(engine.selectedHeroUids.size >= 2 && engine.selectedAllyUids.size >= 2);
+
+      // Issue 2D attack-move order toward mid-map outpost & step 60 frames
+      const midOp = engine.activeDevMap.outpostCells[0];
+      const midPt = engine.cellCenter(midOp.row, midOp.col);
+      const hStartDist = new Map(
+        engine.getSelectedHeroes().map((h) => [h.uid, Math.hypot(h.x - midPt.x, h.y - midPt.y)])
+      );
+      const aStartDist = new Map(
+        engine.getSelectedAllies().map((a) => [a.uid, Math.hypot(a.x - midPt.x, a.y - midPt.y)])
+      );
+
+      assert.ok(engine.issueArmyMoveOrder(midPt.x, midPt.y, 'attack_move') >= 4);
+      for (let f = 0; f < 60; f++) {
+        engine.update(0.05);
+        for (const h of engine.heroes) {
+          if (h.hp <= 0) continue;
+          const cell = engine.worldToCell(h.x, h.y);
+          if (cell) assert.ok(engine.tiles[cell.row]?.[cell.col]?.playable !== false, 'Hero entered void tile');
+        }
+        for (const a of engine.allies) {
+          if (a.hp <= 0) continue;
+          const cell = engine.worldToCell(a.x, a.y);
+          if (cell) assert.ok(engine.tiles[cell.row]?.[cell.col]?.playable !== false, 'Ally entered void tile');
+        }
+      }
+      stepAndAssertHealthy(engine, 'rts2d:attackMove', 1, 0.05);
+
+      assert.ok(
+        engine.getSelectedHeroes().some((h) => Math.hypot(h.x - midPt.x, h.y - midPt.y) < (hStartDist.get(h.uid) ?? 0) - 20),
+        'Selected heroes must advance toward 2D attack-move target'
+      );
+      assert.ok(
+        engine.getSelectedAllies().some((a) => Math.hypot(a.x - midPt.x, a.y - midPt.y) < (aStartDist.get(a.uid) ?? 0) - 20),
+        'Selected soldiers must advance toward 2D attack-move target'
+      );
+
+      // Hold position order
+      assert.ok(engine.commandSelectedArmyHold() >= 4);
+      for (const h of engine.getSelectedHeroes()) assert.equal(h.cmdMode, 'hold');
+      for (const a of engine.getSelectedAllies()) {
+        assert.equal(a.cmdMode, 'hold');
+        if (a.kind === 'footman' || a.kind === 'elite') {
+          assert.equal(a.holdingLine, true, 'Infantry on hold order must set holdingLine === true');
+        }
+      }
+
+      // Defend base order -> army steers smoothly back toward playerCitadelPos
+      const home = engine.playerCitadelPos;
+      const beforeDefendDist = engine
+        .getSelectedAllies()
+        .map((a) => [a.uid, Math.hypot(a.x - home.x, a.y - home.y)]);
+      assert.ok(engine.commandArmyDefendBase() >= 4);
+      for (const h of engine.getSelectedHeroes()) assert.equal(h.cmdMode, 'defend_base');
+      for (const a of engine.getSelectedAllies()) assert.equal(a.cmdMode, 'defend_base');
+      for (let f = 0; f < 35; f++) engine.update(0.05);
+      assert.ok(
+        beforeDefendDist.some(([uid, d0]) => {
+          const unit = engine.allies.find((a) => a.uid === uid);
+          return unit && Math.hypot(unit.x - home.x, unit.y - home.y) < d0 - 10;
+        }),
+        'Defend-base order must steer army back toward playerCitadelPos'
+      );
+
+      // Discover enemy base by sending a scout onto enemyCitadelPos & verify focus-attack order
+      assert.equal(engine.deployScout('scout_cavalry', engine.enemyCitadelPos.row), true);
+      const scout = engine.spies.find((s) => s.kind === 'scout_cavalry');
+      assert.ok(scout);
+      scout.x = engine.enemyCitadelPos.x;
+      scout.y = engine.enemyCitadelPos.y;
+      scout.row = engine.enemyCitadelPos.row;
+      engine.update(0.25);
+      assert.equal(engine.enemyBaseDiscovered, true, 'Scout reaching enemyCitadelPos must flip enemyBaseDiscovered === true');
+
+      const focusRes = engine.issueArmyTargetOrder(engine.enemyCitadelPos.x, engine.enemyCitadelPos.y);
+      assert.equal(focusRes.kind, 'attack', 'Clicking discovered enemy citadel must issue attack order');
+      assert.ok(focusRes.count >= 4);
+      assert.ok(
+        engine.getSelectedHeroes().every((h) => h.cmdTargetKind === 'enemy_citadel') &&
+          engine.getSelectedAllies().every((a) => a.cmdTargetKind === 'enemy_citadel'),
+        'Selected mixed army must target enemy_citadel'
+      );
+
+      // 10d. Classic 5-Row Modes Regression (Defense, PvP, Trial, Siege strictly unchanged)
+      const hulao = mod.CAMPAIGNS.find((c) => c.id === 'hulao');
+      engine.startCampaign(hulao, false);
+      assert.equal(engine.gridRows, 5);
+      assert.equal(engine.worldHeight, 560);
+      assert.equal(engine.isRts2DMap(), false);
+
+      engine.startPvpMatch('pvp_ai', { difficulty: 'normal' });
+      assert.equal(engine.gridRows, 5);
+      assert.equal(engine.worldHeight, 560);
+      assert.equal(engine.isRts2DMap(), false);
+
+      engine.startTrialMode('frontier_bastion');
+      assert.equal(engine.gridRows, 5);
+      assert.equal(engine.worldHeight, 560);
+      assert.equal(engine.isRts2DMap(), false);
+
+      engine.startSiegeMode('hefei_215', { rival: 'ai', role: 'defender' });
+      assert.equal(engine.gridRows, 5);
+      assert.equal(engine.worldHeight, 560);
+      assert.equal(engine.isRts2DMap(), false);
+
+      return `${seenCorners.size} spawn corners, anti-leak fog discovery, mixed Hero+Soldier RTS orders & 5-row classic regression verified`;
     });
   } finally {
     try {

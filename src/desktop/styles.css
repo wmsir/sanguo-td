@@ -1099,14 +1099,21 @@ body {
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 12px;
+  gap: 5px;
+  padding: 6px 10px;
   background: linear-gradient(180deg, rgba(22, 38, 28, 0.95) 0%, rgba(11, 20, 15, 0.97) 100%);
   border: 1.5px solid #5ee69f;
   border-radius: 10px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.85), 0 0 18px rgba(78, 224, 156, 0.25);
   z-index: 18;
-  max-width: min(620px, 90%);
+  max-width: min(680px, calc(100% - 20px));
+  transition: left 0.14s ease, bottom 0.14s ease;
+}
+
+.squad-bar.avoid-inspector {
+  left: 12px;
+  transform: none;
+  max-width: min(474px, calc(100% - 364px));
 }
 
 /* ==================== Active Placement / Deployment Hint Bar ==================== */
@@ -1744,21 +1751,41 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .squad-count-label {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   color: #9effc8;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .squad-avatars {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.squad-soldier-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 11px;
+  background: rgba(34, 58, 44, 0.88);
+  border: 1px solid #6df29c;
+  color: #e6fff0;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .squad-avatar-chip {
@@ -1771,11 +1798,13 @@ body {
   border: 1px solid #4fa87a;
   font-size: 10px;
   color: #ebfff4;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .squad-avatar-chip img {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   object-fit: cover;
   object-position: top center;
@@ -1788,19 +1817,48 @@ body {
 .squad-bar-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 5px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.squad-bar-actions::-webkit-scrollbar {
+  display: none;
 }
 
 .sq-act-btn {
-  padding: 5px 10px;
+  padding: 4px 8px;
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
   border: 1px solid #6b4f2a;
   color: #fff;
   white-space: nowrap;
+  flex-shrink: 0;
+  transition: filter 0.12s ease, box-shadow 0.12s ease;
+}
+
+.sq-act-btn:hover {
+  filter: brightness(1.14);
+}
+
+.sq-act-btn.amove {
+  background: linear-gradient(180deg, #8c4814 0%, #522608 100%);
+  border-color: #ffb85c;
+  color: #fff2d6;
+}
+
+.sq-act-btn.amove.active {
+  box-shadow: 0 0 0 1.5px #ffe066, 0 0 12px rgba(255, 192, 72, 0.55);
+  filter: brightness(1.18);
+}
+
+.sq-act-btn.defend {
+  background: linear-gradient(180deg, #1d6442 0%, #103a26 100%);
+  border-color: #6df29c;
+  color: #e6fff0;
 }
 
 .sq-act-btn.guard {
@@ -7091,12 +7149,62 @@ body.colorblind-mode .rival-bar {
   background: linear-gradient(180deg, rgba(64, 46, 20, 0.9) 0%, rgba(36, 24, 10, 0.94) 100%);
   border: 1px solid rgba(247, 206, 104, 0.62);
   color: #fff0c2;
-  max-width: 164px;
+  max-width: 215px;
   min-width: 0;
   flex-shrink: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* v3.2.0 2D RTS Quick Army Buttons inside #troop-cmd-bar & Unknown Enemy Base Pulse */
+.troop-rts-btn {
+  padding: 4px 7px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.2;
+  transition: filter 0.14s ease, transform 0.08s ease;
+}
+
+.troop-rts-btn.all {
+  background: linear-gradient(180deg, #5d3d18 0%, #36220c 100%);
+  border: 1px solid #f5c45e;
+  color: #fff3d2;
+}
+
+.troop-rts-btn.defend {
+  background: linear-gradient(180deg, #1b593c 0%, #0f3623 100%);
+  border: 1px solid #6df29c;
+  color: #e4fff0;
+}
+
+.troop-rts-btn:hover {
+  filter: brightness(1.16);
+}
+
+.cam-jump-btn.enemy-unknown {
+  border-color: rgba(154, 168, 188, 0.55);
+  color: #d6e2f2;
+  background: linear-gradient(180deg, #2d323b 0%, #1a1d23 100%);
+}
+
+.cam-jump-btn.enemy-found-pulse {
+  border-color: #ffe066;
+  color: #fff7d6;
+  animation: enemy-found-glow 1.1s ease-out 3;
+}
+
+@keyframes enemy-found-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(255, 214, 102, 0);
+  }
+  50% {
+    box-shadow: 0 0 12px 2px rgba(255, 214, 102, 0.85);
+  }
 }
 
 /* ==================== Responsive Desktop Top HUD & Stage Breakpoints (MUST stay at bottom!) ==================== */
@@ -7171,6 +7279,13 @@ body.colorblind-mode .rival-bar {
     padding: 2px 5px;
     font-size: 10px;
   }
+
+  .troop-cmd-bar {
+    right: 12px;
+    left: auto;
+    transform: none;
+    max-width: calc(100% - 304px);
+  }
 }
 
 @media (max-width: 1380px) {
@@ -7225,16 +7340,17 @@ body.colorblind-mode .rival-bar {
     right: 12px;
     left: auto;
     transform: none;
-    max-width: calc(100% - 266px);
+    max-width: calc(100% - 216px);
     gap: 4px;
     padding: 3px 6px;
   }
 
+  .troop-rts-btn,
   .troop-main-btn,
   .troop-form-btn,
   .troop-cfg-btn {
     font-size: 10px;
-    padding: 3.5px 6px;
+    padding: 3.5px 5.5px;
   }
 
   .troop-rally-btn {
@@ -7269,6 +7385,12 @@ body.colorblind-mode .rival-bar {
   }
 }
 
+@media (max-width: 1260px) {
+  .troop-cfg-txt {
+    display: none;
+  }
+}
+
 @media (max-width: 1240px) {
   .stage-toast {
     max-width: min(352px, calc(100% - 488px));
@@ -7281,16 +7403,22 @@ body.colorblind-mode .rival-bar {
     padding: 3px 5px;
   }
 
+  .troop-rts-btn,
   .troop-main-btn,
   .troop-form-btn,
   .troop-cfg-btn {
     font-size: 9.5px;
-    padding: 3px 5px;
+    padding: 3px 4.5px;
   }
 
   .troop-rally-btn {
     font-size: 9.5px;
     padding: 3px 4px;
+  }
+
+  .sq-act-btn {
+    padding: 3.5px 6.5px;
+    font-size: 10.5px;
   }
 }
 
@@ -7472,12 +7600,12 @@ body.colorblind-mode .rival-bar {
   .dev-map-pill {
     font-size: 9.5px;
     padding: 1px 5px;
-    max-width: 108px;
+    max-width: 128px;
   }
 
   .dev-era-goal {
     font-size: 10px;
-    max-width: 112px;
+    max-width: 96px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;

@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v3.1 — 随机非矩形三国历史古战场地形、古道渡桥流场寻路、24项功勋成就、四通道音律混音、中英双语切换与26格诸侯双营争霸。"
+      content="烽火三国：阵防奇谋 手游触控版 v3.2 — 真2D沙盘大地图、随机未知出生方位、全军士兵名将统一指路攻防、古道渡桥流场寻路与24项功勋成就。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -265,8 +265,19 @@
           <button id="btn-placement-cancel" class="phb-cancel" type="button">✕ 取消</button>
         </div>
 
-        <!-- Left-Thumb Development Mode Per-Unit-Class Quick Command Bar (v2.9) -->
-        <div id="troop-cmd-bar" class="troop-cmd-bar hidden" role="group" aria-label="分兵种快捷指挥与布阵">
+        <!-- Compact Floating Mobile Unified Hero+Soldier Army Command Pill (v3.2 2D RTS) -->
+        <div id="mobile-army-bar" class="mobile-army-bar hidden" role="group" aria-label="选中大军快捷指令">
+          <span id="mab-count" class="mab-count">🎖 0军</span>
+          <button id="btn-mab-amove" class="mab-btn amove" type="button" title="点击地图率军进军或集火">⚔指路</button>
+          <button id="btn-mab-assault" class="mab-btn assault" type="button" title="率军强攻敌营或探索迷雾">🔥攻敌</button>
+          <button id="btn-mab-hold" class="mab-btn hold" type="button" title="原地列阵固守">🛡固守</button>
+          <button id="btn-mab-defend" class="mab-btn defend" type="button" title="全军回防我方本营">🏯回防</button>
+          <button id="btn-mab-clear" class="mab-btn clear" type="button" aria-label="取消选中">✕</button>
+        </div>
+
+        <!-- Left-Thumb Development Mode Per-Unit-Class Quick Command Bar (v2.9 / v3.2) -->
+        <div id="troop-cmd-bar" class="troop-cmd-bar hidden" role="group" aria-label="全军点选、分兵种快捷指挥与布阵">
+          <button id="btn-troop-select-all" class="tcb-btn army-all" type="button" title="一键全选场上名将与士兵并进入指路进军">⚔全军</button>
           <button id="btn-troop-cav" class="tcb-btn cav" type="button" title="铁骑军快捷号令">🐎骑·集结</button>
           <button id="btn-troop-inf" class="tcb-btn inf" type="button" title="重步营快捷号令">🛡步·固守</button>
           <button id="btn-troop-rng" class="tcb-btn rng" type="button" title="弓弩炮快捷号令">🏹弓·斩将</button>
@@ -400,7 +411,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Achievements + Armory + Codex + Settings + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v3.1</span>
+              <span class="mobile-badge">📱 手游 v3.2</span>
               <h1 class="title-logo" data-i18n="app.title">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -819,7 +830,7 @@
               <div id="settings-about-card" class="settings-about-card">
                 <div class="about-top">
                   <strong data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</strong>
-                  <span class="about-ver-pill">v3.1.0 · Gold Master</span>
+                  <span class="about-ver-pill">v3.2.0 · Gold Master</span>
                 </div>
                 <div class="about-meta" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</div>
                 <div class="about-meta" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</div>

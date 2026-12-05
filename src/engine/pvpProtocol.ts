@@ -1,13 +1,13 @@
-import { isDevMapArchetypeId } from '../data/devMapGenerator';
+import { isDevMapArchetypeId, isSpawnCornerId } from '../data/devMapGenerator';
 import {
   SiegeRole,
   SiegeScenarioId,
   isSiegeRole,
   isSiegeScenarioId
 } from '../data/siegeScenarios';
-import type { DevMapArchetypeId, EnemyKind, RivalBaseSnapshot } from '../types';
+import type { DevMapArchetypeId, EnemyKind, RivalBaseSnapshot, SpawnCornerId } from '../types';
 
-export type { DevMapArchetypeId, RivalBaseSnapshot, SiegeRole, SiegeScenarioId };
+export type { DevMapArchetypeId, RivalBaseSnapshot, SiegeRole, SiegeScenarioId, SpawnCornerId };
 
 /**
  * Battle mode selector:
@@ -479,10 +479,12 @@ export interface PeerStateSync {
   siegeScenarioId?: SiegeScenarioId;
   /** Optional Historical Siege role chosen by the room host */
   siegeHostRole?: SiegeRole;
-  /** Optional v3.1 Development Mode historical war map archetype */
+  /** Optional v3.1/v3.2 Development Mode historical war map archetype */
   devMapArchetype?: DevMapArchetypeId;
-  /** Optional v3.1 Development Mode deterministic map seed */
+  /** Optional v3.1/v3.2 Development Mode deterministic map seed (Host & Guest share identical 2D continent) */
   devMapSeed?: number;
+  /** Optional v3.2 starting corner quadrant for Host/Guest spawn perspective */
+  playerSpawnCorner?: SpawnCornerId;
   /** Optional rival base layout snapshot for Development Mode Dual-Base P2P sync */
   baseSnapshot?: RivalBaseSnapshot;
 }
@@ -717,6 +719,8 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
   const validDevMapSeed =
     obj.devMapSeed === undefined ||
     (typeof obj.devMapSeed === 'number' && Number.isFinite(obj.devMapSeed));
+  const validSpawnCorner =
+    obj.playerSpawnCorner === undefined || isSpawnCornerId(obj.playerSpawnCorner);
   const rawBaseSnapshot = obj.baseSnapshot;
   const validBaseSnapshot =
     rawBaseSnapshot === undefined ||
@@ -743,6 +747,7 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     validSiegeRole &&
     validDevMapArchetype &&
     validDevMapSeed &&
+    validSpawnCorner &&
     validBaseSnapshot
   );
 }

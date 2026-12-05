@@ -150,6 +150,7 @@ export class MobileHudManager {
   private lastSpyIntelKey = '__dirty__';
   private lastPlacementHintKey = '__dirty__';
   private lastTroopBarKey = '__dirty__';
+  private lastMobileArmyKey = '__dirty__';
   private spyIntelDismissedAt = -1;
   private lastAutoSiegeKey = '';
   private lastTutorialKey = '';
@@ -322,7 +323,15 @@ export class MobileHudManager {
   private elPlacementHintBar = document.getElementById('placement-hint-bar')!;
   private elPlacementHintText = document.getElementById('placement-hint-text')!;
   private elBtnPlacementCancel = document.getElementById('btn-placement-cancel') as HTMLButtonElement;
+  private elMobileArmyBar = document.getElementById('mobile-army-bar')!;
+  private elMabCount = document.getElementById('mab-count')!;
+  private elBtnMabAmove = document.getElementById('btn-mab-amove') as HTMLButtonElement;
+  private elBtnMabAssault = document.getElementById('btn-mab-assault') as HTMLButtonElement;
+  private elBtnMabHold = document.getElementById('btn-mab-hold') as HTMLButtonElement;
+  private elBtnMabDefend = document.getElementById('btn-mab-defend') as HTMLButtonElement;
+  private elBtnMabClear = document.getElementById('btn-mab-clear') as HTMLButtonElement;
   private elTroopCmdBar = document.getElementById('troop-cmd-bar')!;
+  private elBtnTroopSelectAll = document.getElementById('btn-troop-select-all') as HTMLButtonElement;
   private elBtnTroopCav = document.getElementById('btn-troop-cav') as HTMLButtonElement;
   private elBtnTroopInf = document.getElementById('btn-troop-inf') as HTMLButtonElement;
   private elBtnTroopRng = document.getElementById('btn-troop-rng') as HTMLButtonElement;
@@ -571,8 +580,14 @@ export class MobileHudManager {
       this.elMinimapDock.classList.remove('expanded');
       this.elMinimapDevHeader.classList.add('hidden');
       this.elMinimapDevHeader.textContent = '';
-      this.stageWrap.classList.remove('radar-expanded', 'troop-bar-active', 'placement-active');
+      this.stageWrap.classList.remove(
+        'radar-expanded',
+        'troop-bar-active',
+        'army-bar-active',
+        'placement-active'
+      );
       this.elTroopCmdBar.classList.add('hidden');
+      this.elMobileArmyBar.classList.add('hidden');
       this.elPlacementHintBar.classList.add('hidden');
       this.elPlacementHintBar.classList.remove('above-troop-bar');
       this.elTutorialBar.classList.remove('above-troop-bar');
@@ -584,6 +599,8 @@ export class MobileHudManager {
       this.lastSpyIntelKey = '__dirty__';
       this.lastPlacementHintKey = '__dirty__';
       this.lastTroopBarKey = '__dirty__';
+      this.lastMobileArmyKey = '__dirty__';
+      this.lastZoomUiKey = '';
       this.spyIntelDismissedAt = -1;
       this.elQuickSkills.innerHTML = '';
       this.elTitleScreen.classList.remove('hidden');
@@ -1475,6 +1492,8 @@ export class MobileHudManager {
     this.lastStrategyKey = '__dirty__';
     this.lastSpyIntelKey = '__dirty__';
     this.lastTroopBarKey = '__dirty__';
+    this.lastMobileArmyKey = '__dirty__';
+    this.lastZoomUiKey = '';
     if (resetTab) {
       this.spyIntelDismissedAt = -1;
     }
@@ -1715,6 +1734,7 @@ export class MobileHudManager {
       this.elSiegeBar,
       this.elTutorialBar,
       this.elPlacementHintBar,
+      this.elMobileArmyBar,
       this.elTroopCmdBar,
       this.elBtnQuickHeal,
       this.elPvpRaidBar,
@@ -2184,7 +2204,77 @@ export class MobileHudManager {
       sound.sfxUiClick();
     });
 
-    // v2.9 Left-Thumb Development Mode Per-Unit-Class Quick Command Bar & Formation Sheet
+    // v2.9 / v3.2 Left-Thumb Development Mode Unified Army + Per-Unit-Class Quick Command Bar & Formation Sheet
+    this.elBtnTroopSelectAll.addEventListener('click', () => {
+      sound.unlock();
+      if (!this.game.isDualBaseMode()) return;
+      const count = this.game.selectAllFieldArmy();
+      if (count > 0) {
+        this.game.armAttackMove();
+      }
+      this.lastTroopBarKey = '__dirty__';
+      this.lastMobileArmyKey = '__dirty__';
+      this.lastPlacementHintKey = '__dirty__';
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // Ignore on unsupported browsers
+      }
+      sound.sfxUiClick();
+    });
+
+    this.elBtnMabAmove.addEventListener('click', () => {
+      sound.unlock();
+      if (!this.game.isRts2DMap()) return;
+      if (this.game.attackMoveArmed) {
+        this.game.cancelTargeting();
+      } else {
+        this.game.armAttackMove();
+      }
+      this.lastMobileArmyKey = '__dirty__';
+      this.lastPlacementHintKey = '__dirty__';
+      sound.sfxUiClick();
+    });
+
+    this.elBtnMabAssault.addEventListener('click', () => {
+      sound.unlock();
+      if (!this.game.isRts2DMap()) return;
+      this.game.commandArmyAssaultEnemyBase();
+      this.lastMobileArmyKey = '__dirty__';
+      this.lastPlacementHintKey = '__dirty__';
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // Ignore on unsupported browsers
+      }
+    });
+
+    this.elBtnMabHold.addEventListener('click', () => {
+      sound.unlock();
+      if (!this.game.isRts2DMap()) return;
+      this.game.commandSelectedArmyHold();
+      this.lastMobileArmyKey = '__dirty__';
+      this.lastPlacementHintKey = '__dirty__';
+    });
+
+    this.elBtnMabDefend.addEventListener('click', () => {
+      sound.unlock();
+      if (!this.game.isRts2DMap()) return;
+      this.game.commandArmyDefendBase();
+      this.lastMobileArmyKey = '__dirty__';
+      this.lastPlacementHintKey = '__dirty__';
+    });
+
+    this.elBtnMabClear.addEventListener('click', () => {
+      sound.unlock();
+      this.game.clearSquadSelection();
+      this.game.cancelTargeting();
+      this.lastTroopBarKey = '__dirty__';
+      this.lastMobileArmyKey = '__dirty__';
+      this.lastPlacementHintKey = '__dirty__';
+      sound.sfxUiClick();
+    });
+
     const bindTroopQuickBtn = (btn: HTMLButtonElement, cls: TroopClassId): void => {
       btn.addEventListener('click', () => {
         sound.unlock();
@@ -3569,6 +3659,7 @@ export class MobileHudManager {
     this.updateStrategyPill();
     this.updateSpyIntelCard();
     this.updateTroopCmdBar();
+    this.updateMobileArmyBar();
     this.updateTutorialHud();
     this.updatePlacementHintBar();
     this.updateQuickHealPill();
@@ -3765,7 +3856,8 @@ export class MobileHudManager {
     const active =
       !this.isTitleVisible() &&
       this.game.outcome === 'playing' &&
-      (this.game.selection !== null ||
+      (this.game.attackMoveArmed ||
+        this.game.selection !== null ||
         this.game.activeCommanderSkill !== null ||
         this.game.repositionHeroUid !== null ||
         this.game.rallyPlacementClass !== null);
@@ -3782,7 +3874,13 @@ export class MobileHudManager {
 
     let text = '';
     let key = '';
-    if (this.game.rallyPlacementClass !== null) {
+    if (this.game.attackMoveArmed) {
+      text =
+        getLocale() === 'en-US'
+          ? '⚔ Tap map to march army or tap enemy to focus'
+          : '⚔ 点地图率军进军或点敌集火';
+      key = `amove:${getLocale()}`;
+    } else if (this.game.rallyPlacementClass !== null) {
       const cls = this.game.rallyPlacementClass;
       const clsLabel = cls === 'cavalry' ? '骑兵' : cls === 'infantry' ? '步兵' : '弓弩';
       text = `🚩 点击战场设立【${clsLabel}】阵位`;
@@ -3791,12 +3889,14 @@ export class MobileHudManager {
       const sel = this.game.selection;
       if (sel.kind === 'building') {
         const name = BUILDING_DEFS[sel.id]?.name ?? sel.id;
-        text = `🔨 点击发光格建造【${name}】`;
+        text = this.game.isRts2DMap()
+          ? `🔨 点我营/据点发光格建【${name}】`
+          : `🔨 点击发光格建造【${name}】`;
       } else {
         const name = HERO_DEFS[sel.id]?.name ?? sel.id;
         text = `⚔ 点击发光格部署【${name}】`;
       }
-      key = `sel:${sel.kind}:${sel.id}`;
+      key = `sel:${sel.kind}:${sel.id}:${this.game.isRts2DMap() ? 1 : 0}`;
     } else if (this.game.activeCommanderSkill) {
       const sk = this.game.activeCommanderSkill;
       text = sk === 'artillery' ? '🔥 点击战场呼叫【连环火炮】' : '🥁 点击战场召唤【急援步卒】';
@@ -3812,6 +3912,49 @@ export class MobileHudManager {
     this.lastPlacementHintKey = key;
     this.elPlacementHintText.textContent = text;
     this.elPlacementHintBar.classList.remove('hidden');
+  }
+
+  private updateMobileArmyBar(): void {
+    const counts = this.game.getTotalSelectedArmyCount();
+    const show =
+      !this.isTitleVisible() &&
+      this.game.outcome === 'playing' &&
+      this.game.isRts2DMap() &&
+      (counts.total > 0 || this.game.attackMoveArmed);
+
+    if (!show) {
+      if (
+        !this.elMobileArmyBar.classList.contains('hidden') ||
+        this.stageWrap.classList.contains('army-bar-active')
+      ) {
+        this.elMobileArmyBar.classList.add('hidden');
+        this.stageWrap.classList.remove('army-bar-active');
+        this.lastMobileArmyKey = '__dirty__';
+      }
+      return;
+    }
+
+    const armed = this.game.attackMoveArmed;
+    const discovered = this.game.enemyBaseDiscovered;
+    const isEn = getLocale() === 'en-US';
+    const key = `${counts.heroes}|${counts.allies}|${armed ? 1 : 0}|${discovered ? 1 : 0}|${isEn ? 'en' : 'zh'}`;
+    if (key === this.lastMobileArmyKey) return;
+    this.lastMobileArmyKey = key;
+
+    this.elMobileArmyBar.classList.remove('hidden');
+    this.stageWrap.classList.add('army-bar-active');
+    this.elMabCount.textContent = isEn ? `🎖 ${counts.total}` : `🎖 ${counts.total}军`;
+    this.elMabCount.title = isEn
+      ? `Selected: ${counts.heroes} Heroes · ${counts.allies} Soldiers`
+      : `已选 ${counts.heroes}名将 · ${counts.allies}士兵`;
+    this.elBtnMabAmove.classList.toggle('active', armed);
+    this.elBtnMabAssault.title = discovered
+      ? isEn
+        ? 'Assault discovered enemy citadel'
+        : '率军强攻已探明敌军大营'
+      : isEn
+        ? 'Advance into unexplored fog to find enemy camp'
+        : '敌营未知，率军探索远方迷雾搜敌';
   }
 
   private updateTroopCmdBar(): void {
@@ -3840,6 +3983,8 @@ export class MobileHudManager {
     const inf = summaries.find((s) => s.classId === 'infantry')!;
     const rng = summaries.find((s) => s.classId === 'ranged')!;
     const activeForm = this.game.activeFormation ?? '';
+    const armyTotal = this.game.getTotalSelectedArmyCount().total;
+    const armed = this.game.attackMoveArmed;
     const key = [
       cav.order,
       cav.quickAction,
@@ -3847,7 +3992,9 @@ export class MobileHudManager {
       inf.quickAction,
       rng.order,
       rng.quickAction,
-      activeForm
+      activeForm,
+      armyTotal > 0 ? 1 : 0,
+      armed ? 1 : 0
     ].join('|');
 
     if (key === this.lastTroopBarKey) return;
@@ -3858,6 +4005,7 @@ export class MobileHudManager {
     this.elPlacementHintBar.classList.add('above-troop-bar');
     this.elTutorialBar.classList.add('above-troop-bar');
     this.elPvpRaidBar.classList.add('above-troop-bar');
+    this.elBtnTroopSelectAll.classList.toggle('active-push', armed || armyTotal > 0);
 
     const cavShort = TROOP_ORDER_META[cav.order].shortLabel;
     this.elBtnTroopCav.textContent = `🐎骑·${cavShort}`;
@@ -4103,6 +4251,8 @@ export class MobileHudManager {
       mapDef.id,
       devMapInfo?.archetype ?? '',
       devMapInfo?.seedCode ?? '',
+      devMapInfo?.playerCorner ?? '',
+      devMapInfo?.enemyBaseDiscovered ? 1 : 0,
       isEn ? 'en' : 'zh',
       remWaste,
       dualBase ? 1 : 0,
@@ -4123,21 +4273,34 @@ export class MobileHudManager {
     if (devMapInfo) {
       const archMeta = DEV_MAP_ARCHETYPE_MAP[devMapInfo.archetype];
       const icon = archMeta?.icon ?? '🗺';
+      const shortZh = (archMeta?.shortZh ?? devMapInfo.nameZh.slice(0, 2)).replace(/[峡渡道谷洲]$/, '') || '古战';
+      const shortEn = archMeta?.shortEn ?? 'Map';
+      const cornerZh = devMapInfo.playerCornerZh;
+      const cornerEn = devMapInfo.playerCornerEn;
       const fullLabel = isEn
-        ? `${icon} ${devMapInfo.nameEn} #${devMapInfo.seedCode}`
-        : `${icon} ${devMapInfo.nameZh} #${devMapInfo.seedCode}`;
+        ? `${icon}${shortEn}·${cornerEn} #${devMapInfo.seedCode}`
+        : `${icon}${shortZh}·${cornerZh} #${devMapInfo.seedCode}`;
       const compactLabel = isEn
-        ? `${icon}${archMeta?.shortEn ?? 'Map'} #${devMapInfo.seedCode}`
-        : `${icon}${archMeta?.shortZh ?? '古战图'} #${devMapInfo.seedCode}`;
+        ? `${icon}${shortEn} #${devMapInfo.seedCode}`
+        : `${icon}${shortZh} #${devMapInfo.seedCode}`;
       this.elDevEraMap.innerHTML = `<span class="dem-full">${fullLabel}</span><span class="dem-compact">${compactLabel}</span>`;
-      this.elDevEraMap.title = fullLabel;
+      this.elDevEraMap.title = isEn
+        ? `${devMapInfo.nameEn} · Base: ${cornerEn} · #${devMapInfo.seedCode} (${devMapInfo.gridRows}×${devMapInfo.gridCols})`
+        : `${devMapInfo.nameZh} · 我营${cornerZh} · #${devMapInfo.seedCode} (${devMapInfo.gridRows}×${devMapInfo.gridCols})`;
+      const enemyTag = devMapInfo.enemyBaseDiscovered
+        ? isEn
+          ? `vs ${devMapInfo.rivalCornerEn ?? 'Enemy'}`
+          : `敌${devMapInfo.rivalCornerZh ?? ''}`
+        : isEn
+          ? 'Enemy ?'
+          : '敌营?';
       this.elMinimapDevHeader.textContent = isEn
-        ? `${icon} ${devMapInfo.nameEn} · #${devMapInfo.seedCode}`
-        : `${icon} ${devMapInfo.nameZh} · #${devMapInfo.seedCode} (${devMapInfo.gridCols}格)`;
+        ? `${icon} ${shortEn}·${cornerEn} ${enemyTag} #${devMapInfo.seedCode}`
+        : `${icon} ${devMapInfo.nameZh}·我${cornerZh} ${enemyTag} #${devMapInfo.seedCode}`;
       this.elMinimapDevHeader.classList.remove('hidden');
       this.elBtnRadarExpand.title = isEn
-        ? `Toggle War Map (${devMapInfo.nameEn} #${devMapInfo.seedCode})`
-        : `展开/收起实景沙盘舆图（${devMapInfo.nameZh} #${devMapInfo.seedCode}）`;
+        ? `Toggle 2D War Map (${devMapInfo.nameEn} · ${cornerEn} #${devMapInfo.seedCode})`
+        : `展开/收起2D实景舆图（${devMapInfo.nameZh}·我营${cornerZh} #${devMapInfo.seedCode}）`;
     } else {
       this.elDevEraMap.textContent = `${mapDef.icon} ${mapDef.shortName}`;
       this.elDevEraMap.title = mapDef.name;
@@ -4206,16 +4369,31 @@ export class MobileHudManager {
     const pct = Math.round(this.game.targetZoom * 100);
     const isOv = this.game.isOverviewZoom();
     const isDual = this.game.isDualBaseMode();
-    const key = `${pct}|${isOv ? 1 : 0}|${isDual ? 1 : 0}`;
+    const isRts2D = this.game.isRts2DMap();
+    const discovered = this.game.enemyBaseDiscovered;
+    const isEn = getLocale() === 'en-US';
+    const key = `${pct}|${isOv ? 1 : 0}|${isDual ? 1 : 0}|${isRts2D ? 1 : 0}|${discovered ? 1 : 0}|${isEn ? 'en' : 'zh'}`;
     if (key === this.lastZoomUiKey) return;
     this.lastZoomUiKey = key;
 
     this.elBtnZoomReset.textContent = `${pct}%`;
     this.elBtnZoomReset.classList.toggle('active', pct !== 100 && !isOv);
     this.elBtnZoomOverview.classList.toggle('active', isOv);
-    this.elBtnJumpEnemy.title = isDual
-      ? `跳转${this.game.gridCols}格东侧敌方基地`
-      : '跳转敌方大营';
+
+    const enemyHidden = isRts2D && !discovered;
+    this.elBtnJumpEnemy.textContent = enemyHidden ? '❓' : '🚩';
+    this.elBtnJumpEnemy.classList.toggle('enemy-unknown', enemyHidden);
+    this.elBtnJumpEnemy.title = enemyHidden
+      ? isEn
+        ? 'Enemy base hidden in fog — scout or march to discover'
+        : '敌军大营方位尚未探明，请派斥候或大军探索迷雾'
+      : isDual
+        ? isEn
+          ? 'Jump to discovered enemy camp'
+          : '跳转已探明敌军大营'
+        : isEn
+          ? 'Jump to enemy camp'
+          : '跳转敌方大营';
   }
 
   private updateStrategyPill(): void {

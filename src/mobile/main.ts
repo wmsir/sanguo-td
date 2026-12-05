@@ -64,7 +64,12 @@ hud.onAutoFollowToggle = (enabled) => {
   autoFollowPauseTimer = 0;
   hud.setAutoFollowPausedSec(0);
   if (enabled) {
-    game.centerCameraOnWorldX(game.getFrontlineWorldX());
+    if (game.isRts2DMap()) {
+      const focus = game.getFrontlineWorldPos();
+      game.centerCameraOnWorldPos(focus.x, focus.y);
+    } else {
+      game.centerCameraOnWorldX(game.getFrontlineWorldX());
+    }
   }
 };
 
@@ -415,7 +420,17 @@ canvas.addEventListener('pointerdown', (ev) => {
     return;
   }
 
-  // Immediate placement / commander skill aim / hero reposition / rally banner plant on single tap
+  // Immediate attack-move / placement / commander skill aim / hero reposition / rally banner plant on single tap
+  if (game.attackMoveArmed) {
+    activeCanvasPointers.delete(ev.pointerId);
+    const res = game.issueArmyTargetOrder(world.x, world.y);
+    if (res.count > 0) {
+      triggerHaptic(14);
+    }
+    pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
+    return;
+  }
+
   if (
     game.selection ||
     game.activeCommanderSkill ||
@@ -572,6 +587,7 @@ canvas.addEventListener('pointerup', (ev) => {
     !game.activeCommanderSkill &&
     game.repositionHeroUid === null &&
     game.rallyPlacementClass === null &&
+    !game.attackMoveArmed &&
     now - lastTapTime < 340 &&
     Math.hypot(world.x - lastTapX, world.y - lastTapY) < 42;
   lastTapTime = now;
@@ -612,16 +628,54 @@ canvas.addEventListener('pointerup', (ev) => {
     }
   }
 
+  // v3.2 2D RTS: 1-tap friendly soldier selects nearby same-type squad effortlessly on mobile!
+  if (
+    game.isRts2DMap() &&
+    !game.selection &&
+    !game.activeCommanderSkill &&
+    game.repositionHeroUid === null &&
+    game.rallyPlacementClass === null &&
+    !game.attackMoveArmed
+  ) {
+    const tappedAlly = game.getAllyAtWorld(world.x, world.y);
+    if (tappedAlly) {
+      const closerHero = game.heroes.some(
+        (h) =>
+          Math.hypot(h.x - world.x, h.y - world.y) <
+          Math.hypot(tappedAlly.x - world.x, tappedAlly.y - world.y)
+      );
+      if (!closerHero) {
+        game.selectSingleAlly(tappedAlly.uid, true);
+        triggerHaptic(10);
+        pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
+        return;
+      }
+    }
+  }
+
   const handled = game.handleCanvasClick(world.x, world.y);
   if (!handled) {
     const z = Math.max(game.minZoom, game.cameraZoom);
-    const step = 320 / z;
+    const stepX = 320 / z;
+    const stepY = 240 / z;
+    let panned = false;
     if (pos.x <= 42 && game.cameraX > 12) {
-      game.panCamera(-step);
-      pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
-      sound.playClick();
+      game.panCamera(-stepX, false, 0);
+      panned = true;
     } else if (pos.x >= VIEW_W - 42 && game.cameraX < game.maxCameraX - 12) {
-      game.panCamera(step);
+      game.panCamera(stepX, false, 0);
+      panned = true;
+    }
+    if (game.maxCameraY > 12) {
+      if (pos.y <= 38 && game.cameraY > 12) {
+        game.panCamera(0, false, -stepY);
+        panned = true;
+      } else if (pos.y >= STAGE_H - 38 && game.cameraY < game.maxCameraY - 12) {
+        game.panCamera(0, false, stepY);
+        panned = true;
+      }
+    }
+    if (panned) {
       pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
       sound.playClick();
     }
@@ -655,7 +709,8 @@ canvas.addEventListener('contextmenu', (ev) => {
     game.selection ||
     game.activeCommanderSkill ||
     game.repositionHeroUid !== null ||
-    game.rallyPlacementClass !== null
+    game.rallyPlacementClass !== null ||
+    game.attackMoveArmed
   ) {
     game.cancelTargeting();
     sound.playClick();
@@ -711,23 +766,26 @@ function loop(ts: number): void {
   }
 
   try {
-    // Edge auto-pan while finger-dragging a card near left/right edge of stage (zoom-aware!)
+    // Edge auto-pan while finger-dragging a card near left/right/top/bottom edge of stage (zoom-aware 2D!)
     if (activeDrag?.dragging && activeDrag.lastStageX !== null && activeDrag.lastStageY !== null) {
       const z = Math.max(game.minZoom, game.cameraZoom);
-      if (activeDrag.lastStageX < 84) {
-        game.panCamera((-520 / z) * dt);
-        pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
-        const w = stageToWorld({ x: activeDrag.lastStageX, y: activeDrag.lastStageY });
-        game.hoverCell = game.worldToCell(w.x, w.y);
-      } else if (activeDrag.lastStageX > VIEW_W - 84) {
-        game.panCamera((520 / z) * dt);
+      let dx = 0;
+      let dy = 0;
+      if (activeDrag.lastStageX < 84) dx = (-520 / z) * dt;
+      else if (activeDrag.lastStageX > VIEW_W - 84) dx = (520 / z) * dt;
+      if (game.maxCameraY > 8) {
+        if (activeDrag.lastStageY < 62) dy = (-420 / z) * dt;
+        else if (activeDrag.lastStageY > STAGE_H - 62) dy = (420 / z) * dt;
+      }
+      if (dx !== 0 || dy !== 0) {
+        game.panCamera(dx, false, dy);
         pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
         const w = stageToWorld({ x: activeDrag.lastStageX, y: activeDrag.lastStageY });
         game.hoverCell = game.worldToCell(w.x, w.y);
       }
     }
 
-    // Smart Frontline Auto-Follow Camera (auto-pauses in overview or manual zoom so camera never fights player!)
+    // Smart Frontline Auto-Follow Camera (auto-pauses in overview, manual zoom, or active RTS army command!)
     const isManualZoom = game.isOverviewZoom() || Math.abs(game.targetZoom - 1.0) > 0.08;
     if (!hud.isTitleVisible()) {
       if (autoFollowPauseTimer > 0) {
@@ -746,14 +804,27 @@ function loop(ts: number): void {
         !game.activeCommanderSkill &&
         game.repositionHeroUid === null &&
         game.rallyPlacementClass === null &&
+        !game.attackMoveArmed &&
+        !(game.isRts2DMap() && game.getTotalSelectedArmyCount().total > 0) &&
         !game.inspect
       ) {
-        const focusWorldX = game.getFrontlineWorldX();
-        const desiredCamX = Math.max(0, Math.min(game.maxCameraX, focusWorldX - VIEW_W / 2));
-        const delta = desiredCamX - game.targetCameraX;
-        if (Math.abs(delta) > 40) {
-          const smooth = 1 - Math.exp(-2.6 * dt);
-          game.setCameraX(game.targetCameraX + delta * smooth);
+        const smooth = 1 - Math.exp(-2.6 * dt);
+        if (game.isRts2DMap()) {
+          const focus = game.getFrontlineWorldPos();
+          const desiredCamX = Math.max(0, Math.min(game.maxCameraX, focus.x - VIEW_W / 2));
+          const desiredCamY = Math.max(0, Math.min(game.maxCameraY, focus.y - STAGE_H / 2));
+          const dx = desiredCamX - game.targetCameraX;
+          const dy = desiredCamY - game.targetCameraY;
+          if (Math.abs(dx) > 40 || Math.abs(dy) > 36) {
+            game.panCamera(dx * smooth, false, dy * smooth);
+          }
+        } else {
+          const focusWorldX = game.getFrontlineWorldX();
+          const desiredCamX = Math.max(0, Math.min(game.maxCameraX, focusWorldX - VIEW_W / 2));
+          const delta = desiredCamX - game.targetCameraX;
+          if (Math.abs(delta) > 40) {
+            game.setCameraX(game.targetCameraX + delta * smooth);
+          }
         }
       }
     }
