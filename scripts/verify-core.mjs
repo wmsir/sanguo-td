@@ -189,6 +189,8 @@ const desktopOnlyHooks = [
   'btn-sq-defend',
   'btn-troop-select-all',
   'btn-troop-defend-base',
+  'recon-status-pill',
+  'raid-fog-lock-banner',
   'mobile.html'
 ];
 for (const hook of desktopOnlyHooks) {

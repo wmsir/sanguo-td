@@ -186,6 +186,14 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'rts.tapTargetHint': '点击地图目标点或敌军下达行军/进攻军令',
     'rts.buildZoneHint': '仅可在主城或已占据点附近建造',
 
+    // v3.3 Symmetric Fog-of-War Mutual Recon Status
+    'recon.hidden': '🛡 我营隐蔽',
+    'recon.hiddenTip': '敌军尚未探明我营方位，善用营哨军犬拦截敌方斥候可延缓敌军进攻！',
+    'recon.scoutSpotted': '👁 敌斥候逼近！',
+    'recon.discovered': '⚠ 我营已暴露',
+    'recon.mustering': '⚔ 敌军集结中 ({sec}s)',
+    'recon.gracePeace': '🌾 开局发育期',
+
     // Error Recovery Overlay
     'error.title': '战场引擎遇到意外中断',
     'error.desc': '您的存档与战功已安全保护，可尝试安全恢复或重新载入战局。',
@@ -378,6 +386,14 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'rts.mixedSquadCount': '{heroes}H + {soldiers}T Selected',
     'rts.tapTargetHint': 'Click or tap any map point or enemy to issue march/attack orders',
     'rts.buildZoneHint': 'Build within command radius of your Citadel or captured Outposts',
+
+    // v3.3 Symmetric Fog-of-War Mutual Recon Status
+    'recon.hidden': '🛡 Base Hidden',
+    'recon.hiddenTip': 'Enemy has not found your citadel yet. Intercept enemy scouts with Guard Hounds to stay concealed!',
+    'recon.scoutSpotted': '👁 Enemy Scout Near!',
+    'recon.discovered': '⚠ Base Exposed',
+    'recon.mustering': '⚔ Enemy Mustering ({sec}s)',
+    'recon.gracePeace': '🌾 Opening Dev',
 
     // Error Recovery Overlay
     'error.title': 'Battle Engine Interrupted',

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Sanguo Frontline TD v3.2.0 — Studio Automated Regression Test Suite
+ * Sanguo Frontline TD v3.3.0 — Studio Automated Regression Test Suite
  *
  * Zero external dependencies beyond Node built-ins + Vite's installed esbuild.
  * Runs headless verification of Save v1->v2 migration, 24 Steam achievements & VDF parity,
@@ -8,7 +8,7 @@
  * espionage/formations/quick-commands/barracks toggle, land/water ship physics invariants,
  * accessibility guards, Steam Store PNG dimensions, zero forbidden legacy terms,
  * procedural 2D non-rectangular 10x16..18 historical war maps, random unknown spawn quadrants,
- * anti-leak fog discovery, and unified Hero+Soldier RTS army controls.
+ * unified Hero+Soldier RTS army controls, and symmetric Human & AI fog-of-war scout discovery.
  */
 
 import assert from 'node:assert/strict';
@@ -336,7 +336,7 @@ async function main() {
     }
   }
 
-  console.log('\n=== Sanguo Frontline TD v3.2.0 — Studio Automated Regression Suite ===\n');
+  console.log('\n=== Sanguo Frontline TD v3.3.0 — Studio Automated Regression Suite ===\n');
 
   try {
     const mod = await import(pathToFileURL(tmpBundle).href);
@@ -1330,6 +1330,216 @@ async function main() {
       assert.equal(engine.isRts2DMap(), false);
 
       return `${seenCorners.size} spawn corners, anti-leak fog discovery, mixed Hero+Soldier RTS orders & 5-row classic regression verified`;
+    });
+
+    // ------------------------------------------------------------------
+    // 11. Symmetric Human & AI Fog Discovery, Zero-20s-Rush & Scout Counter-Play
+    // ------------------------------------------------------------------
+    await runCheck('11. Symmetric Human & AI Fog Discovery, Zero-20s-Rush & Scout Counter-Play', () => {
+      // 11a. Zero Premature 20s AI Rush across 3 distinct 2D continents (25s = 500 ticks)
+      const rushCheckArchetypes = ['jiange_gorge', 'guandu_bend', 'hanzhong_basin'];
+      for (let i = 0; i < rushCheckArchetypes.length; i++) {
+        const arch = rushCheckArchetypes[i];
+        engine.startDevelopmentMode('ai', 'hard', {
+          devMapArchetype: arch,
+          devMapSeed: (0x3310 + i * 0x1111) >>> 0
+        });
+        engine.systemPaused = false;
+        engine.paused = false;
+
+        for (let f = 0; f < 500; f++) {
+          engine.update(0.05);
+        }
+
+        assert.equal(
+          engine.aiDiscoveredPlayerBase,
+          false,
+          `${arch}: AI must not discover player base within first 25s`
+        );
+        assert.equal(
+          engine.ownHp,
+          engine.ownMaxHp,
+          `${arch}: Player citadel must take 0 damage during first 25s opening dev`
+        );
+        const nearEnemy = engine.enemies.find(
+          (e) =>
+            e.hp > 0 &&
+            Math.hypot(e.x - engine.playerCitadelPos.x, e.y - engine.playerCitadelPos.y) < 500
+        );
+        assert.equal(
+          nearEnemy,
+          undefined,
+          `${arch}: Expected ZERO enemies within 500px of playerCitadelPos in first 25s`
+        );
+        assert.equal(
+          engine.getMutualReconStatus().playerBaseStatus,
+          'hidden',
+          `${arch}: playerBaseStatus must remain 'hidden' during first 25s`
+        );
+      }
+
+      // 11b. Symmetric Human Discovery Gate on Raid Cards
+      engine.startDevelopmentMode('ai', 'normal', {
+        devMapArchetype: 'jiange_gorge',
+        devMapSeed: 0xa7f3
+      });
+      engine.systemPaused = false;
+      engine.paused = false;
+      engine.grain = 2500;
+      engine.iron = 1200;
+      engine.techLevel = 3;
+      engine.developmentEra = 3;
+
+      assert.equal(engine.enemyBaseDiscovered, false);
+      assert.equal(
+        engine.canSendRaid('raid_infantry').ok,
+        false,
+        'canSendRaid must be blocked while enemyBaseDiscovered === false'
+      );
+      assert.equal(
+        engine.sendRaid('raid_infantry', 0),
+        false,
+        'sendRaid must return false while enemyBaseDiscovered === false'
+      );
+
+      // Scout discovers enemy citadel -> raid cards unlock immediately
+      assert.equal(engine.deployScout('scout_cavalry', engine.enemyCitadelPos.row), true);
+      const pScout = engine.spies.find((s) => s.faction === 'player');
+      assert.ok(pScout);
+      pScout.x = engine.enemyCitadelPos.x;
+      pScout.y = engine.enemyCitadelPos.y;
+      pScout.row = engine.enemyCitadelPos.row;
+      engine.update(0.25);
+      assert.equal(engine.enemyBaseDiscovered, true);
+      assert.equal(
+        engine.canSendRaid('raid_infantry').ok,
+        true,
+        'canSendRaid must unlock once enemyBaseDiscovered === true and Era >= 2'
+      );
+
+      // 11c. Scout Interception Counter-Play (< 2.4s) vs Real 2.4s Discovery & 12s Muster
+      engine.startDevelopmentMode('ai', 'normal', {
+        devMapArchetype: 'guandu_bend',
+        devMapSeed: 0x7777
+      });
+      engine.systemPaused = false;
+      engine.paused = false;
+      // Advance cleanly past t = 28s opening grace (keeping player concealed)
+      engine.elapsedTotal = 30.0;
+      engine.spies = [];
+      engine.enemies = [];
+      const pPos = engine.playerCitadelPos;
+      const ePos = engine.enemyCitadelPos;
+
+      // Seed 4 AI garrison defenders around enemyCitadelPos to verify post-muster assault transition
+      for (let k = 0; k < 4; k++) {
+        engine.spawnEnemy('infantry', ePos.row);
+      }
+      for (const e of engine.enemies) {
+        e.aiRole = 'garrison';
+      }
+
+      // First enemy recon scout arrives near playerCitadelPos, but player intercepts it at 1.2s (< 2.4s)
+      const interceptedScout = {
+        uid: 990001,
+        kind: 'scout_cavalry',
+        faction: 'enemy',
+        row: pPos.row,
+        x: pPos.x + 140,
+        y: pPos.y,
+        targetX: pPos.x + 140,
+        targetY: pPos.y,
+        hp: 150,
+        maxHp: 150,
+        speed: 148,
+        visionTiles: 4.2,
+        stealth: false,
+        detectionProgress: 0,
+        infiltrated: false,
+        lifeTimer: 40,
+        phase: 0,
+        reportTimer: 0,
+        spottedAlerted: false
+      };
+      engine.spies.push(interceptedScout);
+
+      for (let f = 0; f < 24; f++) {
+        interceptedScout.x = pPos.x + 140;
+        interceptedScout.y = pPos.y;
+        engine.update(0.05);
+      }
+      assert.ok(
+        interceptedScout.reportTimer > 0.5 && interceptedScout.reportTimer < 2.4,
+        `Expected partial reportTimer at 1.2s, got ${interceptedScout.reportTimer}`
+      );
+      assert.equal(engine.aiDiscoveredPlayerBase, false, 'Must stay concealed at 1.2s');
+      assert.equal(
+        engine.getMutualReconStatus().playerBaseStatus,
+        'scout_spotted',
+        'Visible probing enemy scout must surface scout_spotted status'
+      );
+
+      // Player intercepts & kills scout before 2.4s -> base remains completely hidden!
+      interceptedScout.hp = 0;
+      for (let f = 0; f < 5; f++) engine.update(0.05);
+      assert.equal(
+        engine.aiDiscoveredPlayerBase,
+        false,
+        'Killing enemy scout before 2.4s must preserve player base concealment'
+      );
+
+      // Second unintercepted enemy recon scout survives >= 2.5s near playerCitadelPos -> triggers discovery + 12s muster
+      const reportingScout = {
+        uid: 990002,
+        kind: 'scout_cavalry',
+        faction: 'enemy',
+        row: pPos.row,
+        x: pPos.x + 140,
+        y: pPos.y,
+        targetX: pPos.x + 140,
+        targetY: pPos.y,
+        hp: 150,
+        maxHp: 150,
+        speed: 148,
+        visionTiles: 4.2,
+        stealth: false,
+        detectionProgress: 0,
+        infiltrated: false,
+        lifeTimer: 40,
+        phase: 0,
+        reportTimer: 0,
+        spottedAlerted: false
+      };
+      engine.spies.push(reportingScout);
+
+      for (let f = 0; f < 56; f++) {
+        reportingScout.x = pPos.x + 140;
+        reportingScout.y = pPos.y;
+        engine.update(0.05);
+        if (engine.aiDiscoveredPlayerBase) break;
+      }
+      assert.equal(
+        engine.aiDiscoveredPlayerBase,
+        true,
+        'Unintercepted scout surviving >= 2.4s near playerCitadelPos must trigger discovery'
+      );
+      assert.ok(
+        engine.aiMusterCountdownSec > 9 && engine.aiMusterCountdownSec <= 12.1,
+        `Expected ~12s muster countdown right after discovery, got ${engine.aiMusterCountdownSec}`
+      );
+      assert.equal(engine.getMutualReconStatus().playerBaseStatus, 'discovered');
+
+      // Advance 13s (260 ticks) -> muster completes (0s) and AI forces switch to aiRole === 'assault'
+      for (let f = 0; f < 260; f++) {
+        engine.update(0.05);
+      }
+      assert.equal(engine.aiMusterCountdownSec, 0, 'Muster countdown must reach 0 after 13s');
+      assert.ok(
+        engine.enemies.some((e) => e.hp > 0 && e.aiRole === 'assault'),
+        'AI standing garrison troops must switch to aiRole === assault after muster completes'
+      );
+
+      return '3-map 25s zero-rush, human raid discovery lock, 1.2s scout intercept & 2.4s->12s muster->assault verified';
     });
   } finally {
     try {

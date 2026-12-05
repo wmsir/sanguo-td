@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.2.0)'
+        description: 'Release tag (e.g. v3.3.0)'
         required: false
-        default: 'v3.2.0'
+        default: 'v3.3.0'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -168,7 +168,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -303,7 +303,7 @@ jobs:
           exit 1
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -345,7 +345,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.2.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -371,6 +371,15 @@ jobs:
           - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### 🛡 v3.3.0 真实侦察对称攻防 × 拦截敌斥候隐蔽发育 × 博物级手绘 2D 舆图
+
+          - **⚖ 100% 公平双向战争迷雾侦察（彻底杜绝开局 AI 透视直冲）**：
+            - 2D RTS 发展争霸模式中，玩家与 AI 开局均处于完全对称的未知迷雾状态！前 **28 秒** 为开局安心发育期，AI 兵营前期仅在己方大营附近固守巡逻，绝不提前透视直冲我方主城；
+            - **实体敌方斥候探图 & 拦截反侦察**：28 秒后敌方派出实体轻骑斥候向未知方位盲扫寻敌，踏入视野瞬间舆图闪现 **`👁` 危险警报**、状态条切换 **`👁 敌斥候逼近！快拦截`**！调遣营哨军犬 / 箭塔 / 名将士兵在 **2.4 秒** 内击杀敌斥候即可获得赏金并维持 **`🛡 我营隐蔽`**；若敌斥候回报得手，我营暴露并进入 **12 秒敌军集结倒计时** 后全面来袭！
+            - **双向公平奇袭解锁与探雾指令**：玩家在未探明敌营前，奇袭页签展示 **`🧭 尚未探明敌营方位`** 锁定横幅，编队栏显示 **`🧭 探雾`**，发现敌营后自动解锁奇袭出兵并切换 **`🔥 攻敌`**！
+          - **🎨 博物级山水手绘 2D 航空沙盘舆图全面美化**：
+            - 2D 实景舆图升级为手绘暖赭翡翠地貌 + 山川等高线、浅滩→靛蓝多级河道水深、山水画明暗峭壁与密林松影，并叠加领地金环与我方主城隐蔽翡翠/暴露赤金动态光晕！
 
           ### 🧭 v3.2.0 真 2D RTS 发展争霸模式（10×16~18 大陆沙盘 × 未知出生方位 × 名将士兵统一微操）
 

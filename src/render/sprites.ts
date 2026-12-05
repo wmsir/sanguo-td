@@ -1,4 +1,5 @@
 import { HERO_DEFS } from '../data/heroes';
+import { getLocale } from '../i18n';
 import {
   AllyUnit,
   BuildingInstance,
@@ -7161,11 +7162,128 @@ export function drawRivalHeroSprite(
 }
 
 /**
+ * Draws an unmistakable pulsing amber-crimson danger alert ring, overhead `👁 敌斥候` badge,
+ * and radial report-countdown ring (`reportTimer > 0`) for visible enemy reconnaissance scouts
+ * so the player can spot and intercept them before they reveal player citadel coordinates!
+ */
+export function drawEnemyScoutAlert(
+  ctx: CanvasRenderingContext2D,
+  spy: SpyUnit,
+  footY: number,
+  tagY: number,
+  time: number
+): void {
+  const reportTimer = Math.max(0, Number((spy as { reportTimer?: number }).reportTimer) || 0);
+  const reporting = reportTimer > 0.01;
+  const reportPct = Math.max(0, Math.min(1, reportTimer / 2.4));
+  const isEn = getLocale() === 'en-US';
+  const pulse = 0.55 + 0.45 * Math.sin(time * (reporting ? 13.5 : 7.2) + spy.uid);
+  const ringCol = activeColorblindMode
+    ? reporting
+      ? '#ff7a00'
+      : '#ff9f1c'
+    : reporting
+    ? '#ff3344'
+    : '#ff6b35';
+  const accentGold = '#ffd43b';
+
+  ctx.save();
+
+  // 1. Pulsing amber-crimson ground danger halo + expanding alert ping wave around scout's feet
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const ping = (time * (reporting ? 1.85 : 1.15) + spy.uid * 0.21) % 1;
+  const pingRx = 18 + ping * 30;
+  const pingRy = pingRx * 0.42;
+  ctx.strokeStyle = activeColorblindMode
+    ? `rgba(255, 162, 34, ${(1 - ping) * 0.78})`
+    : `rgba(255, 86, 56, ${(1 - ping) * 0.78})`;
+  ctx.lineWidth = reporting ? 2.4 : 1.75;
+  ctx.beginPath();
+  ctx.ellipse(spy.x, footY, pingRx, pingRy, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = ringCol;
+  ctx.globalAlpha = 0.55 + 0.35 * pulse;
+  ctx.lineWidth = reporting ? 2.2 : 1.65;
+  ctx.setLineDash([6, 4]);
+  ctx.lineDashOffset = -time * (reporting ? 34 : 20);
+  ctx.beginPath();
+  ctx.ellipse(spy.x, footY, 24, 10.2, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // 2. Overhead pulsing amber-crimson warning eye badge (`👁 敌斥候` / `👁 正在回传!`)
+  const bob = Math.sin(time * (reporting ? 12 : 7) + spy.uid) * (reporting ? 2.0 : 1.1);
+  const pillY = tagY + bob;
+  const label = reporting
+    ? isEn
+      ? '👁 Reporting!'
+      : '👁 敌斥候回传!'
+    : spy.kind === 'scout_infantry'
+    ? isEn
+      ? '👁 Enemy Spy'
+      : '👁 敌细作'
+    : isEn
+    ? '👁 Enemy Scout'
+    : '👁 敌斥候';
+
+  ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(label).width + 12;
+
+  ctx.fillStyle = reporting ? 'rgba(104, 12, 18, 0.95)' : 'rgba(62, 16, 14, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(spy.x - tw * 0.5, pillY - 7, tw, 14, 4.5);
+  ctx.fill();
+  ctx.strokeStyle = reporting ? accentGold : ringCol;
+  ctx.lineWidth = reporting ? 1.55 : 1.2;
+  ctx.stroke();
+  ctx.fillStyle = reporting ? '#fff0b8' : '#ffe2cc';
+  ctx.fillText(label, spy.x, pillY + 0.4);
+
+  // 3. Urgent circular radial Report Progress Ring hovering right above pill while reporting player base!
+  if (reporting) {
+    const gy = pillY - 19;
+    const gr = 10.5;
+    ctx.fillStyle = 'rgba(26, 8, 10, 0.92)';
+    ctx.beginPath();
+    ctx.arc(spy.x, gy, gr, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Background track
+    ctx.strokeStyle = 'rgba(255, 200, 120, 0.25)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(spy.x, gy, gr - 1.6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Active filling sweep arc (amber -> urgent crimson)
+    ctx.strokeStyle = reportPct > 0.65 ? ringCol : accentGold;
+    ctx.lineWidth = 2.7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(spy.x, gy, gr - 1.6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * reportPct);
+    ctx.stroke();
+
+    // Crisp exclamation/eye core glyph inside countdown ring
+    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = '#fff5cc';
+    ctx.fillText('!', spy.x, gy + 0.6);
+  }
+
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+}
+
+/**
  * Renders Three Kingdoms reconnaissance scouts & stealth spies:
  * - `scout_cavalry` (`🐎 轻骑斥候`): nimble 4-beat galloping bay warhorse + hoof dust + crimson-plumed
  *   scout rider + fluttering cyan-gold reconnaissance pennant + wide vision ring + HP bar.
  * - `scout_infantry` (`🗡 密探步兵`): dark-teal bamboo-hat stealth infiltrator with cyan qinggong ripples
- *   (or dark-crimson `⚠ 敌细作` when `faction === 'enemy'` and revealed via `!stealth || detectionProgress > 0.2`).
+ *   (or dark-crimson `👁 敌细作` when `faction === 'enemy'` and revealed via `!stealth || detectionProgress > 0.2`).
  */
 export function drawSpySprite(
   ctx: CanvasRenderingContext2D,
@@ -7409,21 +7527,25 @@ export function drawSpySprite(
 
     // Overhead crisp badge + HP bar for Light Cavalry Scout
     const tagY = footY - 62;
-    const tagText = isEnemy ? '⚠ 敌斥候' : spy.deceived ? '🐎 斥候·疑云' : '🐎 轻骑斥候';
-    ctx.font = 'bold 9px "Microsoft YaHei", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const tw = ctx.measureText(tagText).width + 10;
-    ctx.fillStyle = isEnemy ? 'rgba(64, 14, 18, 0.9)' : 'rgba(10, 34, 42, 0.88)';
-    ctx.beginPath();
-    ctx.roundRect(spy.x - tw * 0.5, tagY - 6.5, tw, 13, 4);
-    ctx.fill();
-    ctx.strokeStyle = isEnemy ? '#ff646c' : '#58f0e2';
-    ctx.lineWidth = 1.05;
-    ctx.stroke();
-    ctx.fillStyle = isEnemy ? '#ffd0d4' : '#ccfff9';
-    ctx.fillText(tagText, spy.x, tagY + 0.4);
-    ctx.textBaseline = 'alphabetic';
+    if (isEnemy) {
+      drawEnemyScoutAlert(ctx, spy, footY, tagY, time);
+    } else {
+      const tagText = spy.deceived ? '🐎 斥候·疑云' : '🐎 轻骑斥候';
+      ctx.font = 'bold 9px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(tagText).width + 10;
+      ctx.fillStyle = 'rgba(10, 34, 42, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(spy.x - tw * 0.5, tagY - 6.5, tw, 13, 4);
+      ctx.fill();
+      ctx.strokeStyle = '#58f0e2';
+      ctx.lineWidth = 1.05;
+      ctx.stroke();
+      ctx.fillStyle = '#ccfff9';
+      ctx.fillText(tagText, spy.x, tagY + 0.4);
+      ctx.textBaseline = 'alphabetic';
+    }
 
     // HP Bar
     const bw = 34;
@@ -7581,24 +7703,9 @@ export function drawSpySprite(
   ctx.restore(); // local transform
   ctx.globalAlpha = 1;
 
-  // 5. Overhead Compact Tag / Urgent Detection Arc (`👁 警戒` or `⚠ 敌细作`)
+  // 5. Overhead Compact Tag / Urgent Detection Arc (`👁 敌斥候` or `👁 警戒`)
   if (isEnemy) {
-    const tag = '⚠ 敌细作';
-    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const tw = ctx.measureText(tag).width + 10;
-    const ty = footY - 42 + Math.sin(time * 9 + spy.uid) * 1.4;
-    ctx.fillStyle = 'rgba(116, 14, 22, 0.94)';
-    ctx.beginPath();
-    ctx.roundRect(spy.x - tw * 0.5, ty - 6.5, tw, 13, 4);
-    ctx.fill();
-    ctx.strokeStyle = '#ffd166';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.fillStyle = '#ffe2e5';
-    ctx.fillText(tag, spy.x, ty + 0.4);
-    ctx.textBaseline = 'alphabetic';
+    drawEnemyScoutAlert(ctx, spy, footY, footY - 44, time);
   } else if (spy.detectionProgress > 0.02) {
     const det = Math.max(0, Math.min(1, spy.detectionProgress));
     const gy = footY - 46;

@@ -56,6 +56,7 @@ import {
   DisplaySettings,
   EarlyWaveStatus,
   EmoteBannerState,
+  EnemyAiRole,
   EnemyInstance,
   EnemyKind,
   EnemyStrategyId,
@@ -71,9 +72,11 @@ import {
   InspectSelection,
   MapTheme,
   MarchWaypointEffect,
+  MutualReconStatus,
   MvpHeroSummary,
   NextWavePreview,
   PlacementSelection,
+  PlayerBaseReconStatus,
   Projectile,
   RadarPing,
   RangedOrder,
@@ -527,6 +530,7 @@ interface PendingSpawn {
   triggerTime: number;
   row: number;
   kind: EnemyKind;
+  aiRole?: EnemyAiRole;
 }
 
 export class GameEngine {
@@ -622,6 +626,13 @@ export class GameEngine {
     y: STAGE_H / 2
   };
   enemyBaseDiscovered = true;
+
+  // v3.3 Symmetric AI Fog-of-War Scout Discovery & Muster State (2D RTS Development Mode)
+  aiDiscoveredPlayerBase = false;
+  aiMusterCountdownSec = 0;
+  aiReconScoutTimer = 28.0;
+  aiNextSearchCornerIdx = 0;
+  enemyScoutSpottedTimer = 0;
 
   get worldWidth(): number {
     return this.isRts2DMap()
@@ -1885,8 +1896,13 @@ export class GameEngine {
     x: number;
     y: number;
   } {
-    let bestCell: { row: number; col: number } | null = null;
-    let bestScore = -Infinity;
+    let bestNeutralCell: { row: number; col: number } | null = null;
+    let bestNeutralScore = -Infinity;
+    let bestAnyCell: { row: number; col: number } | null = null;
+    let bestAnyScore = -Infinity;
+    const hideEnemyCitadel = this.isRts2DMap() && !this.enemyBaseDiscovered;
+    const enemyAvoidRadius = 2.8 * CELL_W;
+
     for (let r = 0; r < this.gridRows; r++) {
       for (let c = 0; c < this.gridCols; c++) {
         if (!this.isCellPassableForGround(r, c)) continue;
@@ -1894,17 +1910,27 @@ export class GameEngine {
         if (fog !== 0) continue;
         const pos = this.cellCenter(r, c);
         const dist = Math.hypot(pos.x - fromX, pos.y - fromY);
-        // Prefer deep unexplored quadrants/corners with tiny deterministic tie-break
+        // Prefer deep unexplored neutral corners / mid-map quadrants with deterministic tie-break
         const score = dist + ((r * 7 + c * 13) % 11) * 8;
-        if (score > bestScore) {
-          bestScore = score;
-          bestCell = { row: r, col: c };
+        if (score > bestAnyScore) {
+          bestAnyScore = score;
+          bestAnyCell = { row: r, col: c };
+        }
+        if (
+          !hideEnemyCitadel ||
+          Math.hypot(pos.x - this.enemyCitadelPos.x, pos.y - this.enemyCitadelPos.y) > enemyAvoidRadius
+        ) {
+          if (score > bestNeutralScore) {
+            bestNeutralScore = score;
+            bestNeutralCell = { row: r, col: c };
+          }
         }
       }
     }
-    if (bestCell) {
-      const p = this.cellCenter(bestCell.row, bestCell.col);
-      return { row: bestCell.row, col: bestCell.col, x: p.x, y: p.y };
+    const chosen = bestNeutralCell ?? bestAnyCell;
+    if (chosen) {
+      const p = this.cellCenter(chosen.row, chosen.col);
+      return { row: chosen.row, col: chosen.col, x: p.x, y: p.y };
     }
     // All cells explored -> default to enemyCitadelPos or map center
     const fallback = this.enemyBaseDiscovered
@@ -2214,7 +2240,7 @@ export class GameEngine {
     }
     this.addMarchWaypoint(explorePt.x, explorePt.y, 'attack');
     this.vfx.addWave(explorePt.x, explorePt.y, 88, '#ffd166', 0.4);
-    this.showToast('🧭 敌营尚未探明，大军正朝未知迷雾推进搜敌！', 2.8);
+    this.showToast('🧭 尚未探明敌营，率军向未知迷雾推进侦察！', 2.8);
     sound.playFormationHorn();
     return total;
   }
@@ -2583,6 +2609,11 @@ export class GameEngine {
     const isRts2D = rows > ROWS;
     const isDual = isRts2D || cols >= 20;
     this.enemyBaseDiscovered = !isRts2D;
+    this.aiDiscoveredPlayerBase = false;
+    this.aiMusterCountdownSec = 0;
+    this.aiReconScoutTimer = 28.0;
+    this.aiNextSearchCornerIdx = 0;
+    this.enemyScoutSpottedTimer = 0;
     if (isRts2D) {
       // True 2D RTS continent: starts 100% unexplored (0); recomputeFogOfWar unveils playerSpawn radius!
       this.fogGrid = Array.from({ length: rows }, () =>
@@ -4820,7 +4851,9 @@ export class GameEngine {
 
       if (rb.defId === 'barracks' && isAi) {
         rb.actionTimer = Math.max(7.2, 12.0 - rb.level * 1.1) / hardMult;
-        if (this.enemies.length < 44) {
+        const enemyCap =
+          this.isRts2DMap() && (!this.aiDiscoveredPlayerBase || this.aiMusterCountdownSec > 0) ? 14 : 44;
+        if (this.enemies.length < enemyCap) {
           const kind: EnemyKind =
             rb.level >= 3 ? 'cavalry' : rb.level >= 2 ? (Math.random() < 0.45 ? 'archer' : 'infantry') : 'infantry';
           const spawnX = this.isRts2DMap() ? rb.x : rb.x - 24;
@@ -5246,7 +5279,9 @@ export class GameEngine {
       const oppFaction = h.faction === 'enemy' ? 'player' : 'enemy';
       // Search for opposing spies/scouts within sniff radius (or keep chasing locked target)
       let targetSpy: SpyUnit | null = null;
-      let bestDist = h.detectRadius * (h.chasingSpyUid ? 1.55 : 1.0);
+      const baseDetectRad =
+        h.faction === 'player' && this.isRts2DMap() ? Math.max(h.detectRadius, 240) : h.detectRadius;
+      let bestDist = baseDetectRad * (h.chasingSpyUid ? 1.55 : 1.0);
       for (const sp of this.spies) {
         if (sp.faction !== oppFaction || sp.hp <= 0 || sp.infiltrated) continue;
         const d = Math.hypot(sp.x - h.x, sp.y - h.y);
@@ -5309,8 +5344,13 @@ export class GameEngine {
               this.unlockAchievementId('counter_spy');
             }
           } else {
-            // Scout cavalry takes a bite wound but can keep galloping past unless killed
-            targetSpy.hp -= 46 * dt * 2.2;
+            // Scout cavalry takes a bite wound (and player hounds can eliminate probing enemy scouts!)
+            const biteDmg = 46 * dt * 2.2;
+            if (targetSpy.faction === 'enemy') {
+              this.damageEnemySpy(targetSpy, biteDmg);
+            } else {
+              targetSpy.hp -= biteDmg;
+            }
             if (h.barkTimer <= 0) {
               h.barkTimer = 1.2;
               this.vfx.addText(targetSpy.x, targetSpy.y - 24, '🐕 追咬轻骑!', '#ffb347', 12);
@@ -5359,6 +5399,232 @@ export class GameEngine {
     }
   }
 
+  // ==================== v3.3 Symmetric AI Fog-of-War Scout Discovery & Muster ====================
+
+  getMutualReconStatus(): MutualReconStatus {
+    const fogActive = this.isFogActive();
+    let activeEnemyScoutsVisible = 0;
+    for (const sp of this.spies) {
+      if (sp.faction !== 'enemy' || sp.hp <= 0 || sp.stealth) continue;
+      if (!fogActive || this.getFogAtWorld(sp.x, sp.y) >= 2) {
+        activeEnemyScoutsVisible++;
+      }
+    }
+    const playerBaseStatus: PlayerBaseReconStatus = this.aiDiscoveredPlayerBase
+      ? 'discovered'
+      : this.enemyScoutSpottedTimer > 0 || activeEnemyScoutsVisible > 0
+      ? 'scout_spotted'
+      : 'hidden';
+    const enemyCornerZh = this.enemyBaseDiscovered
+      ? this.activeDevMap?.rivalSpawn.labelZh ?? '东岸敌营'
+      : '未知方位';
+    const enemyCornerEn = this.enemyBaseDiscovered
+      ? this.activeDevMap?.rivalSpawn.labelEn ?? 'East Camp'
+      : 'Unknown';
+    return {
+      enemyBaseDiscovered: this.enemyBaseDiscovered,
+      enemyCornerZh,
+      enemyCornerEn,
+      playerBaseStatus,
+      aiDiscoveredPlayerBase: this.aiDiscoveredPlayerBase,
+      aiMusterCountdownSec: this.aiMusterCountdownSec,
+      activeEnemyScoutsVisible,
+      graceRemainingSec: this.isRts2DMap() ? Math.max(0, 28 - this.elapsedTotal) : 0
+    };
+  }
+
+  triggerAiDiscoveredPlayerBase(): void {
+    if (!this.isRts2DMap() || this.aiDiscoveredPlayerBase) return;
+    this.aiDiscoveredPlayerBase = true;
+    this.aiMusterCountdownSec = 12.0;
+    this.pvpAi?.setPlayerBaseDiscovered(false);
+    sound.playFormationHorn();
+    const msg = '🔔 敌军斥候已探明我营方位！敌方大军正在集结（12秒后来犯）！';
+    this.showToast(msg, 4.2);
+    this.logEvent('spy', msg);
+    this.addRadarPing(
+      this.playerCitadelPos.x,
+      this.playerCitadelPos.y,
+      '#ff4757',
+      '敌斥候已探明我营!',
+      6.5
+    );
+    this.vfx.addWave(this.playerCitadelPos.x, this.playerCitadelPos.y, 135, '#ff4757', 0.55);
+    this.vfx.addText(
+      this.playerCitadelPos.x,
+      this.playerCitadelPos.y - 44,
+      '🔔 我营位置已暴露！敌军集结中(12s)',
+      '#ff6b6b',
+      15
+    );
+  }
+
+  private completeAiMusterAssault(): void {
+    if (!this.isRts2DMap()) return;
+    const standing = this.enemies
+      .filter((e) => e.hp > 0 && (e.aiRole === 'garrison' || e.aiRole === 'patrol'))
+      .sort(
+        (a, b) =>
+          Math.hypot(a.x - this.enemyCitadelPos.x, a.y - this.enemyCitadelPos.y) -
+          Math.hypot(b.x - this.enemyCitadelPos.x, b.y - this.enemyCitadelPos.y)
+      );
+    // Leave up to 2 closest camp guards as 'garrison'; march the rest as 'assault'!
+    for (let i = 0; i < standing.length; i++) {
+      standing[i].aiRole = i < 2 ? 'garrison' : 'assault';
+    }
+    this.pvpAi?.setPlayerBaseDiscovered(true);
+    sound.playFormationHorn();
+    const msg = '⚔ 敌方集结完毕，大军正朝我营进发！';
+    this.showToast(msg, 3.6);
+    this.logEvent('pvp', msg);
+    if (this.enemyBaseDiscovered) {
+      this.addRadarPing(this.enemyCitadelPos.x, this.enemyCitadelPos.y, '#ff4757', '敌军全线进犯!', 5.5);
+    } else {
+      this.addRadarPing(this.playerCitadelPos.x, this.playerCitadelPos.y, '#ff4757', '敌军进犯预警!', 5.0);
+    }
+  }
+
+  private pickAiPatrolOutpostPoint(): { x: number; y: number } {
+    const enemyCands = this.outposts
+      .map((op) => ({
+        op,
+        dEnemy: Math.hypot(op.x - this.enemyCitadelPos.x, op.y - this.enemyCitadelPos.y),
+        dPlayer: Math.hypot(op.x - this.playerCitadelPos.x, op.y - this.playerCitadelPos.y)
+      }))
+      .filter((item) => item.dEnemy <= item.dPlayer + 80 && item.dPlayer >= 560)
+      .sort((a, b) => a.dEnemy - b.dEnemy);
+    if (enemyCands.length > 0) {
+      const picked = enemyCands[this.enemies.length % Math.min(2, enemyCands.length)].op;
+      return this.clampPointToPassableWorld(picked.x, picked.y);
+    }
+    const midX = GRID_X + (this.gridCols * CELL_W) / 2;
+    const midY = GRID_Y + (this.gridRows * CELL_H) / 2;
+    const ang = Math.atan2(midY - this.enemyCitadelPos.y, midX - this.enemyCitadelPos.x);
+    return this.clampPointToPassableWorld(
+      this.enemyCitadelPos.x + Math.cos(ang) * 260,
+      this.enemyCitadelPos.y + Math.sin(ang) * 260
+    );
+  }
+
+  private getAiReconSearchWaypoints(): Array<{ x: number; y: number }> {
+    const points: Array<{ x: number; y: number }> = [];
+    const ex = this.enemyCitadelPos.x;
+    const ey = this.enemyCitadelPos.y;
+    const midR = Math.floor(this.gridRows / 2);
+    const midC = Math.floor(this.gridCols / 2);
+    const midPt = this.clampPointToPassableWorld(
+      GRID_X + midC * CELL_W + CELL_W / 2,
+      GRID_Y + midR * CELL_H + CELL_H / 2
+    );
+
+    // 1. Mid-map outposts & central crossroads first (ordered organically from center outward)
+    const sortedOutposts = [...this.outposts].sort(
+      (a, b) => Math.hypot(a.x - midPt.x, a.y - midPt.y) - Math.hypot(b.x - midPt.x, b.y - midPt.y)
+    );
+    for (const op of sortedOutposts) {
+      if (Math.hypot(op.x - ex, op.y - ey) > 220) {
+        points.push(this.clampPointToPassableWorld(op.x, op.y));
+      }
+    }
+    if (points.length === 0) {
+      points.push(midPt);
+    }
+
+    // 2. Map corners & edge anchors blind to playerCitadelPos, sorted from adjacent flanks to opposite corner
+    const rawAnchors = [
+      { row: 1, col: 1 },
+      { row: 1, col: this.gridCols - 2 },
+      { row: this.gridRows - 2, col: 1 },
+      { row: this.gridRows - 2, col: this.gridCols - 2 },
+      { row: midR, col: 1 },
+      { row: midR, col: this.gridCols - 2 }
+    ]
+      .map((cell) => {
+        const safe = this.findNearestPassableCell(cell.row, cell.col);
+        const pos = this.cellCenter(safe.row, safe.col);
+        return { x: pos.x, y: pos.y, dEnemy: Math.hypot(pos.x - ex, pos.y - ey) };
+      })
+      .filter((pt) => pt.dEnemy > 360)
+      .sort((a, b) => a.dEnemy - b.dEnemy);
+
+    for (const a of rawAnchors) {
+      if (!points.some((p) => Math.hypot(p.x - a.x, p.y - a.y) < 160)) {
+        points.push({ x: a.x, y: a.y });
+      }
+    }
+    return points;
+  }
+
+  private dispatchAiReconScout(): void {
+    const waypoints = this.getAiReconSearchWaypoints();
+    if (waypoints.length === 0) return;
+    const searchIdx = this.aiNextSearchCornerIdx % waypoints.length;
+    this.aiNextSearchCornerIdx++;
+    const wp = waypoints[searchIdx];
+    const startPt = this.clampPointToPassableWorld(this.enemyCitadelPos.x, this.enemyCitadelPos.y);
+    this.spies.push({
+      uid: this.nextUid++,
+      kind: 'scout_cavalry',
+      faction: 'enemy',
+      row: startPt.row,
+      x: startPt.x,
+      y: startPt.y,
+      targetX: wp.x,
+      targetY: wp.y,
+      hp: 150,
+      maxHp: 150,
+      speed: 148,
+      visionTiles: 3.4,
+      stealth: false,
+      detectionProgress: 1,
+      infiltrated: false,
+      deceived: false,
+      lifeTimer: 75,
+      phase: 0,
+      scoutSearchIdx: searchIdx,
+      reportTimer: 0,
+      spottedAlerted: false
+    });
+  }
+
+  private damageEnemySpy(sp: SpyUnit, rawDmg: number): void {
+    if (sp.faction !== 'enemy' || sp.hp <= 0) return;
+    sp.hp -= Math.max(0, rawDmg);
+    if (sp.hp <= 0) {
+      sp.hp = 0;
+      this.onEnemySpyIntercepted(sp);
+    }
+  }
+
+  private onEnemySpyIntercepted(sp: SpyUnit): void {
+    if (sp.infiltrated) return;
+    sp.infiltrated = true;
+    this.grain += 45;
+    this.iron += 20;
+    this.vfx.burst(sp.x, sp.y, '#64f29b', 16, 120, 3.8);
+    this.vfx.addWave(sp.x, sp.y, 76, '#64f29b', 0.42);
+    const floatText = !this.aiDiscoveredPlayerBase
+      ? '🛡 拦截敌斥候！我营仍隐蔽'
+      : '🛡 拦截敌斥候！+45粮/+20铁';
+    this.vfx.addText(sp.x, sp.y - 30, floatText, '#7ef2a6', 14);
+    this.showToast(
+      !this.aiDiscoveredPlayerBase
+        ? '🛡 成功拦截敌军侦察斥候！我营方位依然隐蔽，缴获 +45粮 / +20铁！'
+        : '🛡 成功拦截敌军斥候！缴获 +45粮 / +20铁！',
+      3.0
+    );
+    this.logEvent(
+      'spy',
+      !this.aiDiscoveredPlayerBase
+        ? '🛡 拦截并击退敌军侦察斥候（+45粮/+20铁），成功保住我营隐蔽！'
+        : '🛡 击退敌军斥候，缴获 +45粮 / +20铁！'
+    );
+    this.addRadarPing(sp.x, sp.y, '#64f29b', '拦截敌斥候', 3.8);
+    sound.playAmbushTrap();
+    this.emitAchievements(recordCareerStat({ spiesCaptured: 1 }));
+    this.unlockAchievementId('counter_spy');
+  }
+
   private updateSpies(dt: number): void {
     if (this.spyCooldown > 0) this.spyCooldown = Math.max(0, this.spyCooldown - dt);
     if (this.scoutCavCooldown > 0) this.scoutCavCooldown = Math.max(0, this.scoutCavCooldown - dt);
@@ -5370,8 +5636,30 @@ export class GameEngine {
       if (d.lifeFlash > 0) d.lifeFlash = Math.max(0, d.lifeFlash - dt);
     }
 
-    // Rival AI periodically dispatches an enemy stealth spy to scout/raid player granaries!
-    if (this.pvpMode === 'pvp_ai' && this.elapsedTotal > 26) {
+    const rts2d = this.isRts2DMap();
+
+    // v3.3 Symmetric 2D RTS: Real Physical Enemy Recon Scouts (t >= 28s, every 24s, max 2 active)
+    if (rts2d && this.pvpMode === 'pvp_ai' && !this.aiDiscoveredPlayerBase) {
+      if (this.rivalBaseUnderAttackTimer > 0 && this.elapsedTotal >= 28) {
+        this.aiReconScoutTimer = Math.min(this.aiReconScoutTimer, 4.0);
+      }
+      this.aiReconScoutTimer = Math.max(0, this.aiReconScoutTimer - dt);
+      const activeReconScouts = this.spies.filter(
+        (s) => s.faction === 'enemy' && s.kind === 'scout_cavalry' && s.hp > 0 && !s.infiltrated
+      ).length;
+      if (this.elapsedTotal >= 28 && this.aiReconScoutTimer <= 0 && activeReconScouts < 2) {
+        this.dispatchAiReconScout();
+        this.aiReconScoutTimer = 24.0;
+      }
+    }
+
+    // Rival AI periodically dispatches an enemy stealth spy to raid player granaries
+    // (In 2D RTS Development Mode, strictly gated until AI has discovered player base & finished mustering!)
+    const canSendStealthSpy =
+      this.pvpMode === 'pvp_ai' &&
+      this.elapsedTotal > 26 &&
+      (!rts2d || (this.aiDiscoveredPlayerBase && this.aiMusterCountdownSec <= 0));
+    if (canSendStealthSpy) {
       this.rivalSpyDispatchTimer -= dt;
       if (this.rivalSpyDispatchTimer <= 0) {
         this.rivalSpyDispatchTimer = this.pvpDifficulty === 'hard' ? 28.0 : 38.0;
@@ -5382,7 +5670,7 @@ export class GameEngine {
         let startY = GRID_Y + 2 * CELL_H + CELL_H / 2;
         let targetX = targetB ? targetB.x : PLAYER_CITADEL_X + 60;
         let targetY = targetB ? targetB.y : startY;
-        if (this.isRts2DMap()) {
+        if (rts2d) {
           row = this.enemyCitadelPos.row;
           startX = this.enemyCitadelPos.x;
           startY = this.enemyCitadelPos.y;
@@ -5418,13 +5706,14 @@ export class GameEngine {
           stealth: true,
           detectionProgress: 0,
           infiltrated: false,
-          lifeTimer: this.isRts2DMap() ? 48 : 32,
+          lifeTimer: rts2d ? 48 : 32,
           phase: 0
         });
       }
     }
 
     if (this.spies.length === 0) return;
+    const aiWaypoints = rts2d ? this.getAiReconSearchWaypoints() : [];
 
     for (let i = this.spies.length - 1; i >= 0; i--) {
       const sp = this.spies[i];
@@ -5449,9 +5738,11 @@ export class GameEngine {
       const waterPenalty =
         sp.kind === 'scout_cavalry' && this.isUnbridgedWaterTile(spTile) ? 0.65 : 1.0;
 
-      if (this.isRts2DMap()) {
-        // If player scout gets close to enemy base OR enemy base is discovered, lock onto enemyCitadelPos!
+      const is2DEnemyRecon = rts2d && sp.faction === 'enemy' && sp.kind === 'scout_cavalry';
+
+      if (rts2d) {
         if (sp.faction === 'player') {
+          // If player scout gets close to enemy base OR enemy base is discovered, lock onto enemyCitadelPos!
           const distToEnemyBase = Math.hypot(
             this.enemyCitadelPos.x - sp.x,
             this.enemyCitadelPos.y - sp.y
@@ -5465,8 +5756,45 @@ export class GameEngine {
             sp.targetX = nextZone.x;
             sp.targetY = nextZone.y;
           }
+          this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * waterPenalty, dt, 10);
+        } else if (is2DEnemyRecon) {
+          const nearPlayerCitadel =
+            Math.hypot(this.playerCitadelPos.x - sp.x, this.playerCitadelPos.y - sp.y) <= 360;
+          const nearPlayerBuilding =
+            !nearPlayerCitadel &&
+            this.buildings.some((b) => b.hp > 0 && Math.hypot(b.x - sp.x, b.y - sp.y) <= 360);
+
+          if (this.aiDiscoveredPlayerBase || sp.infiltrated) {
+            // Already reported -> gallop home toward enemyCitadelPos
+            sp.targetX = this.enemyCitadelPos.x;
+            sp.targetY = this.enemyCitadelPos.y;
+            this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * waterPenalty, dt, 14);
+          } else if ((nearPlayerCitadel || nearPlayerBuilding) && this.elapsedTotal >= 28) {
+            // Cautiously hold/circle within observation perimeter while transmitting player base coords (2.4s)
+            const anchor = nearPlayerCitadel
+              ? this.playerCitadelPos
+              : this.buildings.find((b) => b.hp > 0 && Math.hypot(b.x - sp.x, b.y - sp.y) <= 360) ??
+                this.playerCitadelPos;
+            const orbitAng = Math.atan2(sp.y - anchor.y, sp.x - anchor.x) + dt * 0.55;
+            const obsDist = Math.min(270, Math.max(180, Math.hypot(sp.x - anchor.x, sp.y - anchor.y)));
+            const obsPt = this.clampPointToPassableWorld(
+              anchor.x + Math.cos(orbitAng) * obsDist,
+              anchor.y + Math.sin(orbitAng) * obsDist
+            );
+            this.stepUnitAlong2DPath(sp, obsPt.x, obsPt.y, sp.speed * 0.45 * waterPenalty, dt, 12);
+          } else {
+            // Systematically sweep candidate quadrants / outposts across the 2D continent
+            if (aiWaypoints.length > 0 && Math.hypot(sp.targetX - sp.x, sp.targetY - sp.y) <= 58) {
+              const nextIdx = ((sp.scoutSearchIdx ?? 0) + 1) % aiWaypoints.length;
+              sp.scoutSearchIdx = nextIdx;
+              sp.targetX = aiWaypoints[nextIdx].x;
+              sp.targetY = aiWaypoints[nextIdx].y;
+            }
+            this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * waterPenalty, dt, 10);
+          }
+        } else {
+          this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * waterPenalty, dt, 10);
         }
-        this.stepUnitAlong2DPath(sp, sp.targetX, sp.targetY, sp.speed * waterPenalty, dt, 10);
       } else {
         const spyDir: 1 | -1 = sp.faction === 'player' ? 1 : -1;
         const targetRow = Math.max(0, Math.min(this.gridRows - 1, Math.floor((sp.targetY - GRID_Y) / CELL_H)));
@@ -5490,7 +5818,44 @@ export class GameEngine {
         sp.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((sp.y - GRID_Y) / CELL_H)));
       }
 
-      // ==================== Enemy Spy sneaking into Player Base ====================
+      // ==================== 2D RTS Enemy Recon Scout Spotting & Discovery Report ====================
+      if (is2DEnemyRecon) {
+        if (!sp.stealth && this.getFogAtWorld(sp.x, sp.y) >= 2) {
+          this.enemyScoutSpottedTimer = Math.max(this.enemyScoutSpottedTimer, 4.0);
+          if (!sp.spottedAlerted) {
+            sp.spottedAlerted = true;
+            this.addRadarPing(sp.x, sp.y, '#ffb347', '发现敌军斥候!', 5.0);
+            this.vfx.addWave(sp.x, sp.y, 76, '#ffb347', 0.42);
+            this.vfx.addText(sp.x, sp.y - 28, '👁 发现敌军斥候!', '#ffd166', 14);
+            this.showToast('👁 发现敌军侦察斥候！速派军犬或守军拦截，防暴露我营！', 3.6);
+            this.logEvent('spy', '👁 边境发现敌军侦察斥候！速派军犬或守军拦截，防暴露我营！');
+            sound.playFocusLock();
+          }
+        }
+
+        if (!this.aiDiscoveredPlayerBase && !sp.infiltrated && sp.hp > 0 && this.elapsedTotal >= 28) {
+          const nearPlayerBase =
+            Math.hypot(this.playerCitadelPos.x - sp.x, this.playerCitadelPos.y - sp.y) <= 360 ||
+            this.buildings.some((b) => b.hp > 0 && Math.hypot(b.x - sp.x, b.y - sp.y) <= 360);
+          if (nearPlayerBase) {
+            sp.reportTimer = (sp.reportTimer ?? 0) + dt;
+            if (sp.reportTimer >= 2.4 - 1e-6) {
+              sp.infiltrated = true;
+              sp.targetX = this.enemyCitadelPos.x;
+              sp.targetY = this.enemyCitadelPos.y;
+              sp.lifeTimer = Math.min(sp.lifeTimer, 8.0);
+              this.triggerAiDiscoveredPlayerBase();
+            }
+          } else if (sp.reportTimer && sp.reportTimer > 0) {
+            sp.reportTimer = Math.max(0, sp.reportTimer - dt * 0.5);
+          }
+        } else if (sp.infiltrated && Math.hypot(this.enemyCitadelPos.x - sp.x, this.enemyCitadelPos.y - sp.y) <= 64) {
+          this.spies.splice(i, 1);
+        }
+        continue;
+      }
+
+      // ==================== Enemy Stealth Spy sneaking into Player Base ====================
       if (sp.faction === 'enemy') {
         let detected = false;
         for (const b of this.buildings) {
@@ -5515,8 +5880,8 @@ export class GameEngine {
             this.addRadarPing(sp.x, sp.y, '#ff595e', '我营发现敌方细作!', 4.0);
           }
         }
-        // Exposed enemy spy takes fire from player heroes/towers
-        if (!sp.stealth) {
+        // Exposed enemy spy takes fire from player heroes/towers (classic passive DPS; 2D RTS uses live unit/tower attacks)
+        if (!sp.stealth && !rts2d) {
           for (const h of this.heroes) {
             if (Math.hypot(h.x - sp.x, h.y - sp.y) <= 210) {
               sp.hp -= 55 * dt;
@@ -5528,7 +5893,7 @@ export class GameEngine {
             }
           }
         }
-        const reachedPlayerTarget = this.isRts2DMap()
+        const reachedPlayerTarget = rts2d
           ? Math.hypot(sp.targetX - sp.x, sp.targetY - sp.y) <= 44 ||
             Math.hypot(this.playerCitadelPos.x - sp.x, this.playerCitadelPos.y - sp.y) <= 68
           : sp.x <= sp.targetX + 26 || sp.x <= PLAYER_CITADEL_X + 75;
@@ -6440,6 +6805,11 @@ export class GameEngine {
     this.playerCitadelPos = { row: 2, col: 0, x: PLAYER_CITADEL_X, y: STAGE_H / 2 };
     this.enemyCitadelPos = { row: 2, col: this.gridCols - 1, x: this.enemyFortressX, y: STAGE_H / 2 };
     this.enemyBaseDiscovered = true;
+    this.aiDiscoveredPlayerBase = false;
+    this.aiMusterCountdownSec = 0;
+    this.aiReconScoutTimer = 28.0;
+    this.aiNextSearchCornerIdx = 0;
+    this.enemyScoutSpottedTimer = 0;
     sound.stopHeroVoice();
     sound.setBossIntensity(false);
     sound.setBgmTheme('title');
@@ -6578,6 +6948,11 @@ export class GameEngine {
       y: eAnchor.y
     };
     this.enemyBaseDiscovered = false;
+    this.aiDiscoveredPlayerBase = false;
+    this.aiMusterCountdownSec = 0;
+    this.aiReconScoutTimer = 28.0;
+    this.aiNextSearchCornerIdx = 0;
+    this.enemyScoutSpottedTimer = 0;
 
     const roadKeys = new Set<string>();
     for (const seg of genMap.roads) {
@@ -6673,14 +7048,10 @@ export class GameEngine {
       counterTip: '对策：框选或全选兵将，右键进军强攻探索迷雾；占领中场据点即可就近扩建兵营箭塔！'
     };
 
-    // Place guaranteed playable wasteland plots near playerSpawn & keep opening Era 1 light
+    // Place guaranteed playable wasteland plots near playerSpawn & keep opening 0..28s strictly peaceful!
     this.seedDevelopmentWastelands();
-    const spawnRows = genMap.rivalCampRows.length > 0 ? genMap.rivalCampRows : [genMap.rivalSpawn.row];
-    this.pendingSpawns = [
-      { triggerTime: 14, row: spawnRows[0] ?? genMap.rivalSpawn.row, kind: 'infantry' },
-      { triggerTime: 18.5, row: spawnRows[1 % spawnRows.length] ?? genMap.rivalSpawn.row, kind: 'infantry' }
-    ];
-    this.pvpAmbientTimer = 22.0;
+    this.pendingSpawns = [];
+    this.pvpAmbientTimer = 24.0;
 
     if (mode === 'pvp_ai') {
       this.pvpAi = new PvpAiCommander({
@@ -6694,6 +7065,7 @@ export class GameEngine {
         devMapArchetype: genMap.archetype,
         devMapSeed: genMap.seed
       });
+      this.pvpAi.setPlayerBaseDiscovered(false);
       this.rivalState = this.pvpAi.getState();
       this.seedRivalStarterBase(aiDifficulty);
     } else {
@@ -7432,7 +7804,8 @@ export class GameEngine {
         ? {
             devMapArchetype: this.activeDevMap.archetype,
             devMapSeed: this.activeDevMap.seed,
-            playerSpawnCorner: this.activeDevMap.playerSpawn.corner
+            playerSpawnCorner: this.activeDevMap.playerSpawn.corner,
+            aiDiscoveredPlayerBase: this.aiDiscoveredPlayerBase && this.aiMusterCountdownSec <= 0
           }
         : {}),
       ...(this.isDualBaseMode() ? { baseSnapshot: this.buildLocalBaseSnapshot() } : {}),
@@ -7452,6 +7825,9 @@ export class GameEngine {
 
   canSendRaid(raidId: RaidUnitId): { ok: boolean; reason?: string } {
     if (!isPvpMode(this.pvpMode)) return { ok: false, reason: '仅限对战模式' };
+    if (this.isRts2DMap() && !this.enemyBaseDiscovered) {
+      return { ok: false, reason: '🧭 尚未探明敌营方位，请先派斥候或大军探索迷雾！' };
+    }
     if (this.gameMode === 'development' && this.developmentEra < 2) {
       return { ok: false, reason: '需发展至阶段2' };
     }
@@ -7532,6 +7908,10 @@ export class GameEngine {
     return true;
   }
 
+  sendRaidUnit(raidId: RaidUnitId, row?: number): boolean {
+    return this.sendRaid(raidId, row);
+  }
+
   sendPvpEmote(emoteId: PvpEmoteId): boolean {
     return this.sendEmote(emoteId);
   }
@@ -7588,7 +7968,8 @@ export class GameEngine {
           this.pendingSpawns.push({
             triggerTime: this.waveElapsed + 0.35 + i * def.spacingSec,
             row: lane,
-            kind: def.enemyKind
+            kind: def.enemyKind,
+            aiRole: this.isRts2DMap() ? 'raider' : undefined
           });
         }
         this.pendingSpawns.sort((a, b) => a.triggerTime - b.triggerTime);
@@ -10685,7 +11066,13 @@ export class GameEngine {
     });
   }
 
-  private spawnEnemy(kind: EnemyKind, row: number, overrideX?: number, overrideY?: number): void {
+  private spawnEnemy(
+    kind: EnemyKind,
+    row: number,
+    overrideX?: number,
+    overrideY?: number,
+    overrideAiRole?: EnemyAiRole
+  ): void {
     let r = row >= 0 && row < this.gridRows ? row : Math.floor(Math.random() * this.gridRows);
     let isLandVariant = false;
     let nameOverride: string | null = null;
@@ -10779,6 +11166,39 @@ export class GameEngine {
       Math.round(sp.atk * (sp.isBoss ? bossScale : waveAtkScale) * stageAtkMult * diffCfg.enemyAtkMult)
     );
     const finalSpeed = Math.round((speedOverride ?? sp.speed) * stageSpdMult * diffCfg.enemySpeedMult);
+
+    let aiRole: EnemyAiRole | undefined = undefined;
+    let patrolTargetX: number | undefined = undefined;
+    let patrolTargetY: number | undefined = undefined;
+    if (this.isRts2DMap()) {
+      const aiAssaultReady = this.aiDiscoveredPlayerBase && this.aiMusterCountdownSec <= 0;
+      if (overrideAiRole) {
+        aiRole = overrideAiRole;
+      } else if (!aiAssaultReady) {
+        const garrisonCount = this.enemies.filter((x) => x.hp > 0 && x.aiRole === 'garrison').length;
+        const patrolCount = this.enemies.filter((x) => x.hp > 0 && x.aiRole === 'patrol').length;
+        aiRole = garrisonCount < 2 || garrisonCount <= patrolCount ? 'garrison' : 'patrol';
+      } else {
+        aiRole = 'assault';
+      }
+
+      if (aiRole === 'garrison') {
+        const slotIdx = this.enemies.length;
+        const ang = (slotIdx * 2.15 + 0.6) % (Math.PI * 2);
+        const rad = 165 + (slotIdx % 3) * 45;
+        const pt = this.clampPointToPassableWorld(
+          this.enemyCitadelPos.x + Math.cos(ang) * rad,
+          this.enemyCitadelPos.y + Math.sin(ang) * rad
+        );
+        patrolTargetX = pt.x;
+        patrolTargetY = pt.y;
+      } else if (aiRole === 'patrol') {
+        const pt = this.pickAiPatrolOutpostPoint();
+        patrolTargetX = pt.x;
+        patrolTargetY = pt.y;
+      }
+    }
+
     this.enemies.push({
       uid: this.nextUid++,
       kind,
@@ -10809,7 +11229,10 @@ export class GameEngine {
       shieldTimer: 0,
       flankTargetRow: null,
       chargeBuffTimer: 0,
-      stunImmuneTimer: 0
+      stunImmuneTimer: 0,
+      aiRole,
+      patrolTargetX,
+      patrolTargetY
     });
   }
 
@@ -11034,9 +11457,23 @@ export class GameEngine {
       }
     }
 
+    if (this.enemyScoutSpottedTimer > 0) {
+      this.enemyScoutSpottedTimer = Math.max(0, this.enemyScoutSpottedTimer - dt);
+    }
+    if (this.isRts2DMap() && this.aiMusterCountdownSec > 0) {
+      this.aiMusterCountdownSec = Math.max(0, this.aiMusterCountdownSec - dt);
+      if (this.aiMusterCountdownSec <= 0) {
+        this.completeAiMusterAssault();
+      }
+    }
+
     // PvP ambient skirmish waves, AI Rival Commander tick & online P2P state sync
     if (isPvpMode(this.pvpMode)) {
-      if (this.gameMode !== 'siege') {
+      const rts2d = this.isRts2DMap();
+      const aiAssaultReady = !rts2d || (this.aiDiscoveredPlayerBase && this.aiMusterCountdownSec <= 0);
+      const suppressRtsAmbient = rts2d && (!aiAssaultReady || this.elapsedTotal < 48);
+
+      if (this.gameMode !== 'siege' && !suppressRtsAmbient) {
         this.pvpAmbientTimer -= dt;
         if (this.pvpAmbientTimer <= 0) {
           this.pvpWaveNumber++;
@@ -11059,6 +11496,9 @@ export class GameEngine {
       }
 
       if (this.pvpMode === 'pvp_ai' && this.pvpAi) {
+        if (rts2d) {
+          this.pvpAi.setPlayerBaseDiscovered(aiAssaultReady);
+        }
         const tick = this.pvpAi.update(dt, this.getLocalPeerState());
         this.rivalState = tick.state;
         for (const cmd of tick.commands) {
@@ -11079,7 +11519,7 @@ export class GameEngine {
     // Wave spawning
     while (this.pendingSpawns.length > 0 && this.waveElapsed >= this.pendingSpawns[0].triggerTime) {
       const sp = this.pendingSpawns.shift()!;
-      this.spawnEnemy(sp.kind, sp.row);
+      this.spawnEnemy(sp.kind, sp.row, undefined, undefined, sp.aiRole);
     }
 
     this.updateTiles(dt);
@@ -11652,9 +12092,20 @@ export class GameEngine {
               ? this.rivalHeroes.find((rh) => rh.hp > 0 && Math.hypot(rh.x - b.x, rh.y - b.y) <= rangePx)
               : undefined;
           const useRivalHero = Boolean(rivalHeroTarget && (!target || rangedOrder === 'snipe_boss'));
-          const aimX = useRivalHero ? rivalHeroTarget!.x : target?.x ?? 0;
-          const aimY = useRivalHero ? rivalHeroTarget!.y : target?.y ?? 0;
-          if (!target && !useRivalHero) {
+          const spyTarget =
+            !target && !useRivalHero && dual
+              ? this.spies.find(
+                  (sp) =>
+                    sp.faction === 'enemy' &&
+                    sp.hp > 0 &&
+                    !sp.stealth &&
+                    (!this.isFogActive() || this.getFogAtWorld(sp.x, sp.y) >= 2) &&
+                    Math.hypot(sp.x - b.x, sp.y - b.y) <= rangePx
+                )
+              : undefined;
+          const aimX = useRivalHero ? rivalHeroTarget!.x : target ? target.x : spyTarget?.x ?? 0;
+          const aimY = useRivalHero ? rivalHeroTarget!.y : target ? target.y : spyTarget?.y ?? 0;
+          if (!target && !useRivalHero && !spyTarget) {
             b.actionTimer = 0.2;
             break;
           }
@@ -12024,6 +12475,15 @@ export class GameEngine {
               best = rb;
             }
           }
+          for (const sp of this.spies) {
+            if (sp.faction !== 'enemy' || sp.hp <= 0 || sp.stealth) continue;
+            if (this.isFogActive() && this.getFogAtWorld(sp.x, sp.y) < 2) continue;
+            const d = Math.hypot(sp.x - originX, sp.y - originY);
+            if (d < bestD) {
+              bestD = d;
+              best = sp;
+            }
+          }
           if (this.enemyBaseDiscovered && this.enemyFortressHp > 0) {
             const d = Math.hypot(this.enemyCitadelPos.x - originX, this.enemyCitadelPos.y - originY);
             if (d < bestD) {
@@ -12070,7 +12530,7 @@ export class GameEngine {
             }
           }
         } else if (mode === 'defend_base') {
-          let invader: EnemyInstance | null = null;
+          let invader: { x: number; y: number } | null = null;
           let bestInvD = 440;
           for (const e of this.enemies) {
             if (e.hp <= 0) continue;
@@ -12078,6 +12538,15 @@ export class GameEngine {
             if (dBase < bestInvD) {
               bestInvD = dBase;
               invader = e;
+            }
+          }
+          for (const sp of this.spies) {
+            if (sp.faction !== 'enemy' || sp.hp <= 0 || sp.stealth) continue;
+            if (this.isFogActive() && this.getFogAtWorld(sp.x, sp.y) < 2) continue;
+            const dBase = Math.hypot(sp.x - this.playerCitadelPos.x, sp.y - this.playerCitadelPos.y);
+            if (dBase < bestInvD) {
+              bestInvD = dBase;
+              invader = sp;
             }
           }
           if (invader) {
@@ -12322,8 +12791,19 @@ export class GameEngine {
           (!target && !rivalHeroInRange && this.isDualBaseMode()
             ? this.rivalBuildings.find((rb) => rb.hp > 0 && Math.hypot(rb.x - h.x, rb.y - h.y) <= rangePx)
             : undefined);
+      const enemySpyInRange =
+        !focusEnemyCitadel && !target && !rivalHeroInRange && !rivalBuildInRange && this.isDualBaseMode()
+          ? this.spies.find(
+              (sp) =>
+                sp.faction === 'enemy' &&
+                sp.hp > 0 &&
+                !sp.stealth &&
+                (!this.isFogActive() || this.getFogAtWorld(sp.x, sp.y) >= 2) &&
+                Math.hypot(sp.x - h.x, sp.y - h.y) <= rangePx
+            )
+          : undefined;
 
-      if (!target && !rivalHeroInRange && !rivalBuildInRange && !canHitFort) {
+      if (!target && !rivalHeroInRange && !rivalBuildInRange && !enemySpyInRange && !canHitFort) {
         // Strict idle poise when no enemy in range: hold attackTimer at 0 (no 0.18s reset jitter!)
         h.inCombat = false;
         h.currentTargetUid = null;
@@ -12348,6 +12828,10 @@ export class GameEngine {
         ? rivalBuildInRange.x >= h.x
           ? 1
           : -1
+        : enemySpyInRange
+        ? enemySpyInRange.x >= h.x
+          ? 1
+          : -1
         : this.isRts2DMap()
         ? this.enemyCitadelPos.x >= h.x
           ? 1
@@ -12355,7 +12839,7 @@ export class GameEngine {
         : 1;
       if (h.attackTimer > 0) continue;
 
-      if (!target && (rivalHeroInRange || rivalBuildInRange)) {
+      if (!target && (rivalHeroInRange || rivalBuildInRange || enemySpyInRange)) {
         h.attackTimer = def.attackInterval;
         h.attackAnim = 0.4;
         h.rage = Math.min(100, h.rage + 10 * (1 + (h.gearRagePct ?? 0)));
@@ -12369,6 +12853,9 @@ export class GameEngine {
         } else if (rivalBuildInRange) {
           this.damageRivalBuilding(rivalBuildInRange, Math.round(hitDmg * 1.15), h.uid);
           this.vfx.addSlash(rivalBuildInRange.x, rivalBuildInRange.y, 46, 0, def.accentColor, 0.24);
+        } else if (enemySpyInRange) {
+          this.damageEnemySpy(enemySpyInRange, hitDmg);
+          this.vfx.addSlash(enemySpyInRange.x, enemySpyInRange.y, 42, 0, def.accentColor, 0.22);
         }
         continue;
       }
@@ -12949,6 +13436,7 @@ export class GameEngine {
       let target: EnemyInstance | undefined = undefined;
       let rivalHeroTarget: RivalHeroInstance | undefined = undefined;
       let rivalBuildTarget: RivalBuildingInstance | undefined = undefined;
+      let enemySpyTarget: SpyUnit | undefined = undefined;
 
       if (!skipCombat && !focusEnemyCitadelAlly) {
         if (rts2d) {
@@ -12982,6 +13470,18 @@ export class GameEngine {
             }
           }
           if (!target && !rivalHeroTarget && !rivalBuildTarget) {
+            let bestSD = 50;
+            for (const sp of this.spies) {
+              if (sp.faction !== 'enemy' || sp.hp <= 0 || sp.stealth) continue;
+              if (this.isFogActive() && this.getFogAtWorld(sp.x, sp.y) < 2) continue;
+              const d = Math.hypot(sp.x - a.x, sp.y - a.y);
+              if (d <= bestSD) {
+                bestSD = d;
+                enemySpyTarget = sp;
+              }
+            }
+          }
+          if (!target && !enemySpyTarget && !rivalHeroTarget && !rivalBuildTarget) {
             let bestRHD = 50;
             for (const rh of this.rivalHeroes) {
               if (rh.hp <= 0) continue;
@@ -12992,7 +13492,7 @@ export class GameEngine {
               }
             }
           }
-          if (!target && !rivalHeroTarget && !rivalBuildTarget) {
+          if (!target && !enemySpyTarget && !rivalHeroTarget && !rivalBuildTarget) {
             let bestRBD = 58;
             for (const rb of this.rivalBuildings) {
               if (rb.hp <= 0) continue;
@@ -13074,6 +13574,16 @@ export class GameEngine {
             this.vfx.burst(target.x, target.y, '#eee', 3, 45, 2.5);
           }
         }
+      } else if (enemySpyTarget) {
+        aFace.facing = enemySpyTarget.x >= a.x ? 1 : -1;
+        if (a.attackTimer <= 0) {
+          a.attackTimer = a.attackInterval;
+          a.attackAnim = 0.36;
+          const mwMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
+          const hitDmg = Math.round(a.atk * cavDmgMult * mwMult * orderAtkMult);
+          this.damageEnemySpy(enemySpyTarget, hitDmg);
+          this.vfx.burst(enemySpyTarget.x, enemySpyTarget.y, '#ffd166', 4, 55, 2.5);
+        }
       } else if (rivalHeroTarget) {
         aFace.facing = rivalHeroTarget.x >= a.x ? 1 : -1;
         if (a.attackTimer <= 0) {
@@ -13152,6 +13662,15 @@ export class GameEngine {
                 best = rb;
               }
             }
+            for (const sp of this.spies) {
+              if (sp.faction !== 'enemy' || sp.hp <= 0 || sp.stealth) continue;
+              if (this.isFogActive() && this.getFogAtWorld(sp.x, sp.y) < 2) continue;
+              const d = Math.hypot(sp.x - a.x, sp.y - a.y);
+              if (d < bestD) {
+                bestD = d;
+                best = sp;
+              }
+            }
             return best;
           };
 
@@ -13188,7 +13707,7 @@ export class GameEngine {
               this.stepUnitAlong2DPath(aFace, tgt.x, tgt.y, spd, dt, 34);
             }
           } else if (mode === 'defend_base') {
-            let invader: EnemyInstance | null = null;
+            let invader: { x: number; y: number } | null = null;
             let bestInvD = 390;
             for (const e of this.enemies) {
               if (e.hp <= 0) continue;
@@ -13196,6 +13715,15 @@ export class GameEngine {
               if (dBase < bestInvD) {
                 bestInvD = dBase;
                 invader = e;
+              }
+            }
+            for (const sp of this.spies) {
+              if (sp.faction !== 'enemy' || sp.hp <= 0 || sp.stealth) continue;
+              if (this.isFogActive() && this.getFogAtWorld(sp.x, sp.y) < 2) continue;
+              const dBase = Math.hypot(sp.x - this.playerCitadelPos.x, sp.y - this.playerCitadelPos.y);
+              if (dBase < bestInvD) {
+                bestInvD = dBase;
+                invader = sp;
               }
             }
             if (invader) {
@@ -13260,21 +13788,21 @@ export class GameEngine {
               } else if (this.enemyBaseDiscovered) {
                 dest = this.enemyCitadelPos;
               } else {
-                let bestOp: { x: number; y: number } | null = null;
-                let bestOpD = Infinity;
-                for (const op of this.outposts) {
-                  if (op.owner === 'player') continue;
-                  const d = Math.hypot(op.x - a.x, op.y - a.y);
-                  if (d < bestOpD) {
-                    bestOpD = d;
-                    bestOp = op;
-                  }
-                }
-                if (bestOp) {
-                  dest = bestOp;
+                // Symmetric Fog Rule: while enemy base is hidden, Barracks soldiers NEVER cheat toward secret enemyCitadelPos!
+                // Default to assembling at their class Rally Flag or defensive perimeter ~135px outside playerCitadelPos toward map center.
+                const st = a.kind === 'cavalry' ? cavSt : infSt;
+                const off = this.computeFormationOffset(a.uid % 9, 9);
+                if (st.rallyActive) {
+                  const rp = this.cellCenter(st.rallyRow, st.rallyCol);
+                  dest = this.clampPointToPassableWorld(rp.x + off.dx, rp.y + off.dy);
                 } else {
-                  const exp = this.findUnexploredExploreCell();
-                  dest = this.cellCenter(exp.row, exp.col);
+                  const midX = GRID_X + (this.gridCols * CELL_W) / 2;
+                  const midY = GRID_Y + (this.gridRows * CELL_H) / 2;
+                  const ang = Math.atan2(midY - this.playerCitadelPos.y, midX - this.playerCitadelPos.x);
+                  dest = this.clampPointToPassableWorld(
+                    this.playerCitadelPos.x + Math.cos(ang) * 135 + off.dx * 0.7,
+                    this.playerCitadelPos.y + Math.sin(ang) * 135 + off.dy * 0.7
+                  );
                 }
               }
               this.stepUnitAlong2DPath(aFace, dest.x, dest.y, spd, dt, 16);
@@ -13579,9 +14107,13 @@ export class GameEngine {
         const stepPx = e.speed * speedMult * dt;
 
         if (rts2d) {
-          // True 2D Dijkstra Pathfinding & Dynamic Base Defense / Aggro Pursuit
+          // True 2D Dijkstra Pathfinding & Symmetric Fog Garrison / Outpost Patrol / Assault AI
+          const aiHoldingBeforeAssault = !this.aiDiscoveredPlayerBase || this.aiMusterCountdownSec > 0;
+          const effectiveRole: EnemyAiRole =
+            e.aiRole ?? (aiHoldingBeforeAssault ? 'garrison' : 'assault');
           let goalX = this.playerCitadelPos.x;
           let goalY = this.playerCitadelPos.y;
+          let arriveDist = 10;
 
           if (
             this.rivalBaseUnderAttackTimer > 0 &&
@@ -13609,6 +14141,92 @@ export class GameEngine {
             if (closestRaider) {
               goalX = closestRaider.x;
               goalY = closestRaider.y;
+            } else {
+              goalX = this.enemyCitadelPos.x;
+              goalY = this.enemyCitadelPos.y;
+            }
+          } else if (effectiveRole === 'garrison' || (aiHoldingBeforeAssault && effectiveRole === 'patrol')) {
+            // Symmetric fog rule: camp garrisons & pre-discovery outpost patrols NEVER march toward hidden playerCitadelPos!
+            const isGarrison = effectiveRole === 'garrison';
+            if (e.patrolTargetX === undefined || e.patrolTargetY === undefined) {
+              if (isGarrison) {
+                const ang = (e.uid * 1.9) % (Math.PI * 2);
+                const rad = 165 + (e.uid % 3) * 45;
+                const pt = this.clampPointToPassableWorld(
+                  this.enemyCitadelPos.x + Math.cos(ang) * rad,
+                  this.enemyCitadelPos.y + Math.sin(ang) * rad
+                );
+                e.patrolTargetX = pt.x;
+                e.patrolTargetY = pt.y;
+              } else {
+                const pt = this.pickAiPatrolOutpostPoint();
+                e.patrolTargetX = pt.x;
+                e.patrolTargetY = pt.y;
+              }
+            }
+            const anchorX = isGarrison ? this.enemyCitadelPos.x : e.patrolTargetX;
+            const anchorY = isGarrison ? this.enemyCitadelPos.y : e.patrolTargetY;
+            const aggroRadius = isGarrison ? 220 : 200;
+            const leashRadius = isGarrison ? 360 : 280;
+
+            let aggro: { x: number; y: number } | null = null;
+            let bestAggroD = aggroRadius;
+            for (const h of this.heroes) {
+              if (h.hp <= 0) continue;
+              if (Math.hypot(h.x - anchorX, h.y - anchorY) > leashRadius) continue;
+              const d = Math.hypot(h.x - e.x, h.y - e.y);
+              if (d < bestAggroD) {
+                bestAggroD = d;
+                aggro = h;
+              }
+            }
+            for (const a of this.allies) {
+              if (a.hp <= 0) continue;
+              if (Math.hypot(a.x - anchorX, a.y - anchorY) > leashRadius) continue;
+              const d = Math.hypot(a.x - e.x, a.y - e.y);
+              if (d < bestAggroD) {
+                bestAggroD = d;
+                aggro = a;
+              }
+            }
+            for (const b of this.buildings) {
+              if (b.hp <= 0) continue;
+              if (Math.hypot(b.x - anchorX, b.y - anchorY) > leashRadius) continue;
+              const d = Math.hypot(b.x - e.x, b.y - e.y);
+              if (d < bestAggroD) {
+                bestAggroD = d;
+                aggro = b;
+              }
+            }
+
+            if (aggro) {
+              goalX = aggro.x;
+              goalY = aggro.y;
+            } else if (isGarrison) {
+              if (Math.hypot(e.patrolTargetX - e.x, e.patrolTargetY - e.y) <= 26) {
+                const nextAng =
+                  Math.atan2(e.patrolTargetY - this.enemyCitadelPos.y, e.patrolTargetX - this.enemyCitadelPos.x) +
+                  1.15;
+                const rad = 170 + ((e.uid + Math.floor(this.elapsedTotal)) % 3) * 45;
+                const nextPt = this.clampPointToPassableWorld(
+                  this.enemyCitadelPos.x + Math.cos(nextAng) * rad,
+                  this.enemyCitadelPos.y + Math.sin(nextAng) * rad
+                );
+                e.patrolTargetX = nextPt.x;
+                e.patrolTargetY = nextPt.y;
+              }
+              goalX = e.patrolTargetX;
+              goalY = e.patrolTargetY;
+              arriveDist = 14;
+            } else {
+              const orbitAng = this.elapsedTotal * 0.35 + (e.uid % 7) * 0.9;
+              const patrolPt = this.clampPointToPassableWorld(
+                e.patrolTargetX + Math.cos(orbitAng) * 76,
+                e.patrolTargetY + Math.sin(orbitAng) * 70
+              );
+              goalX = patrolPt.x;
+              goalY = patrolPt.y;
+              arriveDist = 16;
             }
           } else {
             // Short 170px combat aggro toward nearby player troops/heroes/buildings in 2D space
@@ -13644,7 +14262,17 @@ export class GameEngine {
             }
           }
 
-          this.stepUnitAlong2DPath(eFace, goalX, goalY, e.speed * speedMult, dt, 10);
+          this.stepUnitAlong2DPath(eFace, goalX, goalY, e.speed * speedMult, dt, arriveDist);
+
+          // If an AI patrol unit physically stumbles within <= 320px of playerCitadelPos at t >= 35s, trigger discovery!
+          if (
+            !this.aiDiscoveredPlayerBase &&
+            effectiveRole === 'patrol' &&
+            this.elapsedTotal >= 35 &&
+            Math.hypot(e.x - this.playerCitadelPos.x, e.y - this.playerCitadelPos.y) <= 320
+          ) {
+            this.triggerAiDiscoveredPlayerBase();
+          }
 
           // Reached Player Citadel in 2D space
           if (Math.hypot(e.x - this.playerCitadelPos.x, e.y - this.playerCitadelPos.y) <= 78) {
@@ -14057,6 +14685,21 @@ export class GameEngine {
             if (rb.hp > 0 && Math.hypot(rb.x - p.x, rb.y - p.y) <= 34) {
               this.damageRivalBuilding(rb, p.dmg * p.siegeMult, p.sourceHeroUid);
               this.vfx.burst(p.x, p.y, p.color, 6, 75, 3.2);
+              hitRival = true;
+              break;
+            }
+          }
+        }
+        if (!hitRival) {
+          for (const sp of this.spies) {
+            if (
+              sp.faction === 'enemy' &&
+              sp.hp > 0 &&
+              !sp.stealth &&
+              Math.hypot(sp.x - p.x, sp.y - p.y) <= 28
+            ) {
+              this.damageEnemySpy(sp, p.dmg);
+              this.vfx.burst(p.x, p.y, '#ffd166', 5, 70, 2.8);
               hitRival = true;
               break;
             }

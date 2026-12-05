@@ -377,6 +377,10 @@ export interface EnemyInstance {
   flankTargetRow?: number | null;
   chargeBuffTimer?: number;
   stunImmuneTimer?: number;
+  /** v3.3 Symmetric AI behavior role & patrol waypoint */
+  aiRole?: EnemyAiRole;
+  patrolTargetX?: number;
+  patrolTargetY?: number;
 }
 
 export type FogLevel = 0 | 1 | 2; // 0 = unexplored, 1 = scouted snapshot, 2 = live visible
@@ -459,6 +463,10 @@ export interface SpyUnit {
   deceived?: boolean;
   lifeTimer: number;
   phase: number;
+  /** v3.3 Enemy recon scout quadrant sweep & player-base sighting report timer */
+  scoutSearchIdx?: number;
+  reportTimer?: number;
+  spottedAlerted?: boolean;
 }
 
 export interface GuardHoundUnit {
@@ -906,6 +914,22 @@ export interface DevGeneratedMap {
   outpostCells: Array<{ row: number; col: number; label: string }>; // 3..4 guaranteed playable mid-map/flank outposts
   playerCampRows: number[]; // passable camp anchor rows near playerSpawn
   rivalCampRows: number[]; // passable camp anchor rows near rivalSpawn
+}
+
+// ==================== v3.3 Symmetric Fog-of-War AI Discovery & Recon Status ====================
+export type EnemyAiRole = 'garrison' | 'patrol' | 'assault' | 'raider';
+
+export type PlayerBaseReconStatus = 'hidden' | 'scout_spotted' | 'discovered';
+
+export interface MutualReconStatus {
+  enemyBaseDiscovered: boolean;
+  enemyCornerZh: string;
+  enemyCornerEn: string;
+  playerBaseStatus: PlayerBaseReconStatus;
+  aiDiscoveredPlayerBase: boolean;
+  aiMusterCountdownSec: number;
+  activeEnemyScoutsVisible: number;
+  graceRemainingSec: number;
 }
 
 // Re-export Steam Gold Master v3.0 types for unified engine/UI imports

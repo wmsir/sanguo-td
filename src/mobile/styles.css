@@ -7378,12 +7378,29 @@ body.colorblind-mode .boss-hud-bar {
   bottom: 76px;
 }
 
+/* Yield #pvp-raid-bar cleanly whenever active placement/attack-move targeting shows #placement-hint-bar */
+#stage-wrap.placement-active .pvp-raid-bar {
+  display: none;
+}
+
 #stage-wrap.army-bar-active.tutorial-active .placement-hint-bar.above-troop-bar {
   bottom: 116px;
 }
 
+#stage-wrap.army-bar-active .stage-toast {
+  bottom: 76px;
+}
+
+#stage-wrap:not(.army-bar-active):not(.placement-active):has(.pvp-raid-bar:not(.hidden)) .stage-toast {
+  bottom: 88px;
+}
+
 #stage-wrap.army-bar-active.placement-active .stage-toast {
   bottom: 114px;
+}
+
+#stage-wrap.army-bar-active:not(.placement-active):has(.pvp-raid-bar:not(.hidden)) .stage-toast {
+  bottom: 126px;
 }
 
 .mz-btn.enemy-unknown {
@@ -7439,7 +7456,127 @@ body.colorblind-mode .mab-btn.assault {
   #stage-wrap.army-bar-active .pvp-raid-bar.above-troop-bar {
     bottom: 72px;
   }
+  #stage-wrap.army-bar-active .stage-toast {
+    bottom: 72px;
+  }
+  #stage-wrap:not(.army-bar-active):not(.placement-active):has(.pvp-raid-bar:not(.hidden)) .stage-toast {
+    bottom: 82px;
+  }
   #stage-wrap.army-bar-active.placement-active .stage-toast {
-    bottom: 108px;
+    bottom: 114px;
+  }
+  #stage-wrap.army-bar-active:not(.placement-active):has(.pvp-raid-bar:not(.hidden)) .stage-toast {
+    bottom: 120px;
+  }
+}
+
+/* ==================== v3.3 Symmetric Mutual Recon Status Pill, Raid Fog Lock & Explore Accent ==================== */
+
+.recon-status-pill {
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recon-status-pill.hidden-safe {
+  border: 1px solid #5ee69f;
+  background: rgba(20, 74, 48, 0.72);
+  color: #c2ffe2;
+}
+
+.recon-status-pill.spotted {
+  border: 1px solid #ffd166;
+  background: rgba(138, 86, 16, 0.88);
+  color: #fff4c9;
+  animation: pulse-gold 0.9s infinite;
+}
+
+.recon-status-pill.mustering {
+  border: 1px solid #ff9454;
+  background: linear-gradient(90deg, rgba(154, 42, 22, 0.92), rgba(126, 62, 16, 0.92));
+  color: #fff2dc;
+  animation: pulse-gold 0.8s infinite;
+}
+
+.recon-status-pill.discovered {
+  border: 1px solid #ff6b6b;
+  background: rgba(138, 24, 22, 0.88);
+  color: #ffe0dc;
+}
+
+/* Compact #rival-bar & clean top-left vertical offsets when #recon-status-pill is active in 2D Dev Mode */
+#stage-wrap.dev-active .rival-bar {
+  padding: 3px 6px;
+  gap: 2px;
+}
+
+#stage-wrap.dev-active .rival-emotes .emote-btn {
+  padding: 1px 2px;
+  font-size: 8.5px;
+  line-height: 1.1;
+}
+
+#stage-wrap.dev-active .stage-top-left,
+#stage-wrap.dev-active .quick-skills,
+#stage-wrap.dev-active .spy-intel-card {
+  top: 84px;
+}
+
+.raid-fog-lock-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid #e0a94f;
+  background: linear-gradient(180deg, rgba(84, 54, 18, 0.94) 0%, rgba(44, 27, 10, 0.96) 100%);
+  color: #ffe7a8;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mab-btn.assault.exploring {
+  border-color: #4ee0cc;
+  background: linear-gradient(180deg, #165963 0%, #0b3038 100%);
+  color: #e2fffa;
+}
+
+body.colorblind-mode .recon-status-pill.hidden-safe {
+  border-color: #7dd3fc;
+  background: rgba(2, 102, 168, 0.78);
+  color: #e0f2fe;
+}
+
+body.colorblind-mode .recon-status-pill.mustering,
+body.colorblind-mode .recon-status-pill.discovered {
+  border-color: #ffd8a8;
+  background: rgba(194, 65, 12, 0.9);
+  color: #fff4e6;
+}
+
+@media (max-width: 760px) {
+  .recon-status-pill {
+    height: 15px;
+    font-size: 8.5px;
+  }
+  #stage-wrap.dev-active .stage-top-left,
+  #stage-wrap.dev-active .quick-skills,
+  #stage-wrap.dev-active .spy-intel-card {
+    top: 82px;
+  }
+  .raid-fog-lock-banner {
+    font-size: 9px;
+    padding: 2px 6px;
   }
 }

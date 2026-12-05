@@ -131,6 +131,7 @@ export class HudManager {
   private lastBossHudKey = '';
   private lastRadarMetaKey = '';
   private lastEnemyDiscoveredState: boolean | null = null;
+  private lastReconStatusKey = '';
   private lastRadarAlertKey = '';
   private lastSpyIntelKey = '';
   private lastStrategyKey = '';
@@ -244,6 +245,7 @@ export class HudManager {
   private elRivalPing = document.getElementById('rival-ping')!;
   private elRivalHpFill = document.getElementById('rival-hp-fill')!;
   private elRivalHpTxt = document.getElementById('rival-hp-txt')!;
+  private elReconStatusPill = document.getElementById('recon-status-pill')!;
   private elRivalEmotes = document.getElementById('rival-emotes')!;
   private elEmotePopup = document.getElementById('emote-popup')!;
 
@@ -344,6 +346,7 @@ export class HudManager {
   private elBtnDevShowcaseLaunch = document.getElementById('btn-dev-showcase-launch') as HTMLButtonElement;
   private elBtnAutoUpgrade = document.getElementById('btn-auto-upgrade') as HTMLButtonElement;
   private elPvpRaidBar = document.getElementById('pvp-raid-bar')!;
+  private elRaidFogLockBanner = document.getElementById('raid-fog-lock-banner')!;
   private elRaidLaneBtns = document.getElementById('raid-lane-btns')!;
   private elRaidEmoteBtns = document.getElementById('raid-emote-btns')!;
   private elTrialTimerPill = document.getElementById('trial-timer-pill')!;
@@ -2146,6 +2149,9 @@ export class HudManager {
         this.renderTitleShowcase();
         this.lastDevEraKey = '';
         this.lastRadarMetaKey = '';
+        this.lastReconStatusKey = '';
+        this.lastRaidLaneKey = '';
+        this.lastSquadKey = '';
         if (!this.elModalAchievements.classList.contains('hidden')) {
           this.renderAchievementsModal();
         }
@@ -4182,12 +4188,23 @@ export class HudManager {
       }
     }
 
-    // PvP Exact Lane Selector Active State
+    // PvP Exact Lane Selector Active State & 2D RTS Fog Discovery Raid Lock Notice
     const showRaidBar = isPvpMode(this.game.pvpMode) && this.activeTab === 'raids';
-    const raidLaneKey = showRaidBar ? `${this.game.pvpRaidLane}` : 'hidden';
+    const isRts2D = this.game.isRts2DMap();
+    const enLoc = getLocale() === 'en-US';
+    const raidFogLocked = showRaidBar && isRts2D && !this.game.enemyBaseDiscovered;
+    const raidLaneKey = showRaidBar
+      ? `${this.game.pvpRaidLane}|${raidFogLocked ? 1 : 0}|${enLoc ? 'en' : 'zh'}`
+      : 'hidden';
     if (raidLaneKey !== this.lastRaidLaneKey) {
       this.lastRaidLaneKey = raidLaneKey;
       this.elPvpRaidBar.classList.toggle('hidden', !showRaidBar);
+      this.elRaidFogLockBanner.classList.toggle('hidden', !raidFogLocked);
+      if (raidFogLocked) {
+        this.elRaidFogLockBanner.textContent = enLoc
+          ? '🧭 Enemy base hidden in fog — scout or march to discover it and unlock Raids!'
+          : '🧭 尚未探明敌营方位 · 请先派斥候/密探或率军探索迷雾，发现敌营后解锁奇袭派兵！';
+      }
       if (showRaidBar) {
         this.elRaidLaneBtns.querySelectorAll<HTMLButtonElement>('.raid-lane-btn').forEach((btn) => {
           btn.classList.toggle('active', Number(btn.dataset.lane) === this.game.pvpRaidLane);
@@ -4234,6 +4251,59 @@ export class HudManager {
       const rPct = Math.max(0, Math.min(100, (r.citadelHp / Math.max(1, r.citadelMaxHp)) * 100));
       this.elRivalHpFill.style.width = `${rPct}%`;
       this.elRivalHpTxt.textContent = String(Math.round(r.citadelHp));
+    }
+
+    // Mutual Recon Stealth / Alert Pill inside #rival-bar (2D RTS Development Mode only)
+    const showRecon = !this.isTitleVisible() && isPvpMode(this.game.pvpMode) && isRts2D;
+    this.elSpyIntelCard.classList.toggle('with-recon', showRecon);
+    if (!showRecon) {
+      if (this.lastReconStatusKey !== 'hidden') {
+        this.lastReconStatusKey = 'hidden';
+        this.elReconStatusPill.classList.add('hidden');
+      }
+    } else {
+      const st = this.game.getMutualReconStatus();
+      const graceInt = Math.ceil(st.graceRemainingSec);
+      const musterInt = Math.ceil(st.aiMusterCountdownSec);
+      const reconKey = `${st.playerBaseStatus}|${graceInt}|${musterInt}|${enLoc ? 'en' : 'zh'}`;
+      if (reconKey !== this.lastReconStatusKey) {
+        this.lastReconStatusKey = reconKey;
+        this.elReconStatusPill.classList.remove('hidden', 'recon-hidden', 'recon-scout', 'recon-mustering', 'recon-discovered');
+        if (st.playerBaseStatus === 'discovered') {
+          if (musterInt > 0) {
+            this.elReconStatusPill.classList.add('recon-mustering');
+            this.elReconStatusPill.textContent = t('recon.mustering', { sec: musterInt });
+            this.elReconStatusPill.title = enLoc
+              ? 'Your citadel was discovered! Enemy troops are mustering for a full assault.'
+              : '我方主城坐标已暴露！敌军正在集结兵马准备发起进攻，请速布防！';
+          } else {
+            this.elReconStatusPill.classList.add('recon-discovered');
+            this.elReconStatusPill.textContent = enLoc
+              ? `${t('recon.discovered')} · Under Attack`
+              : `${t('recon.discovered')} · 敌军来袭`;
+            this.elReconStatusPill.title = enLoc
+              ? 'Enemy knows your citadel position and is launching raids & assaults.'
+              : '敌方已锁定我营坐标，正持续发兵攻打与奇袭！';
+          }
+        } else if (st.playerBaseStatus === 'scout_spotted') {
+          this.elReconStatusPill.classList.add('recon-scout');
+          this.elReconStatusPill.textContent = enLoc
+            ? `${t('recon.scoutSpotted')} Intercept!`
+            : `${t('recon.scoutSpotted')} 快拦截`;
+          this.elReconStatusPill.title = enLoc
+            ? 'Enemy recon scout entered your vision! Intercept it within 2.4s to stay hidden.'
+            : '发现敌方轻骑斥候逼近我营！在 2.4 秒内击杀可赢赏金并保持我营隐蔽！';
+        } else {
+          this.elReconStatusPill.classList.add('recon-hidden');
+          this.elReconStatusPill.textContent =
+            graceInt > 0
+              ? `${t('recon.gracePeace')} ${graceInt}s`
+              : enLoc
+              ? `${t('recon.hidden')} · Concealed`
+              : `${t('recon.hidden')} · 敌未察觉`;
+          this.elReconStatusPill.title = t('recon.hiddenTip');
+        }
+      }
     }
 
     const em = this.game.activeEmoteBanner ? null : this.game.activeEmotePopup;
@@ -5171,7 +5241,8 @@ export class HudManager {
     }
     const en = getLocale() === 'en-US';
     const inspVisible = !this.elInspector.classList.contains('hidden');
-    const sig = `${isRts2D ? 1 : 0}|${en ? 'en' : 'zh'}|${inspVisible ? 1 : 0}|${this.game.attackMoveArmed ? 1 : 0}|${infCnt}:${cavCnt}|${selectedHeroes
+    const enemyFound = !isRts2D || this.game.enemyBaseDiscovered;
+    const sig = `${isRts2D ? 1 : 0}|${enemyFound ? 1 : 0}|${en ? 'en' : 'zh'}|${inspVisible ? 1 : 0}|${this.game.attackMoveArmed ? 1 : 0}|${infCnt}:${cavCnt}|${selectedHeroes
       .map((h) => `${h.uid}:${h.stance}:${h.rage >= 100 ? 1 : 0}`)
       .join(',')}`;
     if (sig === this.lastSquadKey) return;
@@ -5222,13 +5293,27 @@ export class HudManager {
     this.elBtnSqAmove.textContent = en ? '⚔ Move' : '⚔ 进军';
     this.elBtnSqDefend.classList.toggle('hidden', !isRts2D);
     this.elBtnSqDefend.textContent = en ? '🏯 Defend' : '🏯 回防';
+    this.elBtnSqAssault.classList.toggle('explore', isRts2D && !enemyFound);
     this.elBtnSqAssault.textContent = isRts2D
-      ? en
-        ? '🔥 Attack'
-        : '🔥 攻敌'
+      ? enemyFound
+        ? en
+          ? '🔥 Assault'
+          : '🔥 攻敌'
+        : en
+        ? '🧭 Explore Fog'
+        : '🧭 探雾'
       : en
       ? '⚔ Assault'
       : '⚔ 突击';
+    this.elBtnSqAssault.title = isRts2D
+      ? enemyFound
+        ? en
+          ? 'Assault discovered Enemy Base (X)'
+          : '率军直扑已探明敌军大营 (快捷键 X)'
+        : en
+        ? 'Enemy base hidden — march into unexplored fog to discover it (X)'
+        : '敌营尚未探明：率军向未知迷雾推进侦察 (快捷键 X)'
+      : '全组突击压进推营 (X)';
     this.elBtnSqGuard.textContent = en ? '🛡 Hold' : '🛡 固守';
     this.elBtnSqSkills.classList.toggle('hidden', selectedHeroes.length === 0);
     this.elBtnSqSkills.textContent = en ? '⚡ Ults' : '⚡ 齐放';

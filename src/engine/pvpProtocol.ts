@@ -485,6 +485,8 @@ export interface PeerStateSync {
   devMapSeed?: number;
   /** Optional v3.2 starting corner quadrant for Host/Guest spawn perspective */
   playerSpawnCorner?: SpawnCornerId;
+  /** Optional v3.3 symmetric fog-of-war flag indicating whether AI has scouted player's base */
+  aiDiscoveredPlayerBase?: boolean;
   /** Optional rival base layout snapshot for Development Mode Dual-Base P2P sync */
   baseSnapshot?: RivalBaseSnapshot;
 }
@@ -721,6 +723,8 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     (typeof obj.devMapSeed === 'number' && Number.isFinite(obj.devMapSeed));
   const validSpawnCorner =
     obj.playerSpawnCorner === undefined || isSpawnCornerId(obj.playerSpawnCorner);
+  const validAiDiscovered =
+    obj.aiDiscoveredPlayerBase === undefined || typeof obj.aiDiscoveredPlayerBase === 'boolean';
   const rawBaseSnapshot = obj.baseSnapshot;
   const validBaseSnapshot =
     rawBaseSnapshot === undefined ||
@@ -748,6 +752,7 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     validDevMapArchetype &&
     validDevMapSeed &&
     validSpawnCorner &&
+    validAiDiscovered &&
     validBaseSnapshot
   );
 }
@@ -822,6 +827,7 @@ export class PvpAiCommander {
   private fortressPushAccum = 0;
   private raidSeq = 1;
   private openingEmoteSent = false;
+  private playerBaseDiscovered = true;
   private raidCooldowns: Partial<Record<RaidUnitId, number>> = {};
   private incomingPressures: PendingAiRaidPressure[] = [];
   private queuedCommands: ClientCommand[] = [];
@@ -880,6 +886,7 @@ export class PvpAiCommander {
   }
 
   private applyModeInitialState(): void {
+    this.playerBaseDiscovered = this.modeVariant !== 'development';
     if (this.modeVariant === 'development') {
       this.grain = this.difficulty === 'hard' ? 145 : 125;
       this.iron = this.difficulty === 'hard' ? 32 : 22;
@@ -940,6 +947,25 @@ export class PvpAiCommander {
 
   isDefeated(): boolean {
     return this.citadelHp <= 0 || this.outcome === 'lost';
+  }
+
+  /**
+   * Symmetric fog-of-war gate for Development Mode: AI does NOT send offensive raids
+   * until its scouts physically discover the player's base (and after the 48s opening dev window).
+   */
+  setPlayerBaseDiscovered(discovered: boolean): void {
+    const next = Boolean(discovered);
+    if (!this.playerBaseDiscovered && next && this.modeVariant === 'development') {
+      this.raidDecisionTimer = Math.max(
+        this.raidDecisionTimer,
+        this.difficulty === 'hard' ? 4.5 : 6.5
+      );
+    }
+    this.playerBaseDiscovered = next;
+  }
+
+  isPlayerBaseDiscovered(): boolean {
+    return this.playerBaseDiscovered;
   }
 
   /**
@@ -1004,7 +1030,9 @@ export class PvpAiCommander {
       siegeScenarioId: this.siegeScenarioId,
       siegeHostRole: hostRole,
       devMapArchetype: this.devMapArchetype,
-      devMapSeed: this.devMapSeed
+      devMapSeed: this.devMapSeed,
+      aiDiscoveredPlayerBase:
+        this.modeVariant === 'development' ? this.playerBaseDiscovered : undefined
     };
   }
 
@@ -1144,6 +1172,10 @@ export class PvpAiCommander {
       return { commands: out, state: this.getState() };
     }
 
+    if (typeof playerState?.aiDiscoveredPlayerBase === 'boolean') {
+      this.setPlayerBaseDiscovered(playerState.aiDiscoveredPlayerBase);
+    }
+
     const isDev = this.modeVariant === 'development';
     const isHard = this.difficulty === 'hard';
     const paceMult = isHard ? (isDev ? 1.32 : 1.26) : isDev ? 1.08 : 1.0;
@@ -1215,8 +1247,10 @@ export class PvpAiCommander {
       this.activeEnemies = Math.max(0, this.activeEnemies - Math.min(gained, 1));
     }
 
-    // Slow fortress chip by AI's own counter-pushing barracks/heroes (gives urgency!)
-    if (this.elapsedSec > 28) {
+    const devRaidAllowed = !isDev || (this.playerBaseDiscovered && this.elapsedSec >= 48);
+
+    // Slow fortress chip by AI's own counter-pushing barracks/heroes (gives urgency once active!)
+    if (this.elapsedSec > 28 && devRaidAllowed) {
       const aiPushDps = (3.5 + this.heroCount * 1.4 + (this.techLevel - 1) * 3.0) * paceMult;
       this.fortressPushAccum += aiPushDps * dt;
       if (this.fortressPushAccum >= 12) {
@@ -1244,9 +1278,13 @@ export class PvpAiCommander {
       }
     }
 
-    // Timed Send-Raid AI decision loop
-    this.raidDecisionTimer -= dt;
-    if (this.raidDecisionTimer <= 0) {
+    // Timed Send-Raid AI decision loop (strictly gated in Development Mode until discovery & 48s)
+    if (!devRaidAllowed) {
+      this.raidDecisionTimer = Math.max(this.raidDecisionTimer, 4.0);
+    } else {
+      this.raidDecisionTimer -= dt;
+    }
+    if (devRaidAllowed && this.raidDecisionTimer <= 0) {
       const chosen = this.pickBestRaid();
       if (chosen) {
         const def = RAID_DEFS[chosen];

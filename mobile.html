@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v3.2 — 真2D沙盘大地图、随机未知出生方位、全军士兵名将统一指路攻防、古道渡桥流场寻路与24项功勋成就。"
+      content="烽火三国：阵防奇谋 手游触控版 v3.3 — 真实对称迷雾侦察攻防、山水手绘古战舆图美化、全军士兵名将统一指路与24项功勋成就。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -216,6 +216,10 @@
             <div class="rival-track"><div id="rival-hp-fill" class="rival-fill"></div></div>
             <span id="rival-hp-txt" class="rival-hp-num">1200</span>
           </div>
+          <!-- v3.3 Symmetric Mutual Recon Stealth / Alert Status Pill (2D RTS Development Mode only) -->
+          <div id="recon-status-pill" class="recon-status-pill hidden" role="status" aria-live="polite">
+            🛡 我营隐蔽
+          </div>
           <div id="rival-emotes" class="rival-emotes"></div>
         </aside>
 
@@ -317,7 +321,8 @@
 
         <!-- Floating PvP Raid Lane Picker + Military Order Emotes Strip (visible on ⚔奇袭 tab) -->
         <div id="pvp-raid-bar" class="pvp-raid-bar hidden" role="group" aria-label="奇袭选路与军令表情">
-          <div class="raid-lane-group" role="radiogroup" aria-label="奇袭路线">
+          <span id="raid-fog-lock-banner" class="raid-fog-lock-banner hidden" role="status">🧭 先探明敌营解锁奇袭</span>
+          <div id="raid-lane-group" class="raid-lane-group" role="radiogroup" aria-label="奇袭路线">
             <span class="rl-label">奇袭路线</span>
             <button class="lane-btn active" type="button" data-lane="-1">🎲随机</button>
             <button class="lane-btn" type="button" data-lane="0">1</button>
@@ -411,7 +416,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Achievements + Armory + Codex + Settings + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v3.2</span>
+              <span class="mobile-badge">📱 手游 v3.3</span>
               <h1 class="title-logo" data-i18n="app.title">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -830,7 +835,7 @@
               <div id="settings-about-card" class="settings-about-card">
                 <div class="about-top">
                   <strong data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</strong>
-                  <span class="about-ver-pill">v3.2.0 · Gold Master</span>
+                  <span class="about-ver-pill">v3.3.0 · Gold Master</span>
                 </div>
                 <div class="about-meta" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</div>
                 <div class="about-meta" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</div>

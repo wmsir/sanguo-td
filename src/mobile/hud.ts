@@ -151,6 +151,7 @@ export class MobileHudManager {
   private lastPlacementHintKey = '__dirty__';
   private lastTroopBarKey = '__dirty__';
   private lastMobileArmyKey = '__dirty__';
+  private lastReconStatusKey = '__dirty__';
   private spyIntelDismissedAt = -1;
   private lastAutoSiegeKey = '';
   private lastTutorialKey = '';
@@ -266,8 +267,11 @@ export class MobileHudManager {
   private elRivalPing = document.getElementById('rival-ping')!;
   private elRivalHpFill = document.getElementById('rival-hp-fill')!;
   private elRivalHpTxt = document.getElementById('rival-hp-txt')!;
+  private elReconStatusPill = document.getElementById('recon-status-pill')!;
   private elRivalEmotes = document.getElementById('rival-emotes')!;
   private elPvpRaidBar = document.getElementById('pvp-raid-bar')!;
+  private elRaidFogLockBanner = document.getElementById('raid-fog-lock-banner')!;
+  private elRaidLaneGroup = document.getElementById('raid-lane-group')!;
   private elRaidEmoteStrip = document.getElementById('raid-emote-strip')!;
   private elRaidLaneBtns = Array.from(
     document.querySelectorAll<HTMLButtonElement>('#pvp-raid-bar .lane-btn')
@@ -555,6 +559,8 @@ export class MobileHudManager {
       this.syncAchievementsBadge();
       this.buildDevMapPicker();
       this.lastDevEraKey = '';
+      this.lastReconStatusKey = '__dirty__';
+      this.lastMobileArmyKey = '__dirty__';
       if (!this.elModalAch.classList.contains('hidden')) {
         this.renderAchievementsModal();
       }
@@ -588,6 +594,8 @@ export class MobileHudManager {
       );
       this.elTroopCmdBar.classList.add('hidden');
       this.elMobileArmyBar.classList.add('hidden');
+      this.elReconStatusPill.classList.add('hidden');
+      this.elRaidFogLockBanner.classList.add('hidden');
       this.elPlacementHintBar.classList.add('hidden');
       this.elPlacementHintBar.classList.remove('above-troop-bar');
       this.elTutorialBar.classList.remove('above-troop-bar');
@@ -600,6 +608,7 @@ export class MobileHudManager {
       this.lastPlacementHintKey = '__dirty__';
       this.lastTroopBarKey = '__dirty__';
       this.lastMobileArmyKey = '__dirty__';
+      this.lastReconStatusKey = '__dirty__';
       this.lastZoomUiKey = '';
       this.spyIntelDismissedAt = -1;
       this.elQuickSkills.innerHTML = '';
@@ -1493,6 +1502,7 @@ export class MobileHudManager {
     this.lastSpyIntelKey = '__dirty__';
     this.lastTroopBarKey = '__dirty__';
     this.lastMobileArmyKey = '__dirty__';
+    this.lastReconStatusKey = '__dirty__';
     this.lastZoomUiKey = '';
     if (resetTab) {
       this.spyIntelDismissedAt = -1;
@@ -3658,6 +3668,7 @@ export class MobileHudManager {
     this.updateZoomToolbar();
     this.updateStrategyPill();
     this.updateSpyIntelCard();
+    this.updateReconStatusUi();
     this.updateTroopCmdBar();
     this.updateMobileArmyBar();
     this.updateTutorialHud();
@@ -3948,6 +3959,14 @@ export class MobileHudManager {
       ? `Selected: ${counts.heroes} Heroes · ${counts.allies} Soldiers`
       : `已选 ${counts.heroes}名将 · ${counts.allies}士兵`;
     this.elBtnMabAmove.classList.toggle('active', armed);
+    this.elBtnMabAssault.textContent = discovered
+      ? isEn
+        ? '🔥Attack'
+        : '🔥攻敌'
+      : isEn
+        ? '🧭Scout'
+        : '🧭探雾';
+    this.elBtnMabAssault.classList.toggle('exploring', !discovered);
     this.elBtnMabAssault.title = discovered
       ? isEn
         ? 'Assault discovered enemy citadel'
@@ -3955,6 +3974,76 @@ export class MobileHudManager {
       : isEn
         ? 'Advance into unexplored fog to find enemy camp'
         : '敌营未知，率军探索远方迷雾搜敌';
+  }
+
+  private updateReconStatusUi(): void {
+    const isRts2D =
+      !this.isTitleVisible() &&
+      this.game.outcome === 'playing' &&
+      this.game.isRts2DMap();
+
+    if (!isRts2D) {
+      if (!this.elReconStatusPill.classList.contains('hidden')) {
+        this.elReconStatusPill.classList.add('hidden');
+        this.elReconStatusPill.className = 'recon-status-pill hidden';
+      }
+      if (!this.elRaidFogLockBanner.classList.contains('hidden')) {
+        this.elRaidFogLockBanner.classList.add('hidden');
+        this.elRaidLaneGroup.classList.remove('hidden');
+      }
+      this.lastReconStatusKey = '__dirty__';
+      return;
+    }
+
+    const recon = this.game.getMutualReconStatus();
+    const isEn = getLocale() === 'en-US';
+    const graceSec = Math.ceil(recon.graceRemainingSec);
+    const musterSec = Math.ceil(recon.aiMusterCountdownSec);
+    const raidLocked = !recon.enemyBaseDiscovered;
+    const key = [
+      recon.playerBaseStatus,
+      recon.aiDiscoveredPlayerBase ? 1 : 0,
+      musterSec,
+      graceSec > 0 ? graceSec : 0,
+      raidLocked ? 1 : 0,
+      isEn ? 'en' : 'zh'
+    ].join('|');
+
+    if (key === this.lastReconStatusKey) return;
+    this.lastReconStatusKey = key;
+
+    // 1. Compact Mutual Recon Status Pill tucked cleanly inside #rival-bar
+    if (recon.playerBaseStatus === 'discovered' && musterSec > 0) {
+      this.elReconStatusPill.className = 'recon-status-pill mustering';
+      this.elReconStatusPill.textContent = isEn
+        ? `⚔ Muster ${musterSec}s`
+        : `⚔ 敌集结 ${musterSec}s`;
+      this.elReconStatusPill.title = t('recon.mustering', { sec: musterSec });
+    } else if (recon.playerBaseStatus === 'discovered') {
+      this.elReconStatusPill.className = 'recon-status-pill discovered';
+      this.elReconStatusPill.textContent = t('recon.discovered');
+      this.elReconStatusPill.title = t('recon.discovered');
+    } else if (recon.playerBaseStatus === 'scout_spotted') {
+      this.elReconStatusPill.className = 'recon-status-pill spotted';
+      this.elReconStatusPill.textContent = t('recon.scoutSpotted');
+      this.elReconStatusPill.title = t('recon.hiddenTip');
+    } else {
+      this.elReconStatusPill.className = 'recon-status-pill hidden-safe';
+      this.elReconStatusPill.textContent =
+        graceSec > 0
+          ? isEn
+            ? `🌾 Dev ${graceSec}s`
+            : `🌾 发育 ${graceSec}s`
+          : t('recon.hidden');
+      this.elReconStatusPill.title = t('recon.hiddenTip');
+    }
+
+    // 2. Symmetric Human Discovery Lock Banner inside #pvp-raid-bar
+    this.elRaidFogLockBanner.textContent = isEn
+      ? '🧭 Scout Enemy Base to Unlock Raids'
+      : '🧭 先探明敌营解锁奇袭';
+    this.elRaidFogLockBanner.classList.toggle('hidden', !raidLocked);
+    this.elRaidLaneGroup.classList.toggle('hidden', raidLocked);
   }
 
   private updateTroopCmdBar(): void {
@@ -4745,24 +4834,36 @@ export class MobileHudManager {
         this.elCardDeck.appendChild(card);
       }
     } else {
+      const fogLocked = this.game.isRts2DMap() && !this.game.enemyBaseDiscovered;
+      const isEn = getLocale() === 'en-US';
       for (const r of RAID_LIST) {
         const check = this.game.canSendRaid(r.id);
         const imgPath = r.iconKey.startsWith('boss_')
           ? `${base}assets/bosses/${r.iconKey}.png`
           : `${base}assets/units/${r.iconKey}.png`;
+        const lockText = !check.ok
+          ? fogLocked
+            ? isEn
+              ? '🧭 Unfound'
+              : '🧭 待探敌营'
+            : check.reason
+          : undefined;
         const card = this.createCardElement(
           imgPath,
           r.shortName,
           r.incomeBadge,
           `${r.grainCost}粮 ${r.ironCost}铁`,
           false,
-          check.ok ? undefined : check.reason,
+          lockText,
           () => {
             this.game.sendRaid(r.id);
             this.lastDeckKey = '';
           },
           () => undefined
         );
+        if (fogLocked && check.reason) {
+          card.title = check.reason;
+        }
         card.classList.add('raid-card');
         this.elCardDeck.appendChild(card);
       }

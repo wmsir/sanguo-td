@@ -706,7 +706,7 @@ export function renderGame(
   // ==================== SCREEN SPACE (anchored to 1280x560 viewport) ====================
 
   // 10. Map-Specific Atmospheric Sunbeams, Biome Ambiance Particles & Vignette (scaled by RenderQuality)
-  drawAtmosphere(ctx, timeSec, game.cameraX, game.selectedMapTheme, lowPower, prefs.quality);
+  drawAtmosphere(ctx, timeSec, game.cameraX, game.cameraY, game.selectedMapTheme, lowPower, prefs.quality);
 
   // 10b. Battlefield Scroll Edge Indicators & Offscreen Threat Arrows
   drawEdgePanHints(ctx, game, timeSec, prefs.colorblindMode);
@@ -1274,6 +1274,850 @@ function drawTutorialHighlights(ctx: CanvasRenderingContext2D, game: GameEngine,
   ctx.restore();
 }
 
+const paintedTerrainDecorCache = new Map<string, HTMLCanvasElement>();
+
+/**
+ * Traces a seamless organic polygon for a playable special-terrain cell (`water`, `grass_oil`, `highland`).
+ * Adjacent matching tiles overlap `+4px` to eliminate boxy tile seams, while exposed borders touching
+ * different terrain curve smoothly with rounded corners and seeded hand-drawn organic undulation.
+ */
+function traceFusedPlayableCellPath(
+  ctx: CanvasRenderingContext2D,
+  r: number,
+  c: number,
+  matchFn: (nr: number, nc: number) => boolean,
+  seed: number,
+  expandPx = 0
+): void {
+  const upSame = matchFn(r - 1, c);
+  const downSame = matchFn(r + 1, c);
+  const leftSame = matchFn(r, c - 1);
+  const rightSame = matchFn(r, c + 1);
+
+  const rawX0 = GRID_X + c * CELL_W;
+  const rawX1 = rawX0 + CELL_W;
+  const rawY0 = GRID_Y + r * CELL_H;
+  const rawY1 = rawY0 + CELL_H;
+
+  const x0 = rawX0 - (leftSame ? 4 : expandPx);
+  const x1 = rawX1 + (rightSame ? 4 : expandPx);
+  const y0 = rawY0 - (upSame ? 4 : expandPx);
+  const y1 = rawY1 + (downSame ? 4 : expandPx);
+
+  const crTL = !upSame && !leftSame ? 20 : 0;
+  const crTR = !upSame && !rightSame ? 20 : 0;
+  const crBR = !downSame && !rightSame ? 20 : 0;
+  const crBL = !downSame && !leftSame ? 20 : 0;
+
+  const wTop = (cellNoise(r, c, 811, seed) - 0.5) * 9;
+  const wBot = (cellNoise(r, c, 823, seed) - 0.5) * 9;
+  const wLeft = (cellNoise(r, c, 839, seed) - 0.5) * 9;
+  const wRight = (cellNoise(r, c, 853, seed) - 0.5) * 9;
+  const midX = (x0 + x1) * 0.5;
+  const midY = (y0 + y1) * 0.5;
+
+  ctx.beginPath();
+  ctx.moveTo(x0 + crTL, y0);
+  if (upSame) ctx.lineTo(x1 - crTR, y0);
+  else ctx.quadraticCurveTo(midX, y0 + wTop - 2, x1 - crTR, y0);
+  if (crTR > 0) ctx.quadraticCurveTo(x1, y0, x1, y0 + crTR);
+
+  if (rightSame) ctx.lineTo(x1, y1 - crBR);
+  else ctx.quadraticCurveTo(x1 + wRight + 2, midY, x1, y1 - crBR);
+  if (crBR > 0) ctx.quadraticCurveTo(x1, y1, x1 - crBR, y1);
+
+  if (downSame) ctx.lineTo(x0 + crBL, y1);
+  else ctx.quadraticCurveTo(midX, y1 + wBot + 2, x0 + crBL, y1);
+  if (crBL > 0) ctx.quadraticCurveTo(x0, y1, x0, y1 - crBL);
+
+  if (leftSame) ctx.lineTo(x0, y0 + crTL);
+  else ctx.quadraticCurveTo(x0 + wLeft - 2, midY, x0, y0 + crTL);
+  if (crTL > 0) ctx.quadraticCurveTo(x0, y0, x0 + crTL, y0);
+  ctx.closePath();
+}
+
+function drawAutumnMapleTree(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  seedVal: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  // Soft cast shadow
+  ctx.fillStyle = 'rgba(14, 7, 5, 0.36)';
+  ctx.beginPath();
+  ctx.ellipse(3.2, 2.2, 10.2, 4.2, -0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Slender dark bark trunk & twin fork
+  ctx.strokeStyle = '#382016';
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 1);
+  ctx.lineTo(0, -8);
+  ctx.lineTo(-3.5, -13);
+  ctx.moveTo(0, -8);
+  ctx.lineTo(3.2, -12.5);
+  ctx.stroke();
+
+  // Warm layered Three Kingdoms autumn crimson & burnished-gold maple puffs
+  const isGold = seedVal > 0.62;
+  const darkCol = isGold ? '#8f4412' : '#781918';
+  const midCol = isGold ? '#c96f1c' : '#b42c24';
+  const hiCol = isGold ? '#f0b648' : '#e05b3a';
+
+  const puffs = [
+    { px: -5.5, py: -11, rx: 6.4, ry: 4.8, col: darkCol },
+    { px: 5.2, py: -10.5, rx: 6.0, ry: 4.5, col: darkCol },
+    { px: 0, py: -13.5, rx: 7.4, ry: 5.5, col: midCol },
+    { px: -3.2, py: -15.5, rx: 5.2, ry: 3.8, col: hiCol },
+    { px: 2.8, py: -14.8, rx: 4.5, ry: 3.4, col: midCol }
+  ];
+  for (const p of puffs) {
+    ctx.fillStyle = p.col;
+    ctx.beginPath();
+    ctx.ellipse(p.px, p.py, p.rx, p.ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Sunlit upper-left maple leaf glint
+  ctx.fillStyle = 'rgba(255, 226, 148, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(-3.5, -16.8, 3.4, 2.0, -0.25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawWeepingWillowOrBamboo(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  seedVal: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = 'rgba(8, 16, 12, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(2.5, 2, 9.5, 3.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (seedVal > 0.45) {
+    // Graceful riverbank weeping willow (`江畔垂柳`)
+    ctx.strokeStyle = '#3b2c1d';
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.quadraticCurveTo(1.5, -7, -1, -13);
+    ctx.stroke();
+
+    // Soft jade willow crown
+    ctx.fillStyle = '#2d5e3b';
+    ctx.beginPath();
+    ctx.ellipse(0, -14.5, 8.8, 5.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4f8b56';
+    ctx.beginPath();
+    ctx.ellipse(-2.2, -16.5, 5.8, 3.4, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Drooping emerald willow fronds
+    ctx.strokeStyle = 'rgba(116, 178, 108, 0.78)';
+    ctx.lineWidth = 1.05;
+    for (let i = -3; i <= 3; i++) {
+      const fx = i * 2.5;
+      const len = 8.5 + (3 - Math.abs(i)) * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(fx, -13);
+      ctx.quadraticCurveTo(fx + i * 0.65, -13 + len * 0.55, fx + i * 0.9, -13 + len);
+      ctx.stroke();
+    }
+  } else {
+    // Slender ink-emerald Yangtze bamboo cluster (`江南修竹`)
+    const culms = [
+      { ox: -3.5, h: 17, lean: -2.2 },
+      { ox: 0.2, h: 21, lean: 0.8 },
+      { ox: 3.6, h: 15, lean: 2.4 }
+    ];
+    for (const c of culms) {
+      ctx.strokeStyle = '#34663c';
+      ctx.lineWidth = 1.55;
+      ctx.beginPath();
+      ctx.moveTo(c.ox, 1);
+      ctx.quadraticCurveTo(c.ox + c.lean * 0.5, -c.h * 0.55, c.ox + c.lean, -c.h);
+      ctx.stroke();
+
+      // Delicate bamboo leaf tufts at upper nodes
+      ctx.fillStyle = '#5ca158';
+      for (const frac of [0.68, 0.94]) {
+        const lx = c.ox + c.lean * frac;
+        const ly = -c.h * frac;
+        ctx.beginPath();
+        ctx.ellipse(lx - 3, ly, 3.6, 1.15, -0.35, 0, Math.PI * 2);
+        ctx.ellipse(lx + 3, ly + 0.8, 3.4, 1.1, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function drawSteppeScrubAndCairn(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  seedVal: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = 'rgba(14, 10, 6, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(2, 1.8, 8.2, 3.4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (seedVal > 0.48) {
+    // Weathered stacked loess trail cairn (`关隘石垒`)
+    const stones = [
+      { sx: -2.5, sy: -1.5, rx: 4.5, ry: 2.6, col: '#7a6c58' },
+      { sx: 3.0, sy: -1.0, rx: 3.8, ry: 2.3, col: '#615545' },
+      { sx: 0.2, sy: -4.4, rx: 3.5, ry: 2.2, col: '#9c8b70' },
+      { sx: 0.0, sy: -7.2, rx: 2.2, ry: 1.5, col: '#bca98a' }
+    ];
+    for (const s of stones) {
+      ctx.fillStyle = s.col;
+      ctx.beginPath();
+      ctx.ellipse(s.sx, s.sy, s.rx, s.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // Wind-swept golden-olive steppe scrub brush
+  ctx.strokeStyle = seedVal > 0.5 ? '#8f8448' : '#73763e';
+  ctx.lineWidth = 1.25;
+  ctx.lineCap = 'round';
+  for (let i = -2; i <= 2; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * 1.6, 0);
+    ctx.quadraticCurveTo(i * 2.5 + 1.5, -5, i * 3.4 + 2.6, -8.5 + Math.abs(i));
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawGnarledCypressTree(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  seedVal: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = 'rgba(8, 10, 8, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(3, 2, 10, 4.2, -0.08, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Twisted antique bark trunk
+  const flip = seedVal > 0.5 ? 1 : -1;
+  ctx.strokeStyle = '#3b281c';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 1);
+  ctx.quadraticCurveTo(flip * 3.5, -6, -flip * 1.5, -14);
+  ctx.stroke();
+
+  // Sculpted ink-jade shan-shui cypress pads (`古柏云冠`)
+  const pads = [
+    { px: flip * 5.2, py: -9.5, rx: 6.2, ry: 2.9, col: '#173828' },
+    { px: -flip * 5.4, py: -12.8, rx: 6.6, ry: 3.1, col: '#1f4934' },
+    { px: flip * 1.2, py: -16.8, rx: 7.0, ry: 3.2, col: '#2c6143' },
+    { px: -flip * 1.2, py: -18.2, rx: 4.5, ry: 2.1, col: '#4a8559' }
+  ];
+  for (const p of pads) {
+    ctx.fillStyle = p.col;
+    ctx.beginPath();
+    ctx.ellipse(p.px, p.py, p.rx, p.ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawLilyPadCluster(ctx: CanvasRenderingContext2D, x: number, y: number, seedVal: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  const pads = [
+    { px: -4, py: 0, r: 3.8, a: seedVal * 6 },
+    { px: 4.2, py: 1.8, r: 3.0, a: seedVal * 6 + 2.1 }
+  ];
+  for (const p of pads) {
+    ctx.fillStyle = 'rgba(54, 118, 66, 0.72)';
+    ctx.beginPath();
+    ctx.moveTo(p.px, p.py);
+    ctx.arc(p.px, p.py, p.r, p.a + 0.35, p.a + Math.PI * 2 - 0.35);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (seedVal > 0.6) {
+    ctx.fillStyle = 'rgba(252, 224, 228, 0.85)';
+    ctx.beginPath();
+    ctx.arc(-2.5, -0.6, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawWildflowerAndGrassTuft(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  seedVal: number,
+  mapTheme: string
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.strokeStyle = mapTheme === 'loess_pass' ? 'rgba(136, 128, 62, 0.72)' : 'rgba(78, 118, 56, 0.74)';
+  ctx.lineWidth = 1.1;
+  ctx.lineCap = 'round';
+  for (let i = -2; i <= 2; i++) {
+    const h = 4.5 + ((Math.abs(i) * 2 + Math.floor(seedVal * 9)) % 4);
+    ctx.beginPath();
+    ctx.moveTo(i * 1.4, 0);
+    ctx.quadraticCurveTo(i * 1.9 + 0.8, -h * 0.55, i * 2.5 + 1.4, -h);
+    ctx.stroke();
+  }
+  if (seedVal > 0.52) {
+    ctx.fillStyle =
+      mapTheme === 'mountain_valley'
+        ? 'rgba(242, 134, 78, 0.82)'
+        : mapTheme === 'yangtze_river'
+        ? 'rgba(248, 242, 206, 0.82)'
+        : 'rgba(245, 214, 112, 0.8)';
+    ctx.beginPath();
+    ctx.arc(-2.2, -5.2, 1.25, 0, Math.PI * 2);
+    ctx.arc(2.6, -4.4, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawBiomeAccentTree(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  seedVal: number,
+  mapTheme: string
+): void {
+  if (mapTheme === 'mountain_valley') {
+    if (seedVal > 0.34) drawAutumnMapleTree(ctx, x, y, scale, seedVal);
+    else drawMiniaturePineTree(ctx, x, y, scale, seedVal);
+  } else if (mapTheme === 'yangtze_river') {
+    if (seedVal > 0.38) drawWeepingWillowOrBamboo(ctx, x, y, scale, seedVal);
+    else drawMiniaturePineTree(ctx, x, y, scale, seedVal);
+  } else if (mapTheme === 'loess_pass') {
+    if (seedVal > 0.52) drawSteppeScrubAndCairn(ctx, x, y, scale, seedVal);
+    else drawGnarledCypressTree(ctx, x, y, scale * 0.92, seedVal);
+  } else {
+    if (seedVal > 0.36) drawGnarledCypressTree(ctx, x, y, scale, seedVal);
+    else drawMiniaturePineTree(ctx, x, y, scale, seedVal);
+  }
+}
+
+/**
+ * Offscreen-cached museum-grade painted Three Kingdoms cartography layer (`Total War × ROTK XIV` feel).
+ * Baked once per `(mapSeed, mapTheme, gridRows, gridCols, quality, tileSig)` so live gameplay pays ~0.1ms/frame:
+ * - Soft warm sepia-gold topographic elevation contour rings (`山川等高线`)
+ * - Seamless fused watercolor rivers/lakes & golden sandy shoreline embankments (ZERO boxy tile seams!)
+ * - Seamless fused golden-amber dry oil-grass meadows with wind-swept grass strokes
+ * - Seamless stepped ancient stone & earthen highland terraces with sunlit NW bevels & mossy corner stones
+ * - Biome-matched flora & roadside micro-props strictly tucked along borders/margins so unit silhouettes stay crisp!
+ */
+function getPaintedTerrainDecorCanvas(
+  game: GameEngine,
+  quality: EffectiveRenderQuality
+): HTMLCanvasElement {
+  const gridRows = getGridRows(game);
+  const gridCols = game.gridCols;
+  const worldW = getWorldW(game);
+  const worldH = getWorldH(game);
+  const devMap = getActiveDevMap(game);
+  const seed = devMap?.seed ?? 7731;
+  const mapTheme = game.selectedMapTheme;
+  const waterImg = assets.get('terrain_water');
+  const oilImg = assets.get('terrain_oilgrass');
+  const highlandImg = assets.get('terrain_highland');
+
+  let sig = `${waterImg ? 1 : 0}${oilImg ? 1 : 0}${highlandImg ? 1 : 0}`;
+  for (let r = 0; r < gridRows; r++) {
+    for (let c = 0; c < gridCols; c++) {
+      const t = game.tiles[r]?.[c];
+      if (!t) {
+        sig += '.';
+      } else if (t.playable === false) {
+        sig += t.voidKind === 'deep_water' ? 'D' : t.voidKind === 'ravine' ? 'V' : 'C';
+      } else {
+        const ch =
+          t.terrain === 'water'
+            ? t.hasBridge
+              ? 'B'
+              : 'W'
+            : t.terrain === 'grass_oil'
+            ? 'O'
+            : t.terrain === 'highland'
+            ? 'H'
+            : t.terrain === 'mountain'
+            ? 'M'
+            : 'P';
+        sig += ch;
+      }
+    }
+  }
+
+  const key = `${seed}|${mapTheme}|${gridRows}x${gridCols}|${worldW}x${worldH}|${quality}|${devMap?.roads.length ?? 0}|${sig}`;
+  const cached = paintedTerrainDecorCache.get(key);
+  if (cached) return cached;
+
+  const off = document.createElement('canvas');
+  off.width = worldW;
+  off.height = worldH;
+  const octx = off.getContext('2d')!;
+
+  const isWaterLike = (r: number, c: number): boolean => {
+    if (r < 0 || r >= gridRows || c < 0 || c >= gridCols) return false;
+    const t = game.tiles[r]?.[c];
+    if (!t) return false;
+    return t.terrain === 'water' || (t.playable === false && t.voidKind === 'deep_water');
+  };
+  const isPlayableWater = (r: number, c: number): boolean => {
+    if (r < 0 || r >= gridRows || c < 0 || c >= gridCols) return false;
+    const t = game.tiles[r]?.[c];
+    return Boolean(t && t.playable !== false && t.terrain === 'water');
+  };
+  const isOilGrass = (r: number, c: number): boolean => {
+    if (r < 0 || r >= gridRows || c < 0 || c >= gridCols) return false;
+    const t = game.tiles[r]?.[c];
+    return Boolean(t && t.playable !== false && t.terrain === 'grass_oil');
+  };
+  const isHighland = (r: number, c: number): boolean => {
+    if (r < 0 || r >= gridRows || c < 0 || c >= gridCols) return false;
+    const t = game.tiles[r]?.[c];
+    return Boolean(t && t.playable !== false && t.terrain === 'highland');
+  };
+  const isElevationSource = (r: number, c: number): boolean => {
+    if (r < 0 || r >= gridRows || c < 0 || c >= gridCols) return false;
+    const t = game.tiles[r]?.[c];
+    if (!t) return false;
+    return t.terrain === 'mountain' || t.terrain === 'highland' || (t.playable === false && t.voidKind === 'cliff');
+  };
+
+  // LAYER 1: Soft Painterly Biome Earth Pockets (breaks up large-continent panorama uniformity organically)
+  if (quality !== 'medium') {
+    octx.save();
+    for (let r = 0; r < gridRows; r += 2) {
+      for (let c = 0; c < gridCols; c += 2) {
+        const t = game.tiles[r]?.[c];
+        if (!t || t.playable === false || t.terrain === 'water') continue;
+        const h = cellNoise(r, c, 901, seed);
+        if (h < 0.35) continue;
+        const cx = GRID_X + (c + 0.5 + (h - 0.5) * 0.7) * CELL_W;
+        const cy = GRID_Y + (r + 0.5 + (cellNoise(r, c, 907, seed) - 0.5) * 0.7) * CELL_H;
+        const rad = CELL_W * (0.95 + h * 0.55);
+        const tint =
+          mapTheme === 'mountain_valley'
+            ? h > 0.68
+              ? 'rgba(182, 114, 52, 0.06)'
+              : 'rgba(72, 92, 54, 0.055)'
+            : mapTheme === 'yangtze_river'
+            ? h > 0.68
+              ? 'rgba(76, 128, 72, 0.065)'
+              : 'rgba(184, 162, 108, 0.055)'
+            : mapTheme === 'frontier_bastion'
+            ? h > 0.68
+              ? 'rgba(84, 124, 62, 0.06)'
+              : 'rgba(196, 174, 114, 0.05)'
+            : h > 0.68
+            ? 'rgba(198, 158, 92, 0.065)'
+            : 'rgba(112, 94, 56, 0.055)';
+        const wg = octx.createRadialGradient(cx, cy, 8, cx, cy, rad);
+        wg.addColorStop(0, tint);
+        wg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        octx.fillStyle = wg;
+        octx.beginPath();
+        octx.ellipse(cx, cy, rad, rad * 0.72, (h - 0.5) * 0.8, 0, Math.PI * 2);
+        octx.fill();
+      }
+    }
+    octx.restore();
+  }
+
+  // LAYER 2: Painterly Topographic Elevation Contour Lines (`山川等高线`) radiating softly around hills/cliffs
+  octx.save();
+  const contourRings = quality === 'medium' ? 1 : quality === 'high' ? 2 : 3;
+  for (let r = 0; r < gridRows; r++) {
+    for (let c = 0; c < gridCols; c++) {
+      if (!isElevationSource(r, c)) continue;
+      // Only trace outer contour rings around cells that border lower playable terrain
+      const touchesPlayablePlain =
+        !isElevationSource(r - 1, c) ||
+        !isElevationSource(r + 1, c) ||
+        !isElevationSource(r, c - 1) ||
+        !isElevationSource(r, c + 1);
+      if (!touchesPlayablePlain) continue;
+
+      const cx = GRID_X + (c + 0.5) * CELL_W;
+      const cy = GRID_Y + (r + 0.5) * CELL_H;
+      const rot = (cellNoise(r, c, 919, seed) - 0.5) * 0.65;
+      for (let k = 0; k < contourRings; k++) {
+        const rx = CELL_W * (0.64 + k * 0.24) + (cellNoise(r, c, 925 + k, seed) - 0.5) * 10;
+        const ry = CELL_H * (0.62 + k * 0.23) + (cellNoise(r, c, 935 + k, seed) - 0.5) * 8;
+        const alpha = (0.145 - k * 0.032) * (quality === 'medium' ? 0.72 : 1);
+        octx.strokeStyle = `rgba(228, 198, 142, ${alpha})`;
+        octx.lineWidth = k === 0 ? 1.15 : 0.85;
+        octx.beginPath();
+        const segs = 14;
+        for (let s = 0; s <= segs; s++) {
+          const ang = (s / segs) * Math.PI * 2;
+          const wobble = 1 + Math.sin(ang * 3 + seed + r * 2.1 + c * 1.7 + k) * 0.085;
+          const lx = Math.cos(ang) * rx * wobble;
+          const ly = Math.sin(ang) * ry * wobble;
+          const px = cx + lx * Math.cos(rot) - ly * Math.sin(rot);
+          const py = cy + lx * Math.sin(rot) + ly * Math.cos(rot);
+          if (s === 0) octx.moveTo(px, py);
+          else octx.lineTo(px, py);
+        }
+        octx.closePath();
+        octx.stroke();
+      }
+    }
+  }
+  octx.restore();
+
+  // LAYER 3: Seamless Fused Playable Water & Sunlit Organic Sandy Shorelines (ZERO boxy seams!)
+  const waterCells: Array<{ r: number; c: number }> = [];
+  for (let r = 0; r < gridRows; r++) {
+    for (let c = 0; c < gridCols; c++) {
+      if (isPlayableWater(r, c)) waterCells.push({ r, c });
+    }
+  }
+  if (waterCells.length > 0) {
+    // Pass 3a: Outer warm sunlit sandy embankment + damp shoreline silt strictly along dry-land edges
+    for (const wc of waterCells) {
+      octx.save();
+      traceFusedPlayableCellPath(octx, wc.r, wc.c, isWaterLike, seed, 9);
+      octx.fillStyle = 'rgba(202, 172, 120, 0.42)';
+      octx.fill();
+      traceFusedPlayableCellPath(octx, wc.r, wc.c, isWaterLike, seed, 3.5);
+      octx.fillStyle = 'rgba(92, 74, 46, 0.48)';
+      octx.fill();
+      octx.restore();
+    }
+
+    // Pass 3b: Seamless fused turquoise-emerald watercolor water interior
+    for (const wc of waterCells) {
+      const x = GRID_X + wc.c * CELL_W;
+      const y = GRID_Y + wc.r * CELL_H;
+      octx.save();
+      traceFusedPlayableCellPath(octx, wc.r, wc.c, isWaterLike, seed, 0.5);
+      octx.clip();
+
+      const wg = octx.createLinearGradient(x, y, x + CELL_W, y + CELL_H);
+      wg.addColorStop(0, '#1c6b82');
+      wg.addColorStop(0.5, '#258296');
+      wg.addColorStop(1, '#145168');
+      octx.fillStyle = wg;
+      octx.fillRect(x - 10, y - 10, CELL_W + 20, CELL_H + 20);
+
+      if (waterImg) {
+        octx.globalAlpha = 0.56;
+        octx.drawImage(waterImg, x - 4, y - 4, CELL_W + 8, CELL_H + 8);
+        octx.globalAlpha = 1;
+      }
+
+      // Soft sunlit turquoise shallow-water coastal halo along dry banks
+      const dryTop = !isWaterLike(wc.r - 1, wc.c);
+      const dryBot = !isWaterLike(wc.r + 1, wc.c);
+      const dryLeft = !isWaterLike(wc.r, wc.c - 1);
+      const dryRight = !isWaterLike(wc.r, wc.c + 1);
+      octx.strokeStyle = 'rgba(148, 224, 226, 0.28)';
+      octx.lineWidth = 7;
+      if (dryTop || dryBot || dryLeft || dryRight) {
+        traceFusedPlayableCellPath(octx, wc.r, wc.c, isWaterLike, seed, -2);
+        octx.stroke();
+      }
+      octx.restore();
+    }
+
+    // Pass 3c: Riverside reeds, small bank pebbles & occasional lily pads strictly on dry-land edges
+    for (const wc of waterCells) {
+      const tile = game.tiles[wc.r]?.[wc.c];
+      if (tile?.hasBridge) continue;
+      const x = GRID_X + wc.c * CELL_W;
+      const y = GRID_Y + wc.r * CELL_H;
+      const dryEdges: Array<{ ex: number; ey: number; horiz: boolean }> = [];
+      if (!isWaterLike(wc.r - 1, wc.c)) dryEdges.push({ ex: x, ey: y + 2, horiz: true });
+      if (!isWaterLike(wc.r + 1, wc.c)) dryEdges.push({ ex: x, ey: y + CELL_H - 2, horiz: true });
+      if (!isWaterLike(wc.r, wc.c - 1)) dryEdges.push({ ex: x + 2, ey: y, horiz: false });
+      if (!isWaterLike(wc.r, wc.c + 1)) dryEdges.push({ ex: x + CELL_W - 2, ey: y, horiz: false });
+
+      const edgeProps = quality === 'medium' ? 1 : 2;
+      for (let ei = 0; ei < dryEdges.length; ei++) {
+        const edge = dryEdges[ei];
+        for (let k = 0; k < edgeProps; k++) {
+          const sv = cellNoise(wc.r, wc.c, 950 + ei * 11 + k, seed);
+          const frac = 0.22 + k * 0.52 + (sv - 0.5) * 0.14;
+          const px = edge.horiz ? edge.ex + frac * CELL_W : edge.ex + (sv - 0.5) * 6;
+          const py = edge.horiz ? edge.ey + (sv - 0.5) * 5 : edge.ey + frac * CELL_H;
+          if (sv > 0.42) drawReedTuft(octx, px, py, sv);
+          else drawTalusRockCluster(octx, px, py, sv * 0.55, false);
+        }
+      }
+
+      if (quality !== 'medium') {
+        const lv = cellNoise(wc.r, wc.c, 991, seed);
+        if (lv > 0.64 && dryEdges.length > 0) {
+          drawLilyPadCluster(
+            octx,
+            x + 18 + lv * (CELL_W - 36),
+            y + 18 + cellNoise(wc.r, wc.c, 997, seed) * (CELL_H - 36),
+            lv
+          );
+        }
+      }
+    }
+  }
+
+  // LAYER 4: Seamless Organic Dry Oil-Grass Meadows (`油草地`) with wind-bent golden grass strokes!
+  const oilCells: Array<{ r: number; c: number }> = [];
+  for (let r = 0; r < gridRows; r++) {
+    for (let c = 0; c < gridCols; c++) {
+      if (isOilGrass(r, c)) oilCells.push({ r, c });
+    }
+  }
+  if (oilCells.length > 0) {
+    // Soft feathered outer golden-olive grass verge
+    for (const oc of oilCells) {
+      octx.save();
+      traceFusedPlayableCellPath(octx, oc.r, oc.c, isOilGrass, seed, 6);
+      octx.fillStyle = 'rgba(154, 142, 54, 0.24)';
+      octx.fill();
+      octx.restore();
+    }
+    // Fused oil-grass meadow interior + hand-painted wind-bent amber grass blades
+    const grassCount = quality === 'medium' ? 4 : quality === 'high' ? 9 : 14;
+    for (const oc of oilCells) {
+      const x = GRID_X + oc.c * CELL_W;
+      const y = GRID_Y + oc.r * CELL_H;
+      octx.save();
+      traceFusedPlayableCellPath(octx, oc.r, oc.c, isOilGrass, seed, 0.5);
+      octx.clip();
+
+      const og = octx.createLinearGradient(x, y, x + CELL_W, y + CELL_H);
+      og.addColorStop(0, 'rgba(164, 148, 54, 0.52)');
+      og.addColorStop(0.5, 'rgba(134, 122, 42, 0.58)');
+      og.addColorStop(1, 'rgba(98, 92, 34, 0.56)');
+      octx.fillStyle = og;
+      octx.fillRect(x - 8, y - 8, CELL_W + 16, CELL_H + 16);
+
+      if (oilImg) {
+        octx.globalAlpha = 0.68;
+        octx.drawImage(oilImg, x - 3, y - 3, CELL_W + 6, CELL_H + 6);
+        octx.globalAlpha = 1;
+      }
+
+      // Wind-swept golden-amber dry grass strokes leaning naturally toward SE
+      octx.lineCap = 'round';
+      for (let g = 0; g < grassCount; g++) {
+        const gx = x + 10 + cellNoise(oc.r, oc.c, 1020 + g, seed) * (CELL_W - 20);
+        const gy = y + 14 + cellNoise(oc.r, oc.c, 1060 + g, seed) * (CELL_H - 22);
+        const gh = 6.5 + cellNoise(oc.r, oc.c, 1100 + g, seed) * 5.5;
+        octx.strokeStyle = g % 3 === 0 ? 'rgba(232, 208, 108, 0.58)' : 'rgba(168, 146, 56, 0.55)';
+        octx.lineWidth = g % 3 === 0 ? 1.25 : 1.0;
+        octx.beginPath();
+        octx.moveTo(gx, gy);
+        octx.quadraticCurveTo(gx + 2.5, gy - gh * 0.55, gx + 5.2, gy - gh);
+        octx.stroke();
+      }
+      octx.restore();
+    }
+  }
+
+  // LAYER 5: Seamless Stepped Ancient Stone & Earthen Highlands (`阶梯石高台`)
+  const highCells: Array<{ r: number; c: number }> = [];
+  for (let r = 0; r < gridRows; r++) {
+    for (let c = 0; c < gridCols; c++) {
+      if (isHighland(r, c)) highCells.push({ r, c });
+    }
+  }
+  if (highCells.length > 0) {
+    // Directional SE ground shadow beneath elevated terrace
+    for (const hc of highCells) {
+      octx.save();
+      octx.translate(6, 7);
+      traceFusedPlayableCellPath(octx, hc.r, hc.c, isHighland, seed, 2);
+      octx.fillStyle = 'rgba(10, 7, 4, 0.44)';
+      octx.fill();
+      octx.restore();
+    }
+    // Outer lower stone retaining step rim
+    for (const hc of highCells) {
+      const x = GRID_X + hc.c * CELL_W;
+      const y = GRID_Y + hc.r * CELL_H;
+      octx.save();
+      traceFusedPlayableCellPath(octx, hc.r, hc.c, isHighland, seed, 1.5);
+      const stepG = octx.createLinearGradient(x, y, x + CELL_W, y + CELL_H);
+      stepG.addColorStop(0, '#baa782');
+      stepG.addColorStop(0.55, '#857458');
+      stepG.addColorStop(1, '#4c4032');
+      octx.fillStyle = stepG;
+      octx.fill();
+      octx.strokeStyle = 'rgba(28, 22, 16, 0.58)';
+      octx.lineWidth = 1.4;
+      octx.stroke();
+
+      // Inner upper stone platform deck + sunlit NW bevel highlight
+      traceFusedPlayableCellPath(octx, hc.r, hc.c, isHighland, seed, -4);
+      octx.clip();
+      if (highlandImg) {
+        octx.globalAlpha = 0.88;
+        octx.drawImage(highlandImg, x, y, CELL_W, CELL_H);
+        octx.globalAlpha = 1;
+      } else {
+        octx.fillStyle = '#9e8b69';
+        octx.fillRect(x, y, CELL_W, CELL_H);
+      }
+
+      // Crisp sunlit NW limestone ridge bevel on exposed edges
+      octx.strokeStyle = 'rgba(244, 226, 178, 0.48)';
+      octx.lineWidth = 1.6;
+      traceFusedPlayableCellPath(octx, hc.r, hc.c, isHighland, seed, -4.5);
+      octx.stroke();
+      octx.restore();
+
+      // Occasional mossy corner stones anchoring exposed terrace corners
+      if (quality !== 'medium') {
+        if (!isHighland(hc.r + 1, hc.c) && !isHighland(hc.r, hc.c - 1)) {
+          drawTalusRockCluster(octx, x + 7, y + CELL_H - 5, 0.45, true);
+        }
+        if (!isHighland(hc.r + 1, hc.c) && !isHighland(hc.r, hc.c + 1)) {
+          drawTalusRockCluster(octx, x + CELL_W - 7, y + CELL_H - 5, 0.55, true);
+        }
+      }
+    }
+  }
+
+  // LAYER 6: Hand-Crafted Biome Micro-Props (Strictly along tile rims, roadsides & outer margins — ZERO center clutter!)
+  const pCit = getPlayerCitadelAnchor(game);
+  const eCit = getEnemyCitadelAnchor(game);
+  const nearCitadel = (px: number, py: number): boolean =>
+    Math.hypot(px - pCit.x, py - pCit.y) < 76 || Math.hypot(px - eCit.x, py - eCit.y) < 76;
+
+  // 6a. Edge foliage bordering mountains, cliffs, ravines, and Yangtze water banks
+  const borderChance = quality === 'medium' ? 0.28 : quality === 'high' ? 0.65 : 1.0;
+  for (let r = 0; r < gridRows; r++) {
+    for (let c = 0; c < gridCols; c++) {
+      const t = game.tiles[r]?.[c];
+      if (!t || t.playable === false) continue;
+      if (t.terrain !== 'plain') continue;
+      const x = GRID_X + c * CELL_W;
+      const y = GRID_Y + r * CELL_H;
+
+      const checkEdge = (nr: number, nc: number, ex: number, ey: number, salt: number) => {
+        if (nr < 0 || nr >= gridRows || nc < 0 || nc >= gridCols) return;
+        const nt = game.tiles[nr]?.[nc];
+        if (!nt) return;
+        const isRockEdge = nt.terrain === 'mountain' || (nt.playable === false && (nt.voidKind === 'cliff' || nt.voidKind === 'ravine'));
+        const isRiverEdge = mapTheme === 'yangtze_river' && (nt.terrain === 'water' || (nt.playable === false && nt.voidKind === 'deep_water'));
+        if (!isRockEdge && !isRiverEdge) return;
+        const sv = cellNoise(r, c, salt, seed);
+        if (sv > borderChance) return;
+        if (nearCitadel(ex, ey)) return;
+
+        if (isRiverEdge) {
+          drawWeepingWillowOrBamboo(octx, ex, ey, 0.72 + sv * 0.25, cellNoise(r, c, salt + 3, seed));
+        } else {
+          drawBiomeAccentTree(octx, ex, ey, 0.72 + sv * 0.28, cellNoise(r, c, salt + 5, seed), mapTheme);
+        }
+      };
+
+      checkEdge(r - 1, c, x + 16 + cellNoise(r, c, 1201, seed) * (CELL_W - 32), y + 5, 1205);
+      checkEdge(r + 1, c, x + 16 + cellNoise(r, c, 1211, seed) * (CELL_W - 32), y + CELL_H - 4, 1215);
+      checkEdge(r, c - 1, x + 5, y + 16 + cellNoise(r, c, 1221, seed) * (CELL_H - 32), 1225);
+      checkEdge(r, c + 1, x + CELL_W - 5, y + 16 + cellNoise(r, c, 1231, seed) * (CELL_H - 32), 1235);
+    }
+  }
+
+  // 6b. Subtle roadside grass tufts, wildflowers & rustic stones flanking outer shoulders of winding roads
+  if (devMap && devMap.roads.length > 0 && quality !== 'medium') {
+    const roadStep = quality === 'high' ? 3 : 2;
+    for (let ri = 0; ri < devMap.roads.length; ri++) {
+      const road = devMap.roads[ri];
+      for (let pi = 1; pi < road.points.length - 1; pi += roadStep) {
+        const pt = road.points[pi];
+        const tile = game.tiles[pt.row]?.[pt.col];
+        if (!tile || tile.playable === false || tile.hasBridge || tile.terrain === 'water') continue;
+        const center = game.cellCenter(pt.row, pt.col);
+        const sv = cellNoise(pt.row, pt.col, 1300 + ri * 17 + pi, seed);
+        const side = sv > 0.5 ? 1 : -1;
+        const px = center.x + (sv - 0.5) * 18;
+        const py = center.y + side * (24 + (sv * 8));
+        if (nearCitadel(px, py)) continue;
+        if (sv > 0.76) {
+          drawTalusRockCluster(octx, px, py, 0.35 + (sv - 0.76), true);
+        } else {
+          drawWildflowerAndGrassTuft(octx, px, py, 0.85 + sv * 0.25, sv, mapTheme);
+        }
+      }
+    }
+  }
+
+  // 6c. Upper & lower outer-continent margin flora framing the battlefield like a painted scroll!
+  const marginStep = quality === 'medium' ? 3 : quality === 'high' ? 2 : 1;
+  for (let c = 0; c < gridCols; c += marginStep) {
+    const topTile = game.tiles[0]?.[c];
+    if (topTile && topTile.playable !== false && topTile.terrain !== 'water') {
+      const sv = cellNoise(0, c, 1401, seed);
+      const tx = GRID_X + (c + 0.2 + sv * 0.6) * CELL_W;
+      const ty = Math.max(16, GRID_Y - 8 - sv * 14);
+      if (!nearCitadel(tx, ty)) {
+        if (sv > 0.44) drawBiomeAccentTree(octx, tx, ty, 0.68 + sv * 0.26, sv, mapTheme);
+        else drawWildflowerAndGrassTuft(octx, tx, ty, 0.9, sv, mapTheme);
+      }
+    }
+    const botTile = game.tiles[gridRows - 1]?.[c];
+    if (botTile && botTile.playable !== false && botTile.terrain !== 'water') {
+      const sv = cellNoise(gridRows - 1, c, 1423, seed);
+      const bx = GRID_X + (c + 0.2 + sv * 0.6) * CELL_W;
+      const by = Math.min(worldH - 5, GRID_Y + gridRows * CELL_H + 10 + sv * 12);
+      if (!nearCitadel(bx, by)) {
+        drawWildflowerAndGrassTuft(octx, bx, by, 0.95, sv, mapTheme);
+      }
+    }
+  }
+
+  if (paintedTerrainDecorCache.size >= 4) {
+    const oldest = paintedTerrainDecorCache.keys().next().value;
+    if (oldest) paintedTerrainDecorCache.delete(oldest);
+  }
+  paintedTerrainDecorCache.set(key, off);
+  return off;
+}
+
 function drawGridAndTerrain(
   ctx: CanvasRenderingContext2D,
   game: GameEngine,
@@ -1281,9 +2125,6 @@ function drawGridAndTerrain(
   quality: EffectiveRenderQuality = 'ultra',
   colorblindMode = false
 ): void {
-  const waterImg = assets.get('terrain_water');
-  const oilImg = assets.get('terrain_oilgrass');
-  const highlandImg = assets.get('terrain_highland');
   const mountainImg = assets.get('terrain_mountain' as AssetKey);
   const placingMode = game.selection !== null;
   const waveCount = quality === 'medium' ? 1 : quality === 'high' ? 2 : 3;
@@ -1291,6 +2132,30 @@ function drawGridAndTerrain(
 
   const gridRows = getGridRows(game);
   const gridCols = game.gridCols;
+  const worldW = getWorldW(game);
+  const worldH = getWorldH(game);
+  const devMap = getActiveDevMap(game);
+  const seed = devMap?.seed ?? 7731;
+
+  // 1. Single GPU blit of the offscreen-cached painted cartography layer (contours, fused water/oil-grass/highlands, biome flora!)
+  const decorLayer = getPaintedTerrainDecorCanvas(game, quality);
+  const visX = Math.max(0, Math.min(worldW, Math.floor(game.cameraX) - 2));
+  const visEndX = Math.min(worldW, Math.ceil(game.cameraX + game.getVisibleWorldW()) + 4);
+  const visW = Math.max(0, visEndX - visX);
+  const visY = Math.max(0, Math.min(worldH, Math.floor(game.cameraY) - 2));
+  const visEndY = Math.min(worldH, Math.ceil(game.cameraY + getVisibleWorldH(game)) + 4);
+  const visH = Math.max(0, visEndY - visY);
+  if (visW > 0 && visH > 0) {
+    ctx.drawImage(decorLayer, visX, visY, visW, visH, visX, visY, visW, visH);
+  }
+
+  const isWaterLike = (r: number, c: number): boolean => {
+    if (r < 0 || r >= gridRows || c < 0 || c >= gridCols) return false;
+    const t = game.tiles[r]?.[c];
+    if (!t) return false;
+    return t.terrain === 'water' || (t.playable === false && t.voidKind === 'deep_water');
+  };
+
   for (let r = 0; r < gridRows; r++) {
     for (let c = 0; c < gridCols; c++) {
       const tile = game.tiles[r]?.[c];
@@ -1298,34 +2163,26 @@ function drawGridAndTerrain(
       const x = GRID_X + c * CELL_W;
       const y = GRID_Y + r * CELL_H;
 
-      // Special Photorealistic Terrain Tiles
+      // Live animated effects over seamless pre-baked terrain
       if (tile.terrain === 'water') {
         ctx.save();
-        ctx.beginPath();
-        ctx.roundRect(x + 2, y + 2, CELL_W - 4, CELL_H - 4, 10);
+        traceFusedPlayableCellPath(ctx, r, c, isWaterLike, seed, 0);
         ctx.clip();
-        if (waterImg) {
-          ctx.globalAlpha = 0.88;
-          ctx.drawImage(waterImg, x, y, CELL_W, CELL_H);
-          ctx.globalAlpha = 1;
-        } else {
-          ctx.fillStyle = 'rgba(32, 102, 146, 0.55)';
-          ctx.fillRect(x, y, CELL_W, CELL_H);
-        }
         // Animated sunlit river caustics, flowing current glints & fine shimmering water sparkles (quality-scaled)
-        ctx.strokeStyle = 'rgba(195, 240, 255, 0.36)';
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = 'rgba(202, 244, 255, 0.34)';
+        ctx.lineWidth = 1.5;
+        ctx.lineCap = 'round';
         for (let k = 0; k < waveCount; k++) {
-          const offsetY = (time * 18 + k * 34 + c * 17) % CELL_H;
-          const wave = Math.sin(time * 3.2 + k + r) * 5;
+          const offsetY = (time * 17 + k * 34 + c * 17) % CELL_H;
+          const wave = Math.sin(time * 3.1 + k + r) * 5;
           ctx.beginPath();
-          ctx.moveTo(x + 12, y + offsetY);
-          ctx.quadraticCurveTo(x + CELL_W * 0.5, y + offsetY + wave, x + CELL_W - 12, y + offsetY);
+          ctx.moveTo(x + 8, y + offsetY);
+          ctx.quadraticCurveTo(x + CELL_W * 0.5, y + offsetY + wave, x + CELL_W - 8, y + offsetY);
           ctx.stroke();
         }
         if (glintCount > 0) {
           // Fine sunlit specular water-surface glints
-          ctx.fillStyle = 'rgba(235, 252, 255, 0.58)';
+          ctx.fillStyle = 'rgba(238, 253, 255, 0.58)';
           for (let g = 0; g < glintCount; g++) {
             const spark = 0.25 + 0.75 * Math.max(0, Math.sin(time * 4.2 + r * 3.1 + c * 2.3 + g * 2.1));
             if (spark > 0.52) {
@@ -1340,13 +2197,6 @@ function drawGridAndTerrain(
         ctx.globalAlpha = 1;
         ctx.restore();
 
-        // Subtle bank shadow rim
-        ctx.strokeStyle = 'rgba(20, 48, 66, 0.5)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.roundRect(x + 2, y + 2, CELL_W - 4, CELL_H - 4, 10);
-        ctx.stroke();
-
         if (tile.occupantKind === 'none') {
           if (tile.hasBridge) {
             drawTerrainTag(ctx, x + 7, y + 15, '🌉古渡桥道', '#ffe6a3');
@@ -1355,20 +2205,6 @@ function drawGridAndTerrain(
           }
         }
       } else if (tile.terrain === 'grass_oil') {
-        ctx.save();
-        ctx.beginPath();
-        ctx.roundRect(x + 2, y + 2, CELL_W - 4, CELL_H - 4, 10);
-        ctx.clip();
-        if (oilImg) {
-          ctx.globalAlpha = 0.9;
-          ctx.drawImage(oilImg, x, y, CELL_W, CELL_H);
-          ctx.globalAlpha = 1;
-        } else {
-          ctx.fillStyle = 'rgba(116, 126, 44, 0.45)';
-          ctx.fillRect(x, y, CELL_W, CELL_H);
-        }
-        ctx.restore();
-
         // Volumetric Fire & Ground Glow when ignited!
         if (tile.burningTimer > 0) {
           ctx.save();
@@ -1404,18 +2240,7 @@ function drawGridAndTerrain(
           drawTerrainTag(ctx, x + 7, y + 15, '油草地', '#e6df8a');
         }
       } else if (tile.terrain === 'highland') {
-        // 2.5D Cast drop shadow below raised stone terrace
-        ctx.fillStyle = 'rgba(10, 7, 4, 0.45)';
-        ctx.beginPath();
-        ctx.roundRect(x + 8, y + 10, CELL_W - 8, CELL_H - 8, 6);
-        ctx.fill();
-
-        if (highlandImg) {
-          ctx.drawImage(highlandImg, x + 1, y + 1, CELL_W - 2, CELL_H - 2);
-        } else {
-          ctx.fillStyle = 'rgba(166, 138, 96, 0.48)';
-          ctx.fillRect(x + 4, y + 4, CELL_W - 8, CELL_H - 8);
-        }
+        // Stepped stone highland base & drop shadow are baked seamlessly into `paintedTerrainDecorCanvas`
         if (tile.occupantKind === 'none') {
           drawTerrainTag(ctx, x + 9, y + 17, '▲高台+射程', '#ffe094');
         }
@@ -1621,17 +2446,22 @@ function traceOrganicVoidCellPath(
   r: number,
   c: number,
   seed: number,
-  expandPx = 0
+  expandPx = 0,
+  fusePlayableWater = false
 ): void {
   const gridRows = getGridRows(game);
   const gridCols = game.gridCols;
   const worldW = getWorldW(game);
   const worldH = getWorldH(game);
 
-  const upVoid = r === 0 || isVoidCellAt(game, r - 1, c);
-  const downVoid = r === gridRows - 1 || isVoidCellAt(game, r + 1, c);
-  const leftVoid = c === 0 || isVoidCellAt(game, r, c - 1);
-  const rightVoid = c === gridCols - 1 || isVoidCellAt(game, r, c + 1);
+  const isMerged = (nr: number, nc: number): boolean =>
+    isVoidCellAt(game, nr, nc) ||
+    (fusePlayableWater && game.tiles[nr]?.[nc]?.playable !== false && game.tiles[nr]?.[nc]?.terrain === 'water');
+
+  const upVoid = r === 0 || isMerged(r - 1, c);
+  const downVoid = r === gridRows - 1 || isMerged(r + 1, c);
+  const leftVoid = c === 0 || isMerged(r, c - 1);
+  const rightVoid = c === gridCols - 1 || isMerged(r, c + 1);
 
   const rawX0 = c === 0 ? 0 : GRID_X + c * CELL_W;
   const rawX1 = c === gridCols - 1 ? worldW : GRID_X + (c + 1) * CELL_W;
@@ -1828,6 +2658,7 @@ function getCarvedVoidCanvas(
   const rts2D = isRts2D(game);
   const devMap = getActiveDevMap(game);
   const seed = devMap?.seed ?? 7731;
+  const mapTheme = game.selectedMapTheme;
 
   // Quickly verify whether any tile is carved void & construct compact mask signature
   let voidCount = 0;
@@ -1844,7 +2675,7 @@ function getCarvedVoidCanvas(
   }
   if (voidCount === 0) return null;
 
-  const key = `${seed}|${devMap?.archetype ?? 'custom'}|${gridRows}x${gridCols}|${worldW}x${worldH}|${rts2D ? 1 : 0}|${quality}|${maskBits}`;
+  const key = `${seed}|${mapTheme}|${devMap?.archetype ?? 'custom'}|${gridRows}x${gridCols}|${worldW}x${worldH}|${rts2D ? 1 : 0}|${quality}|${maskBits}`;
   const cached = carvedVoidCache.get(key);
   if (cached) return cached;
 
@@ -1862,19 +2693,20 @@ function getCarvedVoidCanvas(
     }
   }
 
-  // PASS 1: Soft outer drop shadows / sandy river embankments onto adjacent playable ground
+  // PASS 1: Soft outer drop shadows / sandy river embankments onto adjacent playable dry ground
   for (const vc of voidCells) {
     octx.save();
-    traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, vc.kind === 'deep_water' ? 14 : 16);
     if (vc.kind === 'deep_water') {
-      // Sunlit sandy riverbank overhang & damp mud shoreline framing the bay
-      octx.fillStyle = 'rgba(176, 146, 98, 0.52)';
+      // Sunlit sandy riverbank overhang & damp mud shoreline framing ONLY dry land edges (merges seamlessly into river shallows!)
+      traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, 14, true);
+      octx.fillStyle = 'rgba(186, 156, 108, 0.5)';
       octx.fill();
-      traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, 6);
-      octx.fillStyle = 'rgba(92, 74, 48, 0.62)';
+      traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, 6, true);
+      octx.fillStyle = 'rgba(92, 74, 48, 0.58)';
       octx.fill();
     } else {
       // Deep atmospheric escarpment / pine-cliff shadow cast onto adjacent playable soil
+      traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, 16);
       octx.fillStyle = 'rgba(10, 7, 5, 0.36)';
       octx.fill();
     }
@@ -1897,23 +2729,25 @@ function getCarvedVoidCanvas(
 
       if (kind === 'deep_water') {
         const wg = octx.createLinearGradient(x0, y0, x1, y1);
-        wg.addColorStop(0, '#0a2538');
-        wg.addColorStop(0.48, '#124056');
-        wg.addColorStop(1, '#185468');
+        wg.addColorStop(0, '#071b2e');
+        wg.addColorStop(0.45, '#0f3d58');
+        wg.addColorStop(0.82, '#175a6e');
+        wg.addColorStop(1, '#1e6e7c');
         octx.fillStyle = wg;
         octx.fill();
       } else if (kind === 'ravine') {
         const rg = octx.createLinearGradient(x0, y0, x1, y1);
-        rg.addColorStop(0, '#0c1914');
-        rg.addColorStop(0.5, '#152b20');
-        rg.addColorStop(1, '#1d3929');
+        rg.addColorStop(0, '#0a1816');
+        rg.addColorStop(0.5, '#132a23');
+        rg.addColorStop(1, '#1e3c2f');
         octx.fillStyle = rg;
         octx.fill();
       } else {
+        // Shan-Shui warm-ochre NW -> cool indigo-slate SE stone valley backdrop
         const cg = octx.createLinearGradient(x0, y0, x1, y1);
-        cg.addColorStop(0, '#463b30');
-        cg.addColorStop(0.5, '#332922');
-        cg.addColorStop(1, '#201914');
+        cg.addColorStop(0, '#54473a');
+        cg.addColorStop(0.52, '#343134');
+        cg.addColorStop(1, '#1c202a');
         octx.fillStyle = cg;
         octx.fill();
       }
@@ -1937,13 +2771,26 @@ function getCarvedVoidCanvas(
       octx.clip();
 
       if (kind === 'deep_water') {
-        // Bathymetric depth rings & subtle submerged river shoal stone
-        const dp = octx.createRadialGradient(cx, cy, 8, cx, cy, Math.max(cw, ch) * 0.65);
-        dp.addColorStop(0, 'rgba(5, 22, 36, 0.58)');
-        dp.addColorStop(0.68, 'rgba(12, 46, 64, 0.22)');
-        dp.addColorStop(1, 'rgba(42, 126, 146, 0.16)');
+        // Richer emerald-teal -> deep ink-indigo bathymetric falloff + sunlit golden sky reflection streaks
+        const dp = octx.createRadialGradient(cx, cy, 6, cx, cy, Math.max(cw, ch) * 0.68);
+        dp.addColorStop(0, 'rgba(4, 18, 34, 0.68)');
+        dp.addColorStop(0.58, 'rgba(11, 48, 70, 0.28)');
+        dp.addColorStop(0.86, 'rgba(32, 118, 134, 0.18)');
+        dp.addColorStop(1, 'rgba(72, 168, 178, 0.22)');
         octx.fillStyle = dp;
         octx.fillRect(x0 - 8, y0 - 8, cw + 16, ch + 16);
+
+        // Layered pale-gold / turquoise specular sky reflection bands across deep bay
+        if (quality !== 'medium') {
+          const refl = octx.createLinearGradient(x0, y0, x1, y1);
+          refl.addColorStop(0, 'rgba(246, 224, 174, 0.09)');
+          refl.addColorStop(0.42, 'rgba(156, 226, 236, 0.05)');
+          refl.addColorStop(1, 'rgba(10, 26, 44, 0)');
+          octx.fillStyle = refl;
+          octx.beginPath();
+          octx.ellipse(cx - 6, cy - 4, cw * 0.44, ch * 0.22, -0.22, 0, Math.PI * 2);
+          octx.fill();
+        }
 
         // Occasional weathered river rock shoal or distant dark-timber moored war-skiff
         const h1 = cellNoise(r, c, 71, seed);
@@ -1966,54 +2813,86 @@ function getCarvedVoidCanvas(
           octx.restore();
         }
       } else if (kind === 'cliff') {
-        // Layered 2.5D slate-and-ochre craggy mountain massifs with top-left sunlit escarpments!
+        // Shan-Shui (`山水画`) multi-tiered mountain massifs:
+        // Warm sunlit golden-ochre NW escarpments vs cool indigo-slate shadowed SE cliff walls!
         const peakCount = quality === 'medium' ? 2 : 3;
         for (let p = 0; p < peakCount; p++) {
           const px = x0 + cw * (0.22 + p * 0.28 + (cellNoise(r, c, 90 + p, seed) - 0.5) * 0.14);
           const py = y0 + ch * (0.26 + (p % 2) * 0.24 + (cellNoise(r, c, 100 + p, seed) - 0.5) * 0.14);
-          const pw = 36 + cellNoise(r, c, 110 + p, seed) * 24;
-          const ph = 32 + cellNoise(r, c, 120 + p, seed) * 22;
+          const pw = 37 + cellNoise(r, c, 110 + p, seed) * 24;
+          const ph = 34 + cellNoise(r, c, 120 + p, seed) * 22;
 
-          // Sunlit top-left escarpment facet
-          const litGrad = octx.createLinearGradient(px - pw, py - ph * 0.4, px + pw * 0.2, py + ph);
-          litGrad.addColorStop(0, '#a39074');
-          litGrad.addColorStop(0.55, '#726455');
-          litGrad.addColorStop(1, '#473d33');
+          // Warm golden-ochre NW sunlit escarpment facet
+          const litGrad = octx.createLinearGradient(px - pw, py - ph * 0.5, px + pw * 0.2, py + ph);
+          litGrad.addColorStop(0, '#c8ac7d');
+          litGrad.addColorStop(0.45, '#967f5e');
+          litGrad.addColorStop(1, '#584b3e');
           octx.fillStyle = litGrad;
           octx.beginPath();
-          octx.moveTo(px, py - ph * 0.65);
-          octx.lineTo(px - pw * 0.95, py + ph * 0.55);
+          octx.moveTo(px, py - ph * 0.68);
+          octx.lineTo(px - pw * 0.96, py + ph * 0.55);
           octx.lineTo(px - pw * 0.12, py + ph * 0.72);
-          octx.lineTo(px + pw * 0.14, py + ph * 0.25);
+          octx.lineTo(px + pw * 0.14, py + ph * 0.24);
           octx.closePath();
           octx.fill();
 
-          // Deep shadowed southeast sheer drop-off facet
+          // Cool indigo-slate SE sheer shadowed wall (classic Chinese shan-shui atmospheric contrast!)
           const shGrad = octx.createLinearGradient(px, py - ph * 0.5, px + pw, py + ph);
-          shGrad.addColorStop(0, '#44382d');
-          shGrad.addColorStop(0.55, '#282019');
-          shGrad.addColorStop(1, '#17110d');
+          shGrad.addColorStop(0, '#444c5c');
+          shGrad.addColorStop(0.5, '#272d3a');
+          shGrad.addColorStop(1, '#141822');
           octx.fillStyle = shGrad;
           octx.beginPath();
-          octx.moveTo(px, py - ph * 0.65);
+          octx.moveTo(px, py - ph * 0.68);
           octx.lineTo(px + pw * 0.98, py + ph * 0.52);
           octx.lineTo(px + pw * 0.14, py + ph * 0.72);
           octx.lineTo(px - pw * 0.12, py + ph * 0.72);
           octx.closePath();
           octx.fill();
 
-          // Crisp sunlit limestone ridge crest line
-          octx.strokeStyle = 'rgba(232, 214, 178, 0.42)';
-          octx.lineWidth = 1.25;
+          // Fine painted Shan-Shui rock striation brushstrokes (`斧劈皴`) on lit & shadowed facets
+          if (quality !== 'medium') {
+            octx.strokeStyle = 'rgba(248, 228, 184, 0.26)';
+            octx.lineWidth = 0.9;
+            for (let s = 0; s < 3; s++) {
+              const frac = 0.24 + s * 0.24;
+              octx.beginPath();
+              octx.moveTo(px - pw * frac * 0.45, py - ph * (0.45 - frac * 0.6));
+              octx.lineTo(px - pw * (frac + 0.22), py + ph * (0.1 + frac * 0.35));
+              octx.stroke();
+            }
+            octx.strokeStyle = 'rgba(132, 152, 188, 0.18)';
+            octx.lineWidth = 0.9;
+            for (let s = 0; s < 2; s++) {
+              const frac = 0.3 + s * 0.28;
+              octx.beginPath();
+              octx.moveTo(px + pw * frac * 0.4, py - ph * (0.38 - frac * 0.5));
+              octx.lineTo(px + pw * (frac + 0.2), py + ph * (0.18 + frac * 0.3));
+              octx.stroke();
+            }
+          }
+
+          // Crisp sunlit limestone ridge crest rim highlight
+          octx.strokeStyle = 'rgba(255, 236, 192, 0.52)';
+          octx.lineWidth = 1.35;
           octx.beginPath();
-          octx.moveTo(px - pw * 0.62, py + ph * 0.22);
-          octx.lineTo(px, py - ph * 0.65);
+          octx.moveTo(px - pw * 0.64, py + ph * 0.2);
+          octx.lineTo(px, py - ph * 0.68);
           octx.lineTo(px + pw * 0.16, py + ph * 0.22);
           octx.stroke();
         }
 
+        // Baked low-altitude Shan-Shui valley mist veil hugging cliff foot
+        if (quality !== 'medium') {
+          const mistG = octx.createRadialGradient(cx, y1 - 12, 4, cx, y1 - 8, cw * 0.62);
+          mistG.addColorStop(0, 'rgba(232, 236, 240, 0.16)');
+          mistG.addColorStop(1, 'rgba(216, 224, 232, 0)');
+          octx.fillStyle = mistG;
+          octx.fillRect(x0, y0, cw, ch);
+        }
+
         // Subtle classical war-map topographic elevation contour lines (`等高线`)
-        octx.strokeStyle = 'rgba(226, 202, 158, 0.17)';
+        octx.strokeStyle = 'rgba(232, 206, 156, 0.19)';
         octx.lineWidth = 1.0;
         for (let k = 0; k < (quality === 'medium' ? 1 : 2); k++) {
           octx.beginPath();
@@ -2029,16 +2908,23 @@ function getCarvedVoidCanvas(
           octx.stroke();
         }
 
-        // Rugged pine tufts clinging to rocky mountain shoulders
+        // Biome-matched foliage clinging to rocky mountain shoulders (maples / pines / cypresses)
         const cliffPines = quality === 'medium' ? 2 : quality === 'high' ? 3 : 4;
         for (let t = 0; t < cliffPines; t++) {
           const tx = x0 + 14 + cellNoise(r, c, 160 + t, seed) * Math.max(12, cw - 28);
           const ty = y0 + 18 + cellNoise(r, c, 180 + t, seed) * Math.max(12, ch - 28);
-          drawMiniaturePineTree(octx, tx, ty, 0.78 + cellNoise(r, c, 200 + t, seed) * 0.34, cellNoise(r, c, 220 + t, seed));
+          drawBiomeAccentTree(
+            octx,
+            tx,
+            ty,
+            0.78 + cellNoise(r, c, 200 + t, seed) * 0.34,
+            cellNoise(r, c, 220 + t, seed),
+            mapTheme
+          );
         }
       } else {
-        // `ravine`: Steep mossy rock rims + dense layered dark-emerald ancient pine canopies!
-        octx.strokeStyle = 'rgba(92, 118, 76, 0.34)';
+        // `ravine`: Steep mossy rock rims + dense layered ancient pines & biome canopy accents!
+        octx.strokeStyle = 'rgba(92, 126, 84, 0.36)';
         octx.lineWidth = 5;
         traceOrganicVoidCellPath(octx, game, r, c, seed, -3);
         octx.stroke();
@@ -2055,7 +2941,13 @@ function getCarvedVoidCanvas(
         }
         pts.sort((a, b) => a.ty - b.ty);
         for (const p of pts) {
-          drawMiniaturePineTree(octx, p.tx, p.ty, p.sc, p.sh);
+          if (mapTheme === 'mountain_valley' && p.sh > 0.62) {
+            drawAutumnMapleTree(octx, p.tx, p.ty, p.sc, p.sh);
+          } else if (mapTheme === 'yangtze_river' && p.sh > 0.66) {
+            drawWeepingWillowOrBamboo(octx, p.tx, p.ty, p.sc, p.sh);
+          } else {
+            drawMiniaturePineTree(octx, p.tx, p.ty, p.sc, p.sh);
+          }
         }
       }
 
@@ -2070,14 +2962,16 @@ function getCarvedVoidCanvas(
       const y0 = GRID_Y + r * CELL_H;
       const y1 = y0 + CELL_H;
 
-      const edges: Array<{ ex: number; ey: number; horiz: boolean }> = [];
-      if (r > 0 && !isVoidCellAt(game, r - 1, c)) edges.push({ ex: x0, ey: y0, horiz: true });
-      if (r < gridRows - 1 && !isVoidCellAt(game, r + 1, c)) edges.push({ ex: x0, ey: y1, horiz: true });
-      if (c > 0 && !isVoidCellAt(game, r, c - 1)) edges.push({ ex: x0, ey: y0, horiz: false });
-      if (c < gridCols - 1 && !isVoidCellAt(game, r, c + 1)) edges.push({ ex: x1, ey: y0, horiz: false });
+      const edges: Array<{ ex: number; ey: number; horiz: boolean; nr: number; nc: number }> = [];
+      if (r > 0 && !isVoidCellAt(game, r - 1, c)) edges.push({ ex: x0, ey: y0, horiz: true, nr: r - 1, nc: c });
+      if (r < gridRows - 1 && !isVoidCellAt(game, r + 1, c)) edges.push({ ex: x0, ey: y1, horiz: true, nr: r + 1, nc: c });
+      if (c > 0 && !isVoidCellAt(game, r, c - 1)) edges.push({ ex: x0, ey: y0, horiz: false, nr: r, nc: c - 1 });
+      if (c < gridCols - 1 && !isVoidCellAt(game, r, c + 1)) edges.push({ ex: x1, ey: y0, horiz: false, nr: r, nc: c + 1 });
 
       for (let ei = 0; ei < edges.length; ei++) {
         const edge = edges[ei];
+        // Let deep_water bays merge smoothly into playable water shallows without shore rocks blocking the channel!
+        if (kind === 'deep_water' && game.tiles[edge.nr]?.[edge.nc]?.terrain === 'water') continue;
         const count = quality === 'medium' ? 2 : 3;
         for (let k = 0; k < count; k++) {
           const frac = (k + 0.5) / count + (cellNoise(r, c, 400 + ei * 11 + k, seed) - 0.5) * 0.18;
@@ -2087,13 +2981,19 @@ function getCarvedVoidCanvas(
           const sv = cellNoise(r, c, 500 + ei * 13 + k, seed);
 
           if (kind === 'deep_water') {
-            if (sv > 0.42) drawReedTuft(octx, px, py, sv);
-            else drawTalusRockCluster(octx, px, py, sv * 0.7, false);
+            if (mapTheme === 'yangtze_river' && sv > 0.78) {
+              drawWeepingWillowOrBamboo(octx, px, py + 2, 0.7 + sv * 0.22, sv);
+            } else if (sv > 0.42) {
+              drawReedTuft(octx, px, py, sv);
+            } else {
+              drawTalusRockCluster(octx, px, py, sv * 0.7, false);
+            }
           } else if (kind === 'ravine') {
-            if (sv > 0.46) drawMiniaturePineTree(octx, px, py + 2, 0.72 + sv * 0.25, sv);
+            if (sv > 0.46) drawBiomeAccentTree(octx, px, py + 2, 0.72 + sv * 0.25, sv, mapTheme);
             else drawTalusRockCluster(octx, px, py, sv, true);
           } else {
-            drawTalusRockCluster(octx, px, py, sv, sv > 0.65);
+            if (sv > 0.76) drawBiomeAccentTree(octx, px, py + 2, 0.68 + sv * 0.2, sv, mapTheme);
+            else drawTalusRockCluster(octx, px, py, sv, sv > 0.52);
           }
         }
       }
@@ -2173,54 +3073,59 @@ function drawCarvedVoidTerrain(
           ctx.stroke();
         }
 
-        // Gentle pulsing shoreline surf foam along borders touching playable land (N/S/W/E coastlines!)
-        const surfA = 0.28 + 0.18 * Math.sin(time * 2.6 + r * 1.3 + c * 0.9);
-        ctx.strokeStyle = `rgba(218, 246, 255, ${surfA})`;
-        ctx.lineWidth = 1.7;
-        const swell = Math.sin(time * 2.4 + r + c) * 2.5;
-        if (r < gridRows - 1 && !isVoidCellAt(game, r + 1, c)) {
+        // Crisp curling double-arc white foam surf along exposed dry coastlines (N/S/W/E!)
+        const surfA = 0.34 + 0.2 * Math.sin(time * 2.6 + r * 1.3 + c * 0.9);
+        const swell = Math.sin(time * 2.4 + r + c) * 2.6;
+        const drawFoamArc = (x1: number, y1: number, cxp: number, cyp: number, x2: number, y2: number, nx: number, ny: number) => {
+          ctx.strokeStyle = `rgba(232, 250, 255, ${surfA})`;
+          ctx.lineWidth = 1.85;
           ctx.beginPath();
-          ctx.moveTo(x + 8, y + CELL_H - 3 + swell * 0.4);
-          ctx.quadraticCurveTo(x + CELL_W * 0.5, y + CELL_H + 1 + swell, x + CELL_W - 8, y + CELL_H - 3 + swell * 0.4);
+          ctx.moveTo(x1, y1);
+          ctx.quadraticCurveTo(cxp, cyp, x2, y2);
           ctx.stroke();
+          if (quality !== 'medium') {
+            ctx.strokeStyle = `rgba(176, 236, 248, ${surfA * 0.55})`;
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            ctx.moveTo(x1 + nx * 4, y1 + ny * 4);
+            ctx.quadraticCurveTo(cxp + nx * 5, cyp + ny * 5, x2 + nx * 4, y2 + ny * 4);
+            ctx.stroke();
+          }
+        };
+        if (r < gridRows - 1 && !isVoidCellAt(game, r + 1, c) && game.tiles[r + 1]?.[c]?.terrain !== 'water') {
+          drawFoamArc(x + 8, y + CELL_H - 3 + swell * 0.4, x + CELL_W * 0.5, y + CELL_H + 1 + swell, x + CELL_W - 8, y + CELL_H - 3 + swell * 0.4, 0, -1);
         }
-        if (r > 0 && !isVoidCellAt(game, r - 1, c)) {
-          ctx.beginPath();
-          ctx.moveTo(x + 8, y + 3 - swell * 0.4);
-          ctx.quadraticCurveTo(x + CELL_W * 0.5, y - 1 - swell, x + CELL_W - 8, y + 3 - swell * 0.4);
-          ctx.stroke();
+        if (r > 0 && !isVoidCellAt(game, r - 1, c) && game.tiles[r - 1]?.[c]?.terrain !== 'water') {
+          drawFoamArc(x + 8, y + 3 - swell * 0.4, x + CELL_W * 0.5, y - 1 - swell, x + CELL_W - 8, y + 3 - swell * 0.4, 0, 1);
         }
-        if (c < gridCols - 1 && !isVoidCellAt(game, r, c + 1)) {
-          ctx.beginPath();
-          ctx.moveTo(x + CELL_W - 3 + swell * 0.35, y + 8);
-          ctx.quadraticCurveTo(x + CELL_W + 1 + swell, y + CELL_H * 0.5, x + CELL_W - 3 + swell * 0.35, y + CELL_H - 8);
-          ctx.stroke();
+        if (c < gridCols - 1 && !isVoidCellAt(game, r, c + 1) && game.tiles[r]?.[c + 1]?.terrain !== 'water') {
+          drawFoamArc(x + CELL_W - 3 + swell * 0.35, y + 8, x + CELL_W + 1 + swell, y + CELL_H * 0.5, x + CELL_W - 3 + swell * 0.35, y + CELL_H - 8, -1, 0);
         }
-        if (c > 0 && !isVoidCellAt(game, r, c - 1)) {
-          ctx.beginPath();
-          ctx.moveTo(x + 3 - swell * 0.35, y + 8);
-          ctx.quadraticCurveTo(x - 1 - swell, y + CELL_H * 0.5, x + 3 - swell * 0.35, y + CELL_H - 8);
-          ctx.stroke();
+        if (c > 0 && !isVoidCellAt(game, r, c - 1) && game.tiles[r]?.[c - 1]?.terrain !== 'water') {
+          drawFoamArc(x + 3 - swell * 0.35, y + 8, x - 1 - swell, y + CELL_H * 0.5, x + 3 - swell * 0.35, y + CELL_H - 8, 1, 0);
         }
       } else if (quality !== 'medium') {
-        // Gentle drifting pale mountain mist (`cliff`) or cool emerald valley fog (`ravine`)
+        // Layered drifting Shan-Shui valley mist plumes floating gracefully across cliff peaks & deep ravines
         const h = cellNoise(r, c, 611, seed);
-        if (h > 0.38) {
-          const driftX = Math.sin(time * 0.45 + r * 1.9 + c * 0.7) * 20;
+        if (h > 0.32) {
+          const driftX = Math.sin(time * 0.42 + r * 1.9 + c * 0.7) * 24;
+          const driftY = Math.cos(time * 0.3 + r * 0.8 + c * 1.3) * 6;
           const mx = x + CELL_W * 0.5 + driftX;
-          const my = y + CELL_H * (0.42 + (h - 0.5) * 0.35);
-          const mAlpha = (0.09 + 0.06 * Math.sin(time * 0.9 + c)) * (quality === 'high' ? 0.75 : 1);
-          const mg = ctx.createRadialGradient(mx, my, 4, mx, my, CELL_W * 0.56);
+          const my = y + CELL_H * (0.44 + (h - 0.5) * 0.32) + driftY;
+          const mAlpha = (0.11 + 0.065 * Math.sin(time * 0.85 + c)) * (quality === 'high' ? 0.72 : 1);
+          const mg = ctx.createRadialGradient(mx, my, 4, mx, my, CELL_W * 0.68);
           if (kind === 'ravine') {
-            mg.addColorStop(0, `rgba(186, 224, 206, ${mAlpha})`);
+            mg.addColorStop(0, `rgba(196, 232, 218, ${mAlpha})`);
+            mg.addColorStop(0.6, `rgba(164, 212, 196, ${mAlpha * 0.45})`);
             mg.addColorStop(1, 'rgba(150, 204, 184, 0)');
           } else {
-            mg.addColorStop(0, `rgba(242, 232, 214, ${mAlpha})`);
-            mg.addColorStop(1, 'rgba(220, 206, 182, 0)');
+            mg.addColorStop(0, `rgba(246, 238, 224, ${mAlpha})`);
+            mg.addColorStop(0.6, `rgba(218, 224, 234, ${mAlpha * 0.42})`);
+            mg.addColorStop(1, 'rgba(206, 216, 228, 0)');
           }
           ctx.fillStyle = mg;
           ctx.beginPath();
-          ctx.ellipse(mx, my, CELL_W * 0.56, CELL_H * 0.34, 0, 0, Math.PI * 2);
+          ctx.ellipse(mx, my, CELL_W * 0.68, CELL_H * 0.32, -0.1, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -6120,6 +7025,7 @@ function drawAtmosphere(
   ctx: CanvasRenderingContext2D,
   time: number,
   cameraX: number,
+  cameraY: number,
   mapTheme: string,
   lowPower = false,
   quality: EffectiveRenderQuality = 'ultra'
@@ -6127,8 +7033,30 @@ function drawAtmosphere(
   // Medium quality (Steam Deck / 60 FPS budget): skip sunlight shafts & ambient mote loops, retain subtle vignette
   if (quality !== 'medium') {
     ctx.save();
-    // Biome-adapted multi-shaft slanted golden Tyndall God-Rays from top-left sun
+    // 1. Subtle Painterly Golden-Hour Diagonal Horizon Sunlight Wash (warm NW sun -> cool SE depth!)
     ctx.globalCompositeOperation = 'lighter';
+    const washGrad = ctx.createLinearGradient(0, 0, VIEW_W * 0.85, STAGE_H * 0.9);
+    if (mapTheme === 'yangtze_river') {
+      washGrad.addColorStop(0, 'rgba(255, 226, 164, 0.048)');
+      washGrad.addColorStop(0.45, 'rgba(148, 224, 240, 0.028)');
+      washGrad.addColorStop(1, 'rgba(20, 48, 72, 0)');
+    } else if (mapTheme === 'mountain_valley') {
+      washGrad.addColorStop(0, 'rgba(255, 198, 122, 0.056)');
+      washGrad.addColorStop(0.5, 'rgba(232, 132, 72, 0.025)');
+      washGrad.addColorStop(1, 'rgba(40, 24, 18, 0)');
+    } else if (mapTheme === 'frontier_bastion') {
+      washGrad.addColorStop(0, 'rgba(244, 242, 186, 0.048)');
+      washGrad.addColorStop(0.5, 'rgba(176, 222, 152, 0.022)');
+      washGrad.addColorStop(1, 'rgba(28, 38, 28, 0)');
+    } else {
+      washGrad.addColorStop(0, 'rgba(255, 222, 142, 0.055)');
+      washGrad.addColorStop(0.5, 'rgba(238, 184, 96, 0.024)');
+      washGrad.addColorStop(1, 'rgba(42, 30, 16, 0)');
+    }
+    ctx.fillStyle = washGrad;
+    ctx.fillRect(0, 0, VIEW_W, STAGE_H);
+
+    // 2. Biome-adapted multi-shaft slanted golden Tyndall God-Rays from top-left sun
     const rayPalette =
       mapTheme === 'yangtze_river'
         ? ['rgba(165, 228, 255, 0.085)', 'rgba(255, 204, 134, 0.036)', 'rgba(120, 190, 240, 0)']
@@ -6161,61 +7089,100 @@ function drawAtmosphere(
     }
     ctx.globalAlpha = 1;
 
-    // Map-specific ambient drifting particles (`ultra`: 100%, `high`: ~60%, mobile `lowPower`: 50%)
+    // 3. Yangtze translucent drifting river-mist veil bands (`ultra` only)
+    if (mapTheme === 'yangtze_river' && quality === 'ultra') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      for (let b = 0; b < 3; b++) {
+        const bx = (((b * 460 + time * (11 + b * 3) - cameraX * 0.25) % (VIEW_W + 320)) + (VIEW_W + 320)) % (VIEW_W + 320) - 160;
+        const by = 96 + b * 168 + Math.sin(time * 0.55 + b) * 16 - (cameraY * 0.12) % 40;
+        const mg = ctx.createRadialGradient(bx, by, 10, bx, by, 175);
+        mg.addColorStop(0, 'rgba(220, 242, 248, 0.065)');
+        mg.addColorStop(1, 'rgba(196, 232, 242, 0)');
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.ellipse(bx, by, 175, 42, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 4. Map-specific ambient drifting particles (`ultra`: 100%, `high`: ~60%, mobile `lowPower`: 50%)
     const step = lowPower ? 2 : 1;
     for (let i = 0; i < AMBIENT_MOTES.length; i += step) {
       if (quality === 'high' && (i % 5 === 1 || i % 5 === 3)) continue;
       const m = AMBIENT_MOTES[i];
       const pulse = 0.35 + 0.38 * Math.sin(time * 2.6 + m.x);
       if (mapTheme === 'mountain_valley') {
-        // Drifting crimson & amber autumn leaves descending diagonally through the gorge
-        const mx = ((m.x + time * (m.vx * 0.95) - cameraX * 0.48) % VIEW_W + VIEW_W) % VIEW_W;
-        const my = (m.y + time * (11 + (i % 4) * 3.5) + Math.sin(time * 2.2 + i) * 10) % STAGE_H;
+        // Sculpted crimson & burnished-gold autumn maple leaves descending diagonally through the gorge
+        const mx = (((m.x + time * (m.vx * 0.95) - cameraX * 0.48) % VIEW_W) + VIEW_W) % VIEW_W;
+        const my = (((m.y + time * (11 + (i % 4) * 3.5) + Math.sin(time * 2.2 + i) * 10 - cameraY * 0.36) % STAGE_H) + STAGE_H) % STAGE_H;
+        const sz = m.size * 1.45;
         ctx.save();
         ctx.globalCompositeOperation = 'source-over';
         ctx.translate(mx, my);
-        ctx.rotate(time * (1.4 + (i % 3) * 0.4) + i);
+        ctx.rotate(time * (1.35 + (i % 3) * 0.4) + i);
+        ctx.scale(1, 0.65 + 0.35 * Math.cos(time * 3.1 + i));
         ctx.fillStyle =
-          i % 2 === 0
-            ? `rgba(218, 76, 46, ${0.42 + pulse * 0.35})`
-            : `rgba(235, 152, 54, ${0.42 + pulse * 0.32})`;
+          i % 3 === 0
+            ? `rgba(218, 66, 42, ${0.46 + pulse * 0.34})`
+            : i % 3 === 1
+            ? `rgba(238, 148, 52, ${0.44 + pulse * 0.32})`
+            : `rgba(186, 44, 34, ${0.42 + pulse * 0.3})`;
         ctx.beginPath();
-        ctx.ellipse(0, 0, m.size * 2.2, m.size * 1.05, 0, 0, Math.PI * 2);
+        ctx.moveTo(0, -sz * 2.0);
+        ctx.lineTo(sz * 0.7, -sz * 0.6);
+        ctx.lineTo(sz * 2.0, -sz * 0.5);
+        ctx.lineTo(sz * 0.85, sz * 0.45);
+        ctx.lineTo(sz * 1.25, sz * 1.65);
+        ctx.lineTo(0, sz * 0.85);
+        ctx.lineTo(-sz * 1.25, sz * 1.65);
+        ctx.lineTo(-sz * 0.85, sz * 0.45);
+        ctx.lineTo(-sz * 2.0, -sz * 0.5);
+        ctx.lineTo(-sz * 0.7, -sz * 0.6);
+        ctx.closePath();
         ctx.fill();
         ctx.restore();
       } else if (mapTheme === 'yangtze_river') {
-        // Shimmering river surface glints + floating warm naval-camp fire embers
-        const mx = ((m.x + time * m.vx - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
-        const my = (m.y + time * (m.isEmber ? m.vy * 1.6 : 4) + STAGE_H * 4) % STAGE_H;
+        // Floating pale willow fluff, shimmering river surface glints & warm naval-camp fire embers
+        const mx = (((m.x + time * m.vx - cameraX * 0.45) % VIEW_W) + VIEW_W) % VIEW_W;
+        const my = (((m.y + time * (m.isEmber ? m.vy * 1.5 : 5.5) + Math.sin(time * 2.0 + i) * 7 - cameraY * 0.32) % STAGE_H) + STAGE_H) % STAGE_H;
         if (m.isEmber) {
-          ctx.fillStyle = `rgba(255, 138, 48, ${pulse * 0.78})`;
+          ctx.fillStyle = `rgba(255, 138, 48, ${pulse * 0.76})`;
           ctx.beginPath();
           ctx.arc(mx, my, m.size * 1.15, 0, Math.PI * 2);
           ctx.fill();
+        } else if (i % 3 === 0) {
+          // Soft drifting pale-ivory Yangtze willow fluff (`江南柳絮`)
+          ctx.fillStyle = `rgba(242, 250, 246, ${pulse * 0.52})`;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.size * 1.25, 0, Math.PI * 2);
+          ctx.fill();
         } else {
-          ctx.fillStyle = `rgba(175, 238, 255, ${pulse * 0.45})`;
+          ctx.fillStyle = `rgba(175, 238, 255, ${pulse * 0.44})`;
           ctx.fillRect(mx - m.size * 2.4, my, m.size * 4.8, 1.4);
         }
       } else if (mapTheme === 'frontier_bastion') {
-        // Fresh grass/meadow wind pollen & sunlit emerald-gold wisps
-        const mx = ((m.x + time * (m.vx * 1.15) - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
-        const my = (m.y + Math.sin(time * 1.8 + i) * 18 + STAGE_H * 4) % STAGE_H;
-        ctx.fillStyle =
-          i % 3 === 0
-            ? `rgba(172, 248, 168, ${pulse * 0.55})`
-            : `rgba(255, 242, 178, ${pulse * 0.46})`;
+        // Highland meadow wind pollen + subtle distant watchtower hearth embers
+        const mx = (((m.x + time * (m.vx * 1.15) - cameraX * 0.45) % VIEW_W) + VIEW_W) % VIEW_W;
+        const my = (((m.y + (m.isEmber ? time * m.vy * 1.15 : Math.sin(time * 1.8 + i) * 18) - cameraY * 0.32) % STAGE_H) + STAGE_H) % STAGE_H;
+        ctx.fillStyle = m.isEmber
+          ? `rgba(255, 164, 72, ${pulse * 0.66})`
+          : i % 3 === 0
+          ? `rgba(172, 248, 168, ${pulse * 0.52})`
+          : `rgba(255, 242, 178, ${pulse * 0.46})`;
         ctx.beginPath();
-        ctx.arc(mx, my, m.size * 1.05, 0, Math.PI * 2);
+        ctx.arc(mx, my, m.size * 1.08, 0, Math.PI * 2);
         ctx.fill();
       } else {
         // Loess Pass: warm sunlit golden dust motes & gentle battlefield embers
-        const mx = ((m.x + time * m.vx - cameraX * 0.45) % VIEW_W + VIEW_W) % VIEW_W;
-        const my = (m.y + time * m.vy + STAGE_H * 4) % STAGE_H;
+        const mx = (((m.x + time * m.vx - cameraX * 0.45) % VIEW_W) + VIEW_W) % VIEW_W;
+        const my = (((m.y + time * m.vy - cameraY * 0.34) % STAGE_H) + STAGE_H) % STAGE_H;
         ctx.fillStyle = m.isEmber
           ? `rgba(255, 152, 58, ${pulse * 0.72})`
-          : `rgba(255, 234, 182, ${pulse * 0.45})`;
+          : `rgba(255, 234, 182, ${pulse * 0.48})`;
         ctx.beginPath();
-        ctx.arc(mx, my, m.size * 1.08, 0, Math.PI * 2);
+        ctx.arc(mx, my, m.size * 1.1, 0, Math.PI * 2);
         ctx.fill();
       }
     }

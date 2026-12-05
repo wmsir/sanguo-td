@@ -223,6 +223,7 @@
               <div class="rival-track"><div id="rival-hp-fill" class="rival-fill"></div></div>
               <span id="rival-hp-txt" class="rival-hp-num">1200</span>
             </div>
+            <div id="recon-status-pill" class="recon-status-pill recon-hidden hidden" title="敌军尚未探明我营方位，善用营哨军犬拦截敌方斥候可延缓敌军进攻！">🛡 我营隐蔽 · 敌未察觉</div>
             <div id="rival-emotes" class="rival-emotes"></div>
           </aside>
 
@@ -455,6 +456,7 @@
               <button id="tab-raids" class="dock-tab raid-tab hidden" title="1v1 对战派兵奇袭对手">⚔ 奇袭</button>
             </div>
             <div id="pvp-raid-bar" class="pvp-raid-bar hidden">
+              <div id="raid-fog-lock-banner" class="raid-fog-lock-banner hidden">🧭 尚未探明敌营方位 · 请先派斥候/密探或率军探索迷雾，发现敌营后解锁奇袭派兵！</div>
               <div class="raid-lane-row">
                 <span class="raid-bar-lbl">进攻路线</span>
                 <div id="raid-lane-btns" class="raid-lane-btns">
@@ -519,7 +521,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Achievements, Armory, Codex, Settings & Audio -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.2</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.3</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill" data-diff="easy">🌿 <span data-i18n="diff.easy">休闲</span></button>
                 <button class="diff-pill active" data-diff="normal">⚔ <span data-i18n="diff.normal">铁血</span> <small>★</small></button>
@@ -1050,7 +1052,7 @@
                 <div>· <code>F11 / Alt+Enter</code> 全屏 · <code>N</code> 提前迎战 · <code>U</code> 快捷升阶 · <code>V</code> 守城秘计 · <code>H/J/K</code> 我营/前线/寻敌 · <code>E/R</code> 炮火/急援 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
               </div>
               <div class="setting-footer">
-                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.2.0 版本信息</button>
+                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.3.0 版本信息</button>
               </div>
             </div>
           </div>
@@ -1088,13 +1090,13 @@
       <div id="modal-credits" class="modal hidden">
         <div class="modal-card credits-card">
           <div class="modal-head">
-            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.2.0</h2>
+            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.3.0</h2>
             <button id="close-credits" class="btn-close-modal">✕</button>
           </div>
           <div class="credits-body">
             <div class="credits-badge-row">
               <span class="credits-edition-pill" data-i18n="app.edition">Steam 商业典藏版</span>
-              <span class="credits-ver-pill">v3.2.0 Gold Master</span>
+              <span class="credits-ver-pill">v3.3.0 Gold Master</span>
             </div>
             <p class="credits-studio" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</p>
             <p class="credits-tech" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</p>
