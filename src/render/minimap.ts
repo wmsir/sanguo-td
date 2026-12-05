@@ -14,8 +14,8 @@ import { AssetKey, assets } from './assets';
 type MiniBuildingFaction = 'player' | 'enemy' | 'ghost';
 
 /**
- * 仿真写实三国地形实景舆图控制器 (v3.2).
- * 动态适配 5×15 经典沙盘与 10×16..18 真2D随机角点大沙盘，采用真实航拍拼接底图与微缩地貌纹理。
+ * 仿真写实三国地形实景舆图控制器 (v3.4).
+ * 动态适配 5×15 经典沙盘与 12×20 浩瀚沧海真2D随机角点大陆沙盘，采用真实航拍拼接底图与微缩地貌海图纹理。
  *
  * 交互方式：
  * - 左键点击/拖拽：2D 视角自由漫游 (`game.centerCameraOnWorldPos(worldX, worldY, true)`)
@@ -366,7 +366,10 @@ export class MinimapController {
     };
     const isAnyWaterAt = (r: number, c: number): boolean => {
       if (r < 0 || r >= rows || c < 0 || c >= cols) return false;
-      if (isVoidAt(r, c)) return (devMap.voidKinds[r]?.[c] ?? 'cliff') === 'deep_water';
+      if (isVoidAt(r, c)) {
+        const k = devMap.voidKinds[r]?.[c] ?? 'cliff';
+        return k === 'deep_water' || k === 'deep_sea';
+      }
       return devMap.terrains[r]?.[c] === 'water';
     };
     const isElevSource = (r: number, c: number): boolean => {
@@ -510,7 +513,37 @@ export class MinimapController {
       octx.restore();
     }
 
-    // 3. 雕琢非矩形天然险阻地形（绝壁 / 深水大江湾 / 密林深涧）
+    // 3. 雕琢非矩形天然险阻地形（浩瀚沧海 / 绝壁 / 深水大江湾 / 密林深涧）
+    // 计算 8 邻域距旱岸距离场，驱动古海图多阶水深色带（近岸碧青浅滩 -> 中海普鲁士蓝 -> 远海深靛沧渊）
+    const shoreDist: number[][] = Array.from({ length: rows }, () => Array(cols).fill(99));
+    const bfsQ: Array<[number, number]> = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!isVoidAt(r, c)) {
+          const isRiver = devMap.terrains[r]?.[c] === 'water';
+          shoreDist[r][c] = isRiver ? 1 : 0;
+          bfsQ.push([r, c]);
+        }
+      }
+    }
+    let bHead = 0;
+    while (bHead < bfsQ.length) {
+      const [cr, cc] = bfsQ[bHead++];
+      const nd = shoreDist[cr][cc] + 1;
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nr = cr + dr;
+          const nc = cc + dc;
+          if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
+          if (nd < shoreDist[nr][nc]) {
+            shoreDist[nr][nc] = nd;
+            bfsQ.push([nr, nc]);
+          }
+        }
+      }
+    }
+
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (!isVoidAt(r, c)) continue;
@@ -529,7 +562,57 @@ export class MinimapController {
         const h1 = this.hash2d(r, c, devMap.seed, 11);
         const h2 = this.hash2d(r, c, devMap.seed, 29);
 
-        if (kind === 'deep_water') {
+        if (kind === 'deep_sea') {
+          // 古海图多阶水深沧海（近岸碧青浅滩 -> 中海普鲁士蓝 -> 远海深靛沧渊）
+          const d = shoreDist[r]?.[c] ?? 3;
+          const sg = octx.createLinearGradient(rx, ry, rx + rw, ry + rh);
+          if (d <= 1) {
+            sg.addColorStop(0, '#1d758a');
+            sg.addColorStop(0.55, '#135770');
+            sg.addColorStop(1, '#0d415b');
+          } else if (d === 2) {
+            sg.addColorStop(0, '#0f435f');
+            sg.addColorStop(0.55, '#0a3048');
+            sg.addColorStop(1, '#072236');
+          } else {
+            sg.addColorStop(0, '#082034');
+            sg.addColorStop(0.55, '#061829');
+            sg.addColorStop(1, '#04111f');
+          }
+          octx.fillStyle = sg;
+          octx.fillRect(rx, ry, rw, rh);
+
+          // 典雅海水波纹细线（海图浪纹）
+          if (d >= 2 || h1 > 0.45) {
+            octx.strokeStyle = d <= 1 ? 'rgba(182, 236, 250, 0.28)' : 'rgba(138, 206, 234, 0.2)';
+            octx.lineWidth = 0.6;
+            const wx = rx + rw * (0.28 + h1 * 0.42);
+            const wy = ry + rh * (0.35 + h2 * 0.32);
+            const wr = Math.max(1.8, Math.min(rw, rh) * 0.3);
+            octx.beginPath();
+            octx.arc(wx, wy, wr, Math.PI * 1.15, Math.PI * 1.85);
+            octx.stroke();
+          }
+
+          // 临旱岸碧青浪沫浅带 + 璀璨暖金沙滩岸线（与入海口河道无缝融合）
+          const rim = Math.max(1.2, Math.min(2.3, cellPxW * 0.22));
+          const dryN = r > 0 && !isAnyWaterAt(r - 1, c);
+          const dryS = r < rows - 1 && !isAnyWaterAt(r + 1, c);
+          const dryW = c > 0 && !isAnyWaterAt(r, c - 1);
+          const dryE = c < cols - 1 && !isAnyWaterAt(r, c + 1);
+
+          octx.fillStyle = 'rgba(62, 184, 200, 0.48)';
+          if (dryN) octx.fillRect(rx, rawY + rim * 0.75, rw, rim * 1.15);
+          if (dryS) octx.fillRect(rx, rawY + cellPxH - rim * 1.9, rw, rim * 1.15);
+          if (dryW) octx.fillRect(rawX + rim * 0.75, ry, rim * 1.15, rh);
+          if (dryE) octx.fillRect(rawX + cellPxW - rim * 1.9, ry, rim * 1.15, rh);
+
+          octx.fillStyle = 'rgba(234, 208, 148, 0.74)';
+          if (dryN) octx.fillRect(rx, rawY, rw, rim);
+          if (dryS) octx.fillRect(rx, rawY + cellPxH - rim, rw, rim);
+          if (dryW) octx.fillRect(rawX, ry, rim, rh);
+          if (dryE) octx.fillRect(rawX + cellPxW - rim, ry, rim, rh);
+        } else if (kind === 'deep_water') {
           // 多阶水深江湾（深靛江心 -> 钴蓝中流 -> 碧青近岸浅架）
           const wg = octx.createLinearGradient(rx, ry, rx + rw, ry + rh);
           wg.addColorStop(0, '#071a2d');
@@ -700,7 +783,11 @@ export class MinimapController {
 
       // 岸线 / 崖缘亮边
       octx.strokeStyle =
-        voidKind === 'deep_water'
+        voidKind === 'deep_sea'
+          ? colorblind
+            ? 'rgba(186, 230, 253, 0.94)'
+            : 'rgba(240, 216, 158, 0.92)'
+          : voidKind === 'deep_water'
           ? colorblind
             ? 'rgba(186, 230, 253, 0.9)'
             : 'rgba(226, 208, 158, 0.85)'
@@ -722,20 +809,21 @@ export class MinimapController {
       for (let c = 0; c < cols; c++) {
         if (!isVoidAt(r, c)) continue;
         const kind: VoidTerrainKind = devMap.voidKinds[r]?.[c] ?? 'cliff';
+        const isSeaOrBay = kind === 'deep_water' || kind === 'deep_sea';
         const tx = (GRID_X + c * CELL_W) * sx;
         const ty = (GRID_Y + r * CELL_H) * sy;
         const hv = this.hash2d(r, c, devMap.seed, 97);
 
-        if (r > 0 && !isVoidAt(r - 1, c) && !(kind === 'deep_water' && isAnyWaterAt(r - 1, c))) {
+        if (r > 0 && !isVoidAt(r - 1, c) && !(isSeaOrBay && isAnyWaterAt(r - 1, c))) {
           strokeBoundaryEdge(tx, ty, tx + cellPxW, ty, kind, 0, -1, hv);
         }
-        if (r < rows - 1 && !isVoidAt(r + 1, c) && !(kind === 'deep_water' && isAnyWaterAt(r + 1, c))) {
+        if (r < rows - 1 && !isVoidAt(r + 1, c) && !(isSeaOrBay && isAnyWaterAt(r + 1, c))) {
           strokeBoundaryEdge(tx, ty + cellPxH, tx + cellPxW, ty + cellPxH, kind, 0, 1, hv);
         }
-        if (c > 0 && !isVoidAt(r, c - 1) && !(kind === 'deep_water' && isAnyWaterAt(r, c - 1))) {
+        if (c > 0 && !isVoidAt(r, c - 1) && !(isSeaOrBay && isAnyWaterAt(r, c - 1))) {
           strokeBoundaryEdge(tx, ty, tx, ty + cellPxH, kind, -1, 0, hv);
         }
-        if (c < cols - 1 && !isVoidAt(r, c + 1) && !(kind === 'deep_water' && isAnyWaterAt(r, c + 1))) {
+        if (c < cols - 1 && !isVoidAt(r, c + 1) && !(isSeaOrBay && isAnyWaterAt(r, c + 1))) {
           strokeBoundaryEdge(tx + cellPxW, ty, tx + cellPxW, ty + cellPxH, kind, 1, 0, hv);
         }
       }
@@ -1397,10 +1485,16 @@ export class MinimapController {
       );
       ctx.drawImage(stitched, 0, 0, stitched.width, stitched.height, 0, 0, w, h);
     } else {
-      const bg = ctx.createLinearGradient(0, 0, w, 0);
-      bg.addColorStop(0, '#2d2419');
-      bg.addColorStop(0.5, '#413322');
-      bg.addColorStop(1, '#311e19');
+      const bg = ctx.createLinearGradient(0, 0, w, isRts2D ? h : 0);
+      if (isRts2D) {
+        bg.addColorStop(0, '#071a2b');
+        bg.addColorStop(0.5, '#0c263b');
+        bg.addColorStop(1, '#061523');
+      } else {
+        bg.addColorStop(0, '#2d2419');
+        bg.addColorStop(0.5, '#413322');
+        bg.addColorStop(1, '#311e19');
+      }
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
     }
@@ -1462,11 +1556,14 @@ export class MinimapController {
             ctx.fillStyle = wg;
             ctx.fillRect(tx, ty, tw + 0.3, th + 0.3);
           }
-          // 仅在临旱岸边绘制细腻浅黄沙岸线，自然无缝衔接河道与深水江湾
+          // 仅在临旱岸边绘制细腻浅黄沙岸线，自然无缝衔接河道、深水江湾与外海沧渊
           const isWaterNb = (nr: number, nc: number): boolean => {
             const nt = this.game.tiles[nr]?.[nc];
             if (!nt) return false;
-            return nt.terrain === 'water' || (nt.playable === false && nt.voidKind === 'deep_water');
+            return (
+              nt.terrain === 'water' ||
+              (nt.playable === false && (nt.voidKind === 'deep_water' || nt.voidKind === 'deep_sea'))
+            );
           };
           ctx.fillStyle = 'rgba(218, 192, 138, 0.5)';
           const sandW = Math.max(1.0, Math.min(2.0, tw * 0.14));
@@ -1572,21 +1669,23 @@ export class MinimapController {
       );
       ctx.drawImage(carved, 0, 0, carved.width, carved.height, 0, 0, w, h);
 
-      // 深水大江湾轻微波光动效
+      // 浩瀚沧海与深水大江湾轻微波光动效
       const cellPxW = CELL_W * sx;
       const cellPxH = CELL_H * sy;
       ctx.save();
       ctx.lineWidth = 0.7;
       for (let r = 0; r < gridRows; r++) {
         for (let c = 0; c < gridCols; c++) {
-          if (devMap.playableMask[r]?.[c] !== false || devMap.voidKinds[r]?.[c] !== 'deep_water') {
+          const vk = devMap.voidKinds[r]?.[c];
+          if (devMap.playableMask[r]?.[c] !== false || (vk !== 'deep_water' && vk !== 'deep_sea')) {
             continue;
           }
+          const isOcean = vk === 'deep_sea';
           const tx = (GRID_X + c * CELL_W) * sx;
           const ty = (GRID_Y + r * CELL_H) * sy;
-          const shift = ((timeSec * 6.5 + c * 3.7 + r * 2.9) % Math.max(4, cellPxW));
-          const alpha = 0.16 + 0.14 * Math.sin(timeSec * 2.6 + c + r * 1.4);
-          ctx.strokeStyle = `rgba(176, 232, 255, ${alpha})`;
+          const shift = ((timeSec * (isOcean ? 4.8 : 6.5) + c * 3.7 + r * 2.9) % Math.max(4, cellPxW));
+          const alpha = (isOcean ? 0.12 : 0.16) + (isOcean ? 0.1 : 0.14) * Math.sin(timeSec * (isOcean ? 2.1 : 2.6) + c + r * 1.4);
+          ctx.strokeStyle = isOcean ? `rgba(164, 224, 248, ${alpha})` : `rgba(176, 232, 255, ${alpha})`;
           ctx.beginPath();
           ctx.moveTo(tx + shift * 0.4, ty + cellPxH * 0.48);
           ctx.lineTo(tx + Math.min(cellPxW - 0.8, shift * 0.4 + cellPxW * 0.38), ty + cellPxH * 0.48);
@@ -1689,9 +1788,14 @@ export class MinimapController {
           const tw = CELL_W * sx;
           const th = CELL_H * sy;
           const isCarvedVoid = devMap?.playableMask[r]?.[c] === false;
+          const isDeepSea = isCarvedVoid && devMap?.voidKinds[r]?.[c] === 'deep_sea';
           if (fog === 0) {
-            // 天然绝壁/深水湾轻覆烟岚以保留非矩形山河轮廓，可通行区保持厚重暗墨迷雾严防泄密
-            ctx.fillStyle = isCarvedVoid ? 'rgba(15, 13, 12, 0.34)' : 'rgba(15, 13, 12, 0.82)';
+            // 浩瀚沧海轻覆海雾以凸显海岛大陆轮廓，天然绝壁轻覆烟岚，可通行陆域保持厚重暗墨迷雾严防泄密
+            ctx.fillStyle = isDeepSea
+              ? 'rgba(6, 18, 30, 0.28)'
+              : isCarvedVoid
+              ? 'rgba(15, 13, 12, 0.34)'
+              : 'rgba(15, 13, 12, 0.82)';
             ctx.fillRect(tx - 0.2, ty - 0.2, tw + 0.5, th + 0.5);
             if (!isCarvedVoid) {
               const drift = Math.sin(timeSec * 0.8 + c * 0.7 + r * 1.4) * 0.9;
@@ -1702,7 +1806,11 @@ export class MinimapController {
             }
           } else {
             // 记忆区轻淡烟岚
-            ctx.fillStyle = isCarvedVoid ? 'rgba(20, 18, 16, 0.16)' : 'rgba(20, 18, 16, 0.38)';
+            ctx.fillStyle = isDeepSea
+              ? 'rgba(6, 18, 30, 0.12)'
+              : isCarvedVoid
+              ? 'rgba(20, 18, 16, 0.16)'
+              : 'rgba(20, 18, 16, 0.38)';
             ctx.fillRect(tx - 0.1, ty - 0.1, tw + 0.3, th + 0.3);
           }
         }

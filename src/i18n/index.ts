@@ -194,6 +194,18 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'recon.mustering': '⚔ 敌军集结中 ({sec}s)',
     'recon.gracePeace': '🌾 开局发育期',
 
+    // v3.4 Impassable Sea Coastlines, Barracks Engineer Prerequisite & Class Selection Hotkeys
+    'hud.voidDeepSea': '🌊 浩瀚沧海 · 天险海域不可逾越',
+    'hud.voidDeepSeaShort': '浩瀚沧海',
+    'barracks.needForUpgrade': '需先建造【行军兵营】训练工程兵',
+    'barracks.engineerReady': '行军兵营落成！首位工程士兵已出营',
+    'barracks.allDestroyed': '行军兵营全毁，重建后恢复工程兵升阶',
+    'rts.selectCavalry': 'Alt+1 全选骑兵',
+    'rts.selectInfantry': 'Alt+2 全选步兵',
+    'rts.selectRanged': 'Alt+3 全选弓弩谋士',
+    'rts.selectHeroes': 'Alt+4 全选名将',
+    'rts.selectAllField': 'Ctrl+A 全选野战大军',
+
     // Error Recovery Overlay
     'error.title': '战场引擎遇到意外中断',
     'error.desc': '您的存档与战功已安全保护，可尝试安全恢复或重新载入战局。',
@@ -394,6 +406,18 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'recon.discovered': '⚠ Base Exposed',
     'recon.mustering': '⚔ Enemy Mustering ({sec}s)',
     'recon.gracePeace': '🌾 Opening Dev',
+
+    // v3.4 Impassable Sea Coastlines, Barracks Engineer Prerequisite & Class Selection Hotkeys
+    'hud.voidDeepSea': '🌊 Vast Ocean — Impassable Sea Barrier',
+    'hud.voidDeepSeaShort': 'Vast Ocean',
+    'barracks.needForUpgrade': 'Build a Marching Barracks first to train Engineer Soldiers',
+    'barracks.engineerReady': 'Marching Barracks built! First Engineer Soldier deployed',
+    'barracks.allDestroyed': 'All Barracks destroyed — rebuild to restore Engineer upgrades',
+    'rts.selectCavalry': 'Alt+1 Select Cavalry',
+    'rts.selectInfantry': 'Alt+2 Select Infantry',
+    'rts.selectRanged': 'Alt+3 Select Ranged',
+    'rts.selectHeroes': 'Alt+4 Select Heroes',
+    'rts.selectAllField': 'Ctrl+A Select All Field Army',
 
     // Error Recovery Overlay
     'error.title': 'Battle Engine Interrupted',

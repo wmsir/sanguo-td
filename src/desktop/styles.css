@@ -7285,6 +7285,152 @@ body.colorblind-mode .rival-bar {
   color: #e0fbff;
 }
 
+/* ==================== v3.4.0 Barracks->Engineer Lock HUD & Per-Class Army Selection Panel ==================== */
+.btn-artisan.needs-barracks {
+  border-color: #9e7b47;
+  background: linear-gradient(180deg, #382a1e 0%, #1e1610 100%);
+  color: #e2caa0;
+  opacity: 0.92;
+}
+
+.btn-artisan.needs-barracks:hover {
+  filter: brightness(1.14);
+  border-color: #e3b566;
+}
+
+.art-req-short {
+  display: none;
+}
+
+.insp-btn.locked-hint {
+  background: linear-gradient(180deg, #423324 0%, #241b13 100%);
+  border-color: #a8834b;
+  color: #ebd3a6;
+}
+
+.insp-btn.locked-hint:hover {
+  filter: brightness(1.14);
+  border-color: var(--gold);
+}
+
+.troop-class-select-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(36, 26, 17, 0.94) 0%, rgba(19, 13, 9, 0.97) 100%);
+  border: 1.5px solid rgba(212, 166, 74, 0.56);
+}
+
+.tcsp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #ffe9b8;
+}
+
+.tcsp-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.tcsp-btns {
+  display: grid;
+  grid-template-columns: 1.24fr repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.tcsp-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1px solid #7c5c32;
+  background: linear-gradient(180deg, #3b2a1c 0%, #21160e 100%);
+  color: #fff3d6;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.14s ease, transform 0.1s ease, border-color 0.14s ease;
+}
+
+.tcsp-btn > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tcsp-btn:hover {
+  filter: brightness(1.15);
+  transform: translateY(-1px);
+  border-color: var(--gold);
+}
+
+.tcsp-btn.all {
+  background: linear-gradient(180deg, #5c3d18 0%, #36210b 100%);
+  border-color: #f5c45e;
+}
+
+.tcsp-btn.cav {
+  background: linear-gradient(180deg, #57251d 0%, #30130f 100%);
+  border-color: #d96b57;
+}
+
+.tcsp-btn.inf {
+  background: linear-gradient(180deg, #1d573d 0%, #103223 100%);
+  border-color: #54c78e;
+}
+
+.tcsp-btn.rng {
+  background: linear-gradient(180deg, #1e4568 0%, #11283d 100%);
+  border-color: #67b0e8;
+}
+
+.tcsp-btn.hero {
+  background: linear-gradient(180deg, #563268 0%, #311a3d 100%);
+  border-color: #c88cf5;
+}
+
+.tcsp-btn kbd {
+  flex-shrink: 0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 9.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 224, 155, 0.35);
+  color: #ffe299;
+}
+
+.tcsp-cheatsheet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(186, 138, 60, 0.28);
+  font-size: 11px;
+  color: #e4cfa9;
+}
+
+.tcsp-cheatsheet code {
+  background: #3b2a1c;
+  color: var(--gold);
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10.5px;
+}
+
 /* ==================== Responsive Desktop Top HUD & Stage Breakpoints (MUST stay at bottom!) ==================== */
 @media (max-width: 1580px) {
   #top-hud {
@@ -7396,7 +7542,8 @@ body.colorblind-mode .rival-bar {
     display: none;
   }
 
-  .btn-artisan .art-hire-txt {
+  .btn-artisan .art-hire-txt,
+  .btn-artisan .art-eng-lbl {
     display: none;
   }
 
@@ -7520,8 +7667,14 @@ body.colorblind-mode .rival-bar {
     font-size: 11px;
   }
 
-  .btn-artisan .art-hire-txt {
+  .btn-artisan .art-hire-txt,
+  .btn-artisan .art-eng-lbl,
+  .btn-artisan .art-req-full {
     display: none;
+  }
+
+  .btn-artisan .art-req-short {
+    display: inline;
   }
 
   .btn-magnet {
@@ -7970,6 +8123,10 @@ body.colorblind-mode .rival-bar {
 
   .settings-tabs {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .tcsp-btns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

@@ -191,6 +191,7 @@ const desktopOnlyHooks = [
   'btn-troop-defend-base',
   'recon-status-pill',
   'raid-fog-lock-banner',
+  'troop-class-select-panel',
   'mobile.html'
 ];
 for (const hook of desktopOnlyHooks) {

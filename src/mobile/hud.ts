@@ -64,6 +64,7 @@ import { AuthStatus, fwptAuth } from '../net/fwptAuth';
 import { ConnectionStatus, MultiplayerManager } from '../net/p2p';
 import { assets } from '../render/assets';
 import {
+  ArmySelectClassId,
   BuildingId,
   ComboId,
   DevMapArchetypeId,
@@ -503,6 +504,10 @@ export class MobileHudManager {
   private elAccConfigMeta = document.getElementById('account-config-meta')!;
   private elModalTroopConfig = document.getElementById('modal-troop-config')!;
   private elBtnCloseTroopConfig = document.getElementById('close-troop-config') as HTMLButtonElement;
+  private elTroopCfgSelectTitle = document.getElementById('troop-cfg-select-title')!;
+  private elTroopCfgSelectHint = document.getElementById('troop-cfg-select-hint')!;
+  private elTroopClassSelectGrid = document.getElementById('troop-class-select-grid')!;
+  private elTroopControlCheat = document.getElementById('troop-control-cheat')!;
   private elTroopCfgActiveForm = document.getElementById('troop-cfg-active-form')!;
   private elTroopFormationGrid = document.getElementById('troop-formation-grid')!;
   private elTroopClassRows = document.getElementById('troop-class-rows')!;
@@ -561,8 +566,13 @@ export class MobileHudManager {
       this.lastDevEraKey = '';
       this.lastReconStatusKey = '__dirty__';
       this.lastMobileArmyKey = '__dirty__';
+      this.lastInspKey = '';
+      this.lastDeckKey = '';
       if (!this.elModalAch.classList.contains('hidden')) {
         this.renderAchievementsModal();
+      }
+      if (!this.elModalTroopConfig.classList.contains('hidden')) {
+        this.renderTroopConfigModal();
       }
     });
 
@@ -1969,7 +1979,7 @@ export class MobileHudManager {
       sound.playCombo();
     });
 
-    // Top HUD v2.2 Artisan Hire & Auto-Collect Toggle
+    // Top HUD v2.2/v3.4 Artisan / Engineer Soldier Hire & Auto-Collect Toggle
     this.elBtnHireArtisan.addEventListener('click', () => {
       sound.unlock();
       const ok = this.game.hireArtisan();
@@ -1977,11 +1987,15 @@ export class MobileHudManager {
         this.lastInspKey = '';
       } else {
         const info = this.game.getArtisanHireInfo();
-        if (!info.canHire) {
-          this.game.showToast(`👷 工匠编制已满 (${info.currentMax}/${info.maxCap})！`, 1.8);
+        if (info.requiresBarracks) {
+          // game.hireArtisan() already displayed the exact ⛺ Barracks prerequisite toast.
+        } else if (!info.canHire) {
+          const unitName = this.game.isBarracksRequiredForEngineers() ? '工程士兵' : '工匠';
+          this.game.showToast(`👷 ${unitName}编制已满 (${info.currentMax}/${info.maxCap})！`, 1.8);
         } else {
+          const unitName = this.game.isBarracksRequiredForEngineers() ? '工程士兵' : '工匠';
           this.game.showToast(
-            `👷 招募第 ${info.nextCount} 名工匠需要 ${info.grain}粮 / ${info.coins}钱财`,
+            `👷 招募第 ${info.nextCount} 名${unitName}需要 ${info.grain}粮 / ${info.coins}钱财`,
             2.2
           );
         }
@@ -3358,7 +3372,9 @@ export class MobileHudManager {
           <li><b>🏥 第0列城防医馆</b>：将残血名将【📍换位】至最左侧第0列，<b>0费用持续回复 +8% HP/秒</b>；阵亡后休养 16 秒即可重返战阵。</li>
           <li><b>⚔ 多将合力集火</b>：多名将射程重叠锁定同一敌军时自动跨路协战并触发 <b>×1.15 / ×1.25 合力增伤</b>！</li>
           <li><b>🎯 全军集火与提前迎战</b>：点击任意存活敌军或顶部【👑Boss血条】可标记 <b>10秒全军集火目标</b>；备战期点【⚡提前迎战】立即出波并赢取额外粮钱赏金！</li>
-          <li><b>🌊 真实水域规则</b>：楼船与东吴火船仅限水域（江河航道）航行，无水陆地自动切换陆战统帅/烈焰火轮；楼船抵岸后于水际线泊岸炮击并派兵登陆，火船撞岸即刻爆燃并引燃油草！</li>
+          <li><b>🌊 真实水域与沧海天险</b>：楼船与东吴火船仅限水域航行，无水陆地自动切换陆战统帅/烈焰火轮；环海古战大陆四周为不可逾越的【🌊 沧海天险】，沿不规则海岸半岛展开攻防！</li>
+          <li><b>⛺ 行军兵营与工程士兵</b>：2D 双基地发展模式需先建造【行军兵营】训练首位【工程士兵】，方可解锁全图建筑升阶与继续招募工程士兵。</li>
+          <li><b>🎯 全军分类点选</b>：点左下【⚙ 排兵】可一键点选【全军 / 骑兵 / 步兵 / 远程 / 名将】并立即点地图进军或集火；外接键盘亦支持 Ctrl+A / Alt+1~4。</li>
         </ul>
       </div>
       <div class="codex-sec">
@@ -3613,13 +3629,32 @@ export class MobileHudManager {
 
     const idleArt = this.game.getIdleArtisanCount();
     const maxArt = this.game.maxArtisans;
-    const artTxt = `${idleArt}/${maxArt}`;
+    const hireInfo = this.game.getArtisanHireInfo();
+    const needsBarracks = hireInfo.requiresBarracks;
+    const isEnLocale = getLocale() === 'en-US';
+    const artTxt = needsBarracks
+      ? isEnLocale
+        ? '🔒Brks'
+        : '🔒需兵营'
+      : `${idleArt}/${maxArt}`;
     if (this.elArtisans.textContent !== artTxt) {
       this.elArtisans.textContent = artTxt;
     }
-    const hireInfo = this.game.getArtisanHireInfo();
-    this.elBtnHireArtisan.classList.toggle('busy', idleArt === 0);
-    this.elBtnHireArtisan.classList.toggle('maxed', !hireInfo.canHire);
+    this.elBtnHireArtisan.classList.toggle('needs-barracks', needsBarracks);
+    this.elBtnHireArtisan.classList.toggle('busy', !needsBarracks && idleArt === 0);
+    this.elBtnHireArtisan.classList.toggle('maxed', needsBarracks || !hireInfo.canHire);
+    const artTitle = needsBarracks
+      ? t('barracks.needForUpgrade')
+      : this.game.isBarracksRequiredForEngineers()
+        ? isEnLocale
+          ? `Engineer Soldiers ${idleArt}/${maxArt} (Tap to recruit)`
+          : `工程士兵 ${idleArt}/${maxArt}（点按招募）`
+        : isEnLocale
+          ? `Artisans ${idleArt}/${maxArt}`
+          : `工匠 ${idleArt}/${maxArt}`;
+    if (this.elBtnHireArtisan.title !== artTitle) {
+      this.elBtnHireArtisan.title = artTitle;
+    }
 
     const rates = this.game.getIncomeRates();
     const rateKey = `${rates.grainPerSec}|${rates.ironPerSec}`;
@@ -4134,17 +4169,117 @@ export class MobileHudManager {
   }
 
   private renderTroopConfigModal(): void {
+    const isEn = getLocale() === 'en-US';
     const activeId = this.game.activeFormation;
     if (activeId && FORMATION_PRESETS[activeId]) {
       const f = FORMATION_PRESETS[activeId];
       this.elTroopCfgActiveForm.textContent = `${f.icon} ${f.name}`;
       this.elTroopCfgActiveForm.classList.add('active');
     } else {
-      this.elTroopCfgActiveForm.textContent = '自由阵势';
+      this.elTroopCfgActiveForm.textContent = isEn ? 'Free Formation' : '自由阵势';
       this.elTroopCfgActiveForm.classList.remove('active');
     }
 
-    // Top Section: 4 Formation Preset Chips
+    // Top Section (v3.4): 1-Tap Per-Class Field Army Selection + Touch/Hotkey Cheat Sheet
+    this.elTroopCfgSelectTitle.textContent = isEn
+      ? '🎯 1-Tap Field Army Class Select'
+      : '🎯 一键分类点选野战部队';
+    this.elTroopCfgSelectHint.textContent = isEn
+      ? 'Selects & arms tap-to-march on map'
+      : '点选后自动闭窗并进入进军指路';
+
+    const classCounts = this.game.getArmyClassCounts();
+    const selectItems: Array<{
+      key: 'all' | ArmySelectClassId;
+      id: string;
+      icon: string;
+      label: string;
+      count: number;
+      hotkey: string;
+    }> = [
+      {
+        key: 'all',
+        id: 'btn-troop-sel-all',
+        icon: '⚔',
+        label: isEn ? 'All' : '全军',
+        count: classCounts.total,
+        hotkey: 'Ctrl+A'
+      },
+      {
+        key: 'cavalry',
+        id: 'btn-troop-sel-cavalry',
+        icon: '🐎',
+        label: isEn ? 'Cav' : '骑兵',
+        count: classCounts.cavalry,
+        hotkey: 'Alt+1'
+      },
+      {
+        key: 'infantry',
+        id: 'btn-troop-sel-infantry',
+        icon: '🛡',
+        label: isEn ? 'Inf' : '步兵',
+        count: classCounts.infantry,
+        hotkey: 'Alt+2'
+      },
+      {
+        key: 'ranged',
+        id: 'btn-troop-sel-ranged',
+        icon: '🏹',
+        label: isEn ? 'Rng' : '远程',
+        count: classCounts.ranged,
+        hotkey: 'Alt+3'
+      },
+      {
+        key: 'heroes',
+        id: 'btn-troop-sel-heroes',
+        icon: '🎖',
+        label: isEn ? 'Hero' : '名将',
+        count: classCounts.heroes,
+        hotkey: 'Alt+4'
+      }
+    ];
+
+    this.elTroopClassSelectGrid.innerHTML = '';
+    for (const item of selectItems) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = item.id;
+      btn.className = `troop-sel-btn cls-${item.key}${item.count === 0 ? ' empty' : ''}`;
+      btn.dataset.selectClass = item.key;
+      btn.title = `${item.label} (${item.count}) · ${item.hotkey}`;
+      btn.innerHTML = `
+        <span class="tsb-main">${item.icon}${item.label}</span>
+        <span class="tsb-count">${item.count}</span>
+      `;
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        const picked =
+          item.key === 'all'
+            ? this.game.selectAllFieldArmy()
+            : this.game.selectArmyByClass(item.key, { focusCamera: true });
+        if (picked > 0 && this.game.isRts2DMap()) {
+          this.game.armAttackMove();
+        }
+        this.lastTroopBarKey = '__dirty__';
+        this.lastMobileArmyKey = '__dirty__';
+        this.lastPlacementHintKey = '__dirty__';
+        this.closeTroopConfigModal(true);
+        try {
+          navigator.vibrate?.(12);
+        } catch {
+          // Ignore on unsupported browsers
+        }
+      });
+      this.elTroopClassSelectGrid.appendChild(btn);
+    }
+
+    this.elTroopControlCheat.innerHTML = isEn
+      ? `<div class="tcc-cheat-row"><b>👆 Touch:</b> Tap soldier for squad · Pick class above → tap map to march / foe to focus · Double-tap hero (skill) or building (upgrade)</div>
+         <div class="tcc-cheat-row"><b>⌨ Keys:</b> Ctrl+A All · Alt+1 Cav · Alt+2 Inf · Alt+3 Ranged · Alt+4 Heroes · Build Barracks first to unlock Engineer Soldiers</div>`
+      : `<div class="tcc-cheat-row"><b>👆 触控：</b>点士兵选小队 · 点上方兵种/全军 → 点地图行军或点敌集火 · 双击名将放大招 · 双击建筑升阶</div>
+         <div class="tcc-cheat-row"><b>⌨ 键鼠：</b>Ctrl+A 全军 · Alt+1 骑兵 · Alt+2 步兵 · Alt+3 远程 · Alt+4 名将 · 先建【行军兵营】解锁工程士兵升阶</div>`;
+
+    // Formation Section: 4 Formation Preset Chips
     this.elTroopFormationGrid.innerHTML = '';
     for (const preset of FORMATION_PRESET_LIST) {
       const btn = document.createElement('button');
@@ -4775,7 +4910,12 @@ export class MobileHudManager {
             return `${r.id}:${chk.ok ? 1 : chk.reason}`;
           }).join('|');
 
-    const fullKey = `${this.activeTab}|${selKey}|${stateSig}`;
+    const barracksGateKey = this.game.isBarracksRequiredForEngineers()
+      ? this.game.hasPlayerBarracks()
+        ? 1
+        : 0
+      : -1;
+    const fullKey = `${this.activeTab}|${selKey}|${barracksGateKey}|${getLocale()}|${stateSig}`;
     if (fullKey === this.lastDeckKey) return;
     this.lastDeckKey = fullKey;
 
@@ -4783,13 +4923,21 @@ export class MobileHudManager {
     const base = import.meta.env.BASE_URL || './';
 
     if (this.activeTab === 'buildings') {
+      const needsBarracks = this.game.isBarracksRequiredForEngineers() && !this.game.hasPlayerBarracks();
+      const isEnDeck = getLocale() === 'en-US';
       for (const b of BUILDING_LIST) {
         const check = this.game.canPlaceBuilding(b.id);
         const isSel = this.game.selection?.kind === 'building' && this.game.selection.id === b.id;
+        const roleTag =
+          b.id === 'barracks' && needsBarracks
+            ? isEnDeck
+              ? 'Unlock Eng.'
+              : '训兵/工程兵'
+            : b.roleTag;
         const card = this.createCardElement(
           `${base}assets/portraits/bld_${b.id}.png`,
           b.name,
-          b.roleTag,
+          roleTag,
           `${b.grainCost}粮${b.ironCost > 0 ? ` ${b.ironCost}铁` : ''}`,
           isSel,
           check.ok ? undefined : check.reason,
@@ -5056,6 +5204,10 @@ export class MobileHudManager {
       const repairCost = b.hp < b.maxHp ? Math.max(10, Math.round((b.maxHp - b.hp) * 0.08)) : 0;
       const availCoins = Math.floor(this.game.getAvailableCoins());
       const idleArt = this.game.getIdleArtisanCount();
+      const requiresBarracksMode = this.game.isBarracksRequiredForEngineers();
+      const needsBarracksForEng = requiresBarracksMode && !this.game.hasPlayerBarracks();
+      const isEnInsp = getLocale() === 'en-US';
+      const engLabel = requiresBarracksMode ? '工程兵' : '工匠';
 
       if (upInfo?.isUpgrading) {
         const craftFill = this.elInspTierBox.querySelector<HTMLElement>('.ctx-craft-fill');
@@ -5072,6 +5224,8 @@ export class MobileHudManager {
         b.level,
         b.trainPref ?? 'auto',
         this.game.isDualBaseMode() ? 1 : 0,
+        needsBarracksForEng ? 1 : 0,
+        isEnInsp ? 'en' : 'zh',
         upInfo?.isUpgrading ? 1 : 0,
         upInfo?.canUpgrade ? 1 : 0,
         upInfo?.needsArtisan ? 1 : 0,
@@ -5091,7 +5245,7 @@ export class MobileHudManager {
         if (upInfo?.isUpgrading && nextSpec) {
           this.elInspTierBox.innerHTML = `
             <div class="ctx-craft-head">
-              <span>🔨 工匠施工：Lv.${b.level} → Lv.${nextSpec.level} ${nextSpec.title}</span>
+              <span>🔨 ${engLabel}施工：Lv.${b.level} → Lv.${nextSpec.level} ${nextSpec.title}</span>
               <span class="ctx-craft-pct">${pct}%</span>
             </div>
             <div class="ctx-craft-track"><div class="ctx-craft-fill" style="width:${pct}%"></div></div>
@@ -5105,6 +5259,9 @@ export class MobileHudManager {
             this.game.techLevel < upInfo.requiredTech
               ? `<span class="short">需主营T${upInfo.requiredTech}</span>`
               : '';
+          const shortB = needsBarracksForEng
+            ? `<span class="short">${isEnInsp ? '🔒Need Barracks' : '🔒需行军兵营'}</span>`
+            : '';
           this.elInspTierBox.innerHTML = `
             <div class="ctx-tier-compare">
               <span class="ctx-tier-cur">Lv.${b.level} ${curSpec.outputBadge}</span>
@@ -5116,7 +5273,8 @@ export class MobileHudManager {
               <span${shortG}>🌾${upCost.grain}</span>
               ${upCost.iron > 0 ? `<span${shortI}>⚒${upCost.iron}</span>` : ''}
               ${upCost.coins > 0 ? `<span${shortC}>💰${upCost.coins}</span>` : ''}
-              <span${shortA}>+ 1👷工匠(${upCost.craftTimeSec.toFixed(1)}s)</span>
+              <span${shortA}>+ 1👷${engLabel}(${upCost.craftTimeSec.toFixed(1)}s)</span>
+              ${shortB}
               ${shortT}
             </div>
           `;
@@ -5136,13 +5294,26 @@ export class MobileHudManager {
           upBtn.disabled = true;
           upBtn.innerHTML = `<span>🔨施工中</span><small>${pct}%</small>`;
         } else if (nextSpec && upCost) {
-          upBtn.disabled = !upInfo.canUpgrade;
-          upBtn.innerHTML = upInfo.needsArtisan
-            ? `<span>👷工匠忙</span><small>请稍候/雇工</small>`
-            : `<span>⬆派工升Lv.${nextSpec.level}</span><small>${upCost.grain}粮${upCost.coins > 0 ? `/${upCost.coins}钱` : ''}</small>`;
+          if (needsBarracksForEng) {
+            // Keep tappable so clicking fires the exact ⛺ Barracks prerequisite guidance toast!
+            upBtn.disabled = false;
+            upBtn.classList.add('locked-barracks');
+            upBtn.setAttribute('aria-disabled', 'true');
+            upBtn.title = t('barracks.needForUpgrade');
+            upBtn.innerHTML = isEnInsp
+              ? `<span>🔒Need Brks</span><small>Unlocks Eng.</small>`
+              : `<span>🔒需兵营</span><small>建营训工程兵</small>`;
+          } else {
+            upBtn.disabled = !upInfo.canUpgrade;
+            upBtn.innerHTML = upInfo.needsArtisan
+              ? `<span>👷${engLabel}忙</span><small>请稍候/雇工</small>`
+              : `<span>⬆派工升Lv.${nextSpec.level}</span><small>${upCost.grain}粮${upCost.coins > 0 ? `/${upCost.coins}钱` : ''}</small>`;
+          }
           upBtn.addEventListener('click', () => {
+            sound.unlock();
             this.game.upgradeBuilding(b.uid);
             this.lastInspKey = '';
+            sound.sfxUiClick();
           });
         } else {
           upBtn.disabled = true;
@@ -5155,7 +5326,9 @@ export class MobileHudManager {
           hireBtn.type = 'button';
           hireBtn.className = 'ctx-btn hire';
           hireBtn.disabled = !hireInfo.affordable;
-          hireBtn.innerHTML = `<span>+👷雇工</span><small>${hireInfo.grain}粮/${hireInfo.coins}钱</small>`;
+          hireBtn.innerHTML = requiresBarracksMode
+            ? `<span>+👷招工程兵</span><small>${hireInfo.grain}粮/${hireInfo.coins}钱</small>`
+            : `<span>+👷雇工</span><small>${hireInfo.grain}粮/${hireInfo.coins}钱</small>`;
           hireBtn.addEventListener('click', () => {
             this.game.hireArtisan();
             this.lastInspKey = '';

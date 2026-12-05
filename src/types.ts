@@ -780,6 +780,7 @@ export type InspectSelection =
 
 // ==================== v2.9 Per-Class Quick Commands, Custom Hotkeys & Battle Formations ====================
 export type TroopClassId = 'cavalry' | 'infantry' | 'ranged';
+export type ArmySelectClassId = TroopClassId | 'heroes';
 export type CavalryOrder = 'rally' | 'flank' | 'charge' | 'retreat';
 export type InfantryOrder = 'hold' | 'rally' | 'advance' | 'retreat';
 export type RangedOrder = 'snipe_boss' | 'volley' | 'protect_flank';
@@ -875,7 +876,7 @@ export type DevMapArchetypeId =
 
 export type ConcreteDevMapArchetype = Exclude<DevMapArchetypeId, 'random'>;
 
-export type VoidTerrainKind = 'cliff' | 'deep_water' | 'ravine';
+export type VoidTerrainKind = 'cliff' | 'deep_water' | 'ravine' | 'deep_sea';
 
 export interface MapLandmark {
   col: number;
@@ -899,12 +900,12 @@ export interface DevGeneratedMap {
   subtitleZh: string;
   subtitleEn: string;
   mapTheme: MapTheme;
-  gridRows: number; // 10 in Development Mode 2D RTS continent
-  gridCols: number; // varies organically 16..18
+  gridRows: number; // 12 in v3.4 2D RTS sea-bound continent mode
+  gridCols: number; // 20 in v3.4 2D RTS sea-bound continent mode
   playerSpawn: DevBaseAnchor; // randomly rolled unknown starting corner/quadrant
   rivalSpawn: DevBaseAnchor; // opposite/distant quadrant hidden in fog at start
   neutralCrates: Array<{ row: number; col: number; kind: 'resources' | 'combo' }>; // 3..5 exploration supply caches
-  playableMask: boolean[][]; // [gridRows][gridCols] — false carves non-rectangular coastlines/massifs/bays
+  playableMask: boolean[][]; // [gridRows][gridCols] — false carves irregular sea-bound coastlines/massifs/bays
   voidKinds: (VoidTerrainKind | null)[][]; // [gridRows][gridCols]
   terrains: TerrainType[][]; // [gridRows][gridCols]
   roads: MapRoadSegment[]; // winding military roads connecting playerSpawn -> outposts -> rivalSpawn

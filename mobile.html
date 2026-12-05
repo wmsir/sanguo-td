@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v3.3 — 真实对称迷雾侦察攻防、山水手绘古战舆图美化、全军士兵名将统一指路与24项功勋成就。"
+      content="烽火三国：阵防奇谋 手游触控版 v3.4 — 不规则环海古战大陆、兵营解锁工程士兵、全军分类一键点选与真实迷雾侦察攻防。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -416,7 +416,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Achievements + Armory + Codex + Settings + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v3.3</span>
+              <span class="mobile-badge">📱 手游 v3.4</span>
               <h1 class="title-logo" data-i18n="app.title">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -835,7 +835,7 @@
               <div id="settings-about-card" class="settings-about-card">
                 <div class="about-top">
                   <strong data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</strong>
-                  <span class="about-ver-pill">v3.3.0 · Gold Master</span>
+                  <span class="about-ver-pill">v3.4.0 · Gold Master</span>
                 </div>
                 <div class="about-meta" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</div>
                 <div class="about-meta" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</div>
@@ -944,12 +944,21 @@
         </div>
       </div>
 
-      <!-- Development Mode Formation & Per-Class Quick-Action Settings Sheet (v2.9) -->
+      <!-- Development Mode Formation, Class Quick-Select & Per-Class Settings Sheet (v2.9 / v3.4) -->
       <div id="modal-troop-config" class="modal hidden" role="dialog" aria-modal="true" aria-label="排兵布阵与分兵种快捷设置">
         <div class="modal-card troop-cfg-card">
           <div class="modal-head troop-cfg-head">
-            <h2>⚔ 排兵布阵 · 分兵种快捷指挥</h2>
+            <h2>⚔ 排兵布阵 · 分类点选与快捷指挥</h2>
             <button id="close-troop-config" class="btn-close-modal" type="button" aria-label="关闭布阵面板">✕</button>
+          </div>
+
+          <div class="troop-cfg-section">
+            <div class="troop-cfg-sec-head">
+              <span id="troop-cfg-select-title" class="troop-cfg-sec-title">🎯 一键分类点选野战部队</span>
+              <span id="troop-cfg-select-hint" class="troop-cfg-sec-hint">点选后自动闭窗并进入进军指路</span>
+            </div>
+            <div id="troop-class-select-grid" class="troop-class-select-grid" role="group" aria-label="一键分类点选部队"></div>
+            <div id="troop-control-cheat" class="troop-control-cheat"></div>
           </div>
 
           <div class="troop-cfg-section">

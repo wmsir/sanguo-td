@@ -2168,13 +2168,15 @@ export function drawCavalryDashAfterimage(
     });
   }
 
-  // Luminous silver-dragon lance charge light beam
-  const beam = ctx.createLinearGradient(params.x - 95, params.y, params.x + 175, params.y);
+  // Luminous silver-dragon lance charge light beam aligned with travel `facing`
+  const beamX0 = params.x - facing * 95;
+  const beamX1 = params.x + facing * 175;
+  const beam = ctx.createLinearGradient(beamX0, params.y, beamX1, params.y);
   beam.addColorStop(0, 'rgba(120, 220, 255, 0)');
   beam.addColorStop(0.5, 'rgba(195, 245, 255, 0.58)');
   beam.addColorStop(1, 'rgba(120, 220, 255, 0)');
   ctx.globalAlpha = 0.78;
   ctx.fillStyle = beam;
-  ctx.fillRect(params.x - 95, params.y - 20, 270, 36);
+  ctx.fillRect(Math.min(beamX0, beamX1), params.y - 20, Math.abs(beamX1 - beamX0), 36);
   ctx.restore();
 }

@@ -833,6 +833,43 @@ export interface ArticulatedUnitParams {
 }
 
 /**
+ * Visually verified native horizontal facing of every unit, hero, and boss PNG in `public/assets/`:
+ * - `+1` = PNG artwork natively faces RIGHT (East): all 3 ally units + all 12 heroes
+ * - `-1` = PNG artwork natively faces LEFT (West): all 4 enemy units + all 4 bosses
+ */
+export const ASSET_NATIVE_FACING: Partial<Record<AssetKey, 1 | -1>> = {
+  ally_footman: 1,
+  ally_elite: 1,
+  ally_cavalry: 1,
+  hero_liubei: 1,
+  hero_guanyu: 1,
+  hero_zhangfei: 1,
+  hero_zhugeliang: 1,
+  hero_zhouyu: 1,
+  hero_zhaoyun: 1,
+  hero_caocao: 1,
+  hero_guojia: 1,
+  hero_lubu: 1,
+  hero_diaochan: 1,
+  hero_huangzhong: 1,
+  hero_sunshangxiang: 1,
+  enemy_infantry: -1,
+  enemy_archer: -1,
+  enemy_cavalry: -1,
+  enemy_ram: -1,
+  boss_huaxiong: -1,
+  boss_xiahoudun: -1,
+  boss_caoren: -1,
+  boss_caocao_ship: -1
+};
+
+export function getAssetNativeFacing(assetKey: AssetKey): 1 | -1 {
+  const mapped = ASSET_NATIVE_FACING[assetKey];
+  if (mapped === 1 || mapped === -1) return mapped;
+  return assetKey.startsWith('enemy_') || assetKey.startsWith('boss_') ? -1 : 1;
+}
+
+/**
  * Renders any non-cavalry humanoid soldier or Boss with:
  * 1. Two volumetric armored skeletal legs (far darkened + near sunlit) striding in true counter-phase
  * 2. Seamless single-gradient offscreen torso cutout bobbing naturally with stride
@@ -962,16 +999,16 @@ export function drawArticulatedHumanoid(
     ctx.rotate(totalTilt);
     ctx.scale(1 - idleBreath * 0.5, 1 + idleBreath);
 
-    // Note: enemy sprites natively face LEFT (-1), ally sprites natively face RIGHT (+1).
-    // Since we already applied `ctx.scale(facing, 1)`, restore native orientation for left-facing PNGs!
-    if (facing === -1) {
+    // Outer transform already applies `ctx.scale(facing, 1)`, so local `+X` ALWAYS points in `facing`!
+    // Therefore, PNGs whose artwork natively faces LEFT (`nativeFacing === -1`) MUST be flipped
+    // unconditionally (`ctx.scale(-1, 1)`) so local `+X` aligns with their weapon/face forward direction;
+    // PNGs natively facing RIGHT (`+1`) need NO extra flip!
+    const nativeFacing = getAssetNativeFacing(assetKey);
+    const offsetX = (0.5 - hipNormX) * drawW;
+    if (nativeFacing === -1) {
       ctx.scale(-1, 1);
-      const offsetX = (0.5 - hipNormX) * drawW;
-      ctx.drawImage(cutout, -drawW / 2 + offsetX, -drawH, drawW, drawH);
-    } else {
-      const offsetX = (0.5 - hipNormX) * drawW;
-      ctx.drawImage(cutout, -drawW / 2 + offsetX, -drawH, drawW, drawH);
     }
+    ctx.drawImage(cutout, -drawW / 2 + offsetX, -drawH, drawW, drawH);
     ctx.restore();
   }
 
@@ -1311,6 +1348,8 @@ export interface SiegeRamRenderParams {
   isMoving: boolean;
   isStunned: boolean;
   hitFlash: number;
+  /** Travel/attack facing direction: `-1` = West (native PNG), `1` = East (mirrored). Defaults to `-1`. */
+  facing?: 1 | -1;
 }
 
 /**
@@ -1323,8 +1362,20 @@ export function drawAnimatedSiegeRam(
   ctx: CanvasRenderingContext2D,
   params: SiegeRamRenderParams
 ): { drawW: number; drawH: number } {
-  const { x, y, footY, uid, time, attackTimer, attackInterval, attackAnim, isMoving, isStunned, hitFlash } =
-    params;
+  const {
+    x,
+    y,
+    footY,
+    uid,
+    time,
+    attackTimer,
+    attackInterval,
+    attackAnim,
+    isMoving,
+    isStunned,
+    hitFlash,
+    facing = -1
+  } = params;
 
   const wheelRadius = 11.5;
   const motion = sampleUnitMotion(
@@ -1341,22 +1392,22 @@ export function drawAnimatedSiegeRam(
     wheelRadius
   );
 
-  // Moving left -> counter-clockwise rotation (wheelAngle = x / r decreases as x decreases!)
-  const rotAngle = motion.wheelAngle;
+  // Native ram geometry faces LEFT (-1); when mirrored for East (`facing === 1`), invert wheel spin so rims roll forward!
+  const rotAngle = facing === 1 ? -motion.wheelAngle : motion.wheelAngle;
   const p = motion.swingProgress;
 
-  // Battering log pullback & smash offset (ram faces LEFT = -x)
+  // Battering log pullback & smash offset (ram-local front is LEFT = -x)
   let ramShiftX = 0;
   let chassisRecoilX = 0;
   let impactFlash = 0;
   if (p >= 0) {
     if (p < 0.38) {
-      // Pull heavy log backward (+x right) building kinetic energy
+      // Pull heavy log backward (+x) building kinetic energy
       const u = p / 0.38;
       ramShiftX = 9.5 * u * (2 - u);
       chassisRecoilX = 1.6 * u;
     } else if (p < 0.62) {
-      // SLAM violently forward (-x left)!
+      // SLAM violently forward (-x)!
       const u = (p - 0.38) / 0.24;
       const snap = Math.pow(u, 0.5);
       ramShiftX = 9.5 - 23.5 * snap; // thrusts -14px forward!
@@ -1388,9 +1439,16 @@ export function drawAnimatedSiegeRam(
 
   const rumbleY = motion.moveAmp * Math.abs(Math.sin(rotAngle * 2)) * 1.1;
   const stunJitter = isStunned ? Math.sin(time * 34 + uid) * 1.4 : 0;
-  const cx = x + chassisRecoilX + stunJitter;
+
+  ctx.save();
+  // Mirror around ram center `x` whenever facing EAST (`+1`), since `enemy_ram.png` natively faces WEST (`-1`)!
+  ctx.translate(x + stunJitter, footY);
+  if (facing === 1) {
+    ctx.scale(-1, 1);
+  }
+  const cx = chassisRecoilX;
   const leftX = cx - drawW / 2;
-  const topY = footY - drawH - rumbleY;
+  const topY = -drawH - rumbleY;
 
   // Exact wheel centers matching enemy_ram.png chassis axles
   const farFront = { x: leftX + drawW * 0.215, y: topY + drawH * 0.79, r: drawH * 0.13 };
@@ -1499,16 +1557,17 @@ export function drawAnimatedSiegeRam(
   if (hitFlash > 0) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const fg = ctx.createRadialGradient(cx, y - 8, 2, cx, y - 8, 34);
+    const fg = ctx.createRadialGradient(cx, y - footY - 8, 2, cx, y - footY - 8, 34);
     fg.addColorStop(0, 'rgba(255, 220, 180, 0.58)');
     fg.addColorStop(1, 'rgba(255, 90, 60, 0)');
     ctx.fillStyle = fg;
     ctx.beginPath();
-    ctx.arc(cx, y - 8, 34, 0, Math.PI * 2);
+    ctx.arc(cx, y - footY - 8, 34, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
+  ctx.restore();
   return { drawW, drawH };
 }
 

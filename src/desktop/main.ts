@@ -375,9 +375,9 @@ function handleCanvasDoubleActivate(worldX: number, worldY: number): boolean {
   if (game.isRts2DMap()) {
     const ally = game.getAllyAtWorld(worldX, worldY);
     if (ally) {
-      const cnt = game.selectSingleAlly(ally.uid, true);
+      const cls = ally.kind === 'cavalry' ? 'cavalry' : 'infantry';
+      const cnt = game.selectArmyByClass(cls);
       if (cnt > 0) {
-        game.showToast(`🎖 已同选附近 ${cnt} 名同兵种精兵 — 右键地图进军/集火！`, 2.2);
         return true;
       }
     }
@@ -803,8 +803,34 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
 
-  // 2D RTS Army Hotkeys (checked BEFORE WASD pan so Ctrl+A / Shift+A / Shift+D never stick a pan key!)
+  // 2D RTS Army Hotkeys (checked BEFORE WASD pan & 1..9 cards so Ctrl+A / Alt+1..4 / Shift+A / Shift+D never conflict!)
   if (game.isRts2DMap()) {
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+      if (ev.code === 'Digit1' || ev.key === '1') {
+        ev.preventDefault();
+        game.selectArmyByClass('cavalry');
+        syncCanvasCursor();
+        return;
+      }
+      if (ev.code === 'Digit2' || ev.key === '2') {
+        ev.preventDefault();
+        game.selectArmyByClass('infantry');
+        syncCanvasCursor();
+        return;
+      }
+      if (ev.code === 'Digit3' || ev.key === '3') {
+        ev.preventDefault();
+        game.selectArmyByClass('ranged');
+        syncCanvasCursor();
+        return;
+      }
+      if (ev.code === 'Digit4' || ev.key === '4') {
+        ev.preventDefault();
+        game.selectArmyByClass('heroes');
+        syncCanvasCursor();
+        return;
+      }
+    }
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.code === 'KeyA') {
       ev.preventDefault();
       game.selectAllFieldArmy();
@@ -951,7 +977,7 @@ window.addEventListener('keydown', (ev) => {
   } else if (ev.key === 'k' || ev.key === 'K') {
     game.jumpToEnemyBase();
     sound.playClick();
-  } else if (ev.key >= '1' && ev.key <= '9') {
+  } else if (!ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key >= '1' && ev.key <= '9') {
     hud.selectSlotByIndex(Number(ev.key) - 1);
   } else if (
     !ev.ctrlKey &&

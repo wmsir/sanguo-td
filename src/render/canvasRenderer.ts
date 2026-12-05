@@ -13,7 +13,7 @@ import {
   STAGE_H,
   VIEW_W
 } from '../engine/game';
-import { getLocale } from '../i18n';
+import { getLocale, t } from '../i18n';
 import {
   CavalryOrder,
   DevGeneratedMap,
@@ -359,9 +359,49 @@ export function renderGame(
 
   ctx.save();
 
-  // Warm dark obsidian slate backdrop (visible cleanly as subtle top/bottom matte when zoomed out < 1.0x)
-  ctx.fillStyle = '#140e0a';
-  ctx.fillRect(0, 0, VIEW_W, STAGE_H);
+  const rts2D = isRts2D(game);
+
+  if (rts2D) {
+    // Seamless abyssal ocean viewport matte so zoomed-out irregular continents float in endless sea
+    const seaMatte = ctx.createRadialGradient(
+      VIEW_W * 0.5,
+      STAGE_H * 0.48,
+      Math.min(VIEW_W, STAGE_H) * 0.14,
+      VIEW_W * 0.5,
+      STAGE_H * 0.5,
+      Math.max(VIEW_W, STAGE_H) * 0.78
+    );
+    seaMatte.addColorStop(0, '#0c273b');
+    seaMatte.addColorStop(0.52, '#091f31');
+    seaMatte.addColorStop(1, '#051320');
+    ctx.fillStyle = seaMatte;
+    ctx.fillRect(0, 0, VIEW_W, STAGE_H);
+
+    // Subtle rolling distant sea swells on outer ocean matte when zoomed out
+    if (game.cameraZoom < 0.99 && prefs.quality !== 'medium') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(134, 206, 232, 0.08)';
+      ctx.lineWidth = 1.25;
+      ctx.lineCap = 'round';
+      const stepY = 58;
+      for (let sy = 26; sy < STAGE_H; sy += stepY) {
+        const shift = ((timeSec * 12 + sy * 1.7) % 180) - 90;
+        for (let sx = -40; sx < VIEW_W + 80; sx += 180) {
+          const x0 = sx + shift;
+          const crest = Math.sin(timeSec * 1.35 + sy * 0.04 + sx * 0.01) * 4.5;
+          ctx.beginPath();
+          ctx.moveTo(x0, sy);
+          ctx.quadraticCurveTo(x0 + 38, sy + crest, x0 + 76, sy);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+  } else {
+    // Warm dark obsidian slate backdrop (visible cleanly as subtle top/bottom matte when zoomed out < 1.0x)
+    ctx.fillStyle = '#140e0a';
+    ctx.fillRect(0, 0, VIEW_W, STAGE_H);
+  }
 
   // Camera shake on impact / combo
   if (game.vfx.shakeTimer > 0) {
@@ -375,8 +415,7 @@ export function renderGame(
   ctx.scale(game.cameraZoom, game.cameraZoom);
   ctx.translate(-game.cameraX, -game.cameraY);
 
-  // 1. Photorealistic 2.5D Wide Biome Panorama Base (Classic 5-row OR 2D RTS 10-row Continent!)
-  const rts2D = isRts2D(game);
+  // 1. Photorealistic 2.5D Wide Biome Panorama Base (Classic 5-row OR 2D RTS Sea-Bound Continent!)
   const worldW = getWorldW(game);
   const worldH = getWorldH(game);
   const enemyFortressX = game.enemyFortressX;
@@ -797,6 +836,8 @@ function drawSandtableScrollFrame(
   worldW: number,
   worldH = STAGE_H
 ): void {
+  // On 2D RTS sea-bound continents, omit the rectangular bronze scroll frame so the surrounding ocean melts seamlessly into the viewport!
+  if (isRts2D(game)) return;
   const invZ = 1 / Math.max(0.22, game.cameraZoom);
   const strokeW = Math.min(8, Math.max(2, 2.0 * invZ));
   const gridRows = getGridRows(game);
@@ -968,12 +1009,19 @@ function drawFogOfWar(ctx: CanvasRenderingContext2D, game: GameEngine, time: num
           ? Math.max(CELL_H + 0.5, worldH - y)
           : CELL_H + 0.5;
 
+      const tile = game.tiles[r]?.[c];
+      const isDeepSea = tile?.playable === false && tile.voidKind === 'deep_sea';
+
       if (fog === 1) {
-        // Memory / Scouted Fog (`fog === 1`): soft translucent dark-slate mist keeping cyan blueprints legible
-        ctx.fillStyle = 'rgba(12, 17, 24, 0.36)';
+        // Memory / Scouted Fog (`fog === 1`): light sea-mist on ocean, soft slate mist on land
+        ctx.fillStyle = isDeepSea ? 'rgba(6, 18, 30, 0.16)' : 'rgba(12, 17, 24, 0.36)';
+        ctx.fillRect(x, y, w, h);
+      } else if (isDeepSea) {
+        // Unexplored Surrounding Ocean (`deep_sea`): light sea-mist veil preserves crisp irregular coastlines without leaking playable land!
+        ctx.fillStyle = 'rgba(6, 18, 30, 0.34)';
         ctx.fillRect(x, y, w, h);
       } else {
-        // Unexplored Deep Ink-Wash Fog (`fog === 0`)
+        // Unexplored Deep Ink-Wash Fog (`fog === 0`) — opaque shroud over all playable terrain
         ctx.fillStyle = 'rgba(9, 11, 15, 0.86)';
         ctx.fillRect(x, y, w, h);
 
@@ -1670,7 +1718,14 @@ function getPaintedTerrainDecorCanvas(
       if (!t) {
         sig += '.';
       } else if (t.playable === false) {
-        sig += t.voidKind === 'deep_water' ? 'D' : t.voidKind === 'ravine' ? 'V' : 'C';
+        sig +=
+          t.voidKind === 'deep_sea'
+            ? 'S'
+            : t.voidKind === 'deep_water'
+            ? 'D'
+            : t.voidKind === 'ravine'
+            ? 'V'
+            : 'C';
       } else {
         const ch =
           t.terrain === 'water'
@@ -1702,7 +1757,10 @@ function getPaintedTerrainDecorCanvas(
     if (r < 0 || r >= gridRows || c < 0 || c >= gridCols) return false;
     const t = game.tiles[r]?.[c];
     if (!t) return false;
-    return t.terrain === 'water' || (t.playable === false && t.voidKind === 'deep_water');
+    return (
+      t.terrain === 'water' ||
+      (t.playable === false && (t.voidKind === 'deep_water' || t.voidKind === 'deep_sea'))
+    );
   };
   const isPlayableWater = (r: number, c: number): boolean => {
     if (r < 0 || r >= gridRows || c < 0 || c >= gridCols) return false;
@@ -2153,7 +2211,10 @@ function drawGridAndTerrain(
     if (r < 0 || r >= gridRows || c < 0 || c >= gridCols) return false;
     const t = game.tiles[r]?.[c];
     if (!t) return false;
-    return t.terrain === 'water' || (t.playable === false && t.voidKind === 'deep_water');
+    return (
+      t.terrain === 'water' ||
+      (t.playable === false && (t.voidKind === 'deep_water' || t.voidKind === 'deep_sea'))
+    );
   };
 
   for (let r = 0; r < gridRows; r++) {
@@ -2643,8 +2704,105 @@ function drawReedTuft(ctx: CanvasRenderingContext2D, x: number, y: number, seedV
   ctx.restore();
 }
 
+function drawCartographicSeaWaveMotif(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale: number,
+  seedVal: number
+): void {
+  // Traditional Chinese maritime cartography scalloped sea-wave motif (海水江崖纹)
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.lineCap = 'round';
+  const rows = seedVal > 0.5 ? 2 : 1;
+  for (let row = 0; row < rows; row++) {
+    const oy = row * 7;
+    const ox = row === 1 ? 8 : 0;
+    for (let i = -1; i <= 1; i++) {
+      const x = i * 16 + ox;
+      // Outer translucent cyan-silver crest
+      ctx.strokeStyle = 'rgba(138, 210, 236, 0.16)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(x, oy + 5, 9.5, Math.PI * 1.14, Math.PI * 1.86);
+      ctx.stroke();
+
+      // Inner scalloped ripple arc
+      ctx.strokeStyle = 'rgba(196, 238, 250, 0.1)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.arc(x, oy + 6.5, 6.2, Math.PI * 1.18, Math.PI * 1.82);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawCoastalSeaCrag(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  seedVal: number,
+  withPine: boolean
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  const rx = 7.5 + seedVal * 7.5;
+  const ry = 4.6 + seedVal * 3.8;
+
+  // Translucent turquoise shallow reef halo around crag base
+  const shoal = ctx.createRadialGradient(0, 1.5, rx * 0.25, 0, 1.5, rx * 1.72);
+  shoal.addColorStop(0, 'rgba(38, 146, 166, 0.36)');
+  shoal.addColorStop(0.65, 'rgba(24, 108, 134, 0.16)');
+  shoal.addColorStop(1, 'rgba(14, 72, 102, 0)');
+  ctx.fillStyle = shoal;
+  ctx.beginPath();
+  ctx.ellipse(0, 1.5, rx * 1.72, ry * 1.55, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Foaming white surf collar hugging the wet sea-rock waterline
+  ctx.strokeStyle = 'rgba(226, 248, 255, 0.5)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(0.4, 2.2, rx * 1.16, ry * 0.92, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Dark basalt sea-crag body (cool maritime slate vs sunlit NW crest)
+  const rg = ctx.createLinearGradient(-rx, -ry * 1.1, rx, ry);
+  rg.addColorStop(0, '#6a7478');
+  rg.addColorStop(0.48, '#38434b');
+  rg.addColorStop(1, '#162028');
+  ctx.fillStyle = rg;
+  ctx.beginPath();
+  ctx.moveTo(-rx, ry * 0.45);
+  ctx.lineTo(-rx * 0.62, -ry * 0.72);
+  ctx.lineTo(-rx * 0.12, -ry * 1.18);
+  ctx.lineTo(rx * 0.46, -ry * 0.62);
+  ctx.lineTo(rx * 0.96, ry * 0.32);
+  ctx.lineTo(rx * 0.32, ry * 0.88);
+  ctx.lineTo(-rx * 0.58, ry * 0.86);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sunlit spray-washed ridge bevel
+  ctx.strokeStyle = 'rgba(220, 232, 236, 0.44)';
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(-rx * 0.78, ry * 0.12);
+  ctx.lineTo(-rx * 0.12, -ry * 1.14);
+  ctx.lineTo(rx * 0.38, -ry * 0.58);
+  ctx.stroke();
+
+  if (withPine) {
+    drawMiniaturePineTree(ctx, -rx * 0.08, -ry * 0.55, 0.54 + seedVal * 0.14, seedVal);
+  }
+  ctx.restore();
+}
+
 /**
- * Bakes the static multi-tile organic carved terrain (`cliff`, `deep_water`, `ravine`) onto a cached
+ * Bakes the static multi-tile organic carved terrain (`deep_sea`, `cliff`, `deep_water`, `ravine`) onto a cached
  * offscreen canvas once per map seed & quality tier so gameplay stays locked at 60 FPS with museum-grade detail.
  */
 function getCarvedVoidCanvas(
@@ -2668,7 +2826,14 @@ function getCarvedVoidCanvas(
       const tile = game.tiles[r]?.[c];
       if (tile && tile.playable === false) {
         voidCount++;
-        const k = tile.voidKind === 'deep_water' ? 'W' : tile.voidKind === 'ravine' ? 'R' : 'C';
+        const k =
+          tile.voidKind === 'deep_sea'
+            ? 'S'
+            : tile.voidKind === 'deep_water'
+            ? 'W'
+            : tile.voidKind === 'ravine'
+            ? 'R'
+            : 'C';
         maskBits += `${r}_${c}${k}`;
       }
     }
@@ -2693,10 +2858,53 @@ function getCarvedVoidCanvas(
     }
   }
 
-  // PASS 1: Soft outer drop shadows / sandy river embankments onto adjacent playable dry ground
+  // Multi-depth ocean bathymetry distance field (8-neighbor Chebyshev BFS from dry playable coastline)
+  const shoreDist: number[][] = Array.from({ length: gridRows }, () => Array(gridCols).fill(99));
+  const bfsQueue: Array<[number, number]> = [];
+  for (let r = 0; r < gridRows; r++) {
+    for (let c = 0; c < gridCols; c++) {
+      const t = game.tiles[r]?.[c];
+      if (t && t.playable !== false) {
+        if (t.terrain !== 'water') {
+          shoreDist[r][c] = 0;
+          bfsQueue.push([r, c]);
+        } else {
+          shoreDist[r][c] = 1;
+          bfsQueue.push([r, c]);
+        }
+      }
+    }
+  }
+  let qHead = 0;
+  while (qHead < bfsQueue.length) {
+    const [cr, cc] = bfsQueue[qHead++];
+    const nextDist = shoreDist[cr][cc] + 1;
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nr = cr + dr;
+        const nc = cc + dc;
+        if (nr < 0 || nr >= gridRows || nc < 0 || nc >= gridCols) continue;
+        if (nextDist < shoreDist[nr][nc]) {
+          shoreDist[nr][nc] = nextDist;
+          bfsQueue.push([nr, nc]);
+        }
+      }
+    }
+  }
+
+  // PASS 1: Soft outer drop shadows / sandy beaches & river embankments onto adjacent playable dry ground
   for (const vc of voidCells) {
     octx.save();
-    if (vc.kind === 'deep_water') {
+    if (vc.kind === 'deep_sea') {
+      // Sunlit golden-sand coastal beach & wet intertidal shelf along dry coastlines (merges seamlessly at river mouths!)
+      traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, 16, true);
+      octx.fillStyle = 'rgba(222, 194, 138, 0.56)';
+      octx.fill();
+      traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, 6.5, true);
+      octx.fillStyle = 'rgba(116, 98, 66, 0.54)';
+      octx.fill();
+    } else if (vc.kind === 'deep_water') {
       // Sunlit sandy riverbank overhang & damp mud shoreline framing ONLY dry land edges (merges seamlessly into river shallows!)
       traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, 14, true);
       octx.fillStyle = 'rgba(186, 156, 108, 0.5)';
@@ -2713,21 +2921,40 @@ function getCarvedVoidCanvas(
     octx.restore();
   }
 
-  // PASS 2: Monolithic organic biome fills per VoidTerrainKind (deep_water -> ravine -> cliff)
-  const kinds: VoidTerrainKind[] = ['deep_water', 'ravine', 'cliff'];
+  // PASS 2: Monolithic organic biome fills per VoidTerrainKind (deep_sea -> deep_water -> ravine -> cliff)
+  const kinds: VoidTerrainKind[] = ['deep_sea', 'deep_water', 'ravine', 'cliff'];
   for (const kind of kinds) {
     const group = voidCells.filter((v) => v.kind === kind);
     if (group.length === 0) continue;
 
     octx.save();
     for (const vc of group) {
-      traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, 1);
+      traceOrganicVoidCellPath(octx, game, vc.r, vc.c, seed, 1, kind === 'deep_sea');
       const x0 = vc.c === 0 ? 0 : GRID_X + vc.c * CELL_W;
       const y0 = vc.r === 0 ? 0 : GRID_Y + vc.r * CELL_H;
       const x1 = vc.c === gridCols - 1 ? worldW : GRID_X + (vc.c + 1) * CELL_W;
       const y1 = vc.r === gridRows - 1 ? worldH : GRID_Y + (vc.r + 1) * CELL_H;
 
-      if (kind === 'deep_water') {
+      if (kind === 'deep_sea') {
+        // Multi-depth bathymetry: coastal turquoise shallows (d<=1) -> Prussian sea teal (d=2) -> abyssal indigo-navy (d>=3)
+        const d = shoreDist[vc.r]?.[vc.c] ?? 3;
+        const sg = octx.createLinearGradient(x0, y0, x1, y1);
+        if (d <= 1) {
+          sg.addColorStop(0, '#1e788a');
+          sg.addColorStop(0.5, '#145b74');
+          sg.addColorStop(1, '#0d435d');
+        } else if (d === 2) {
+          sg.addColorStop(0, '#114a66');
+          sg.addColorStop(0.55, '#0b334c');
+          sg.addColorStop(1, '#082337');
+        } else {
+          sg.addColorStop(0, '#0a2437');
+          sg.addColorStop(0.55, '#071b2d');
+          sg.addColorStop(1, '#051320');
+        }
+        octx.fillStyle = sg;
+        octx.fill();
+      } else if (kind === 'deep_water') {
         const wg = octx.createLinearGradient(x0, y0, x1, y1);
         wg.addColorStop(0, '#071b2e');
         wg.addColorStop(0.45, '#0f3d58');
@@ -2767,10 +2994,95 @@ function getCarvedVoidCanvas(
       const ch = y1 - y0;
 
       octx.save();
-      traceOrganicVoidCellPath(octx, game, r, c, seed, 0);
+      traceOrganicVoidCellPath(octx, game, r, c, seed, 0, kind === 'deep_sea');
       octx.clip();
 
-      if (kind === 'deep_water') {
+      if (kind === 'deep_sea') {
+        const d = shoreDist[r]?.[c] ?? 3;
+        const h1 = cellNoise(r, c, 79, seed);
+        const h2 = cellNoise(r, c, 83, seed);
+
+        // Soft bathymetric light sheen: turquoise sunlit shallow glow near shore vs deep ink drop-off offshore
+        const bathy = octx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(cw, ch) * 0.72);
+        if (d <= 1) {
+          bathy.addColorStop(0, 'rgba(66, 188, 198, 0.28)');
+          bathy.addColorStop(0.62, 'rgba(26, 114, 140, 0.14)');
+          bathy.addColorStop(1, 'rgba(9, 44, 68, 0.18)');
+        } else if (d === 2) {
+          bathy.addColorStop(0, 'rgba(18, 86, 118, 0.24)');
+          bathy.addColorStop(0.68, 'rgba(8, 36, 56, 0.2)');
+          bathy.addColorStop(1, 'rgba(5, 20, 34, 0.34)');
+        } else {
+          bathy.addColorStop(0, 'rgba(10, 42, 64, 0.22)');
+          bathy.addColorStop(0.65, 'rgba(6, 22, 36, 0.32)');
+          bathy.addColorStop(1, 'rgba(5, 17, 30, 0.52)');
+        }
+        octx.fillStyle = bathy;
+        octx.fillRect(x0 - 8, y0 - 8, cw + 16, ch + 16);
+
+        // Seamless edge feather on outer world rim tiles toward abyssal viewport matte (#071a2b)
+        const isPerimeter = r === 0 || r === gridRows - 1 || c === 0 || c === gridCols - 1;
+        if (isPerimeter) {
+          if (r === 0) {
+            const fg = octx.createLinearGradient(0, y0, 0, y0 + ch * 0.65);
+            fg.addColorStop(0, 'rgba(7, 25, 42, 0.76)');
+            fg.addColorStop(1, 'rgba(7, 25, 42, 0)');
+            octx.fillStyle = fg;
+            octx.fillRect(x0 - 6, y0 - 6, cw + 12, ch * 0.68);
+          }
+          if (r === gridRows - 1) {
+            const fg = octx.createLinearGradient(0, y1, 0, y1 - ch * 0.65);
+            fg.addColorStop(0, 'rgba(6, 21, 35, 0.78)');
+            fg.addColorStop(1, 'rgba(6, 21, 35, 0)');
+            octx.fillStyle = fg;
+            octx.fillRect(x0 - 6, y1 - ch * 0.68, cw + 12, ch * 0.72);
+          }
+          if (c === 0) {
+            const fg = octx.createLinearGradient(x0, 0, x0 + cw * 0.65, 0);
+            fg.addColorStop(0, 'rgba(7, 25, 42, 0.76)');
+            fg.addColorStop(1, 'rgba(7, 25, 42, 0)');
+            octx.fillStyle = fg;
+            octx.fillRect(x0 - 6, y0 - 6, cw * 0.68, ch + 12);
+          }
+          if (c === gridCols - 1) {
+            const fg = octx.createLinearGradient(x1, 0, x1 - cw * 0.65, 0);
+            fg.addColorStop(0, 'rgba(6, 21, 35, 0.78)');
+            fg.addColorStop(1, 'rgba(6, 21, 35, 0)');
+            octx.fillStyle = fg;
+            octx.fillRect(x1 - cw * 0.68, y0 - 6, cw * 0.72, ch + 12);
+          }
+        }
+
+        // Traditional Chinese scalloped sea-wave cartography motifs (海水江崖纹) across open sea
+        if (d >= 2 && (quality !== 'medium' || (r + c) % 2 === 0) && h1 > 0.34) {
+          drawCartographicSeaWaveMotif(
+            octx,
+            cx + (h1 - 0.65) * 18,
+            cy + (h2 - 0.5) * 14,
+            0.82 + h2 * 0.28,
+            h1
+          );
+        }
+
+        // Occasional jagged basalt coastal shoal rock or rare offshore sea islet with windswept pine
+        if (d >= 2 && h1 > 0.86) {
+          drawCoastalSeaCrag(
+            octx,
+            cx + (h2 - 0.5) * 26,
+            cy + (h1 - 0.92) * 20,
+            h2,
+            h1 > 0.92
+          );
+        } else if (d === 1 && h1 > 0.76) {
+          drawCoastalSeaCrag(
+            octx,
+            cx + (h2 - 0.5) * 28,
+            cy + (cellNoise(r, c, 89, seed) - 0.5) * 22,
+            h2 * 0.65,
+            false
+          );
+        }
+      } else if (kind === 'deep_water') {
         // Richer emerald-teal -> deep ink-indigo bathymetric falloff + sunlit golden sky reflection streaks
         const dp = octx.createRadialGradient(cx, cy, 6, cx, cy, Math.max(cw, ch) * 0.68);
         dp.addColorStop(0, 'rgba(4, 18, 34, 0.68)');
@@ -2970,8 +3282,10 @@ function getCarvedVoidCanvas(
 
       for (let ei = 0; ei < edges.length; ei++) {
         const edge = edges[ei];
-        // Let deep_water bays merge smoothly into playable water shallows without shore rocks blocking the channel!
-        if (kind === 'deep_water' && game.tiles[edge.nr]?.[edge.nc]?.terrain === 'water') continue;
+        // Let deep_sea / deep_water bays merge smoothly into playable river mouths without shore rocks blocking the estuary!
+        if ((kind === 'deep_water' || kind === 'deep_sea') && game.tiles[edge.nr]?.[edge.nc]?.terrain === 'water') {
+          continue;
+        }
         const count = quality === 'medium' ? 2 : 3;
         for (let k = 0; k < count; k++) {
           const frac = (k + 0.5) / count + (cellNoise(r, c, 400 + ei * 11 + k, seed) - 0.5) * 0.18;
@@ -2980,7 +3294,15 @@ function getCarvedVoidCanvas(
           const py = edge.horiz ? edge.ey + jitter : edge.ey + frac * CELL_H;
           const sv = cellNoise(r, c, 500 + ei * 13 + k, seed);
 
-          if (kind === 'deep_water') {
+          if (kind === 'deep_sea') {
+            if (sv > 0.62) {
+              drawCoastalSeaCrag(octx, px, py, sv * 0.72, sv > 0.9);
+            } else if (sv > 0.34) {
+              drawTalusRockCluster(octx, px, py, sv * 0.68, false);
+            } else {
+              drawReedTuft(octx, px, py, sv);
+            }
+          } else if (kind === 'deep_water') {
             if (mapTheme === 'yangtze_river' && sv > 0.78) {
               drawWeepingWillowOrBamboo(octx, px, py + 2, 0.7 + sv * 0.22, sv);
             } else if (sv > 0.42) {
@@ -3056,39 +3378,41 @@ function drawCarvedVoidTerrain(
       const x = GRID_X + c * CELL_W;
       const y = GRID_Y + r * CELL_H;
 
-      if (kind === 'deep_water') {
-        // Slow flowing Yangtze/Yellow River deep current lines
-        ctx.strokeStyle = 'rgba(156, 224, 240, 0.26)';
-        ctx.lineWidth = 1.55;
+      if (kind === 'deep_sea' || kind === 'deep_water') {
+        const isOcean = kind === 'deep_sea';
+        // Rolling open-ocean swells (deep_sea) or flowing Yangtze/Yellow River deep current lines (deep_water)
+        ctx.strokeStyle = isOcean ? 'rgba(164, 228, 248, 0.24)' : 'rgba(156, 224, 240, 0.26)';
+        ctx.lineWidth = isOcean ? 1.65 : 1.55;
         ctx.lineCap = 'round';
-        for (let k = 0; k < currentCount; k++) {
-          const sy = y + 16 + ((k * 32 + c * 11) % (CELL_H - 28));
-          const drift = ((time * 14 + k * 37 + r * 23) % (CELL_W - 22));
+        const swellCount = isOcean ? Math.max(1, currentCount - 1) : currentCount;
+        for (let k = 0; k < swellCount; k++) {
+          const sy = y + 16 + ((k * 34 + c * 13) % (CELL_H - 28));
+          const drift = ((time * (isOcean ? 11.5 : 14) + k * 37 + r * 23) % (CELL_W - 22));
           const sx = x + 6 + drift * 0.55;
-          const len = 26 + (k % 2) * 14;
-          const wave = Math.sin(time * 2.2 + k + r + c) * 3.2;
+          const len = (isOcean ? 32 : 26) + (k % 2) * 14;
+          const wave = Math.sin(time * (isOcean ? 1.85 : 2.2) + k + r * 0.9 + c * 0.7) * (isOcean ? 3.8 : 3.2);
           ctx.beginPath();
           ctx.moveTo(sx, sy);
           ctx.quadraticCurveTo(sx + len * 0.5, sy + wave, sx + len, sy);
           ctx.stroke();
         }
 
-        // Crisp curling double-arc white foam surf along exposed dry coastlines (N/S/W/E!)
-        const surfA = 0.34 + 0.2 * Math.sin(time * 2.6 + r * 1.3 + c * 0.9);
-        const swell = Math.sin(time * 2.4 + r + c) * 2.6;
+        // Crisp curling double-arc white foaming surf & lapping turquoise wave crests along exposed dry coastlines (N/S/W/E!)
+        const surfA = (isOcean ? 0.44 : 0.34) + 0.22 * Math.sin(time * (isOcean ? 2.2 : 2.6) + r * 1.3 + c * 0.9);
+        const swell = Math.sin(time * (isOcean ? 2.0 : 2.4) + r + c) * (isOcean ? 3.2 : 2.6);
         const drawFoamArc = (x1: number, y1: number, cxp: number, cyp: number, x2: number, y2: number, nx: number, ny: number) => {
-          ctx.strokeStyle = `rgba(232, 250, 255, ${surfA})`;
-          ctx.lineWidth = 1.85;
+          ctx.strokeStyle = `rgba(238, 252, 255, ${surfA})`;
+          ctx.lineWidth = isOcean ? 2.2 : 1.85;
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.quadraticCurveTo(cxp, cyp, x2, y2);
           ctx.stroke();
           if (quality !== 'medium') {
-            ctx.strokeStyle = `rgba(176, 236, 248, ${surfA * 0.55})`;
-            ctx.lineWidth = 1.1;
+            ctx.strokeStyle = `rgba(176, 236, 248, ${surfA * 0.6})`;
+            ctx.lineWidth = isOcean ? 1.35 : 1.1;
             ctx.beginPath();
-            ctx.moveTo(x1 + nx * 4, y1 + ny * 4);
-            ctx.quadraticCurveTo(cxp + nx * 5, cyp + ny * 5, x2 + nx * 4, y2 + ny * 4);
+            ctx.moveTo(x1 + nx * 4.5, y1 + ny * 4.5);
+            ctx.quadraticCurveTo(cxp + nx * 5.8, cyp + ny * 5.8, x2 + nx * 4.5, y2 + ny * 4.5);
             ctx.stroke();
           }
         };
@@ -3103,6 +3427,26 @@ function drawCarvedVoidTerrain(
         }
         if (c > 0 && !isVoidCellAt(game, r, c - 1) && game.tiles[r]?.[c - 1]?.terrain !== 'water') {
           drawFoamArc(x + 3 - swell * 0.35, y + 8, x - 1 - swell, y + CELL_H * 0.5, x + 3 - swell * 0.35, y + CELL_H - 8, 1, 0);
+        }
+
+        // Subtle drifting sea mist over offshore deep_sea tiles (quality-scaled, pure radial gradient)
+        if (isOcean && quality !== 'medium') {
+          const hm = cellNoise(r, c, 647, seed);
+          if (hm > 0.62) {
+            const driftX = Math.sin(time * 0.34 + r * 1.4 + c * 0.9) * 26;
+            const driftY = Math.cos(time * 0.25 + r * 0.9 + c * 1.1) * 7;
+            const mx = x + CELL_W * 0.5 + driftX;
+            const my = y + CELL_H * 0.5 + driftY;
+            const mAlpha = (0.075 + 0.04 * Math.sin(time * 0.72 + c * 0.8 + r)) * (quality === 'high' ? 0.72 : 1);
+            const mg = ctx.createRadialGradient(mx, my, 4, mx, my, CELL_W * 0.78);
+            mg.addColorStop(0, `rgba(188, 228, 244, ${mAlpha})`);
+            mg.addColorStop(0.6, `rgba(128, 186, 214, ${mAlpha * 0.42})`);
+            mg.addColorStop(1, 'rgba(92, 152, 184, 0)');
+            ctx.fillStyle = mg;
+            ctx.beginPath();
+            ctx.ellipse(mx, my, CELL_W * 0.78, CELL_H * 0.38, -0.08, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
       } else if (quality !== 'medium') {
         // Layered drifting Shan-Shui valley mist plumes floating gracefully across cliff peaks & deep ravines
@@ -4416,10 +4760,12 @@ function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine, t
   const y = GRID_Y + row * CELL_H;
   const center = game.cellCenter(row, col);
 
-  // Non-playable carved natural barrier tile (`cliff` / `deep_water` / `ravine`): show crisp barrier notice, no ghost unit
+  // Non-playable carved natural barrier tile (`deep_sea` / `cliff` / `deep_water` / `ravine`): show crisp barrier notice, no ghost unit
   if (tile.playable === false) {
     const voidLabel =
-      tile.voidKind === 'deep_water'
+      tile.voidKind === 'deep_sea'
+        ? t('hud.voidDeepSea')
+        : tile.voidKind === 'deep_water'
         ? '🌊 深水江湾 · 不可建造'
         : tile.voidKind === 'ravine'
         ? '🌲 密林深涧 · 天然屏障'
@@ -5540,7 +5886,9 @@ function drawRallyPlacementPreview(
   if (hoveredTile && hoveredTile.playable === false) {
     const center = game.cellCenter(row, col);
     const blockedText =
-      hoveredTile.voidKind === 'deep_water'
+      hoveredTile.voidKind === 'deep_sea'
+        ? t('hud.voidDeepSea')
+        : hoveredTile.voidKind === 'deep_water'
         ? '🚫 深水江湾 · 请在可通行战区立旗'
         : hoveredTile.voidKind === 'ravine'
         ? '🚫 密林深涧 · 请在可通行战区立旗'

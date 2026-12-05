@@ -7580,3 +7580,164 @@ body.colorblind-mode .recon-status-pill.discovered {
     padding: 2px 6px;
   }
 }
+
+/* ==================== v3.4 Barracks->Engineer Gate, Void Drag Warning & Per-Class Quick Select ==================== */
+
+.btn-artisan.needs-barracks {
+  border-color: #d9933d;
+  background: linear-gradient(180deg, #4b3118 0%, #26170b 100%);
+  color: #ffe2a8;
+  opacity: 0.94;
+}
+
+.btn-artisan.needs-barracks .art-icon,
+.btn-artisan.needs-barracks .art-plus {
+  display: none;
+}
+
+.ctx-btn.gold.locked-barracks {
+  border-color: #c2873a;
+  background: linear-gradient(180deg, #4d351d 0%, #2a1b0e 100%);
+  color: #f4d6a0;
+  opacity: 0.9;
+}
+
+.drag-ghost.void-blocked {
+  border-color: #38bdf8;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.55);
+}
+
+.drag-ghost.void-blocked span {
+  background: rgba(11, 34, 52, 0.94);
+  color: #bae6fd;
+}
+
+.troop-class-select-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.troop-sel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 34px;
+  padding: 4px 7px;
+  border-radius: 8px;
+  border: 1px solid #8a6432;
+  background: linear-gradient(180deg, rgba(58, 39, 24, 0.96) 0%, rgba(28, 18, 11, 0.98) 100%);
+  color: #fff2d4;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  min-width: 0;
+  transition: transform 0.08s ease, border-color 0.14s ease, filter 0.14s ease;
+}
+
+.troop-sel-btn:active {
+  transform: scale(0.95);
+}
+
+.troop-sel-btn.cls-all {
+  border-color: #ffd166;
+  background: linear-gradient(180deg, rgba(132, 74, 22, 0.95) 0%, rgba(68, 34, 10, 0.98) 100%);
+  color: #fff8de;
+}
+
+.troop-sel-btn.cls-cavalry {
+  border-color: #ff8a4c;
+}
+
+.troop-sel-btn.cls-infantry {
+  border-color: #4ee09c;
+}
+
+.troop-sel-btn.cls-ranged {
+  border-color: #58d6ff;
+}
+
+.troop-sel-btn.cls-heroes {
+  border-color: #e0b0ff;
+}
+
+.troop-sel-btn.empty {
+  opacity: 0.62;
+}
+
+.tsb-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tsb-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 224, 155, 0.28);
+  color: #ffe399;
+  font-size: 9.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.troop-control-cheat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(201, 154, 74, 0.3);
+  background: rgba(16, 11, 8, 0.8);
+  color: #d8c4a0;
+  font-size: 9.5px;
+  line-height: 1.36;
+}
+
+.tcc-cheat-row b {
+  color: #ffe399;
+}
+
+body.colorblind-mode .btn-artisan.needs-barracks,
+body.colorblind-mode .ctx-btn.gold.locked-barracks {
+  border-color: #f59e0b;
+  color: #fef3c7;
+}
+
+@media (max-width: 760px) {
+  .troop-class-select-grid {
+    gap: 4px;
+  }
+  .troop-sel-btn {
+    min-height: 30px;
+    padding: 3px 5px;
+    font-size: 9.5px;
+  }
+  .tsb-count {
+    min-width: 16px;
+    height: 15px;
+    font-size: 8.5px;
+    padding: 0 3px;
+  }
+  .troop-control-cheat {
+    padding: 4px 6px;
+    font-size: 8.8px;
+    line-height: 1.3;
+  }
+}
+
+@media (max-width: 700px) {
+  .btn-artisan.needs-barracks {
+    padding: 2px 4px;
+    font-size: 9px;
+    letter-spacing: -0.25px;
+  }
+}

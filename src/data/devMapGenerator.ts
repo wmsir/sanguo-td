@@ -12,7 +12,8 @@ import type {
   VoidTerrainKind
 } from '../types';
 
-export const DEV_MAP_ROWS = 10;
+export const DEV_MAP_ROWS = 12;
+export const DEV_MAP_COLS = 20;
 
 export const SPAWN_CORNER_META: Record<SpawnCornerId, { zh: string; en: string }> = {
   nw: { zh: '西北', en: 'Northwest' },
@@ -34,6 +35,7 @@ export interface DevMapArchetypeMeta {
   descEn: string;
   mapTheme: MapTheme;
   defaultVoidKind: VoidTerrainKind;
+  minDeepSeaTiles: number;
 }
 
 export const CONCRETE_DEV_MAP_ARCHETYPES: readonly ConcreteDevMapArchetype[] = [
@@ -53,10 +55,11 @@ export const DEV_MAP_ARCHETYPES: readonly DevMapArchetypeMeta[] = [
     nameEn: 'Random War Map',
     shortZh: '每局随机',
     shortEn: 'Random',
-    descZh: '每局随机生成 2D 非矩形三国古战大陆，敌我随机落位四角迷雾，自由统军探索决战。',
-    descEn: 'Generates a random 2D non-rectangular Three Kingdoms continent with unknown spawn corners every match.',
+    descZh: '每局随机生成沧海环抱的 12×20 不规则三国古战大陆，敌我随机落位半岛迷雾。',
+    descEn: 'Generates an irregular 12x20 sea-bound Three Kingdoms continent with unknown spawn peninsulas.',
     mapTheme: 'frontier_bastion',
-    defaultVoidKind: 'cliff'
+    defaultVoidKind: 'deep_sea',
+    minDeepSeaTiles: 45
   },
   {
     id: 'jiange_gorge',
@@ -65,10 +68,11 @@ export const DEV_MAP_ARCHETYPES: readonly DevMapArchetypeMeta[] = [
     nameEn: 'Jiange Hourglass Gorge',
     shortZh: '剑阁峡',
     shortEn: 'Jiange',
-    descZh: '群山绝壁夹峙中央葫芦险峡，高坡俯瞰剑门要隘，迂回侧道暗藏奇兵。',
-    descEn: 'Towering cliff massifs pinch the continent into a dramatic hourglass gorge around Jiange Pass.',
+    descZh: '浩瀚沧海外环群山绝壁，中段蜂腰葫芦峡口夹峙剑门要隘，一夫当关！',
+    descEn: 'Sea-bound coastal cliffs pinch the landmass into a dramatic hourglass gorge at Jiange Pass.',
     mapTheme: 'mountain_valley',
-    defaultVoidKind: 'cliff'
+    defaultVoidKind: 'cliff',
+    minDeepSeaTiles: 36
   },
   {
     id: 'guandu_bend',
@@ -77,10 +81,11 @@ export const DEV_MAP_ARCHETYPES: readonly DevMapArchetypeMeta[] = [
     nameEn: 'Guandu River Bend',
     shortZh: '官渡渡',
     shortEn: 'Guandu',
-    descZh: '黄河曲水斜贯南北大陆，深水江湾环抱白马与延津双桥，乌巢粮坡藏于河畔。',
-    descEn: 'An S-curved Yellow River channel cuts across the continent with twin bridge crossings and deep bays.',
+    descZh: '渤海沧涛切入深湾，黄河曲水斜贯半岛，白马与延津双桥连通乌巢粮道。',
+    descEn: 'Bohai ocean inlets frame a sweeping Yellow River peninsula with twin tactical bridge crossings.',
     mapTheme: 'loess_pass',
-    defaultVoidKind: 'deep_water'
+    defaultVoidKind: 'deep_sea',
+    minDeepSeaTiles: 56
   },
   {
     id: 'qishan_ridge',
@@ -89,10 +94,11 @@ export const DEV_MAP_ARCHETYPES: readonly DevMapArchetypeMeta[] = [
     nameEn: 'Qishan Twin Passes',
     shortZh: '祁山道',
     shortEn: 'Qishan',
-    descZh: '巍峨祁山主峰雄踞大陆中央，将战局劈分为北岭街亭与南谷卤城两翼钳击。',
-    descEn: 'A massive central cliff massif divides the continent into North Jieting Ridge and South Lucheng Valley.',
+    descZh: '四面沧海环抱不规则半岛，中央祁山绝壁雄峙，将战局劈分为北岭街亭与南谷卤城。',
+    descEn: 'An ocean-ringed irregular continent split by the central Mt. Qishan massif into twin flanking roads.',
     mapTheme: 'frontier_bastion',
-    defaultVoidKind: 'cliff'
+    defaultVoidKind: 'cliff',
+    minDeepSeaTiles: 38
   },
   {
     id: 'hanzhong_basin',
@@ -101,10 +107,11 @@ export const DEV_MAP_ARCHETYPES: readonly DevMapArchetypeMeta[] = [
     nameEn: 'Hanzhong Slanted Valley',
     shortZh: '汉中谷',
     shortEn: 'Hanzhong',
-    descZh: '北崖东倾、南涧西折切出斜向盆地栈道，沿褒斜古道争夺定军制高点。',
-    descEn: 'Staggered cliffs and forested ravines carve a sweeping diagonal mountain corridor through Hanzhong.',
+    descZh: '沧海深湾切出斜向山海走廊，北崖南涧错落挟持褒斜古道与定军制高点。',
+    descEn: 'Deep ocean coves, northern cliffs, and southern ravines carve a bold diagonal mountain corridor.',
     mapTheme: 'mountain_valley',
-    defaultVoidKind: 'cliff'
+    defaultVoidKind: 'deep_sea',
+    minDeepSeaTiles: 50
   },
   {
     id: 'chibi_shoals',
@@ -113,10 +120,11 @@ export const DEV_MAP_ARCHETYPES: readonly DevMapArchetypeMeta[] = [
     nameEn: 'Chibi River Archipelago',
     shortZh: '赤壁洲',
     shortEn: 'Chibi',
-    descZh: '大江深湾切出不规则岸线与江心沙洲群岛，浅滩浮桥相连、芦苇火攻暗伏。',
-    descEn: 'Deep Yangtze inlets carve irregular coastlines around mid-river sandbars and reed fire-ambush islands.',
+    descZh: '东海怒涛与大江深湾切出群岛岸线，江心芦苇沙洲星罗棋布，火攻连舟绝佳战局！',
+    descEn: 'Surrounding seas and deep inlets sculpt a Yangtze archipelago of reed fire-ambush islands.',
     mapTheme: 'yangtze_river',
-    defaultVoidKind: 'deep_water'
+    defaultVoidKind: 'deep_sea',
+    minDeepSeaTiles: 64
   },
   {
     id: 'yiling_forests',
@@ -125,10 +133,11 @@ export const DEV_MAP_ARCHETYPES: readonly DevMapArchetypeMeta[] = [
     nameEn: 'Yiling Serpentine Ravines',
     shortZh: '夷陵谷',
     shortEn: 'Yiling',
-    descZh: '密林深涧交错切出蛇形林道与林间空地，藏匿七百里火油伏击口袋。',
-    descEn: 'Interlocking forested ravines carve serpentine trails packed with fire-ambush clearings and sniper ridges.',
+    descZh: '沧海半岛内嵌三折密林深涧，蜿蜒蛇形谷道暗藏七百里火油伏击口袋。',
+    descEn: 'A jagged sea-bound peninsula indented by interlocking forested ravines and fire-ambush trails.',
     mapTheme: 'frontier_bastion',
-    defaultVoidKind: 'ravine'
+    defaultVoidKind: 'deep_sea',
+    minDeepSeaTiles: 50
   }
 ] as const;
 
@@ -154,8 +163,8 @@ export function isSpawnCornerId(val: unknown): val is SpawnCornerId {
 }
 
 /**
- * Deterministic Mulberry32 PRNG for reproducible 2D historical war maps across
- * solo restarts and P2P Host/Guest sessions.
+ * Deterministic Mulberry32 PRNG for reproducible 2D sea-bound historical war maps
+ * across solo restarts and P2P Host/Guest sessions.
  */
 export function createSeededRng(seed: number): () => number {
   let state = (seed >>> 0) || 0x9e3779b9;
@@ -181,7 +190,7 @@ export function isTilePassableForGround(tile: TileState | undefined): boolean {
   return Boolean(tile && tile.playable !== false && tile.terrain !== 'mountain');
 }
 
-// ==================== Internal 2D Grid & Pathfinding Helpers ====================
+// ==================== Internal 2D Grid & Coastal Noise Helpers ====================
 
 interface DraftGrid {
   rows: number;
@@ -199,12 +208,16 @@ function clampRow(row: number, rows = DEV_MAP_ROWS): number {
   return Math.max(0, Math.min(rows - 1, row));
 }
 
-function clampCol(col: number, cols: number): number {
+function clampCol(col: number, cols = DEV_MAP_COLS): number {
   return Math.max(0, Math.min(cols - 1, col));
 }
 
 function dist2d(r1: number, c1: number, r2: number, c2: number): number {
   return Math.hypot(r1 - r2, c1 - c2);
+}
+
+function isBorderCell(r: number, c: number, rows: number, cols: number): boolean {
+  return r === 0 || r === rows - 1 || c === 0 || c === cols - 1;
 }
 
 function createDraftGrid(rows: number, cols: number): DraftGrid {
@@ -225,7 +238,7 @@ function carveVoidSafe(
   col: number,
   kind: VoidTerrainKind,
   spawns: readonly DevBaseAnchor[],
-  minSpawnClearance = 2.4
+  minSpawnClearance = 2.45
 ): void {
   if (row < 0 || row >= grid.rows || col < 0 || col >= grid.cols) return;
   for (const sp of spawns) {
@@ -259,7 +272,7 @@ function setTerrainSafe(
   if (!grid.playable[row][col]) return;
   if (terrain === 'water' || terrain === 'mountain') {
     for (const sp of spawns) {
-      if (dist2d(row, col, sp.row, sp.col) <= 2.3) return;
+      if (dist2d(row, col, sp.row, sp.col) <= 2.35) return;
     }
   } else {
     for (const sp of spawns) {
@@ -291,7 +304,89 @@ function countVoidCells(grid: DraftGrid): number {
   return n;
 }
 
-// ==================== Random Spawn Quadrant Rolling ====================
+function countDeepSeaCells(grid: DraftGrid): number {
+  let n = 0;
+  for (let r = 0; r < grid.rows; r++) {
+    for (let c = 0; c < grid.cols; c++) {
+      if (!grid.playable[r][c] && grid.voidKinds[r][c] === 'deep_sea') n++;
+    }
+  }
+  return n;
+}
+
+function countPlayableNeighbors(grid: DraftGrid, r: number, c: number): number {
+  let n = 0;
+  for (const [dr, dc] of [
+    [0, 1],
+    [0, -1],
+    [1, 0],
+    [-1, 0]
+  ]) {
+    const nr = r + dr;
+    const nc = c + dc;
+    if (nr >= 0 && nr < grid.rows && nc >= 0 && nc < grid.cols && grid.playable[nr][nc]) {
+      n++;
+    }
+  }
+  return n;
+}
+
+function hasNeighborVoidKind(grid: DraftGrid, r: number, c: number, kind: VoidTerrainKind): boolean {
+  for (const [dr, dc] of [
+    [0, 1],
+    [0, -1],
+    [1, 0],
+    [-1, 0]
+  ]) {
+    const nr = r + dr;
+    const nc = c + dc;
+    if (
+      nr >= 0 &&
+      nr < grid.rows &&
+      nc >= 0 &&
+      nc < grid.cols &&
+      !grid.playable[nr][nc] &&
+      grid.voidKinds[nr][nc] === kind
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Deterministic 3-octave harmonic coastal noise returning values in roughly [-1, +1].
+ */
+interface CoastNoiseParams {
+  p1: number;
+  p2: number;
+  p3: number;
+  f1r: number;
+  f1c: number;
+  f2r: number;
+  f2c: number;
+}
+
+function createCoastNoise(rng: () => number): CoastNoiseParams {
+  return {
+    p1: rng() * Math.PI * 2,
+    p2: rng() * Math.PI * 2,
+    p3: rng() * Math.PI * 2,
+    f1r: 0.52 + rng() * 0.24,
+    f1c: 0.36 + rng() * 0.18,
+    f2r: 1.05 + rng() * 0.35,
+    f2c: 0.78 + rng() * 0.28
+  };
+}
+
+function sampleCoastNoise(n: CoastNoiseParams, r: number, c: number): number {
+  const o1 = Math.sin(r * n.f1r + c * n.f1c + n.p1);
+  const o2 = Math.cos(r * n.f2r - c * n.f2c + n.p2) * 0.55;
+  const o3 = Math.sin((r * 1.45 + c * 1.15) + n.p3) * 0.28;
+  return (o1 + o2 + o3) / 1.83;
+}
+
+// ==================== Inland Peninsula Random Spawn Rolling ====================
 
 const WEIGHTED_SPAWN_PAIRS: ReadonlyArray<{
   pair: [SpawnCornerId, SpawnCornerId];
@@ -305,38 +400,43 @@ const WEIGHTED_SPAWN_PAIRS: ReadonlyArray<{
   { pair: ['e', 'w'], weight: 8 }
 ];
 
-function rollSpawnAnchor(
+/**
+ * Places starting citadels slightly inland (rows 2..3 / rows-4..rows-3,
+ * cols 2..4 / cols-5..cols-3) so the impassable ocean organically wraps
+ * BEHIND and AROUND coastal bases like historic Chinese peninsulas!
+ */
+function rollInlandSpawnAnchor(
   corner: SpawnCornerId,
   rows: number,
   cols: number,
   rng: () => number
 ): DevBaseAnchor {
-  let row = 1;
-  let col = 1;
+  let row = 2;
+  let col = 3;
   switch (corner) {
     case 'nw':
-      row = randInt(rng, 1, 2);
-      col = randInt(rng, 1, 2);
+      row = randInt(rng, 2, 3);
+      col = randInt(rng, 2, 4);
       break;
     case 'ne':
-      row = randInt(rng, 1, 2);
-      col = cols - 1 - randInt(rng, 1, 2);
+      row = randInt(rng, 2, 3);
+      col = cols - 1 - randInt(rng, 2, 4);
       break;
     case 'sw':
-      row = rows - 1 - randInt(rng, 1, 2);
-      col = randInt(rng, 1, 2);
+      row = rows - 1 - randInt(rng, 2, 3);
+      col = randInt(rng, 2, 4);
       break;
     case 'se':
-      row = rows - 1 - randInt(rng, 1, 2);
-      col = cols - 1 - randInt(rng, 1, 2);
+      row = rows - 1 - randInt(rng, 2, 3);
+      col = cols - 1 - randInt(rng, 2, 4);
       break;
     case 'w':
-      row = randInt(rng, 4, 5);
-      col = randInt(rng, 1, 2);
+      row = randInt(rng, 5, 6);
+      col = randInt(rng, 2, 4);
       break;
     case 'e':
-      row = randInt(rng, 4, 5);
-      col = cols - 1 - randInt(rng, 1, 2);
+      row = randInt(rng, 5, 6);
+      col = cols - 1 - randInt(rng, 2, 4);
       break;
   }
   const meta = SPAWN_CORNER_META[corner];
@@ -365,8 +465,8 @@ function rollSpawnPair(
     }
   }
   return {
-    playerSpawn: rollSpawnAnchor(chosen[0], rows, cols, rng),
-    rivalSpawn: rollSpawnAnchor(chosen[1], rows, cols, rng)
+    playerSpawn: rollInlandSpawnAnchor(chosen[0], rows, cols, rng),
+    rivalSpawn: rollInlandSpawnAnchor(chosen[1], rows, cols, rng)
   };
 }
 
@@ -424,7 +524,8 @@ function findWeightedPath2D(
 
       let tileCost = 1.0;
       if (!grid.playable[nr][nc]) {
-        tileCost = 95;
+        // Heavily penalize carving outer ocean borders so roads stay naturally inland
+        tileCost = isBorderCell(nr, nc, rows, cols) ? 260 : 95;
       } else {
         const t = grid.terrains[nr][nc];
         if (t === 'mountain') tileCost = 28;
@@ -498,63 +599,118 @@ function computeReachableFromAnchor(grid: DraftGrid, anchor: { row: number; col:
 }
 
 /**
- * Organically carves rugged coastal edges & unoccupied corner bays so every 10x16..18
- * continent has a genuinely irregular historical silhouette (zero boxy rectangles).
+ * Multi-octave deterministic sea-bound coastal erosion:
+ * Wraps the 12x20 continent in surrounding impassable ocean (`deep_sea`),
+ * carves sweeping bays & inlets into unoccupied corners and flanks, and leaves
+ * jagged coastal capes & peninsulas so NO outer border looks like a flat rectangle.
  */
-function carveOrganicContinentCoast(
+function carveSeaBoundContinentCoast(
   grid: DraftGrid,
-  voidKind: VoidTerrainKind,
   spawns: readonly DevBaseAnchor[],
   rng: () => number,
-  aggressiveness = 1.0
+  opts?: {
+    coastalErosion?: number; // 0.85..1.25
+    outerCliffBorderBias?: number; // 0..0.45 for alpine coast archetypes
+    bayCount?: number; // 2..4 deep biting coastal coves
+  }
 ): void {
   const { rows, cols } = grid;
+  const erosion = opts?.coastalErosion ?? 1.0;
+  const cliffBias = opts?.outerCliffBorderBias ?? 0;
+  const bayCount = opts?.bayCount ?? 3;
+  const noise = createCoastNoise(rng);
 
-  // 1. Strongly sculpt any unoccupied map corners into sweeping natural bays/cliffs
-  const cornerCenters: Array<[number, number]> = [
-    [0, 0],
-    [0, cols - 1],
-    [rows - 1, 0],
-    [rows - 1, cols - 1]
+  // 1. Wrap ALL 4 outer borders in ocean (`deep_sea`) / coastal cliff — leaving only
+  //    scattered natural rocky headlands (1..3 cells) where noise peaks cleanly!
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (!isBorderCell(r, c, rows, cols)) continue;
+      const nVal = sampleCoastNoise(noise, r, c);
+      const isCorner = (r === 0 || r === rows - 1) && (c === 0 || c === cols - 1);
+      // Corners are ALWAYS sea; occasional promontory cap touches border if noise is very high
+      if (!isCorner && nVal > 0.62 / erosion && rng() < 0.45) {
+        continue;
+      }
+      const kind: VoidTerrainKind =
+        cliffBias > 0 && (r === 0 || r === rows - 1) && nVal > 0.15 && rng() < cliffBias
+          ? 'cliff'
+          : 'deep_sea';
+      grid.playable[r][c] = false;
+      grid.voidKinds[r][c] = kind;
+      grid.terrains[r][c] = 'plain';
+    }
+  }
+
+  // 2. Second-ring organic coastal erosion using multi-octave noise + radial island falloff
+  const centerR = (rows - 1) / 2;
+  const centerC = (cols - 1) / 2;
+  for (let r = 1; r < rows - 1; r++) {
+    for (let c = 1; c < cols - 1; c++) {
+      const nr = (r - centerR) / (rows * 0.48);
+      const nc = (c - centerC) / (cols * 0.48);
+      const radial = Math.hypot(nr, nc);
+      const nVal = sampleCoastNoise(noise, r, c);
+      const threshold = 1.08 / erosion + nVal * 0.32;
+      if (radial > threshold) {
+        const kind: VoidTerrainKind =
+          cliffBias > 0 && nVal > 0.25 && rng() < cliffBias ? 'cliff' : 'deep_sea';
+        carveVoidSafe(grid, r, c, kind, spawns, 2.45);
+      }
+    }
+  }
+
+  // 3. Strongly carve unoccupied map quadrants into sweeping ocean bays/gulfs
+  const quadrantCenters: Array<[number, number]> = [
+    [0.8, 1.2],
+    [0.8, cols - 2.2],
+    [rows - 1.8, 1.2],
+    [rows - 1.8, cols - 2.2]
   ];
-  for (const [cr, cc] of cornerCenters) {
-    const occupied = spawns.some((sp) => dist2d(cr, cc, sp.row, sp.col) <= 4.2);
-    const radius = occupied ? 1.15 : (2.6 + rng() * 1.1) * aggressiveness;
+  for (const [qr, qc] of quadrantCenters) {
+    const occupied = spawns.some((sp) => dist2d(qr, qc, sp.row, sp.col) <= 4.8);
+    if (occupied) continue;
+    const bayRadius = (3.0 + rng() * 1.15) * erosion;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        const d = dist2d(r, c, cr, cc);
-        if (d <= radius - 0.15 + rng() * 0.45) {
-          carveVoidSafe(grid, r, c, voidKind, spawns, 2.55);
+        const d = dist2d(r, c, qr, qc);
+        const jitter = sampleCoastNoise(noise, r * 1.2, c * 1.2) * 0.75;
+        if (d <= bayRadius + jitter) {
+          carveVoidSafe(grid, r, c, 'deep_sea', spawns, 2.55);
         }
       }
     }
   }
 
-  // 2. Sculpt scalloped organic indentations along outer N/S & W/E perimeter edges
-  for (let c = 2; c < cols - 2; c++) {
-    const waveN = Math.sin(c * 0.65 + rng() * 0.9);
-    const waveS = Math.cos(c * 0.6 + rng() * 0.9);
-    if (waveN > 0.28 / aggressiveness) {
-      carveVoidSafe(grid, 0, c, voidKind, spawns, 2.5);
-      if (waveN > 0.78 && rng() < 0.55) {
-        carveVoidSafe(grid, 1, c, voidKind, spawns, 2.6);
+  // 4. Carve `bayCount` jagged ocean inlets biting 2..3 tiles inward from random coastal edges
+  for (let b = 0; b < bayCount; b++) {
+    const edge = b % 4;
+    let br = 0;
+    let bc = 0;
+    if (edge === 0) {
+      br = 1;
+      bc = randInt(rng, 5, cols - 6);
+    } else if (edge === 1) {
+      br = rows - 2;
+      bc = randInt(rng, 5, cols - 6);
+    } else if (edge === 2) {
+      br = randInt(rng, 3, rows - 4);
+      bc = 1;
+    } else {
+      br = randInt(rng, 3, rows - 4);
+      bc = cols - 2;
+    }
+    const rad = 1.6 + rng() * 0.95;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (dist2d(r, c, br, bc) <= rad + sampleCoastNoise(noise, r, c) * 0.45) {
+          carveVoidSafe(grid, r, c, 'deep_sea', spawns, 2.55);
+        }
       }
     }
-    if (waveS > 0.28 / aggressiveness) {
-      carveVoidSafe(grid, rows - 1, c, voidKind, spawns, 2.5);
-      if (waveS > 0.78 && rng() < 0.55) {
-        carveVoidSafe(grid, rows - 2, c, voidKind, spawns, 2.6);
-      }
-    }
-  }
-
-  for (let r = 2; r < rows - 2; r++) {
-    if (rng() < 0.36 * aggressiveness) carveVoidSafe(grid, r, 0, voidKind, spawns, 2.5);
-    if (rng() < 0.36 * aggressiveness) carveVoidSafe(grid, r, cols - 1, voidKind, spawns, 2.5);
   }
 }
 
-// ==================== 6 Distinct 2D Historical Continent Archetypes ====================
+// ==================== 6 Sea-Bound Irregular Historical Continent Archetypes ====================
 
 interface ArchetypeBlueprint {
   grid: DraftGrid;
@@ -565,61 +721,65 @@ interface ArchetypeBlueprint {
   subtitleZh: string;
   subtitleEn: string;
   defaultVoidKind: VoidTerrainKind;
+  minDeepSeaTiles: number;
 }
 
-function buildJiangeGorge2D(rng: () => number): ArchetypeBlueprint {
+function buildJiangeGorgeSea2D(rng: () => number): ArchetypeBlueprint {
   const rows = DEV_MAP_ROWS;
-  const cols = randInt(rng, 16, 18);
+  const cols = DEV_MAP_COLS;
   const grid = createDraftGrid(rows, cols);
   const { playerSpawn, rivalSpawn } = rollSpawnPair(rows, cols, rng);
   const spawns = [playerSpawn, rivalSpawn];
 
-  carveOrganicContinentCoast(grid, 'cliff', spawns, rng, 0.95);
+  carveSeaBoundContinentCoast(grid, spawns, rng, {
+    coastalErosion: 0.92,
+    outerCliffBorderBias: 0.35,
+    bayCount: 2
+  });
 
   const midC = Math.floor(cols / 2) + randInt(rng, -1, 1);
   const midR = Math.floor(rows / 2) + randInt(rng, -1, 0);
   const gorgeHalfW = randInt(rng, 2, 3);
 
-  // Hourglass sheer cliffs pinching from North & South toward the central gorge
+  // Towering hourglass sheer cliff walls pinching north & south into Jiange canyon
   for (let c = midC - gorgeHalfW; c <= midC + gorgeHalfW; c++) {
-    const depthN = Math.abs(c - midC) <= 1 ? 3 : 2;
-    const depthS = Math.abs(c - midC) <= 1 ? 3 : 2;
-    for (let r = 0; r < depthN; r++) carveVoidSafe(grid, r, c, 'cliff', spawns, 2.5);
-    for (let r = rows - depthS; r < rows; r++) carveVoidSafe(grid, r, c, 'cliff', spawns, 2.5);
+    const depthN = Math.abs(c - midC) <= 1 ? 4 : 3;
+    const depthS = Math.abs(c - midC) <= 1 ? 4 : 3;
+    for (let r = 1; r < depthN; r++) carveVoidSafe(grid, r, c, 'cliff', spawns, 2.55);
+    for (let r = rows - depthS; r < rows - 1; r++) carveVoidSafe(grid, r, c, 'cliff', spawns, 2.55);
   }
 
-  // Flanking highland sniper ledges overlooking the canyon throat
+  // Flanking highland archer perches overlooking the canyon mouths
   for (const [r, c] of [
     [midR - 1, midC - gorgeHalfW - 1],
     [midR + 1, midC - gorgeHalfW - 1],
     [midR - 1, midC + gorgeHalfW + 1],
     [midR + 1, midC + gorgeHalfW + 1],
-    [2, 4],
-    [7, cols - 5]
+    [3, 5],
+    [8, cols - 6]
   ]) {
     setTerrainSafe(grid, clampRow(r, rows), clampCol(c, cols), 'highland', spawns);
   }
 
-  // Interior mountain crag & valley ambush grass_oil
   setTerrainSafe(grid, clampRow(midR - 1, rows), midC, 'mountain', spawns);
   setTerrainSafe(grid, clampRow(midR + 2, rows), clampCol(midC + 1, cols), 'mountain', spawns);
   for (let c = midC - 2; c <= midC + 2; c++) {
     setTerrainSafe(grid, midR, clampCol(c, cols), 'grass_oil', spawns);
-    if (rng() < 0.5) setTerrainSafe(grid, clampRow(midR + 1, rows), clampCol(c, cols), 'grass_oil', spawns);
+    if (rng() < 0.55) setTerrainSafe(grid, clampRow(midR + 1, rows), clampCol(c, cols), 'grass_oil', spawns);
   }
 
   const outpostTargets = [
     { row: midR, col: midC, label: '剑门险隘' },
-    { row: 2, col: clampCol(midC - 4, cols), label: '翠云哨台' },
-    { row: 7, col: clampCol(midC + 4, cols), label: '白水关口' },
-    { row: clampRow(midR + 1, rows), col: clampCol(midC - 3, cols), label: '昭化古寨' }
+    { row: 3, col: clampCol(midC - 4, cols), label: '翠云哨台' },
+    { row: 8, col: clampCol(midC + 4, cols), label: '白水关口' },
+    { row: clampRow(midR + 1, rows), col: clampCol(midC - 4, cols), label: '昭化古寨' }
   ];
 
   const landmarks: MapLandmark[] = [
     { row: midR, col: midC, nameZh: '剑门险隘', nameEn: 'Jiange Pass', kind: 'pass' },
-    { row: 2, col: clampCol(midC - 4, cols), nameZh: '翠云高台', nameEn: 'Cuiyun Ridge', kind: 'peak' },
-    { row: 7, col: clampCol(midC + 4, cols), nameZh: '白水关口', nameEn: 'Baishui Gate', kind: 'pass' },
-    { row: midR, col: 3, nameZh: '昭化西原', nameEn: 'Zhaohua Basin', kind: 'basin' }
+    { row: 3, col: clampCol(midC - 4, cols), nameZh: '翠云高台', nameEn: 'Cuiyun Ridge', kind: 'peak' },
+    { row: 8, col: clampCol(midC + 4, cols), nameZh: '白水关口', nameEn: 'Baishui Gate', kind: 'pass' },
+    { row: midR, col: 4, nameZh: '昭化西原', nameEn: 'Zhaohua Basin', kind: 'basin' }
   ];
 
   return {
@@ -628,81 +788,85 @@ function buildJiangeGorge2D(rng: () => number): ArchetypeBlueprint {
     rivalSpawn,
     outpostTargets,
     landmarks,
-    subtitleZh: '南北绝壁夹峙中央葫芦险峡，穿行剑门要隘或绕高坡伏击！',
-    subtitleEn: 'Sheer northern and southern cliffs pinch the 2D continent around Jiange Pass.',
-    defaultVoidKind: 'cliff'
+    subtitleZh: '沧海群山夹峙中央葫芦险峡，控制剑门要隘即可一夫当关！',
+    subtitleEn: 'Sea-bound cliffs pinch the irregular continent into a dramatic hourglass gorge at Jiange Pass.',
+    defaultVoidKind: 'cliff',
+    minDeepSeaTiles: 36
   };
 }
 
-function buildGuanduBend2D(rng: () => number): ArchetypeBlueprint {
+function buildGuanduBendSea2D(rng: () => number): ArchetypeBlueprint {
   const rows = DEV_MAP_ROWS;
-  const cols = randInt(rng, 16, 18);
+  const cols = DEV_MAP_COLS;
   const grid = createDraftGrid(rows, cols);
   const { playerSpawn, rivalSpawn } = rollSpawnPair(rows, cols, rng);
   const spawns = [playerSpawn, rivalSpawn];
 
-  carveOrganicContinentCoast(grid, 'deep_water', spawns, rng, 1.0);
+  carveSeaBoundContinentCoast(grid, spawns, rng, {
+    coastalErosion: 1.05,
+    outerCliffBorderBias: 0,
+    bayCount: 4
+  });
 
   const flip = rng() < 0.5;
   const midC = Math.floor(cols / 2) + randInt(rng, -1, 1);
 
-  // Carve dramatic NW & SE (or NE & SW) Yellow River deep bays along top/bottom margins
-  for (let c = 3; c <= midC; c++) {
-    const rOuter = flip ? rows - 1 : 0;
-    const rInner = flip ? rows - 2 : 1;
-    carveVoidSafe(grid, rOuter, c, 'deep_water', spawns, 2.5);
-    if (c >= 5 && c <= midC - 1) carveVoidSafe(grid, rInner, c, 'deep_water', spawns, 2.7);
+  // Sweeping deep Yellow River estuary bays cutting inland from Bohai/East Sea
+  for (let c = 4; c <= midC; c++) {
+    const rOuter = flip ? rows - 2 : 1;
+    const rInner = flip ? rows - 3 : 2;
+    carveVoidSafe(grid, rOuter, c, 'deep_sea', spawns, 2.55);
+    if (c >= 6 && c <= midC - 1) carveVoidSafe(grid, rInner, c, 'deep_water', spawns, 2.7);
   }
-  for (let c = midC; c <= cols - 4; c++) {
-    const rOuter = flip ? 0 : rows - 1;
-    const rInner = flip ? 1 : rows - 2;
-    carveVoidSafe(grid, rOuter, c, 'deep_water', spawns, 2.5);
-    if (c >= midC + 1 && c <= cols - 6) carveVoidSafe(grid, rInner, c, 'deep_water', spawns, 2.7);
+  for (let c = midC; c <= cols - 5; c++) {
+    const rOuter = flip ? 1 : rows - 2;
+    const rInner = flip ? 2 : rows - 3;
+    carveVoidSafe(grid, rOuter, c, 'deep_sea', spawns, 2.55);
+    if (c >= midC + 1 && c <= cols - 7) carveVoidSafe(grid, rInner, c, 'deep_water', spawns, 2.7);
   }
 
-  // Sweeping S-curved shallow Yellow River channel cutting cleanly across all 10 rows
-  for (let r = 0; r < rows; r++) {
-    const t = (r - (rows - 1) / 2) / ((rows - 1) / 2); // -1..+1
-    const offset = Math.round(Math.sin(t * 1.45) * 2.4 * (flip ? -1 : 1));
-    const riverCol = clampCol(midC + offset, cols - 3);
+  // Winding S-curved shallow Yellow River channel cutting cleanly across the peninsula
+  for (let r = 1; r < rows - 1; r++) {
+    const t = (r - (rows - 1) / 2) / ((rows - 1) / 2);
+    const offset = Math.round(Math.sin(t * 1.55) * 2.8 * (flip ? -1 : 1));
+    const riverCol = clampCol(midC + offset, cols - 4);
     setTerrainSafe(grid, r, riverCol, 'water', spawns);
-    setTerrainSafe(grid, r, clampCol(riverCol + 1, cols - 2), 'water', spawns);
+    setTerrainSafe(grid, r, clampCol(riverCol + 1, cols - 3), 'water', spawns);
   }
 
-  // Flanking loess bluffs & Wuchao dry-brush supply basin
   for (const [r, c] of [
-    [2, midC - 3],
-    [7, midC + 3],
-    [4, midC - 4],
-    [5, midC + 4]
+    [3, midC - 4],
+    [8, midC + 4],
+    [5, midC - 4],
+    [6, midC + 4]
   ]) {
     setTerrainSafe(grid, clampRow(r, rows), clampCol(c, cols), 'highland', spawns);
   }
   for (const [r, c] of [
-    [3, midC + 3],
-    [3, midC + 4],
-    [6, midC - 3],
-    [6, midC - 4],
-    [4, midC + 2]
+    [4, midC + 3],
+    [4, midC + 4],
+    [7, midC - 3],
+    [7, midC - 4],
+    [5, midC + 2]
   ]) {
     setTerrainSafe(grid, clampRow(r, rows), clampCol(c, cols), 'grass_oil', spawns);
   }
 
-  const upperRiverCol = clampCol(midC + Math.round(Math.sin(-0.6) * 2.4 * (flip ? -1 : 1)), cols - 4);
-  const lowerRiverCol = clampCol(midC + Math.round(Math.sin(0.6) * 2.4 * (flip ? -1 : 1)), cols - 4);
+  const upperRiverCol = clampCol(midC + Math.round(Math.sin(-0.55) * 2.8 * (flip ? -1 : 1)), cols - 4);
+  const lowerRiverCol = clampCol(midC + Math.round(Math.sin(0.55) * 2.8 * (flip ? -1 : 1)), cols - 4);
 
   const outpostTargets = [
-    { row: 2, col: clampCol(upperRiverCol - 2, cols), label: '白马古渡' },
-    { row: 7, col: clampCol(lowerRiverCol + 2, cols), label: '延津浮桥' },
-    { row: 4, col: clampCol(midC + 3, cols), label: '乌巢粮坡' },
-    { row: 5, col: clampCol(midC - 3, cols), label: '官渡高垒' }
+    { row: 3, col: clampCol(upperRiverCol - 2, cols), label: '白马古渡' },
+    { row: 8, col: clampCol(lowerRiverCol + 2, cols), label: '延津浮桥' },
+    { row: 5, col: clampCol(midC + 4, cols), label: '乌巢粮坡' },
+    { row: 6, col: clampCol(midC - 4, cols), label: '官渡高垒' }
   ];
 
   const landmarks: MapLandmark[] = [
-    { row: 2, col: upperRiverCol, nameZh: '白马古渡', nameEn: 'Baima Ford', kind: 'ford' },
-    { row: 7, col: lowerRiverCol, nameZh: '延津浮桥', nameEn: 'Yanjin Bridge', kind: 'ford' },
-    { row: 3, col: clampCol(midC + 4, cols), nameZh: '乌巢粮坡', nameEn: 'Wuchao Depot', kind: 'basin' },
-    { row: 6, col: clampCol(midC - 4, cols), nameZh: '官渡古垒', nameEn: 'Guandu Rampart', kind: 'camp' }
+    { row: 3, col: upperRiverCol, nameZh: '白马古渡', nameEn: 'Baima Ford', kind: 'ford' },
+    { row: 8, col: lowerRiverCol, nameZh: '延津浮桥', nameEn: 'Yanjin Bridge', kind: 'ford' },
+    { row: 4, col: clampCol(midC + 4, cols), nameZh: '乌巢粮坡', nameEn: 'Wuchao Depot', kind: 'basin' },
+    { row: 7, col: clampCol(midC - 4, cols), nameZh: '官渡古垒', nameEn: 'Guandu Rampart', kind: 'camp' }
   ];
 
   return {
@@ -711,66 +875,69 @@ function buildGuanduBend2D(rng: () => number): ArchetypeBlueprint {
     rivalSpawn,
     outpostTargets,
     landmarks,
-    subtitleZh: 'S形曲水斜贯十行大陆，抢控白马、延津双桥并探寻乌巢粮仓！',
-    subtitleEn: 'A sweeping Yellow River bend with deep bays, twin bridges, and Wuchao flanks.',
-    defaultVoidKind: 'deep_water'
+    subtitleZh: '渤海沧涛切入半岛深湾，黄河曲水与白马、延津双桥锁钥中原！',
+    subtitleEn: 'Ocean bays carve an irregular Yellow River peninsula with twin tactical bridges.',
+    defaultVoidKind: 'deep_sea',
+    minDeepSeaTiles: 56
   };
 }
 
-function buildQishanRidge2D(rng: () => number): ArchetypeBlueprint {
+function buildQishanRidgeSea2D(rng: () => number): ArchetypeBlueprint {
   const rows = DEV_MAP_ROWS;
-  const cols = randInt(rng, 16, 18);
+  const cols = DEV_MAP_COLS;
   const grid = createDraftGrid(rows, cols);
   const { playerSpawn, rivalSpawn } = rollSpawnPair(rows, cols, rng);
   const spawns = [playerSpawn, rivalSpawn];
 
-  carveOrganicContinentCoast(grid, 'cliff', spawns, rng, 0.92);
+  carveSeaBoundContinentCoast(grid, spawns, rng, {
+    coastalErosion: 0.94,
+    outerCliffBorderBias: 0.25,
+    bayCount: 3
+  });
 
   const midR = Math.floor(rows / 2) + randInt(rng, -1, 0);
   const midC = Math.floor(cols / 2) + randInt(rng, -1, 1);
 
-  // Towering central cliff massif splitting continent into North Ridge & South Valley
+  // Massive interior Mt. Qishan cliff fortress splitting the sea-bound continent into N & S corridors
   for (let r = midR - 2; r <= midR + 2; r++) {
-    for (let c = midC - 2; c <= midC + 2; c++) {
-      const manhattan = Math.abs(r - midR) + Math.abs(c - midC);
-      if (manhattan <= 3) {
+    for (let c = midC - 3; c <= midC + 3; c++) {
+      const weightedDist = Math.abs(r - midR) * 1.25 + Math.abs(c - midC) * 0.85;
+      if (weightedDist <= 2.95) {
         carveVoidSafe(grid, r, c, 'cliff', spawns, 2.8);
       }
     }
   }
 
-  // Flanking crag peaks & elevated highland watchtowers on North & South passes
   setTerrainSafe(grid, clampRow(midR - 3, rows), midC, 'highland', spawns);
   setTerrainSafe(grid, clampRow(midR + 3, rows), midC, 'highland', spawns);
-  setTerrainSafe(grid, midR, clampCol(midC - 3, cols), 'highland', spawns);
-  setTerrainSafe(grid, midR, clampCol(midC + 3, cols), 'highland', spawns);
+  setTerrainSafe(grid, midR, clampCol(midC - 4, cols), 'highland', spawns);
+  setTerrainSafe(grid, midR, clampCol(midC + 4, cols), 'highland', spawns);
   setTerrainSafe(grid, clampRow(midR - 2, rows), clampCol(midC - 3, cols), 'mountain', spawns);
   setTerrainSafe(grid, clampRow(midR + 2, rows), clampCol(midC + 3, cols), 'mountain', spawns);
 
-  // Dry-grass ambush fields in the valley flanks
   for (const [r, c] of [
-    [1, midC - 1],
-    [1, midC + 1],
-    [8, midC - 1],
-    [8, midC + 1],
-    [7, midC - 2],
-    [2, midC + 2]
+    [2, midC - 1],
+    [2, midC + 1],
+    [9, midC - 1],
+    [9, midC + 1],
+    [8, midC - 2],
+    [3, midC + 2]
   ]) {
     setTerrainSafe(grid, clampRow(r, rows), clampCol(c, cols), 'grass_oil', spawns);
   }
 
   const outpostTargets = [
-    { row: 1, col: midC, label: '街亭高台' },
-    { row: 8, col: midC, label: '卤城南道' },
-    { row: midR, col: clampCol(midC - 4, cols), label: '西县隘口' },
-    { row: midR, col: clampCol(midC + 4, cols), label: '上邽东关' }
+    { row: 2, col: midC, label: '街亭高台' },
+    { row: 9, col: midC, label: '卤城南道' },
+    { row: midR, col: clampCol(midC - 5, cols), label: '西县隘口' },
+    { row: midR, col: clampCol(midC + 5, cols), label: '上邽东关' }
   ];
 
   const landmarks: MapLandmark[] = [
     { row: midR, col: midC, nameZh: '祁山主峰', nameEn: 'Mt. Qishan', kind: 'peak' },
-    { row: 1, col: midC, nameZh: '街亭高台', nameEn: 'Jieting Terrace', kind: 'pass' },
-    { row: 8, col: midC, nameZh: '卤城南道', nameEn: 'Lucheng Road', kind: 'basin' },
-    { row: midR, col: clampCol(midC - 4, cols), nameZh: '祁山古道', nameEn: 'Qishan Trail', kind: 'pass' }
+    { row: 2, col: midC, nameZh: '街亭高台', nameEn: 'Jieting Terrace', kind: 'pass' },
+    { row: 9, col: midC, nameZh: '卤城南道', nameEn: 'Lucheng Road', kind: 'basin' },
+    { row: midR, col: clampCol(midC - 5, cols), nameZh: '祁山古道', nameEn: 'Qishan Trail', kind: 'pass' }
   ];
 
   return {
@@ -779,38 +946,42 @@ function buildQishanRidge2D(rng: () => number): ArchetypeBlueprint {
     rivalSpawn,
     outpostTargets,
     landmarks,
-    subtitleZh: '中央祁山绝壁雄峙，北走街亭、南出卤城双翼钳击敌营！',
-    subtitleEn: 'A massive central cliff splits the 2D battlefield into North and South flanking corridors.',
-    defaultVoidKind: 'cliff'
+    subtitleZh: '沧海环抱半岛中央雄峙祁山绝壁，北出街亭、南绕卤城两翼合围！',
+    subtitleEn: 'A sea-ringed continent divided by the towering central Mt. Qishan massif into twin passes.',
+    defaultVoidKind: 'cliff',
+    minDeepSeaTiles: 38
   };
 }
 
-function buildHanzhongBasin2D(rng: () => number): ArchetypeBlueprint {
+function buildHanzhongBasinSea2D(rng: () => number): ArchetypeBlueprint {
   const rows = DEV_MAP_ROWS;
-  const cols = randInt(rng, 16, 18);
+  const cols = DEV_MAP_COLS;
   const grid = createDraftGrid(rows, cols);
   const { playerSpawn, rivalSpawn } = rollSpawnPair(rows, cols, rng);
   const spawns = [playerSpawn, rivalSpawn];
 
-  // Determine diagonal tilt aligned with the spawn vector so corridor flows diagonally!
   const nwToSe =
     (playerSpawn.row < rows / 2 && playerSpawn.col < cols / 2) ||
     (rivalSpawn.row < rows / 2 && rivalSpawn.col < cols / 2);
 
-  carveOrganicContinentCoast(grid, 'cliff', spawns, rng, 0.85);
+  carveSeaBoundContinentCoast(grid, spawns, rng, {
+    coastalErosion: 0.96,
+    outerCliffBorderBias: 0.1,
+    bayCount: 3
+  });
 
-  // Carve bold opposing diagonal cliff (upper) and forested ravine (lower) mountain walls
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const nr = r / (rows - 1); // 0..1
-      const nc = c / (cols - 1); // 0..1
-      // Signed distance from diagonal corridor axis
+  // Bold slanted diagonal cliff (upper flank) and ravine (lower flank) inside the sea-bound landmass
+  for (let r = 1; r < rows - 1; r++) {
+    for (let c = 1; c < cols - 1; c++) {
+      if (!grid.playable[r][c]) continue;
+      const nr = r / (rows - 1);
+      const nc = c / (cols - 1);
       const signed = nwToSe ? nc - nr : nc + nr - 1;
-      const jitter = (rng() - 0.5) * 0.12;
+      const jitter = (rng() - 0.5) * 0.11;
       if (signed + jitter > 0.52) {
-        carveVoidSafe(grid, r, c, 'cliff', spawns, 2.5);
+        carveVoidSafe(grid, r, c, signed > 0.65 ? 'deep_sea' : 'cliff', spawns, 2.55);
       } else if (signed + jitter < -0.52) {
-        carveVoidSafe(grid, r, c, 'ravine', spawns, 2.5);
+        carveVoidSafe(grid, r, c, signed < -0.65 ? 'deep_sea' : 'ravine', spawns, 2.55);
       }
     }
   }
@@ -818,7 +989,6 @@ function buildHanzhongBasin2D(rng: () => number): ArchetypeBlueprint {
   const midR = Math.floor(rows / 2);
   const midC = Math.floor(cols / 2);
 
-  // Dingjun elevated ridges & Baoxie central plank valley
   for (const [r, c] of [
     [midR - 2, midC - 1],
     [midR + 2, midC + 1],
@@ -827,24 +997,30 @@ function buildHanzhongBasin2D(rng: () => number): ArchetypeBlueprint {
   ]) {
     setTerrainSafe(grid, clampRow(r, rows), clampCol(c, cols), 'highland', spawns);
   }
-  setTerrainSafe(grid, midR - 1, midC - 2, 'mountain', spawns);
-  setTerrainSafe(grid, midR + 1, midC + 2, 'mountain', spawns);
+  setTerrainSafe(grid, midR - 1, midC - 3, 'mountain', spawns);
+  setTerrainSafe(grid, midR + 1, midC + 3, 'mountain', spawns);
   for (let k = -2; k <= 2; k++) {
-    setTerrainSafe(grid, clampRow(midR + Math.round(k * 0.6), rows), clampCol(midC + k, cols), 'grass_oil', spawns);
+    setTerrainSafe(
+      grid,
+      clampRow(midR + Math.round(k * 0.6), rows),
+      clampCol(midC + k, cols),
+      'grass_oil',
+      spawns
+    );
   }
 
   const outpostTargets = [
     { row: midR, col: midC, label: '褒斜栈道' },
     { row: clampRow(midR - 2, rows), col: clampCol(midC - 2, cols), label: '定军高坡' },
     { row: clampRow(midR + 2, rows), col: clampCol(midC + 2, cols), label: '阳平古关' },
-    { row: clampRow(midR + 1, rows), col: clampCol(midC - 3, cols), label: '南郑粮谷' }
+    { row: clampRow(midR + 1, rows), col: clampCol(midC - 4, cols), label: '南郑粮谷' }
   ];
 
   const landmarks: MapLandmark[] = [
     { row: midR, col: midC, nameZh: '褒斜栈道', nameEn: 'Baoxie Plank Road', kind: 'pass' },
     { row: clampRow(midR - 2, rows), col: clampCol(midC - 1, cols), nameZh: '定军高坡', nameEn: 'Mt. Dingjun', kind: 'peak' },
     { row: clampRow(midR + 2, rows), col: clampCol(midC + 2, cols), nameZh: '阳平古关', nameEn: 'Yangping Gate', kind: 'pass' },
-    { row: clampRow(midR + 1, rows), col: clampCol(midC - 3, cols), nameZh: '南郑盆地', nameEn: 'Nanzheng Basin', kind: 'basin' }
+    { row: clampRow(midR + 1, rows), col: clampCol(midC - 4, cols), nameZh: '南郑盆地', nameEn: 'Nanzheng Basin', kind: 'basin' }
   ];
 
   return {
@@ -853,76 +1029,82 @@ function buildHanzhongBasin2D(rng: () => number): ArchetypeBlueprint {
     rivalSpawn,
     outpostTargets,
     landmarks,
-    subtitleZh: '北崖南涧斜切汉中盆地，沿褒斜栈道与定军高坡展开斜向大决战！',
-    subtitleEn: 'Opposing cliff and ravine walls carve a bold diagonal mountain theater through Hanzhong.',
-    defaultVoidKind: 'cliff'
+    subtitleZh: '沧海深湾配北崖南涧斜切半岛，沿褒斜栈道与定军高坡展开斜向决战！',
+    subtitleEn: 'Ocean bays, northern cliffs, and southern ravines carve a bold diagonal war corridor.',
+    defaultVoidKind: 'deep_sea',
+    minDeepSeaTiles: 50
   };
 }
 
-function buildChibiShoals2D(rng: () => number): ArchetypeBlueprint {
+function buildChibiShoalsSea2D(rng: () => number): ArchetypeBlueprint {
   const rows = DEV_MAP_ROWS;
-  const cols = randInt(rng, 16, 18);
+  const cols = DEV_MAP_COLS;
   const grid = createDraftGrid(rows, cols);
   const { playerSpawn, rivalSpawn } = rollSpawnPair(rows, cols, rng);
   const spawns = [playerSpawn, rivalSpawn];
 
-  carveOrganicContinentCoast(grid, 'deep_water', spawns, rng, 1.05);
+  // Dramatic archipelago coastline with wide surrounding oceans & deep bays
+  carveSeaBoundContinentCoast(grid, spawns, rng, {
+    coastalErosion: 1.12,
+    outerCliffBorderBias: 0,
+    bayCount: 4
+  });
 
   const midR = Math.floor(rows / 2);
   const midC = Math.floor(cols / 2);
 
-  // Carve 2 interior deep-river eddy channels to form true river archipelago islands
+  // Carve 2 interior deep-sea / deep-water straits separating sandbar islands
   for (const [er, ec] of [
     [2, midC - 2],
     [2, midC - 1],
     [3, midC - 2],
-    [7, midC + 1],
-    [7, midC + 2],
-    [6, midC + 2]
+    [3, midC - 1],
+    [8, midC + 1],
+    [8, midC + 2],
+    [9, midC + 1],
+    [9, midC + 2]
   ]) {
-    carveVoidSafe(grid, clampRow(er, rows), clampCol(ec, cols), 'deep_water', spawns, 2.6);
+    carveVoidSafe(grid, clampRow(er, rows), clampCol(ec, cols), 'deep_sea', spawns, 2.6);
   }
 
-  // Shallow Yangtze water channels framing a lush central fire-ambush sandbar island
-  const leftCh = clampCol(midC - 3, cols);
-  const rightCh = clampCol(midC + 3, cols);
-  for (let r = 1; r < rows - 1; r++) {
+  const leftCh = clampCol(midC - 4, cols);
+  const rightCh = clampCol(midC + 4, cols);
+  for (let r = 2; r < rows - 2; r++) {
     setTerrainSafe(grid, r, leftCh, 'water', spawns);
     setTerrainSafe(grid, r, rightCh, 'water', spawns);
   }
   for (let c = leftCh; c <= rightCh; c++) {
-    if (rng() < 0.65) setTerrainSafe(grid, 2, c, 'water', spawns);
-    if (rng() < 0.65) setTerrainSafe(grid, rows - 3, c, 'water', spawns);
+    if (rng() < 0.65) setTerrainSafe(grid, 3, c, 'water', spawns);
+    if (rng() < 0.65) setTerrainSafe(grid, rows - 4, c, 'water', spawns);
   }
 
-  // Central dry reed sandbar islands (high flammability for classic Chibi fire attacks!)
+  // Central dry reed sandbar island for iconic Chibi fire attacks
   for (let r = midR - 1; r <= midR + 1; r++) {
-    for (let c = midC - 1; c <= midC + 1; c++) {
+    for (let c = midC - 2; c <= midC + 2; c++) {
       restorePlayable(grid, r, c, rng() < 0.65 ? 'grass_oil' : 'plain');
     }
   }
-  // Shore bluffs overlooking the Yangtze channels
   for (const [r, c] of [
-    [3, leftCh - 1],
-    [6, leftCh - 1],
-    [3, rightCh + 1],
-    [6, rightCh + 1]
+    [4, leftCh - 1],
+    [7, leftCh - 1],
+    [4, rightCh + 1],
+    [7, rightCh + 1]
   ]) {
     setTerrainSafe(grid, clampRow(r, rows), clampCol(c, cols), 'highland', spawns);
   }
 
   const outpostTargets = [
     { row: midR, col: midC, label: '江心沙洲' },
-    { row: 2, col: clampCol(midC + 2, cols), label: '乌林芦泽' },
-    { row: 7, col: clampCol(midC - 2, cols), label: '赤壁水寨' },
+    { row: 3, col: clampCol(midC + 2, cols), label: '乌林芦泽' },
+    { row: 8, col: clampCol(midC - 2, cols), label: '赤壁水寨' },
     { row: midR, col: clampCol(leftCh - 1, cols), label: '连舟渡口' }
   ];
 
   const landmarks: MapLandmark[] = [
     { row: midR, col: midC, nameZh: '江心沙洲', nameEn: 'Yangtze Sandbar', kind: 'ford' },
-    { row: 2, col: clampCol(midC + 2, cols), nameZh: '乌林芦泽', nameEn: 'Wulin Reed Marsh', kind: 'basin' },
-    { row: 5, col: rightCh, nameZh: '铁锁连舟口', nameEn: 'Chained Fleet Gate', kind: 'ford' },
-    { row: 7, col: clampCol(midC - 3, cols), nameZh: '赤壁江崖', nameEn: 'Red Cliffs Bluff', kind: 'peak' }
+    { row: 3, col: clampCol(midC + 2, cols), nameZh: '乌林芦泽', nameEn: 'Wulin Reed Marsh', kind: 'basin' },
+    { row: 6, col: rightCh, nameZh: '铁锁连舟口', nameEn: 'Chained Fleet Gate', kind: 'ford' },
+    { row: 8, col: clampCol(midC - 3, cols), nameZh: '赤壁江崖', nameEn: 'Red Cliffs Bluff', kind: 'peak' }
   ];
 
   return {
@@ -931,81 +1113,84 @@ function buildChibiShoals2D(rng: () => number): ArchetypeBlueprint {
     rivalSpawn,
     outpostTargets,
     landmarks,
-    subtitleZh: '大江深湾切出不规则洲岛，跨浮桥夺江心沙洲与乌林芦泽！',
-    subtitleEn: 'Deep Yangtze inlets surround central sandbar islands linked by tactical river bridges.',
-    defaultVoidKind: 'deep_water'
+    subtitleZh: '浩瀚沧海与大江深湾切出赤壁群岛，跨浮桥火攻乌林沙洲！',
+    subtitleEn: 'Vast surrounding seas and deep inlets sculpt a Yangtze archipelago of fire-ambush islands.',
+    defaultVoidKind: 'deep_sea',
+    minDeepSeaTiles: 64
   };
 }
 
-function buildYilingForests2D(rng: () => number): ArchetypeBlueprint {
+function buildYilingForestsSea2D(rng: () => number): ArchetypeBlueprint {
   const rows = DEV_MAP_ROWS;
-  const cols = randInt(rng, 16, 18);
+  const cols = DEV_MAP_COLS;
   const grid = createDraftGrid(rows, cols);
   const { playerSpawn, rivalSpawn } = rollSpawnPair(rows, cols, rng);
   const spawns = [playerSpawn, rivalSpawn];
 
-  carveOrganicContinentCoast(grid, 'ravine', spawns, rng, 0.95);
+  carveSeaBoundContinentCoast(grid, spawns, rng, {
+    coastalErosion: 0.98,
+    outerCliffBorderBias: 0,
+    bayCount: 3
+  });
 
   const flip = rng() < 0.5;
-  const b1 = Math.max(4, Math.round(cols * 0.32));
+  const b1 = Math.max(5, Math.round(cols * 0.31));
   const b2 = Math.round(cols * 0.52);
-  const b3 = Math.min(cols - 5, Math.round(cols * 0.72));
+  const b3 = Math.min(cols - 6, Math.round(cols * 0.72));
 
-  // 3 interlocking forested ravine fingers carving serpentine S-curves across the 10-row continent
-  for (let r = 0; r <= 4; r++) {
+  // 3 interlocking forested ravine chasms winding across the sea-bound peninsula
+  for (let r = 1; r <= 5; r++) {
     const rr = flip ? rows - 1 - r : r;
-    carveVoidSafe(grid, rr, b1, 'ravine', spawns, 2.5);
-    if (r <= 2) carveVoidSafe(grid, rr, b1 - 1, 'ravine', spawns, 2.5);
+    carveVoidSafe(grid, rr, b1, 'ravine', spawns, 2.55);
+    if (r <= 3) carveVoidSafe(grid, rr, b1 - 1, 'ravine', spawns, 2.55);
   }
-  for (let r = 5; r < rows; r++) {
+  for (let r = 6; r < rows - 1; r++) {
     const rr = flip ? rows - 1 - r : r;
-    carveVoidSafe(grid, rr, b2, 'ravine', spawns, 2.5);
-    if (r >= 7) carveVoidSafe(grid, rr, b2 + 1, 'ravine', spawns, 2.5);
+    carveVoidSafe(grid, rr, b2, 'ravine', spawns, 2.55);
+    if (r >= 8) carveVoidSafe(grid, rr, b2 + 1, 'ravine', spawns, 2.55);
   }
-  for (let r = 0; r <= 4; r++) {
+  for (let r = 1; r <= 5; r++) {
     const rr = flip ? rows - 1 - r : r;
-    carveVoidSafe(grid, rr, b3, 'ravine', spawns, 2.5);
-    if (r <= 2) carveVoidSafe(grid, rr, b3 + 1, 'ravine', spawns, 2.5);
+    carveVoidSafe(grid, rr, b3, 'ravine', spawns, 2.55);
+    if (r <= 3) carveVoidSafe(grid, rr, b3 + 1, 'ravine', spawns, 2.55);
   }
 
-  // Dry-timber Seven-Hundred-Li Camps fire ambush pockets along the bends
   for (const [r, c] of [
-    [5, b1],
-    [6, b1 + 1],
-    [4, b2],
-    [3, b2 - 1],
-    [4, b2 + 1],
-    [5, b3],
-    [6, b3 - 1],
-    [2, b2]
+    [6, b1],
+    [7, b1 + 1],
+    [5, b2],
+    [4, b2 - 1],
+    [5, b2 + 1],
+    [6, b3],
+    [7, b3 - 1],
+    [3, b2]
   ]) {
     const rr = flip ? rows - 1 - r : r;
     setTerrainSafe(grid, clampRow(rr, rows), clampCol(c, cols), 'grass_oil', spawns);
   }
 
-  // Highland sniper ridges overlooking forest clearings
   for (const [r, c] of [
-    [7, b1 - 1],
-    [2, b2 + 1],
-    [7, b3 + 1],
-    [4, b1 + 2]
+    [8, b1 - 1],
+    [3, b2 + 1],
+    [8, b3 + 1],
+    [5, b1 + 2]
   ]) {
     const rr = flip ? rows - 1 - r : r;
     setTerrainSafe(grid, clampRow(rr, rows), clampCol(c, cols), 'highland', spawns);
   }
 
   const outpostTargets = [
-    { row: flip ? 5 : 4, col: b2, label: '猇亭林隘' },
-    { row: flip ? 3 : 6, col: b1, label: '七百里连营' },
-    { row: flip ? 3 : 6, col: b3, label: '夷道林口' },
-    { row: flip ? 7 : 2, col: b2, label: '马鞍山坡' }
+    { row: flip ? 6 : 5, col: b2, label: '猇亭林隘' },
+    { row: flip ? 4 : 7, col: b1, label: '七百里连营' },
+    { row: flip ? 4 : 7, col: b3, label: '夷道林口' },
+    { row: flip ? 8 : 3, col: b2, label: '马鞍山坡' }
   ];
 
   const landmarks: MapLandmark[] = [
-    { row: flip ? 5 : 4, col: b2, nameZh: '猇亭林隘', nameEn: 'Xiaoting Pass', kind: 'pass' },
-    { row: flip ? 3 : 6, col: b1, nameZh: '七百里连营', nameEn: 'Linked Forest Camps', kind: 'basin' },
-    { row: flip ? 7 : 2, col: b2, nameZh: '马鞍山坡', nameEn: 'Ma-an Ridge', kind: 'peak' },
-    { row: flip ? 3 : 6, col: b3, nameZh: '夷道古寨', nameEn: 'Yidao Stockade', kind: 'camp' }
+    { row: flip ? 6 : 5, col: b2, nameZh: '猇亭林隘', nameEn: 'Xiaoting Pass', kind: 'pass' },
+    { row: flip ? 4 : 7, col: b1, nameZh: '七百里连营', nameEn: 'Linked Forest Camps', kind: 'basin' },
+    { row: flip ? 8 : 3, col: b2, nameZh: '马鞍山坡', nameEn: 'Ma-an Ridge', kind: 'peak' },
+    { row: flip ? 4 : 7, col: b3, nameZh: '夷道古寨', nameEn: 'Yidao Stockade', kind: 'camp' }
   ];
 
   return {
@@ -1014,33 +1199,34 @@ function buildYilingForests2D(rng: () => number): ArchetypeBlueprint {
     rivalSpawn,
     outpostTargets,
     landmarks,
-    subtitleZh: '深涧密林三折蜿蜒，率大军穿行林道设火油伏击奇袭敌营！',
-    subtitleEn: 'Three interlocking forested ravines wind across the 2D continent with fire-ambush clearings.',
-    defaultVoidKind: 'ravine'
+    subtitleZh: '沧海半岛内嵌三折密林深涧，蜿蜒林道巧布火油连营伏击！',
+    subtitleEn: 'A sea-bound peninsula indented by interlocking forest ravines and fire-ambush trails.',
+    defaultVoidKind: 'deep_sea',
+    minDeepSeaTiles: 50
   };
 }
 
-// ==================== Strict 2D Mathematical Guarantees ====================
+// ==================== Strict Anti-Rectangular & Playability Guarantees ====================
 
 function enforceFortifiedCampClearing(grid: DraftGrid, anchor: DevBaseAnchor): number[] {
   const { rows, cols } = grid;
 
-  // Guarantee the 3x3 immediate citadel courtyard is completely open plain ground
+  // Guarantee the 3x3 immediate inland citadel courtyard is open plain ground
   for (let dr = -1; dr <= 1; dr++) {
     for (let dc = -1; dc <= 1; dc++) {
       const r = anchor.row + dr;
       const c = anchor.col + dc;
-      if (r >= 0 && r < rows && c >= 0 && c < cols) {
+      if (r >= 1 && r < rows - 1 && c >= 1 && c < cols - 1) {
         restorePlayable(grid, r, c, 'plain');
       }
     }
   }
 
-  // Ensure >= 17 buildable (plain/highland/grass_oil) cells within Euclidean distance 3.5
+  // Guarantee >= 16 buildable cells within distance 3.5 (strictly keeping outer ocean borders carved!)
   const candidates: Array<{ r: number; c: number; d: number }> = [];
   let buildable = 0;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
+  for (let r = 1; r < rows - 1; r++) {
+    for (let c = 1; c < cols - 1; c++) {
       const d = dist2d(r, c, anchor.row, anchor.col);
       if (d <= 3.5) {
         if (isBuildableCell(grid, r, c)) {
@@ -1053,18 +1239,17 @@ function enforceFortifiedCampClearing(grid: DraftGrid, anchor: DevBaseAnchor): n
   }
   candidates.sort((a, b) => a.d - b.d);
   for (const cell of candidates) {
-    if (buildable >= 17) break;
+    if (buildable >= 16) break;
     restorePlayable(grid, cell.r, cell.c, 'plain');
     buildable++;
   }
 
-  // Ensure citadel tile itself is strictly plain & playable
   restorePlayable(grid, anchor.row, anchor.col, 'plain');
 
   const campRows: number[] = [];
   for (let dr = -1; dr <= 1; dr++) {
     const r = anchor.row + dr;
-    if (r >= 0 && r < rows && isPassable(grid, r, anchor.col)) {
+    if (r >= 1 && r < rows - 1 && isPassable(grid, r, anchor.col)) {
       campRows.push(r);
     }
   }
@@ -1072,20 +1257,75 @@ function enforceFortifiedCampClearing(grid: DraftGrid, anchor: DevBaseAnchor): n
   return campRows;
 }
 
-function enforceNonRectangularVoidBudget2D(
+/**
+ * Guarantees ALL 4 outer borders have >= 75% (strictly >= 65%) non-playable ocean/cliff tiles,
+ * `deep_sea >= minDeepSeaTiles`, and total carved void cells stay cleanly in `85..130`
+ * (leaving 110..155 playable tiles in an organic irregular coastal silhouette).
+ */
+function enforceSeaBoundSilhouetteAndBudget(
   grid: DraftGrid,
-  defaultVoidKind: VoidTerrainKind,
+  minDeepSeaTiles: number,
   spawns: readonly DevBaseAnchor[],
   protectedKeys: Set<string>
 ): void {
   const { rows, cols } = grid;
-  let voidCount = countVoidCells(grid);
 
-  // Ensure at least 28 carved non-rectangular void cells (target >= 34)
-  if (voidCount < 28) {
-    const rimCandidates: Array<{ r: number; c: number; score: number }> = [];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
+  // 1. Guarantee each of the 4 outer edges has >= 75% non-playable tiles (ZERO rectangular walls)
+  const enforceEdge = (cells: Array<[number, number]>, minVoid: number) => {
+    let voidN = 0;
+    const playableEdge: Array<{ r: number; c: number; spawnDist: number }> = [];
+    for (const [r, c] of cells) {
+      if (!grid.playable[r][c]) {
+        voidN++;
+      } else if (!protectedKeys.has(`${r},${c}`)) {
+        const d = Math.min(
+          dist2d(r, c, spawns[0].row, spawns[0].col),
+          dist2d(r, c, spawns[1].row, spawns[1].col)
+        );
+        playableEdge.push({ r, c, spawnDist: d });
+      }
+    }
+    if (voidN >= minVoid) return;
+    playableEdge.sort((a, b) => b.spawnDist - a.spawnDist);
+    for (const cell of playableEdge) {
+      if (voidN >= minVoid) break;
+      grid.playable[cell.r][cell.c] = false;
+      grid.voidKinds[cell.r][cell.c] = 'deep_sea';
+      grid.terrains[cell.r][cell.c] = 'plain';
+      voidN++;
+    }
+  };
+
+  const topEdge: Array<[number, number]> = Array.from({ length: cols }, (_, c) => [0, c]);
+  const botEdge: Array<[number, number]> = Array.from({ length: cols }, (_, c) => [rows - 1, c]);
+  const leftEdge: Array<[number, number]> = Array.from({ length: rows }, (_, r) => [r, 0]);
+  const rightEdge: Array<[number, number]> = Array.from({ length: rows }, (_, r) => [r, cols - 1]);
+
+  enforceEdge(topEdge, Math.ceil(cols * 0.75)); // >= 15 of 20
+  enforceEdge(botEdge, Math.ceil(cols * 0.75)); // >= 15 of 20
+  enforceEdge(leftEdge, Math.ceil(rows * 0.75)); // >= 9 of 12
+  enforceEdge(rightEdge, Math.ceil(rows * 0.75)); // >= 9 of 12
+
+  // 2. Ensure deep_sea tile count meets archetype minimum (promoting outer border void tiles first)
+  let seaCount = countDeepSeaCells(grid);
+  if (seaCount < minDeepSeaTiles) {
+    for (let r = 0; r < rows && seaCount < minDeepSeaTiles; r++) {
+      for (let c = 0; c < cols && seaCount < minDeepSeaTiles; c++) {
+        if (!grid.playable[r][c] && grid.voidKinds[r][c] !== 'deep_sea' && isBorderCell(r, c, rows, cols)) {
+          grid.voidKinds[r][c] = 'deep_sea';
+          seaCount++;
+        }
+      }
+    }
+  }
+
+  // 3. Enforce total void count >= 88 (and deep_sea >= minDeepSeaTiles) by organically
+  //    expanding existing coastal bays away from spawns/roads/outposts
+  let voidCount = countVoidCells(grid);
+  if (voidCount < 88 || seaCount < minDeepSeaTiles) {
+    const coveCandidates: Array<{ r: number; c: number; score: number }> = [];
+    for (let r = 1; r < rows - 1; r++) {
+      for (let c = 1; c < cols - 1; c++) {
         if (!grid.playable[r][c]) continue;
         const key = `${r},${c}`;
         if (protectedKeys.has(key)) continue;
@@ -1093,39 +1333,53 @@ function enforceNonRectangularVoidBudget2D(
           dist2d(r, c, spawns[0].row, spawns[0].col),
           dist2d(r, c, spawns[1].row, spawns[1].col)
         );
-        if (minSpawnDist <= 3.6) continue;
+        if (minSpawnDist <= 3.55) continue;
         const edgeDist = Math.min(r, rows - 1 - r, c, cols - 1 - c);
-        if (edgeDist <= 1) {
-          rimCandidates.push({ r, c, score: minSpawnDist * 2 - edgeDist * 5 });
-        }
+        const touchesSea = hasNeighborVoidKind(grid, r, c, 'deep_sea') ? 8 : 0;
+        coveCandidates.push({
+          r,
+          c,
+          score: touchesSea + minSpawnDist * 1.8 - edgeDist * 4.2
+        });
       }
     }
-    rimCandidates.sort((a, b) => b.score - a.score);
-    for (const cand of rimCandidates) {
-      if (voidCount >= 34) break;
+    coveCandidates.sort((a, b) => b.score - a.score);
+    for (const cand of coveCandidates) {
+      if (voidCount >= 94 && seaCount >= minDeepSeaTiles) break;
       grid.playable[cand.r][cand.c] = false;
-      grid.voidKinds[cand.r][cand.c] = defaultVoidKind;
+      grid.voidKinds[cand.r][cand.c] = 'deep_sea';
       grid.terrains[cand.r][cand.c] = 'plain';
       voidCount++;
+      seaCount++;
     }
   }
 
-  // Cap at 65 void cells so the 2D battlefield stays expansive & maneuverable
-  if (voidCount > 65) {
-    const restoreCandidates: Array<{ r: number; c: number; score: number }> = [];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
+  // 4. Cap total void count <= 126 (leaving 114..155 playable tiles!) by restoring
+  //    innermost non-border void tiles adjacent to playable land without violating deep_sea min
+  if (voidCount > 126) {
+    const restoreCands: Array<{ r: number; c: number; score: number }> = [];
+    for (let r = 1; r < rows - 1; r++) {
+      for (let c = 1; c < cols - 1; c++) {
         if (grid.playable[r][c]) continue;
         const edgeDist = Math.min(r, rows - 1 - r, c, cols - 1 - c);
-        restoreCandidates.push({ r, c, score: edgeDist });
+        const playN = countPlayableNeighbors(grid, r, c);
+        const isSea = grid.voidKinds[r][c] === 'deep_sea';
+        // Prefer restoring interior non-sea voids or innermost sea pockets
+        restoreCands.push({
+          r,
+          c,
+          score: edgeDist * 6 + playN * 3 + (isSea ? 0 : 4)
+        });
       }
     }
-    // Restore innermost excess void tiles first so outer jagged coastline remains dramatic!
-    restoreCandidates.sort((a, b) => b.score - a.score);
-    for (const cand of restoreCandidates) {
-      if (voidCount <= 60) break;
+    restoreCands.sort((a, b) => b.score - a.score);
+    for (const cand of restoreCands) {
+      if (voidCount <= 124) break;
+      const isSea = grid.voidKinds[cand.r][cand.c] === 'deep_sea';
+      if (isSea && seaCount <= minDeepSeaTiles) continue;
       restorePlayable(grid, cand.r, cand.c, 'plain');
       voidCount--;
+      if (isSea) seaCount--;
     }
   }
 }
@@ -1137,17 +1391,17 @@ function pickNearestPlayableOutpost2D(
   used: Array<{ row: number; col: number }>
 ): { row: number; col: number; label: string } {
   const { rows, cols } = grid;
-  const targetR = clampRow(cand.row, rows);
-  const targetC = clampCol(cand.col, cols);
+  const targetR = Math.max(2, Math.min(rows - 3, cand.row));
+  const targetC = Math.max(2, Math.min(cols - 3, cand.col));
 
   let best: { row: number; col: number; score: number } | null = null;
-  for (let r = 1; r < rows - 1; r++) {
-    for (let c = 1; c < cols - 1; c++) {
+  for (let r = 2; r < rows - 2; r++) {
+    for (let c = 2; c < cols - 2; c++) {
       if (!grid.playable[r][c]) continue;
       const t = grid.terrains[r][c];
       if (t === 'mountain' || t === 'water') continue;
-      if (spawns.some((sp) => dist2d(r, c, sp.row, sp.col) < 3.6)) continue;
-      if (used.some((u) => dist2d(r, c, u.row, u.col) < 2.8)) continue;
+      if (spawns.some((sp) => dist2d(r, c, sp.row, sp.col) < 3.8)) continue;
+      if (used.some((u) => dist2d(r, c, u.row, u.col) < 3.0)) continue;
       const d = dist2d(r, c, targetR, targetC);
       if (!best || d < best.score) {
         best = { row: r, col: c, score: d };
@@ -1175,8 +1429,8 @@ function pickWastelandPlotsNearSpawn(
   const { rows, cols } = grid;
   const candidates: Array<{ row: number; col: number; priority: number }> = [];
 
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
+  for (let r = 1; r < rows - 1; r++) {
+    for (let c = 1; c < cols - 1; c++) {
       if (r === anchor.row && c === anchor.col) continue;
       if (!grid.playable[r][c]) continue;
       const t = grid.terrains[r][c];
@@ -1185,10 +1439,10 @@ function pickWastelandPlotsNearSpawn(
       if (forbiddenSet.has(key)) continue;
 
       const d = dist2d(r, c, anchor.row, anchor.col);
-      if (d < 1.6 || d > 5.2) continue;
+      if (d < 1.5 || d > 5.4) continue;
 
       const offRoadBonus = roadSet.has(key) ? 0 : 12;
-      const ringBonus = d >= 2.0 && d <= 4.2 ? 6 : 2;
+      const ringBonus = d >= 1.9 && d <= 4.3 ? 6 : 2;
       candidates.push({ row: r, col: c, priority: offRoadBonus + ringBonus + rng() * 4 });
     }
   }
@@ -1208,8 +1462,8 @@ function pickNeutralExplorationCrates(
   const { rows, cols } = grid;
   const candidates: Array<{ row: number; col: number; score: number }> = [];
 
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
+  for (let r = 1; r < rows - 1; r++) {
+    for (let c = 1; c < cols - 1; c++) {
       if (!reachable[r][c] || !grid.playable[r][c]) continue;
       const t = grid.terrains[r][c];
       if (t === 'water' || t === 'mountain') continue;
@@ -1218,11 +1472,10 @@ function pickNeutralExplorationCrates(
 
       const d0 = dist2d(r, c, spawns[0].row, spawns[0].col);
       const d1 = dist2d(r, c, spawns[1].row, spawns[1].col);
-      if (d0 < 4.0 || d1 < 4.0) continue;
+      if (d0 < 4.2 || d1 < 4.2) continue;
 
-      // Favor exploration valleys / side corners slightly off the direct center line
-      const edgeBonus = Math.min(r, rows - 1 - r) <= 2 ? 4 : 1;
-      candidates.push({ row: r, col: c, score: edgeBonus + rng() * 5 });
+      const coastBonus = hasNeighborVoidKind(grid, r, c, 'deep_sea') ? 4.5 : 1.0;
+      candidates.push({ row: r, col: c, score: coastBonus + rng() * 5 });
     }
   }
 
@@ -1232,7 +1485,7 @@ function pickNeutralExplorationCrates(
 
   for (const cand of candidates) {
     if (picked.length >= desired) break;
-    if (picked.some((p) => dist2d(p.row, p.col, cand.row, cand.col) < 3.0)) continue;
+    if (picked.some((p) => dist2d(p.row, p.col, cand.row, cand.col) < 3.2)) continue;
     picked.push({
       row: cand.row,
       col: cand.col,
@@ -1240,7 +1493,6 @@ function pickNeutralExplorationCrates(
     });
   }
 
-  // Fallback top-up if spacing was tight
   for (const cand of candidates) {
     if (picked.length >= 3) break;
     if (!picked.some((p) => p.row === cand.row && p.col === cand.col)) {
@@ -1270,11 +1522,36 @@ function carvePassableCorridorToTarget(
   }
 }
 
+function snapLandmarkToReachableLand(
+  grid: DraftGrid,
+  reachable: boolean[][],
+  lm: MapLandmark
+): MapLandmark {
+  const r0 = Math.max(1, Math.min(grid.rows - 2, lm.row));
+  const c0 = Math.max(1, Math.min(grid.cols - 2, lm.col));
+  if (lm.kind === 'peak') {
+    return { ...lm, row: r0, col: c0 };
+  }
+  if (reachable[r0]?.[c0]) {
+    return { ...lm, row: r0, col: c0 };
+  }
+  let best: { r: number; c: number; d: number } | null = null;
+  for (let r = 1; r < grid.rows - 1; r++) {
+    for (let c = 1; c < grid.cols - 1; c++) {
+      if (!reachable[r][c]) continue;
+      const d = dist2d(r, c, r0, c0);
+      if (!best || d < best.d) best = { r, c, d };
+    }
+  }
+  return best ? { ...lm, row: best.r, col: best.c } : { ...lm, row: r0, col: c0 };
+}
+
 /**
- * Generates a deterministic, non-rectangular 2D RTS Three Kingdoms historical war map
- * (`10 rows × 16..18 cols`) with random unknown spawn quadrants, guaranteed fortified
- * camp clearings, 2D BFS connectivity, winding military roads, river bridges, strategic
- * neutral outposts, western/home reclaimable wastelands, and exploration supply caches.
+ * Generates a deterministic, irregular sea-bound 2D RTS Three Kingdoms historical war map
+ * (`12 rows × 20 cols`) surrounded by impassable ocean (`deep_sea`) with inland peninsula
+ * spawns, guaranteed camp fairness (`>= 14` buildable tiles), anti-rectangular coastlines
+ * (`>= 65%` void on all 4 outer edges), 2D BFS reachability across bases/outposts/landmarks,
+ * winding military roads, river bridges, reclaimable wastelands, and exploration caches.
  */
 export function generateDevBattleMap(
   archetype: DevMapArchetypeId = 'random',
@@ -1292,22 +1569,22 @@ export function generateDevBattleMap(
   let bp: ArchetypeBlueprint;
   switch (concrete) {
     case 'jiange_gorge':
-      bp = buildJiangeGorge2D(rng);
+      bp = buildJiangeGorgeSea2D(rng);
       break;
     case 'guandu_bend':
-      bp = buildGuanduBend2D(rng);
+      bp = buildGuanduBendSea2D(rng);
       break;
     case 'qishan_ridge':
-      bp = buildQishanRidge2D(rng);
+      bp = buildQishanRidgeSea2D(rng);
       break;
     case 'hanzhong_basin':
-      bp = buildHanzhongBasin2D(rng);
+      bp = buildHanzhongBasinSea2D(rng);
       break;
     case 'chibi_shoals':
-      bp = buildChibiShoals2D(rng);
+      bp = buildChibiShoalsSea2D(rng);
       break;
     case 'yiling_forests':
-      bp = buildYilingForests2D(rng);
+      bp = buildYilingForestsSea2D(rng);
       break;
   }
 
@@ -1315,11 +1592,11 @@ export function generateDevBattleMap(
   const { grid, playerSpawn, rivalSpawn } = bp;
   const spawns = [playerSpawn, rivalSpawn] as const;
 
-  // 1. Guarantee >= 17 buildable camp cells around BOTH playerSpawn and rivalSpawn
+  // 1. Guarantee fortified inland camp clearings (>= 16 buildable cells around BOTH spawns)
   const playerCampRows = enforceFortifiedCampClearing(grid, playerSpawn);
   const rivalCampRows = enforceFortifiedCampClearing(grid, rivalSpawn);
 
-  // 2. Place 3..4 guaranteed playable mid-map & flank neutral outposts
+  // 2. Place 3..4 guaranteed playable inland neutral strategic outposts
   const desiredOutposts = randInt(rng, 3, 4);
   const usedOutposts: Array<{ row: number; col: number }> = [];
   const outpostCells = bp.outpostTargets
@@ -1332,7 +1609,7 @@ export function generateDevBattleMap(
   const primaryPts = stitchRoad2D(grid, playerSpawn, wp1, rivalSpawn);
   const primarySet = new Set(primaryPts.map((p) => `${p.row},${p.col}`));
   const secondaryPts = stitchRoad2D(grid, playerSpawn, wp2, rivalSpawn, (r, c) =>
-    primarySet.has(`${r},${c}`) ? 3.0 : 0
+    primarySet.has(`${r},${c}`) ? 3.2 : 0
   );
 
   const roads: MapRoadSegment[] = [
@@ -1340,7 +1617,6 @@ export function generateDevBattleMap(
     { points: secondaryPts, isPrimary: false }
   ];
 
-  // Auto-carve any road tile that crossed mountain/void so both routes are 100% passable
   const roadKeySet = new Set<string>();
   for (const seg of roads) {
     for (const pt of seg.points) {
@@ -1351,16 +1627,17 @@ export function generateDevBattleMap(
     }
   }
 
-  // 4. Enforce non-rectangular carved void budget (28..65 cells) protecting spawns, roads & outposts
+  // 4. Enforce anti-rectangular sea-bound borders (>= 75% void per outer edge),
+  //    minimum `deep_sea` budget & total void budget (85..130)
   const outpostKeySet = new Set(outpostCells.map((o) => `${o.row},${o.col}`));
   const protectedKeys = new Set<string>([...roadKeySet, ...outpostKeySet]);
-  enforceNonRectangularVoidBudget2D(grid, bp.defaultVoidKind, spawns, protectedKeys);
+  enforceSeaBoundSilhouetteAndBudget(grid, bp.minDeepSeaTiles, spawns, protectedKeys);
 
-  // Re-assert camp clearings after void budget pass
+  // Re-assert camp clearings safely inland
   enforceFortifiedCampClearing(grid, playerSpawn);
   enforceFortifiedCampClearing(grid, rivalSpawn);
 
-  // 5. Strict 2D 4-neighbor BFS connectivity validator (self-healing if any target is sealed)
+  // 5. Strict 2D 4-neighbor BFS connectivity validator (self-healing if any target was pinched off)
   let reachable = computeReachableFromAnchor(grid, playerSpawn);
   if (!reachable[rivalSpawn.row][rivalSpawn.col]) {
     carvePassableCorridorToTarget(grid, playerSpawn, rivalSpawn);
@@ -1370,6 +1647,24 @@ export function generateDevBattleMap(
     if (!reachable[op.row][op.col]) {
       carvePassableCorridorToTarget(grid, playerSpawn, op);
       reachable = computeReachableFromAnchor(grid, playerSpawn);
+    }
+  }
+
+  // 5b. Sweep any detached 1-cell unreachable land speckles floating out in the ocean into `deep_sea`
+  let currentVoid = countVoidCells(grid);
+  for (let r = 0; r < grid.rows; r++) {
+    for (let c = 0; c < grid.cols; c++) {
+      if (
+        grid.playable[r][c] &&
+        !reachable[r][c] &&
+        grid.terrains[r][c] !== 'mountain' &&
+        currentVoid < 129
+      ) {
+        grid.playable[r][c] = false;
+        grid.voidKinds[r][c] = 'deep_sea';
+        grid.terrains[r][c] = 'plain';
+        currentVoid++;
+      }
     }
   }
 
@@ -1401,19 +1696,17 @@ export function generateDevBattleMap(
     rng
   );
 
-  // 8. Pick 3..5 neutral exploration supply caches in side valleys & unexplored corners
+  // 8. Pick 3..5 neutral exploration supply caches in coastal valleys & side flanks
   const usedForCrates = new Set<string>([
     ...forbiddenForWasteland,
     ...wastelandPlots.map((w) => `${w.row},${w.col}`)
   ]);
   const neutralCrates = pickNeutralExplorationCrates(grid, spawns, reachable, usedForCrates, rng);
 
-  // 9. Clamp cartographic landmarks cleanly to grid bounds
-  const landmarks: MapLandmark[] = bp.landmarks.map((lm) => ({
-    ...lm,
-    row: clampRow(lm.row, grid.rows),
-    col: clampCol(lm.col, grid.cols)
-  }));
+  // 9. Snap non-peak historical landmarks cleanly onto reachable playable tiles
+  const landmarks: MapLandmark[] = bp.landmarks.map((lm) =>
+    snapLandmarkToReachableLand(grid, reachable, lm)
+  );
 
   return {
     seed: cleanSeed,
@@ -1444,8 +1737,8 @@ export function generateDevBattleMap(
 
 /**
  * Convenience helper for P2P Guest sessions: swaps `playerSpawn` <-> `rivalSpawn`
- * (and re-centers local reclaimable `wastelandPlots` around Guest's starting corner)
- * while keeping the exact same 2D non-rectangular continent layout, bridges, and outposts!
+ * (and re-centers local reclaimable `wastelandPlots` around Guest's starting peninsula)
+ * while preserving the exact same 12x20 sea-bound continent, coastlines, and outposts!
  */
 export function swapDevMapSpawnsForGuest(map: DevGeneratedMap): DevGeneratedMap {
   const rng = createSeededRng((map.seed ^ 0x5a5a5a5a) >>> 0);

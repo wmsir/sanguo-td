@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.3.0)'
+        description: 'Release tag (e.g. v3.4.0)'
         required: false
-        default: 'v3.3.0'
+        default: 'v3.4.0'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -168,7 +168,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -303,7 +303,7 @@ jobs:
           exit 1
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -345,7 +345,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.3.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.4.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -371,6 +371,16 @@ jobs:
           - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### 🌊 v3.4.0 环海不规则古战图大陆 × 兵营工程士兵体系 × 分类选兵热键 × 全兵种精准朝向
+
+          - **🗺 12×20 环海不规则三国大陆（彻底打破矩形方框）**：
+            - 六大历史古战图全面扩建为 **12 行 × 20 列环海大陆与半岛地貌**：四面环绕不可逾越的 **🌊 浩瀚沧海 (`deep_sea`)**（近岸翡翠浅滩→深海靛蓝水深渐变、白浪拍岸泡沫、礁岩半岛与传统海水江崖纹），出生方位内嵌半岛之中，2D 航空沙盘舆图清晰呈现真实海陆轮廓！
+          - **⛺ 行军兵营前置训练「工程士兵」体系**：
+            - 发展模式开局需先修建 **行军兵营** 免费出营首位 **👷 工程士兵**，方可对全图建筑升阶与招募更多工程兵；兵营若全部被毁将暂停新升阶与招募，重建兵营后即刻恢复；工程兵驻守并沿 2D 陆路智能绕海奔赴施工。
+          - **⚔ 全军与分兵种快捷选兵 (`Ctrl+A` / `Alt+1~4`) × 全兵种精准朝向修复**：
+            - 新增 **`Alt+1` 全选骑兵 / `Alt+2` 全选步兵 / `Alt+3` 全选弓弩谋士 / `Alt+4` 全选名将 / `Ctrl+A` 全选野战大军**，支持双击士兵同选同兵种、`Shift+点击` 兵种钮秒选，以及「⚙ 兵种指令」内一键分类选兵与快捷键速查卡；
+            - 彻底修复所有兵种与名将贴图水平翻转朝向问题——步兵、骑兵、弓手、冲车、名将、斥候与工程兵向哪进攻即精准面朝哪个方向！
 
           ### 🛡 v3.3.0 真实侦察对称攻防 × 拦截敌斥候隐蔽发育 × 博物级手绘 2D 舆图
 

@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
- * Sanguo Frontline TD v3.3.0 — Studio Automated Regression Test Suite
+ * Sanguo Frontline TD v3.4.0 — Studio Automated Regression Test Suite
  *
  * Zero external dependencies beyond Node built-ins + Vite's installed esbuild.
  * Runs headless verification of Save v1->v2 migration, 24 Steam achievements & VDF parity,
  * bilingual i18n, all 5 game modes (incl. 4 Historical Sieges x 2 roles), Development Mode
  * espionage/formations/quick-commands/barracks toggle, land/water ship physics invariants,
  * accessibility guards, Steam Store PNG dimensions, zero forbidden legacy terms,
- * procedural 2D non-rectangular 10x16..18 historical war maps, random unknown spawn quadrants,
- * unified Hero+Soldier RTS army controls, and symmetric Human & AI fog-of-war scout discovery.
+ * procedural 2D sea-bound 12x20 irregular historical continents, random unknown spawn peninsulas,
+ * unified Hero+Soldier RTS army controls, symmetric Human & AI fog-of-war scout discovery,
+ * Barracks->Engineer prerequisite, per-class army selection, and live directional facing.
  */
 
 import assert from 'node:assert/strict';
@@ -276,6 +277,7 @@ function stepAndAssertHealthy(engine, label, frames = 30, dt = 0.05) {
   assertFiniteEntityList(engine.projectiles, `${label}.projectiles`);
   assertFiniteEntityList(engine.spies, `${label}.spies`);
   assertFiniteEntityList(engine.guardHounds, `${label}.guardHounds`);
+  assertFiniteEntityList(engine.artisans, `${label}.artisans`);
 }
 
 function collectTextFiles(dirPath, out = []) {
@@ -336,7 +338,7 @@ async function main() {
     }
   }
 
-  console.log('\n=== Sanguo Frontline TD v3.3.0 — Studio Automated Regression Suite ===\n');
+  console.log('\n=== Sanguo Frontline TD v3.4.0 — Studio Automated Regression Suite ===\n');
 
   try {
     const mod = await import(pathToFileURL(tmpBundle).href);
@@ -539,16 +541,14 @@ async function main() {
       assert.equal(engine.gameMode, 'defense');
       stepAndAssertHealthy(engine, 'defense:hulao', 30, 0.05);
 
-      // 4b. Development (True 2D 10x16..18 Non-Rectangular Continent RTS)
+      // 4b. Development (True 2D 12x20 Sea-Bound Irregular Continent RTS)
       engine.startDevelopmentMode('ai', 'normal', { mapTheme: 'frontier_bastion' });
       assert.equal(engine.gameMode, 'development');
       assert.equal(engine.isRts2DMap(), true);
-      assert.equal(engine.gridRows, 10, `Expected 2D RTS gridRows === 10, got ${engine.gridRows}`);
-      assert.ok(
-        engine.gridCols >= 16 && engine.gridCols <= 18,
-        `Expected 2D RTS gridCols in 16..18, got ${engine.gridCols}`
-      );
-      assert.equal(engine.worldHeight, 1060, `Expected 2D RTS worldHeight === 1060, got ${engine.worldHeight}`);
+      assert.equal(engine.gridRows, 12, `Expected 2D RTS gridRows === 12, got ${engine.gridRows}`);
+      assert.equal(engine.gridCols, 20, `Expected 2D RTS gridCols === 20, got ${engine.gridCols}`);
+      assert.equal(engine.worldHeight, 1260, `Expected 2D RTS worldHeight === 1260, got ${engine.worldHeight}`);
+      assert.equal(engine.worldWidth, 2536, `Expected 2D RTS worldWidth === 2536, got ${engine.worldWidth}`);
       assert.equal(engine.isDualBaseMode(), true);
       stepAndAssertHealthy(engine, 'development:rts2d', 30, 0.05);
 
@@ -575,7 +575,7 @@ async function main() {
         }
       }
 
-      return '12 headless simulations (Defense, Dev 2D 10x16-18, PvP, Trial, 4x2 Sieges) x 30 frames clean';
+      return '12 headless simulations (Defense, Dev 2D 12x20, PvP, Trial, 4x2 Sieges) x 30 frames clean';
     });
 
     // ------------------------------------------------------------------
@@ -589,14 +589,12 @@ async function main() {
       engine.iron = 1500;
       engine.techLevel = 1;
 
-      // True 2D 10x16..18 continent war fog active: own citadel visible (2), enemy citadel hidden (0)
+      // True 2D 12x20 sea-bound continent war fog active: own citadel visible (2), enemy citadel hidden (0)
       assert.equal(engine.isRts2DMap(), true);
-      assert.equal(engine.gridRows, 10);
-      assert.ok(
-        engine.gridCols >= 16 && engine.gridCols <= 18,
-        `Expected 2D RTS gridCols in 16..18, got ${engine.gridCols}`
-      );
-      assert.equal(engine.worldHeight, 1060);
+      assert.equal(engine.gridRows, 12);
+      assert.equal(engine.gridCols, 20);
+      assert.equal(engine.worldHeight, 1260);
+      assert.equal(engine.worldWidth, 2536);
       assert.equal(engine.isFogActive(), true);
       assert.equal(engine.enemyBaseDiscovered, false, 'Enemy base must start undiscovered in 2D RTS');
       assert.equal(
@@ -888,7 +886,7 @@ async function main() {
     });
 
     // ------------------------------------------------------------------
-    // 9. Procedural 2D Non-Rectangular Continent Maps (10x16..18) & 2D Pathfinding
+    // 9. Procedural 2D Sea-Bound Irregular Continents (12x20) & 2D Pathfinding
     // ------------------------------------------------------------------
     await runCheck('9. Procedural 2D Non-Rectangular War Maps & 2D Pathfinding', () => {
       const archetypes = [
@@ -916,12 +914,10 @@ async function main() {
         assert.ok(dm !== null, `${arch}: activeDevMap must be populated`);
         assert.equal(dm.archetype, arch, `${arch}: archetype mismatch`);
         assert.equal(engine.isRts2DMap(), true, `${arch}: isRts2DMap must be true`);
-        assert.equal(engine.gridRows, 10, `${arch}: expected gridRows === 10`);
-        assert.equal(engine.worldHeight, 1060, `${arch}: expected worldHeight === 1060`);
-        assert.ok(
-          engine.gridCols >= 16 && engine.gridCols <= 18,
-          `${arch}: gridCols=${engine.gridCols} out of 16..18`
-        );
+        assert.equal(engine.gridRows, 12, `${arch}: expected gridRows === 12`);
+        assert.equal(engine.gridCols, 20, `${arch}: expected gridCols === 20`);
+        assert.equal(engine.worldHeight, 1260, `${arch}: expected worldHeight === 1260`);
+        assert.equal(engine.worldWidth, 2536, `${arch}: expected worldWidth === 2536`);
         assert.equal(engine.enemyBaseDiscovered, false, `${arch}: enemy base must start undiscovered`);
         assert.equal(
           engine.getFogAtCell(engine.enemyCitadelPos.row, engine.enemyCitadelPos.col),
@@ -967,16 +963,16 @@ async function main() {
           }
         }
         assert.ok(
-          voidCount >= 28,
-          `${arch}: expected >= 28 carved void cells for 2D non-rectangular continent, got ${voidCount}`
+          voidCount >= 85 && voidCount <= 130,
+          `${arch}: expected 85..130 carved void cells for 12x20 sea-bound continent, got ${voidCount}`
         );
         assert.ok(
-          playerCampBuildable >= 16,
-          `${arch}: player camp buildable=${playerCampBuildable} < 16`
+          playerCampBuildable >= 14,
+          `${arch}: player camp buildable=${playerCampBuildable} < 14`
         );
         assert.ok(
-          rivalCampBuildable >= 16,
-          `${arch}: rival camp buildable=${rivalCampBuildable} < 16`
+          rivalCampBuildable >= 14,
+          `${arch}: rival camp buildable=${rivalCampBuildable} < 14`
         );
         totalVoidCellsChecked += voidCount;
         assert.ok(sampleVoid, `${arch}: missing sample void cell`);
@@ -1540,6 +1536,581 @@ async function main() {
       );
 
       return '3-map 25s zero-rush, human raid discovery lock, 1.2s scout intercept & 2.4s->12s muster->assault verified';
+    });
+
+    // ------------------------------------------------------------------
+    // 12. v3.4.0 Sea-Bound Maps, Barracks->Engineers, Class Selection & Directional Facing
+    // ------------------------------------------------------------------
+    await runCheck('12. v3.4.0 Sea-Bound Maps, Barracks->Engineers, Class Selection & Directional Facing', () => {
+      const findOpenBuildPlainCells = (count = 4) => {
+        const out = [];
+        for (let r = 0; r < engine.gridRows && out.length < count; r++) {
+          for (let c = 0; c < engine.gridCols && out.length < count; c++) {
+            if (r === engine.playerCitadelPos.row && c === engine.playerCitadelPos.col) continue;
+            const tile = engine.tiles[r]?.[c];
+            if (
+              tile &&
+              tile.playable !== false &&
+              tile.terrain === 'plain' &&
+              tile.occupantKind === 'none' &&
+              engine.isInPlayerBuildZone(r, c)
+            ) {
+              out.push({ r, c });
+            }
+          }
+        }
+        return out;
+      };
+
+      const checkBfsReachability = () => {
+        const rows = engine.gridRows;
+        const cols = engine.gridCols;
+        const visited = Array.from({ length: rows }, () => new Array(cols).fill(false));
+        const p = engine.playerCitadelPos;
+        assert.ok(engine.tiles[p.row]?.[p.col]?.playable !== false, 'playerCitadelPos must be playable');
+        const queue = [[p.row, p.col]];
+        visited[p.row][p.col] = true;
+        const dirs = [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1]
+        ];
+        let head = 0;
+        while (head < queue.length) {
+          const [r, c] = queue[head++];
+          for (const [dr, dc] of dirs) {
+            const nr = r + dr;
+            const nc = c + dc;
+            if (nr < 0 || nr >= rows || nc < 0 || nc >= cols || visited[nr][nc]) continue;
+            const t = engine.tiles[nr]?.[nc];
+            if (!t || t.playable === false) continue;
+            visited[nr][nc] = true;
+            queue.push([nr, nc]);
+          }
+        }
+        return visited;
+      };
+
+      const assertAllUnitsOffVoid = (ctxLabel) => {
+        const checkList = [
+          ['hero', engine.heroes],
+          ['ally', engine.allies],
+          ['enemy', engine.enemies],
+          ['spy', engine.spies],
+          ['artisan', engine.artisans],
+          ['hound', engine.guardHounds],
+          ['rivalHero', engine.rivalHeroes]
+        ];
+        for (const [kind, list] of checkList) {
+          for (const u of list) {
+            if (typeof u.hp === 'number' && u.hp <= 0) continue;
+            const cell = engine.worldToCell(u.x, u.y);
+            if (!cell) continue;
+            const tile = engine.tiles[cell.row]?.[cell.col];
+            assert.ok(
+              tile && tile.playable !== false && tile.voidKind !== 'deep_sea',
+              `${ctxLabel}: ${kind}#${u.uid} stepped onto non-playable/deep_sea tile (${cell.row},${cell.col}, voidKind=${tile?.voidKind})`
+            );
+          }
+        }
+      };
+
+      // 12a. All 6 archetypes + random seed: 12x20 sea-bound coastline, deep_sea counts,
+      //      perimeter >= 65% void, >= 14 buildable camp tiles per base, 100% 2D BFS reachability,
+      //      and 0 units/scouts/engineers ever stepping onto deep_sea or void tiles.
+      const coastalArchetypes = new Set(['guandu_bend', 'hanzhong_basin', 'chibi_shoals', 'yiling_forests']);
+      const mapCases = [
+        { arch: 'jiange_gorge', seed: 0x3401 },
+        { arch: 'guandu_bend', seed: 0x3402 },
+        { arch: 'qishan_ridge', seed: 0x3403 },
+        { arch: 'hanzhong_basin', seed: 0x3404 },
+        { arch: 'chibi_shoals', seed: 0x3405 },
+        { arch: 'yiling_forests', seed: 0x3406 },
+        { arch: 'random', seed: 0x9b4d }
+      ];
+
+      let totalDeepSeaVerified = 0;
+      for (const mc of mapCases) {
+        engine.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: mc.arch,
+          devMapSeed: mc.seed
+        });
+        engine.systemPaused = false;
+        engine.paused = false;
+
+        const dm = engine.activeDevMap;
+        assert.ok(dm !== null, `${mc.arch}: activeDevMap missing`);
+        assert.equal(engine.gridRows, 12, `${mc.arch}: gridRows must be 12`);
+        assert.equal(engine.gridCols, 20, `${mc.arch}: gridCols must be 20`);
+        assert.equal(engine.worldHeight, 1260, `${mc.arch}: worldHeight must be 1260`);
+        assert.equal(engine.worldWidth, 2536, `${mc.arch}: worldWidth must be 2536`);
+
+        let deepSeaCount = 0;
+        let playerCampBuildable = 0;
+        let rivalCampBuildable = 0;
+        let topVoid = 0;
+        let bottomVoid = 0;
+        let leftVoid = 0;
+        let rightVoid = 0;
+
+        for (let r = 0; r < engine.gridRows; r++) {
+          for (let c = 0; c < engine.gridCols; c++) {
+            const tile = engine.tiles[r][c];
+            if (tile.playable === false) {
+              if (tile.voidKind === 'deep_sea') deepSeaCount++;
+              if (r === 0) topVoid++;
+              if (r === engine.gridRows - 1) bottomVoid++;
+              if (c === 0) leftVoid++;
+              if (c === engine.gridCols - 1) rightVoid++;
+            } else {
+              const buildable =
+                tile.terrain === 'plain' || tile.terrain === 'highland' || tile.terrain === 'grass_oil';
+              if (buildable) {
+                if (Math.hypot(r - engine.playerCitadelPos.row, c - engine.playerCitadelPos.col) <= 3.5) {
+                  playerCampBuildable++;
+                }
+                if (Math.hypot(r - engine.enemyCitadelPos.row, c - engine.enemyCitadelPos.col) <= 3.5) {
+                  rivalCampBuildable++;
+                }
+              }
+            }
+          }
+        }
+
+        const minSea = coastalArchetypes.has(dm.archetype) ? 45 : 28;
+        assert.ok(
+          deepSeaCount >= minSea,
+          `${mc.arch}(${dm.archetype}): deep_sea=${deepSeaCount} < ${minSea}`
+        );
+        totalDeepSeaVerified += deepSeaCount;
+
+        assert.ok(topVoid / engine.gridCols >= 0.65, `${mc.arch}: top edge void ${topVoid}/${engine.gridCols} < 65%`);
+        assert.ok(
+          bottomVoid / engine.gridCols >= 0.65,
+          `${mc.arch}: bottom edge void ${bottomVoid}/${engine.gridCols} < 65%`
+        );
+        assert.ok(leftVoid / engine.gridRows >= 0.65, `${mc.arch}: left edge void ${leftVoid}/${engine.gridRows} < 65%`);
+        assert.ok(
+          rightVoid / engine.gridRows >= 0.65,
+          `${mc.arch}: right edge void ${rightVoid}/${engine.gridRows} < 65%`
+        );
+        assert.ok(playerCampBuildable >= 14, `${mc.arch}: player camp buildable=${playerCampBuildable} < 14`);
+        assert.ok(rivalCampBuildable >= 14, `${mc.arch}: rival camp buildable=${rivalCampBuildable} < 14`);
+
+        // 100% 2D BFS reachability from player citadel to enemy citadel and all outposts
+        const reachable = checkBfsReachability();
+        assert.equal(
+          reachable[engine.enemyCitadelPos.row][engine.enemyCitadelPos.col],
+          true,
+          `${mc.arch}: enemyCitadelPos unreachable via 2D BFS`
+        );
+        for (const op of dm.outpostCells) {
+          assert.equal(
+            reachable[op.row][op.col],
+            true,
+            `${mc.arch}: outpost (${op.row},${op.col}) unreachable via 2D BFS`
+          );
+        }
+
+        // Live 60-frame simulation with scouts, engineer walking to upgrade, heroes, allies, enemies -> 0 void/deep_sea steps
+        engine.grain = 4000;
+        engine.iron = 2000;
+        engine.techLevel = 2;
+        const spots = findOpenBuildPlainCells(3);
+        assert.ok(spots.length >= 2, `${mc.arch}: expected >= 2 open camp cells`);
+        engine.selection = { kind: 'building', id: 'arrow_tower' };
+        assert.equal(engine.placeOnTile(spots[0].r, spots[0].c), true);
+        const tower = engine.buildings.find((b) => b.defId === 'arrow_tower');
+        engine.selection = { kind: 'building', id: 'barracks' };
+        assert.equal(engine.placeOnTile(spots[1].r, spots[1].c), true);
+        assert.ok(tower && engine.upgradeBuilding(tower.uid), `${mc.arch}: engineer upgrade should start after barracks`);
+
+        engine.deployScout('scout_cavalry', engine.enemyCitadelPos.row);
+        engine.deployScout('scout_infantry', dm.outpostCells[0].row);
+        engine.spawnAllyUnit('cavalry', engine.playerCitadelPos.row, engine.playerCitadelPos.x, 1, engine.playerCitadelPos.y);
+        engine.spawnEnemy('cavalry', engine.enemyCitadelPos.row);
+        const opPt = engine.cellCenter(dm.outpostCells[0].row, dm.outpostCells[0].col);
+        engine.selectAllFieldArmy();
+        engine.issueArmyMoveOrder(opPt.x, opPt.y, 'attack_move');
+
+        for (let f = 0; f < 60; f++) {
+          engine.update(0.05);
+          assertAllUnitsOffVoid(`${mc.arch}:frame${f}`);
+        }
+      }
+
+      // 12b. Barracks -> Engineer Soldier Prerequisite & Classic Defense Backward Compatibility
+      // Find a deterministic seed where player spawns on the East half (col >= 12, x > 1400) so we prove
+      // Engineer spawns right beside Barracks and NOT at legacy fixed x = 162.
+      let eastSeed = 1;
+      for (let s = 1; s <= 64; s++) {
+        const probe = mod.generateDevBattleMap('guandu_bend', (s * 2657 + 17) & 0xffff);
+        if (probe.playerSpawn.col >= 12) {
+          eastSeed = (s * 2657 + 17) & 0xffff;
+          break;
+        }
+      }
+      engine.startDevelopmentMode('ai', 'normal', {
+        devMapArchetype: 'guandu_bend',
+        devMapSeed: eastSeed
+      });
+      engine.systemPaused = false;
+      engine.paused = false;
+      engine.grain = 5000;
+      engine.iron = 2500;
+      engine.techLevel = 2;
+
+      assert.equal(engine.isBarracksRequiredForEngineers(), true);
+      assert.equal(engine.hasPlayerBarracks(), false);
+      assert.equal(engine.getPlayerBarracks().length, 0);
+      assert.equal(engine.artisans.length, 0, 'Dev Mode must start with 0 engineers before Barracks');
+      assert.equal(engine.maxArtisans, 0, 'Dev Mode must start with maxArtisans === 0 before Barracks');
+      const hireBefore = engine.getArtisanHireInfo();
+      assert.equal(hireBefore.requiresBarracks, true);
+      assert.equal(hireBefore.canHire, false);
+      assert.equal(hireBefore.affordable, false);
+      assert.equal(engine.hireArtisan(), false, 'hireArtisan must be blocked before Barracks');
+
+      const buildSpots = findOpenBuildPlainCells(4);
+      assert.ok(buildSpots.length >= 4, 'Expected >= 4 open build-zone cells for Barracks prerequisite test');
+
+      // Place non-barracks tower & granary before barracks -> upgrade & autoUpgrade must be blocked
+      engine.selection = { kind: 'building', id: 'arrow_tower' };
+      assert.equal(engine.placeOnTile(buildSpots[0].r, buildSpots[0].c), true);
+      const preTower = engine.buildings.find((b) => b.defId === 'arrow_tower');
+      assert.ok(preTower);
+      const chkBefore = engine.canUpgradeBuilding(preTower.uid);
+      assert.equal(chkBefore.ok, false, 'canUpgradeBuilding must refuse before Barracks');
+      assert.equal(chkBefore.needsArtisan, true);
+      assert.equal(engine.upgradeBuilding(preTower.uid), false, 'upgradeBuilding must return false before Barracks');
+      assert.equal(engine.autoUpgradeBestBuilding(), false, 'autoUpgradeBestBuilding must return false before Barracks');
+
+      // Build first Barracks -> spawns 1st Engineer near Barracks (NOT x = 162) and unlocks upgrades & hiring
+      engine.selection = { kind: 'building', id: 'barracks' };
+      assert.equal(engine.placeOnTile(buildSpots[1].r, buildSpots[1].c), true);
+      const firstBarracks = engine.getPlayerBarracks()[0];
+      assert.ok(firstBarracks, 'First barracks must be registered in getPlayerBarracks()');
+      assert.equal(engine.hasPlayerBarracks(), true);
+      assert.equal(engine.artisans.length, 1, 'First barracks must auto-spawn 1st free Engineer Soldier');
+      assert.equal(engine.maxArtisans, 1);
+
+      const firstEng = engine.artisans[0];
+      const distFromBarracks = Math.hypot(firstEng.x - firstBarracks.x, firstEng.y - firstBarracks.y);
+      assert.ok(
+        distFromBarracks <= 90,
+        `Engineer must spawn near Barracks (dist=${distFromBarracks.toFixed(1)}px > 90px)`
+      );
+      if (firstBarracks.x > 600) {
+        assert.ok(
+          firstEng.x > 500,
+          `Engineer spawned at x=${firstEng.x} instead of near East Barracks x=${firstBarracks.x} (legacy x=162 regression!)`
+        );
+      }
+      assertAllUnitsOffVoid('barracks:firstEngineer');
+
+      const hireAfter = engine.getArtisanHireInfo();
+      assert.equal(hireAfter.requiresBarracks, false);
+      assert.equal(hireAfter.canHire, true);
+      assert.equal(engine.canUpgradeBuilding(preTower.uid).ok, true, 'Upgrade must unlock once Barracks is built');
+      assert.equal(engine.upgradeBuilding(preTower.uid), true, 'upgradeBuilding must succeed once Barracks is built');
+      assert.equal(engine.hireArtisan(), true, 'hireArtisan must succeed once Barracks is built');
+      assert.equal(engine.artisans.length, 2, 'Hiring 2nd engineer must increment artisans.length to 2');
+      assert.equal(engine.maxArtisans, 2);
+      assertAllUnitsOffVoid('barracks:hiredEngineer');
+
+      // Build a 2nd upgradeable facility, then sell/destroy the sole Barracks -> upgrades & hiring blocked again
+      engine.selection = { kind: 'building', id: 'granary' };
+      assert.equal(engine.placeOnTile(buildSpots[2].r, buildSpots[2].c), true);
+      const preGranary = engine.buildings.find((b) => b.defId === 'granary');
+      assert.ok(preGranary);
+
+      assert.equal(engine.sellBuilding(firstBarracks.uid), true, 'sellBuilding(last barracks) failed');
+      assert.equal(engine.hasPlayerBarracks(), false);
+      assert.equal(engine.getArtisanHireInfo().requiresBarracks, true);
+      assert.equal(engine.hireArtisan(), false, 'hireArtisan must lock again after last Barracks is destroyed/sold');
+      assert.equal(
+        engine.canUpgradeBuilding(preGranary.uid).ok,
+        false,
+        'canUpgradeBuilding must lock again after last Barracks is removed'
+      );
+      assert.equal(
+        engine.upgradeBuilding(preGranary.uid),
+        false,
+        'upgradeBuilding must return false while no Barracks stands'
+      );
+      assert.equal(
+        engine.autoUpgradeBestBuilding(),
+        false,
+        'autoUpgradeBestBuilding must return false while no Barracks stands'
+      );
+
+      // Rebuild Barracks -> upgrades & hiring immediately resume
+      engine.selection = { kind: 'building', id: 'barracks' };
+      assert.equal(engine.placeOnTile(buildSpots[3].r, buildSpots[3].c), true);
+      assert.equal(engine.hasPlayerBarracks(), true);
+      assert.equal(engine.getArtisanHireInfo().requiresBarracks, false);
+      assert.equal(engine.canUpgradeBuilding(preGranary.uid).ok, true);
+      assert.equal(engine.upgradeBuilding(preGranary.uid), true, 'Upgrade must resume after rebuilding Barracks');
+
+      // Classic Defense Mode backward compatibility: starts with artisans & upgrades work without Barracks
+      const hulaoCamp = mod.CAMPAIGNS.find((c) => c.id === 'hulao');
+      assert.ok(hulaoCamp);
+      engine.startCampaign(hulaoCamp, false);
+      engine.grain = 3000;
+      engine.iron = 1500;
+      engine.techLevel = 2;
+      assert.equal(engine.isBarracksRequiredForEngineers(), false);
+      assert.equal(engine.hasPlayerBarracks(), false);
+      assert.ok(engine.artisans.length >= 1, 'Classic Defense Mode must still start with >= 1 artisan');
+      assert.equal(engine.getArtisanHireInfo().requiresBarracks, false);
+      let classicSpot = null;
+      for (let r = 0; r < 5 && !classicSpot; r++) {
+        for (let c = 1; c <= 5 && !classicSpot; c++) {
+          const t = engine.tiles[r]?.[c];
+          if (t && t.terrain === 'plain' && t.occupantKind === 'none') classicSpot = { r, c };
+        }
+      }
+      assert.ok(classicSpot);
+      engine.selection = { kind: 'building', id: 'arrow_tower' };
+      assert.equal(engine.placeOnTile(classicSpot.r, classicSpot.c), true);
+      const classicTower = engine.buildings.find((b) => b.defId === 'arrow_tower');
+      assert.ok(classicTower);
+      assert.equal(
+        engine.canUpgradeBuilding(classicTower.uid).ok,
+        true,
+        'Classic Defense Mode must allow upgrades without Barracks'
+      );
+      assert.equal(engine.upgradeBuilding(classicTower.uid), true);
+
+      // 12c. Per-Class Army Selection (selectArmyByClass & selectAllFieldArmy & getArmyClassCounts)
+      engine.startDevelopmentMode('ai', 'normal', {
+        devMapArchetype: 'hanzhong_basin',
+        devMapSeed: 0x5150
+      });
+      engine.systemPaused = false;
+      engine.paused = false;
+      engine.grain = 5000;
+      engine.iron = 2500;
+      engine.techLevel = 3;
+      engine.heroes = [];
+      engine.allies = [];
+      engine.enemies = [];
+
+      const heroSpots = findOpenBuildPlainCells(4);
+      assert.ok(heroSpots.length >= 3, 'Need >= 3 open plain cells for class selection test');
+      engine.selection = { kind: 'hero', id: 'zhaoyun' }; // cavalry
+      assert.equal(engine.placeOnTile(heroSpots[0].r, heroSpots[0].c), true);
+      engine.selection = { kind: 'hero', id: 'guanyu' }; // infantry
+      assert.equal(engine.placeOnTile(heroSpots[1].r, heroSpots[1].c), true);
+      engine.selection = { kind: 'hero', id: 'zhugeliang' }; // ranged
+      assert.equal(engine.placeOnTile(heroSpots[2].r, heroSpots[2].c), true);
+
+      const hCav = engine.heroes.find((h) => h.defId === 'zhaoyun');
+      const hInf = engine.heroes.find((h) => h.defId === 'guanyu');
+      const hRng = engine.heroes.find((h) => h.defId === 'zhugeliang');
+      assert.ok(hCav && hInf && hRng);
+
+      const pPos = engine.playerCitadelPos;
+      engine.spawnAllyUnit('cavalry', pPos.row, pPos.x, 1, pPos.y);
+      engine.spawnAllyUnit('cavalry', pPos.row, pPos.x, 1, pPos.y);
+      engine.spawnAllyUnit('footman', pPos.row, pPos.x, 1, pPos.y);
+      engine.spawnAllyUnit('footman', pPos.row, pPos.x, 1, pPos.y);
+      engine.spawnAllyUnit('elite', pPos.row, pPos.x, 1, pPos.y);
+
+      const cavAllyUids = new Set(engine.allies.filter((a) => a.kind === 'cavalry').map((a) => a.uid));
+      const infAllyUids = new Set(engine.allies.filter((a) => a.kind !== 'cavalry').map((a) => a.uid));
+      assert.equal(cavAllyUids.size, 2);
+      assert.equal(infAllyUids.size, 3);
+
+      const counts = engine.getArmyClassCounts();
+      assert.deepEqual(
+        counts,
+        { total: 8, cavalry: 3, infantry: 4, ranged: 1, heroes: 3 },
+        'getArmyClassCounts mismatch'
+      );
+
+      const sameSet = (a, b) => a.size === b.size && Array.from(a).every((v) => b.has(v));
+
+      assert.equal(engine.selectArmyByClass('cavalry'), 3);
+      assert.ok(sameSet(engine.selectedHeroUids, new Set([hCav.uid])), 'cavalry hero set mismatch');
+      assert.ok(sameSet(engine.selectedAllyUids, cavAllyUids), 'cavalry ally set mismatch');
+
+      assert.equal(engine.selectArmyByClass('infantry'), 4);
+      assert.ok(sameSet(engine.selectedHeroUids, new Set([hInf.uid])), 'infantry hero set mismatch');
+      assert.ok(sameSet(engine.selectedAllyUids, infAllyUids), 'infantry ally set mismatch');
+
+      assert.equal(engine.selectArmyByClass('ranged'), 1);
+      assert.ok(sameSet(engine.selectedHeroUids, new Set([hRng.uid])), 'ranged hero set mismatch');
+      assert.equal(engine.selectedAllyUids.size, 0, 'ranged must select 0 melee/cav allies');
+
+      assert.equal(engine.selectArmyByClass('heroes'), 3);
+      assert.ok(
+        sameSet(engine.selectedHeroUids, new Set([hCav.uid, hInf.uid, hRng.uid])),
+        'heroes-only selection mismatch'
+      );
+      assert.equal(engine.selectedAllyUids.size, 0, 'heroes-only must select 0 soldiers');
+
+      assert.equal(engine.selectAllFieldArmy(), 8);
+      assert.equal(engine.selectedHeroUids.size, 3);
+      assert.equal(engine.selectedAllyUids.size, 5);
+
+      // 12d. Directional Facing (facing === 1 marching East, facing === -1 marching West)
+      // Locate an open horizontal playable corridor (>= 5 contiguous dry playable tiles)
+      let corridor = null;
+      for (let r = 1; r < engine.gridRows - 1 && !corridor; r++) {
+        let runStart = -1;
+        for (let c = 1; c < engine.gridCols - 1; c++) {
+          const t = engine.tiles[r][c];
+          const openDry =
+            t && t.playable !== false && t.terrain !== 'water' && t.terrain !== 'mountain' && t.occupantKind === 'none';
+          if (openDry) {
+            if (runStart < 0) runStart = c;
+            if (c - runStart + 1 >= 5) {
+              corridor = { row: r, westCol: runStart, eastCol: c };
+              break;
+            }
+          } else {
+            runStart = -1;
+          }
+        }
+      }
+      assert.ok(corridor, 'Expected >= 5-tile horizontal playable corridor for directional facing test');
+      const westPt = engine.cellCenter(corridor.row, corridor.westCol);
+      const eastPt = engine.cellCenter(corridor.row, corridor.eastCol);
+
+      // Clear distractors so units march cleanly straight East then straight West
+      engine.enemies = [];
+      engine.rivalHeroes = [];
+      engine.rivalBuildings = [];
+      engine.guardHounds = [];
+      engine.spies = [];
+      engine.allies = [];
+      engine.heroes = [hCav];
+      hCav.x = westPt.x;
+      hCav.y = westPt.y;
+      hCav.row = corridor.row;
+      hCav.col = corridor.westCol;
+      hCav.homeRow = corridor.row;
+      hCav.homeCol = corridor.westCol;
+      hCav.facing = -1;
+
+      engine.spawnAllyUnit('cavalry', corridor.row, westPt.x, 1, westPt.y);
+      const marchAlly = engine.allies[0];
+      assert.ok(marchAlly);
+      marchAlly.facing = -1;
+
+      // March East (dx > 0 -> facing === 1)
+      engine.selectAllFieldArmy();
+      engine.issueArmyMoveOrder(eastPt.x, eastPt.y, 'move');
+      let heroEastObserved = false;
+      let allyEastObserved = false;
+      for (let f = 0; f < 30; f++) {
+        const hx0 = hCav.x;
+        const ax0 = marchAlly.x;
+        engine.update(0.05);
+        if (hCav.x - hx0 > 0.5) {
+          assert.equal(hCav.facing, 1, `Hero marching East (dx=${(hCav.x - hx0).toFixed(2)}) must have facing === 1`);
+          heroEastObserved = true;
+        }
+        if (marchAlly.x - ax0 > 0.5) {
+          assert.equal(
+            marchAlly.facing,
+            1,
+            `Ally marching East (dx=${(marchAlly.x - ax0).toFixed(2)}) must have facing === 1`
+          );
+          allyEastObserved = true;
+        }
+      }
+      assert.ok(heroEastObserved && hCav.x > westPt.x + 40 && hCav.facing === 1, 'Hero East march facing failed');
+      assert.ok(allyEastObserved && marchAlly.x > westPt.x + 40 && marchAlly.facing === 1, 'Ally East march facing failed');
+
+      // March West (dx < 0 -> facing === -1)
+      const hMidX = hCav.x;
+      const aMidX = marchAlly.x;
+      engine.selectAllFieldArmy();
+      engine.issueArmyMoveOrder(westPt.x, westPt.y, 'move');
+      let heroWestObserved = false;
+      let allyWestObserved = false;
+      for (let f = 0; f < 30; f++) {
+        const hx0 = hCav.x;
+        const ax0 = marchAlly.x;
+        engine.update(0.05);
+        if (hx0 - hCav.x > 0.5) {
+          assert.equal(hCav.facing, -1, `Hero marching West (dx=${(hCav.x - hx0).toFixed(2)}) must have facing === -1`);
+          heroWestObserved = true;
+        }
+        if (ax0 - marchAlly.x > 0.5) {
+          assert.equal(
+            marchAlly.facing,
+            -1,
+            `Ally marching West (dx=${(marchAlly.x - ax0).toFixed(2)}) must have facing === -1`
+          );
+          allyWestObserved = true;
+        }
+      }
+      assert.ok(heroWestObserved && hCav.x < hMidX - 40 && hCav.facing === -1, 'Hero West march facing failed');
+      assert.ok(allyWestObserved && marchAlly.x < aMidX - 40 && marchAlly.facing === -1, 'Ally West march facing failed');
+
+      // Enemy directional facing: East (dx > 0 -> facing === 1) and West (dx < 0 -> facing === -1)
+      engine.heroes = [];
+      engine.allies = [];
+      engine.buildings = [];
+      engine.rivalBaseUnderAttackTimer = 0;
+      engine.aiDiscoveredPlayerBase = false;
+      engine.spawnEnemy('cavalry', corridor.row);
+      const marchEnemy = engine.enemies[0];
+      assert.ok(marchEnemy);
+      marchEnemy.aiRole = 'garrison';
+      marchEnemy.x = westPt.x;
+      marchEnemy.y = westPt.y;
+      marchEnemy.row = corridor.row;
+      marchEnemy.patrolTargetX = eastPt.x;
+      marchEnemy.patrolTargetY = eastPt.y;
+      marchEnemy.facing = -1;
+
+      let enemyEastObserved = false;
+      for (let f = 0; f < 24; f++) {
+        const ex0 = marchEnemy.x;
+        engine.update(0.05);
+        if (marchEnemy.x - ex0 > 0.5) {
+          assert.equal(
+            marchEnemy.facing,
+            1,
+            `Enemy marching East (dx=${(marchEnemy.x - ex0).toFixed(2)}) must have facing === 1`
+          );
+          enemyEastObserved = true;
+        }
+      }
+      assert.ok(enemyEastObserved && marchEnemy.x > westPt.x + 30 && marchEnemy.facing === 1, 'Enemy East march facing failed');
+
+      // Place enemy at east end of the 5-tile corridor so it has a full ~416px West runway
+      marchEnemy.x = eastPt.x;
+      marchEnemy.y = eastPt.y;
+      marchEnemy.row = corridor.row;
+      marchEnemy.patrolTargetX = westPt.x;
+      marchEnemy.patrolTargetY = westPt.y;
+      marchEnemy.facing = 1;
+      const eStartWestX = marchEnemy.x;
+      let enemyWestObserved = false;
+      for (let f = 0; f < 20; f++) {
+        const ex0 = marchEnemy.x;
+        engine.update(0.05);
+        if (ex0 - marchEnemy.x > 0.5) {
+          assert.equal(
+            marchEnemy.facing,
+            -1,
+            `Enemy marching West (dx=${(marchEnemy.x - ex0).toFixed(2)}) must have facing === -1`
+          );
+          enemyWestObserved = true;
+        }
+      }
+      assert.ok(
+        enemyWestObserved && marchEnemy.x < eStartWestX - 30 && marchEnemy.facing === -1,
+        `Enemy West march facing failed (observed=${enemyWestObserved}, dx=${(marchEnemy.x - eStartWestX).toFixed(1)}, facing=${marchEnemy.facing})`
+      );
+
+      return `7 sea-bound 12x20 maps (${totalDeepSeaVerified} deep_sea, >=65% edges, 100% BFS, 0 void steps), Barracks->Engineer lifecycle + classic compat, 5 class selections & E/W directional facing verified`;
     });
   } finally {
     try {

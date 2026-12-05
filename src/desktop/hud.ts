@@ -73,6 +73,7 @@ import { ConnectionStatus, MultiplayerManager } from '../net/p2p';
 import { steamBridge } from '../platform/steamBridge';
 import { assets } from '../render/assets';
 import {
+  ArmySelectClassId,
   BuildingId,
   ComboId,
   DevMapArchetypeId,
@@ -228,6 +229,7 @@ export class HudManager {
   private elTroopFormationGrid = document.getElementById('troop-formation-grid')!;
   private elTroopOrdersMatrix = document.getElementById('troop-orders-matrix')!;
   private elModalTroopConfig = document.getElementById('modal-troop-config')!;
+  private elTroopClassSelectBtns = document.getElementById('troop-class-select-btns')!;
   private elTroopCfgCards = document.getElementById('troop-cfg-cards')!;
   private elBtnTroopCfgReset = document.getElementById('btn-troop-cfg-reset') as HTMLButtonElement;
   private elBtnTroopCfgSave = document.getElementById('btn-troop-cfg-save') as HTMLButtonElement;
@@ -784,7 +786,11 @@ export class HudManager {
       if (tile && tile.playable === false) {
         const vk = tile.voidKind ?? 'cliff';
         const title =
-          vk === 'deep_water'
+          vk === 'deep_sea'
+            ? en
+              ? '🌊 Vast Ocean'
+              : '🌊 浩瀚沧海'
+            : vk === 'deep_water'
             ? en
               ? '🌊 Deep River Bay'
               : '🌊 深水江湾'
@@ -796,7 +802,11 @@ export class HudManager {
             ? '⛰ Sheer Cliff Wall'
             : '⛰ 险峻绝壁';
         const tag =
-          vk === 'deep_water'
+          vk === 'deep_sea'
+            ? en
+              ? 'Impassable Sea'
+              : '天险海域'
+            : vk === 'deep_water'
             ? en
               ? 'Water Barrier'
               : '天然水障'
@@ -808,7 +818,13 @@ export class HudManager {
             ? 'Impassable'
             : '不可通行/建造';
         const desc =
-          vk === 'deep_water'
+          vk === 'deep_sea'
+            ? `${t('hud.voidDeepSea')} — ${
+                en
+                  ? 'Natural coastal ocean boundary surrounding the continent. Impassable and non-buildable.'
+                  : '环绕大陆的天然沧海天险，不可通行、不可建造，塑造真实半岛与海湾格局。'
+              }`
+            : vk === 'deep_water'
             ? en
               ? 'Natural deep-water boundary shaping this historical war map. Ground units cannot cross and structures cannot be built here.'
               : '构成非矩形历史古战图的天然水域边界：不可建造设施，陆军需经由古渡桥道绕行渡越。'
@@ -962,6 +978,11 @@ export class HudManager {
       </div>
       <div class="tt-desc">${b.desc}</div>
       <div class="tt-synergy">✨ 4阶进阶：${t1.outputBadge} → ${t4.outputBadge}</div>
+      ${
+        id === 'barracks'
+          ? '<div class="tt-synergy">👷 发展模式核心：建成自动出营首位【工程士兵】，解锁全图建筑升阶与招募更多工程兵！</div>'
+          : ''
+      }
     `;
   }
 
@@ -1438,19 +1459,26 @@ export class HudManager {
         const rallyStr = s.rallyActive
           ? `第 ${s.rallyRow + 1} 路 · 第 ${s.rallyCol + 1} 列`
           : `默认阵位（第 ${s.rallyRow + 1} 路 · 第 ${s.rallyCol + 1} 列）`;
+        const altKey = cls === 'cavalry' ? 'Alt+1' : cls === 'infantry' ? 'Alt+2' : 'Alt+3';
         return `
-          <div class="tt-head"><b>${meta.icon} ${meta.label} · ${ord.icon} ${ord.label}</b><span class="tt-tag">快捷键 ${s.hotkey}</span></div>
+          <div class="tt-head"><b>${meta.icon} ${meta.label} · ${ord.icon} ${ord.label}</b><span class="tt-tag">指令 ${s.hotkey} · 选兵 ${altKey}</span></div>
           <div class="tt-stats">
             <span>在阵士兵 <b>${s.allyCount}</b></span>
             <span>同系名将 <b>${s.heroCount}</b></span>
           </div>
           <div class="tt-desc">${ord.desc}</div>
           <div class="tt-tip">⚡ 点击 / 按 [${s.hotkey}]：<b>${actOpt?.label ?? s.quickActionLabel}</b> — ${actOpt?.desc ?? ''}</div>
+          <div class="tt-tip">🎯 <b>Shift+点击 / 按 [${altKey}]</b>：全选场上全部【${meta.label}】</div>
           <div class="tt-meta">🚩 集结旗位：${rallyStr}</div>
         `;
       };
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (ev) => {
         sound.unlock();
+        if ((ev.shiftKey || ev.altKey) && this.game.isRts2DMap()) {
+          this.game.selectArmyByClass(cls);
+          this.lastSquadKey = '';
+          return;
+        }
         this.game.executeTroopQuickAction(cls);
         this.lastTroopBarKey = '';
         this.lastFormationPopKey = '';
@@ -2152,6 +2180,7 @@ export class HudManager {
         this.lastReconStatusKey = '';
         this.lastRaidLaneKey = '';
         this.lastSquadKey = '';
+        this.lastArtisanKey = '';
         if (!this.elModalAchievements.classList.contains('hidden')) {
           this.renderAchievementsModal();
         }
@@ -3496,8 +3525,8 @@ export class HudManager {
     if (this.showcaseMode === 'development') {
       const en = getLocale() === 'en-US';
       this.elShowcaseBgmHint.textContent = en
-        ? '🧭 Random 2D continent (10×16–18) & unknown spawn quadrant every match — scout fog, unify heroes & soldiers!'
-        : '🧭 每局随机 2D 大地图与未知出生方位，探雾寻敌、统领士兵名将攻守！';
+        ? '🌊 12×20 irregular sea-bound continent & unknown spawn every match — build Barracks for Engineers, Alt+1..4 select classes!'
+        : '🌊 每局随机 12×20 环海不规则古战图与未知出生方位：建兵营出工程兵、探雾寻敌、Alt+1~4 分类统军！';
       this.buildDevMapPickers();
 
       for (const archId of CONCRETE_DEV_MAP_ARCHETYPES) {
@@ -3802,14 +3831,17 @@ export class HudManager {
           <li><b>🔥 密林油草</b>：火系伤害 <b>+35%</b> 并引燃扩散火海，骑兵林间移速 -20%。</li>
           <li><b>▲ 石砌高台</b>：远程 <b>+1.8格射程/+20%伤</b>；近战守将高地 <b>-15% 承伤</b>。</li>
           <li><b>🌱 发展沃土</b>：发展模式点击开垦荒地得 +45粮/+15铁 并化为沃土，粮仓/工坊产速 <b>+35%</b>！</li>
+          <li><b>🌊 浩瀚沧海</b>：12×20 环海古战图四面环绕天然天险海域，不可逾越亦不可建造，构筑真实半岛关隘！</li>
         </ul>
       </div>
       <div class="codex-sec">
-        <h3>⚔ 军库神兵 & PC RTS 微操</h3>
+        <h3>⚔ 全选 / 分类选兵 / 攻防编队快捷键速查 &amp; 工程士兵体系</h3>
         <ul>
+          <li><b>全选与分类选兵 (Ctrl+A / Alt+1~4)</b>：<code>Ctrl+A</code> 全选野战大军 · <code>Alt+1</code> 全选骑兵 · <code>Alt+2</code> 全选步兵 · <code>Alt+3</code> 全选弓弩谋士 · <code>Alt+4</code> 全选名将 · <b>双击士兵</b> 同选同兵种 · <code>Shift+点击</code> 底部兵种钮快速选兵！</li>
+          <li><b>攻防编队与右键微操</b>：<code>左键框选</code> 混合选定名将与士兵 · <code>右键地图/舆图</code> 率军进军/集火 · <code>Shift+A</code> 进军强攻 · <code>X</code> 攻敌/探雾 · <code>G</code> 原地固守 · <code>Shift+D</code> 回防主城 · <code>Shift+F1~F3 / F1~F3</code> 存/唤混合编队 · <code>K</code> 跳敌营 · <code>V</code> 秘计！</li>
+          <li><b>行军兵营解锁工程士兵</b>：2D 发展模式开局需先修建 <b>⛺ 行军兵营</b> 免费出营首位 <b>👷 工程士兵</b>，方可升阶全图建筑并招募更多工程兵；若兵营全毁，重建后立即恢复！</li>
           <li><b>12 件传世神兵</b>：每局自动清扫战场宝箱/粮包结算铜钱、精铁与神兵掉落，在【⚔ 军库】佩戴可激活专属特效与战场发光护体特效！</li>
-          <li><b>名将与士兵统一微操 (Ctrl+A / 右键 / F1~F3)</b>：发展模式支持 <b>左键框选 / 单击双击士兵 / <code>Ctrl+A</code> 全军选定</b> 同时指挥名将与士兵！选军状态下 <b>右键地图或实景舆图</b> 直接进军集火，<code>Shift+A</code> 进军强攻，<code>G</code> 原地固守，<code>X</code> 攻敌/探雾，<code>Shift+D</code> 急援回防主城，<code>Shift+F1~F3 / Ctrl+1~3</code> 存入混合编队！</li>
-          <li><b>未知出生方位与迷雾探敌</b>：真 2D 古战图每局随机将我方与敌方主城投放至不同方位，敌营开局隐匿于战争迷雾（舆图显示 <code>❓ 寻敌</code>），占领野外战略据点即可前线扩建！</li>
+          <li><b>未知出生方位与对称迷雾侦察</b>：12×20 古战图每局随机未知出生方位，开局前 28 秒安心发育，实体敌斥候踏入视野时速派军犬/箭塔拦截可保我营隐蔽！</li>
           <li><b>自由缩放与实景舆图</b>：鼠标滚轮缩放 <b>0.22x~4.00x</b>，右键拖拽或 <code>WASD</code> 滚屏，<code>M</code> 一键俯瞰全图，<code>Tab</code> 看实时 DPS！</li>
           <li><b>诸侯谍战与反间</b>：双营发展模式支持 <code>C</code> 轻骑斥候（快马绕犬、易中疑兵）、<code>I</code> 密探步兵（隐身识疑兵窃粮、畏敌犬）、<code>B</code> 营哨军犬（嗅探擒获敌细作）！</li>
           <li><b>分兵种排兵布阵 (T/Y/O &amp; P)</b>：双营发展模式支持 <code>T / Y / O</code>（可在设置中自定义安全热键与快捷动作）分别号令 🐎骑兵 / 🛡步兵 / 🏹弓弩，按 <code>P</code> 一键循环切换四大经典三国阵型，并可点 🚩 在战场竖旗集结！</li>
@@ -4084,16 +4116,39 @@ export class HudManager {
     const idleArt = this.game.getIdleArtisanCount();
     const maxArt = this.game.maxArtisans;
     const hireInfo = this.game.getArtisanHireInfo();
-    const artKey = `${idleArt}/${maxArt}|${hireInfo.canHire ? 1 : 0}|${hireInfo.affordable ? 1 : 0}|${hireInfo.grain}|${hireInfo.coins}`;
+    const reqBarracks = this.game.isBarracksRequiredForEngineers();
+    const hasBarracks = this.game.hasPlayerBarracks();
+    const enArt = getLocale() === 'en-US';
+    const artKey = `${idleArt}/${maxArt}|${reqBarracks ? 1 : 0}|${hasBarracks ? 1 : 0}|${hireInfo.canHire ? 1 : 0}|${hireInfo.affordable ? 1 : 0}|${hireInfo.grain}|${hireInfo.coins}|${enArt ? 'en' : 'zh'}`;
     if (artKey !== this.lastArtisanKey) {
       this.lastArtisanKey = artKey;
-      this.elArtisans.textContent = `${idleArt}/${maxArt}`;
-      this.elArtisanHire.textContent = hireInfo.canHire ? '+雇' : '满';
-      this.elBtnArtisans.classList.toggle('busy', idleArt === 0);
-      this.elBtnArtisans.classList.toggle('can-hire', hireInfo.affordable);
-      this.elBtnArtisans.title = hireInfo.canHire
-        ? `工匠队列：${idleArt} 空闲 / 共 ${maxArt} 名 · 点击招募第 ${hireInfo.nextCount} 名工匠（${hireInfo.grain}粮 / ${hireInfo.coins}钱）`
-        : `工匠队列：${idleArt} 空闲 / 共 ${maxArt} 名（已满编 5/5）`;
+      const lockedByBarracks = reqBarracks && !hasBarracks;
+      this.elBtnArtisans.classList.toggle('needs-barracks', lockedByBarracks);
+      if (lockedByBarracks) {
+        this.elArtisans.innerHTML = enArt
+          ? '<span class="art-req-full">Need Barracks</span><span class="art-req-short">Barracks</span>'
+          : '<span class="art-req-full">需行军兵营</span><span class="art-req-short">需兵营</span>';
+        this.elArtisanHire.textContent = '🔒';
+        this.elBtnArtisans.classList.add('busy');
+        this.elBtnArtisans.classList.remove('can-hire');
+        this.elBtnArtisans.title = t('barracks.needForUpgrade');
+      } else if (reqBarracks) {
+        this.elArtisans.innerHTML = `<span class="art-eng-lbl">${enArt ? 'Eng ' : '工程兵 '}</span>${idleArt}/${maxArt}`;
+        this.elArtisanHire.textContent = hireInfo.canHire ? (enArt ? '+Eng' : '+工程兵') : (enArt ? 'MAX' : '满');
+        this.elBtnArtisans.classList.toggle('busy', idleArt === 0);
+        this.elBtnArtisans.classList.toggle('can-hire', hireInfo.affordable);
+        this.elBtnArtisans.title = hireInfo.canHire
+          ? `工程士兵队列：${idleArt} 空闲 / 共 ${maxArt} 名 · 点击从行军兵营招募第 ${hireInfo.nextCount} 名工程士兵（${hireInfo.grain}粮 / ${hireInfo.coins}钱）`
+          : `工程士兵队列：${idleArt} 空闲 / 共 ${maxArt} 名（已满编 5/5）`;
+      } else {
+        this.elArtisans.textContent = `${idleArt}/${maxArt}`;
+        this.elArtisanHire.textContent = hireInfo.canHire ? '+雇' : '满';
+        this.elBtnArtisans.classList.toggle('busy', idleArt === 0);
+        this.elBtnArtisans.classList.toggle('can-hire', hireInfo.affordable);
+        this.elBtnArtisans.title = hireInfo.canHire
+          ? `工匠队列：${idleArt} 空闲 / 共 ${maxArt} 名 · 点击招募第 ${hireInfo.nextCount} 名工匠（${hireInfo.grain}粮 / ${hireInfo.coins}钱）`
+          : `工匠队列：${idleArt} 空闲 / 共 ${maxArt} 名（已满编 5/5）`;
+      }
     }
     this.elBtnAutoCollect.classList.toggle('active', this.game.autoCollect);
 
@@ -4855,6 +4910,42 @@ export class HudManager {
   }
 
   private renderTroopConfigModal(): void {
+    // 0. Render 1-Tap Full Army & Per-Class Selection Buttons with Live Field Counts
+    const counts = this.game.getArmyClassCounts();
+    const en = getLocale() === 'en-US';
+    this.elTroopClassSelectBtns.innerHTML = '';
+    const selectItems: Array<{
+      cls: 'all' | ArmySelectClassId;
+      label: string;
+      keyTag: string;
+      count: number;
+      styleCls: string;
+    }> = [
+      { cls: 'all', label: en ? '⚔ All Army' : '⚔ 全选大军', keyTag: 'Ctrl+A', count: counts.total, styleCls: 'all' },
+      { cls: 'cavalry', label: en ? '🐎 Cavalry' : '🐎 全选骑兵', keyTag: 'Alt+1', count: counts.cavalry, styleCls: 'cav' },
+      { cls: 'infantry', label: en ? '🛡 Infantry' : '🛡 全选步兵', keyTag: 'Alt+2', count: counts.infantry, styleCls: 'inf' },
+      { cls: 'ranged', label: en ? '🏹 Ranged' : '🏹 全选弓弩', keyTag: 'Alt+3', count: counts.ranged, styleCls: 'rng' },
+      { cls: 'heroes', label: en ? '👑 Heroes' : '👑 全选名将', keyTag: 'Alt+4', count: counts.heroes, styleCls: 'hero' }
+    ];
+    for (const item of selectItems) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `tcsp-btn ${item.styleCls}`;
+      b.innerHTML = `<span>${item.label} (<b>${item.count}</b>)</span><kbd>${item.keyTag}</kbd>`;
+      b.addEventListener('click', () => {
+        sound.unlock();
+        if (item.cls === 'all') {
+          this.game.selectAllFieldArmy();
+        } else {
+          this.game.selectArmyByClass(item.cls, { focusCamera: true });
+        }
+        this.elModalTroopConfig.classList.add('hidden');
+        this.lastSquadKey = '';
+        this.syncSystemPause();
+      });
+      this.elTroopClassSelectBtns.appendChild(b);
+    }
+
     const classes: TroopClassId[] = ['cavalry', 'infantry', 'ranged'];
     const summaries = this.game.getTroopClassSummaries();
     this.elTroopCfgCards.innerHTML = '';
@@ -5753,7 +5844,10 @@ export class HudManager {
       // Key strictly on discrete state & boolean affordability flags (ZERO per-frame DOM thrash at 2x/3x speed!)
       const trainPref = b.trainPref ?? 'auto';
       const showBarracksPref = b.defId === 'barracks' && this.game.isDualBaseMode();
-      const key = `b:${b.uid}:${b.level}:${showBarracksPref ? trainPref : ''}:${info.isUpgrading ? 1 : 0}:${info.canUpgrade ? 1 : 0}:${info.needsArtisan ? 1 : 0}:${gOk ? 1 : 0}:${iOk ? 1 : 0}:${cOk ? 1 : 0}:${aOk ? 1 : 0}:${techOk ? 1 : 0}:${needsRepair ? 1 : 0}:${canRepair ? 1 : 0}:${hireInfo.canHire ? 1 : 0}:${hireInfo.affordable ? 1 : 0}`;
+      const reqBarracks = this.game.isBarracksRequiredForEngineers();
+      const needsBarracks = reqBarracks && !this.game.hasPlayerBarracks();
+      const artRoleName = reqBarracks ? '工程兵' : '工匠';
+      const key = `b:${b.uid}:${b.level}:${showBarracksPref ? trainPref : ''}:${needsBarracks ? 1 : 0}:${info.isUpgrading ? 1 : 0}:${info.canUpgrade ? 1 : 0}:${info.needsArtisan ? 1 : 0}:${gOk ? 1 : 0}:${iOk ? 1 : 0}:${cOk ? 1 : 0}:${aOk ? 1 : 0}:${techOk ? 1 : 0}:${needsRepair ? 1 : 0}:${canRepair ? 1 : 0}:${hireInfo.canHire ? 1 : 0}:${hireInfo.affordable ? 1 : 0}`;
       if (key === this.lastInspKey) return;
       this.lastInspKey = key;
 
@@ -5763,8 +5857,11 @@ export class HudManager {
         const gCls = gOk ? 'ok' : 'lack';
         const iCls = iOk ? 'ok' : 'lack';
         const cCls = cOk ? 'ok' : 'lack';
-        const aCls = aOk ? 'ok' : 'lack';
+        const aCls = aOk && !needsBarracks ? 'ok' : 'lack';
         const techLock = !techOk ? `<span class="lack">🔒需主营T${info.requiredTech}</span>` : '';
+        const artCostHtml = needsBarracks
+          ? `<span class="lack">🔒需建行军兵营(工程兵)</span>`
+          : `<span class="${aCls}">👷1${artRoleName} (${c.craftTimeSec}s)</span>`;
         this.elInspTierCompare.innerHTML = `
           <div class="tier-cmp-row">
             <div class="tier-box cur">
@@ -5782,7 +5879,7 @@ export class HudManager {
             <span class="${gCls}">🌾${c.grain}</span>
             ${c.iron > 0 ? `<span class="${iCls}">⚒${c.iron}</span>` : ''}
             ${c.coins > 0 ? `<span class="${cCls}">💰${c.coins}</span>` : '<span class="ok">💰免钱</span>'}
-            <span class="${aCls}">👷1工匠 (${c.craftTimeSec}s)</span>
+            ${artCostHtml}
             ${techLock}
           </div>
         `;
@@ -5824,14 +5921,20 @@ export class HudManager {
       }
       if (c && info.nextSpec) {
         const upBtn = document.createElement('button');
-        upBtn.className = 'insp-btn gold full';
+        upBtn.className = `insp-btn gold full${needsBarracks && !info.isUpgrading ? ' locked-hint' : ''}`;
         upBtn.dataset.role = 'upgrade';
-        upBtn.disabled = !info.canUpgrade;
+        // Keep clickable when blocked by missing Barracks so clicking displays the clear Barracks guidance toast!
+        upBtn.disabled = needsBarracks && !info.isUpgrading ? false : !info.canUpgrade;
         upBtn.textContent = info.isUpgrading
-          ? `🔨 工匠施工中 ${Math.round(info.progress * 100)}%`
+          ? `🔨 ${artRoleName}施工中 ${Math.round(info.progress * 100)}%`
+          : needsBarracks
+          ? '🔒 需建行军兵营'
           : info.canUpgrade
-          ? `⬆ 派遣工匠进阶 Lv.${c.toLevel}`
+          ? `⬆ 派遣${artRoleName}进阶 Lv.${c.toLevel}`
           : `⬆ ${info.reason ?? '暂不可进阶'}`;
+        if (needsBarracks) {
+          upBtn.title = t('barracks.needForUpgrade');
+        }
         upBtn.addEventListener('click', () => {
           this.game.upgradeBuilding(b.uid);
           this.lastInspKey = '';
@@ -5839,12 +5942,12 @@ export class HudManager {
         });
         this.elInspActions.appendChild(upBtn);
 
-        // Quick "+招募工匠" button right inside inspector when all artisans are busy!
-        if (info.needsArtisan && hireInfo.canHire) {
+        // Quick "+招募工程兵/工匠" button right inside inspector when all engineers are busy!
+        if (!needsBarracks && info.needsArtisan && hireInfo.canHire) {
           const hireBtn = document.createElement('button');
           hireBtn.className = 'insp-btn cyan full';
           hireBtn.disabled = !hireInfo.affordable;
-          hireBtn.textContent = `+👷 招募工匠 (${hireInfo.grain}粮/${hireInfo.coins}钱)`;
+          hireBtn.textContent = `+👷 招募${artRoleName} (${hireInfo.grain}粮/${hireInfo.coins}钱)`;
           hireBtn.addEventListener('click', () => {
             this.game.hireArtisan();
             this.lastInspKey = '';

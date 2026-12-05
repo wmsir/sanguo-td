@@ -868,7 +868,8 @@ function drawHeroCapeShimmer(
   def: HeroDef,
   time: number,
   footY: number,
-  moveAmp: number
+  moveAmp: number,
+  facing: 1 | -1 = 1
 ): void {
   const heroId = h.defId as string;
   const isAssault = h.stance === 'assault';
@@ -879,14 +880,14 @@ function drawHeroCapeShimmer(
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
 
-  // Two subtle fluttering silk wind-ribbons trailing behind hero shoulders/cape
+  // Two subtle fluttering silk wind-ribbons trailing behind hero shoulders/cape (`-facing` direction!)
   for (let i = 0; i < 2; i++) {
-    const startX = h.x - 10 - i * 4;
+    const startX = h.x - facing * (10 + i * 4);
     const startY = footY - 56 + i * 11;
     const len = (20 + i * 7) * (isAssault ? 1.25 : 0.92) + moveAmp * 8;
-    const endX = startX - len;
+    const endX = startX - facing * len;
     const endY = startY + 6 + (i === 0 ? flutter : flutter2) * (isAssault ? 5.5 : 3.2);
-    const cpX = startX - len * 0.52;
+    const cpX = startX - facing * len * 0.52;
     const cpY = startY - 3 - (i === 0 ? flutter2 : flutter) * 4.0;
 
     const grad = ctx.createLinearGradient(startX, startY, endX, endY);
@@ -912,17 +913,17 @@ function drawHeroCapeShimmer(
       ctx.strokeStyle = silkGrad;
       ctx.lineWidth = 1.05;
       ctx.beginPath();
-      ctx.moveTo(startX + 1, startY - 1.3);
-      ctx.quadraticCurveTo(cpX, cpY - 1.4, endX + 2, endY - 1.0);
+      ctx.moveTo(startX + facing * 1, startY - 1.3);
+      ctx.quadraticCurveTo(cpX, cpY - 1.4, endX + facing * 2, endY - 1.0);
       ctx.stroke();
     }
   }
 
-  // Zhao Yun silver-dragon subtle spear aura sparks even while in Guard stance
+  // Zhao Yun silver-dragon subtle spear aura sparks projecting forward along `facing`
   if (heroId === 'zhaoyun') {
     for (let s = 0; s < 3; s++) {
       const p = (time * 1.9 + s * 0.33 + h.uid * 0.17) % 1;
-      const sx = h.x + 12 + p * 26;
+      const sx = h.x + facing * (12 + p * 26);
       const sy = footY - 46 - p * 18 + Math.sin(time * 9 + s) * 2.5;
       ctx.globalAlpha = Math.sin(p * Math.PI) * 0.65;
       ctx.fillStyle = '#b4ecff';
@@ -987,7 +988,8 @@ function drawHeroForegroundAccent(
   h: HeroInstance,
   time: number,
   footY: number,
-  attackInterval: number
+  attackInterval: number,
+  facing: 1 | -1 = 1
 ): void {
   const heroId = h.defId as string;
   const inCombat = Boolean((h as { inCombat?: boolean }).inCombat);
@@ -1004,7 +1006,7 @@ function drawHeroForegroundAccent(
       : justFired
       ? 0.92
       : 0.42 + drawCharge * 0.45 + 0.1 * Math.sin(time * 7 + h.uid);
-    const tipX = h.x + 31;
+    const tipX = h.x + facing * 31;
     const tipY = footY - 54;
 
     ctx.save();
@@ -1033,8 +1035,8 @@ function drawHeroForegroundAccent(
     ctx.restore();
   } else if (heroId === 'sunshangxiang') {
     const rings = [
-      { x: h.x + 23, y: footY - 60, r: 9.5 },
-      { x: h.x - 14, y: footY - 34, r: 8.5 }
+      { x: h.x + facing * 23, y: footY - 60, r: 9.5 },
+      { x: h.x - facing * 14, y: footY - 34, r: 8.5 }
     ];
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -1925,6 +1927,15 @@ export function drawHeroSprite(
   }
   ctx.restore();
 
+  const heroFacing = resolveUnitFacing(
+    h.uid + 950000,
+    h.x,
+    time,
+    h.facing,
+    h.cmdTargetX,
+    1
+  );
+
   // Route Assault Zhao Yun (白龙驹) & Assault Lu Bu (赤兔马) through articulated galloping cavalry renderer!
   if (isMountedZhaoyun || isMountedLubu) {
     const cavalryParams: CavalryRenderParams = {
@@ -1941,7 +1952,7 @@ export function drawHeroSprite(
       dashTimer: h.dashTimer,
       skillAnimTimer: h.skillAnimTimer,
       hitFlash: h.hitFlash,
-      facing: h.facing,
+      facing: heroFacing,
       scale: isMountedLubu ? 1.15 : 1.12
     };
 
@@ -1970,7 +1981,7 @@ export function drawHeroSprite(
     const atkMotion = computeAttackMotion(
       h.attackTimer,
       def.attackInterval,
-      h.facing,
+      heroFacing,
       inCombat,
       atkStyle,
       h.attackAnim
@@ -1979,11 +1990,11 @@ export function drawHeroSprite(
     // Advancing footstep shadows & dust puffs for melee heroes walking forward
     if (footTrack.moveAmp > 0.15) {
       drawMarchStrideShadows(ctx, h.x, footY, footTrack.stridePhase, footTrack.moveAmp, 8.5);
-      drawFootDustPuffs(ctx, h.x, footY, footTrack.stridePhase, h.facing, footTrack.moveAmp, h.uid, 1.1);
+      drawFootDustPuffs(ctx, h.x, footY, footTrack.stridePhase, heroFacing, footTrack.moveAmp, h.uid, 1.1);
     }
 
     // Subtle fluttering cape / banner wind shimmer behind shoulders + distinctive hero auras
-    drawHeroCapeShimmer(ctx, h, def, time, footY, footTrack.moveAmp);
+    drawHeroCapeShimmer(ctx, h, def, time, footY, footTrack.moveAmp, heroFacing);
 
     // Dignified calm breathing when idle; dynamic assault breath & recoil strictly during combat/movement
     const isCalmIdle = !inCombat && !isActivelyAttacking && footTrack.moveAmp < 0.08;
@@ -1996,39 +2007,52 @@ export function drawHeroSprite(
     const breathScaleX = isCalmIdle ? 0.007 : 0.013;
     const scaleY = (1 + breath * breathScaleY) * (isActivelyAttacking ? atkMotion.scaleY : 1);
     const scaleX = (1 - breath * breathScaleX) * (isActivelyAttacking ? atkMotion.scaleX : 1);
-    const skillLungeX = h.skillAnimTimer > 0 ? Math.sin(h.skillAnimTimer * 18) * 6 : 0;
+    const skillLungeX = h.skillAnimTimer > 0 ? heroFacing * Math.sin(h.skillAnimTimer * 18) * 6 : 0;
     const atkLungeX = isActivelyAttacking ? atkMotion.lungeX : 0;
     const atkTilt = isActivelyAttacking ? atkMotion.tilt : 0;
-    const marchTilt = footTrack.moveAmp * Math.cos(footTrack.stridePhase) * 0.036;
+    const marchTilt = heroFacing * footTrack.moveAmp * Math.cos(footTrack.stridePhase) * 0.036;
     const baseTilt = isCalmIdle
       ? 0
       : h.stance === 'assault' && inCombat
-      ? 0.035 + breath * 0.016
-      : breath * 0.008;
+      ? heroFacing * (0.035 + breath * 0.016)
+      : heroFacing * breath * 0.008;
     const tilt = baseTilt + marchTilt + atkTilt;
 
     const spriteKey = `hero_${h.defId}` as AssetKey;
     const img = assets.get(spriteKey);
 
     if (img) {
-      // Zhao Yun Silver-Dragon dash phantom afterimages during 七进七出 (if triggered in Guard stance)
+      // Zhao Yun Silver-Dragon dash phantom afterimages during 七进七出 (mirrored accurately by `heroFacing`!)
       if (h.dashTimer > 0) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         for (let g = 1; g <= 3; g++) {
           ctx.globalAlpha = 0.42 - g * 0.1;
-          drawBottomAnchoredSprite(ctx, img, h.x - g * 24, footY - 2, 88, 96, 1.05, 0.96, 0.08);
+          drawBottomAnchoredSprite(
+            ctx,
+            img,
+            h.x - heroFacing * g * 24,
+            footY - 2,
+            88,
+            96,
+            heroFacing * 1.05,
+            0.96,
+            heroFacing * 0.08
+          );
         }
-        const beam = ctx.createLinearGradient(h.x - 90, h.y, h.x + 180, h.y);
+        const beamX0 = h.x - heroFacing * 90;
+        const beamX1 = h.x + heroFacing * 180;
+        const beam = ctx.createLinearGradient(beamX0, h.y, beamX1, h.y);
         beam.addColorStop(0, 'rgba(120, 220, 255, 0)');
         beam.addColorStop(0.5, 'rgba(180, 242, 255, 0.55)');
         beam.addColorStop(1, 'rgba(120, 220, 255, 0)');
         ctx.globalAlpha = 0.8;
         ctx.fillStyle = beam;
-        ctx.fillRect(h.x - 90, h.y - 16, 270, 32);
+        ctx.fillRect(Math.min(beamX0, beamX1), h.y - 16, Math.abs(beamX1 - beamX0), 32);
         ctx.restore();
       }
 
+      // All 12 hero PNGs natively face RIGHT (+1); multiply `scaleX` by `heroFacing` so heroes face West when moving/fighting West!
       drawBottomAnchoredSprite(
         ctx,
         img,
@@ -2036,13 +2060,13 @@ export function drawHeroSprite(
         footY - marchBounce - (!isCalmIdle && h.stance === 'assault' ? Math.abs(breath) * 1.4 : 0),
         heroId === 'lubu' ? 96 : 88,
         heroId === 'lubu' ? 104 : 96,
-        scaleX,
+        heroFacing * scaleX,
         scaleY,
         tilt
       );
 
       // Foreground distinctive weapon shimmer (calm when idle, heightened in combat)
-      drawHeroForegroundAccent(ctx, h, time, footY, def.attackInterval);
+      drawHeroForegroundAccent(ctx, h, time, footY, def.attackInterval, heroFacing);
 
       // Bold 3-stage hero weapon swing / thrust / bow-draw / spell-fan overlay strictly on real attacks!
       drawHeroAttackWeaponOverlay(
@@ -2052,7 +2076,7 @@ export function drawHeroSprite(
         h.x,
         h.y,
         footY,
-        h.facing,
+        heroFacing,
         time,
         h.attackTimer,
         def.attackInterval,
@@ -2062,7 +2086,7 @@ export function drawHeroSprite(
 
       // Subtle weapon swing / spell cast accent glint strictly during active strike
       if (isActivelyAttacking && atkMotion.strikeGlow > 0.1) {
-        drawMeleeThrustGlint(ctx, h.x + atkLungeX * 0.6, h.y - 8, h.facing, atkMotion.strikeGlow, def.accentColor);
+        drawMeleeThrustGlint(ctx, h.x + atkLungeX * 0.6, h.y - 8, heroFacing, atkMotion.strikeGlow, def.accentColor);
       }
 
       // Hit flash rim glow (cheap & fast without ctx.filter)
@@ -3654,7 +3678,8 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       attackAnim: e.attackAnim,
       isMoving,
       isStunned,
-      hitFlash: e.hitFlash
+      hitFlash: e.hitFlash,
+      facing: enemyFacing
     });
   } else if (!isShip && !isCaocaoLandBoss) {
     // 3. Route ALL humanoid enemies & land Bosses through articulated striding-leg + 3-stage weapon slash/bow renderer!
@@ -3712,17 +3737,17 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     const footTrack = sampleFootMotion(e.uid, e.x, e.y, time, isMoving, isStunned, 7.6);
     const atk = isStunned
       ? { lungeX: 0, tilt: 0, scaleX: 1, scaleY: 1, strikeGlow: 0 }
-      : computeAttackMotion(e.attackTimer, e.attackInterval, -1, e.blockedByUid !== null, 'hero_melee', e.attackAnim);
+      : computeAttackMotion(e.attackTimer, e.attackInterval, enemyFacing, e.blockedByUid !== null, 'hero_melee', e.attackAnim);
     const stunJitter = isStunned ? Math.sin(time * 34 + e.uid) * 1.4 : 0;
 
     if (footTrack.moveAmp > 0.15) {
       drawMarchStrideShadows(ctx, e.x, footY, footTrack.stridePhase, footTrack.moveAmp, 9.5);
-      drawFootDustPuffs(ctx, e.x, footY, footTrack.stridePhase, -1, footTrack.moveAmp, e.uid, 1.25);
+      drawFootDustPuffs(ctx, e.x, footY, footTrack.stridePhase, enemyFacing, footTrack.moveAmp, e.uid, 1.25);
     }
 
-    // Fluttering dark-gold & crimson Wei Dragon Battle Banner rising behind commander's shoulder
+    // Fluttering dark-gold & crimson Wei Dragon Battle Banner rising behind commander's trailing shoulder
     ctx.save();
-    const poleX = e.x + 22;
+    const poleX = e.x - enemyFacing * 22;
     const poleTopY = footY - 114;
     ctx.fillStyle = '#3b2414';
     ctx.fillRect(poleX - 1.3, poleTopY, 2.6, 86);
@@ -3732,11 +3757,11 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     ctx.fill();
     drawFlutteringPennant(
       ctx,
-      poleX + 1.2,
+      poleX - enemyFacing * 1.2,
       poleTopY + 2,
       30,
       15,
-      1,
+      -enemyFacing as 1 | -1,
       time,
       e.uid * 1.7,
       '#2c1218',
@@ -3769,14 +3794,15 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     }
     ctx.restore();
 
-    // Mirror realistic `hero_caocao` (fallback `boss_caoren`) facing LEFT at Boss warlord stature (`108×116`)
+    // `hero_caocao` natively faces RIGHT (+1), `boss_caoren` natively faces LEFT (-1) -> mirror dynamically to `enemyFacing`!
     const caocaoImg = assets.get('hero_caocao') ?? assets.get('boss_caoren');
     if (caocaoImg) {
       const isHeroArt = caocaoImg === assets.get('hero_caocao');
+      const scaleSign = isHeroArt ? enemyFacing : -enemyFacing;
       const breath = Math.sin(time * 3.4 + e.uid);
       const strideBob =
         footTrack.moveAmp > 0.1 ? Math.abs(Math.sin(footTrack.stridePhase)) * 3.2 * footTrack.moveAmp : 0;
-      const marchTilt = footTrack.moveAmp * Math.cos(footTrack.stridePhase) * 0.032;
+      const marchTilt = enemyFacing * footTrack.moveAmp * Math.cos(footTrack.stridePhase) * 0.032;
       drawBottomAnchoredSprite(
         ctx,
         caocaoImg,
@@ -3784,13 +3810,13 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
         footY - strideBob,
         spriteH,
         maxW,
-        (isHeroArt ? -1 : 1) * (1 - breath * 0.012) * atk.scaleX,
+        scaleSign * (1 - breath * 0.012) * atk.scaleX,
         (1 + breath * 0.02) * atk.scaleY,
         marchTilt + atk.tilt
       );
     }
 
-    // Conqueror's golden saber slash overlay facing LEFT when attacking
+    // Conqueror's golden saber slash overlay aligned with `enemyFacing`
     drawHeroAttackWeaponOverlay(
       ctx,
       'caocao',
@@ -3798,7 +3824,7 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       e.x,
       e.y,
       footY,
-      -1,
+      enemyFacing,
       time,
       e.attackTimer,
       e.attackInterval,
@@ -3819,10 +3845,10 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       ctx.restore();
     }
   } else {
-    // 4b. True Waterborne Cao Cao Giant Warship (`boss_caocao_ship`): buoyant wave-bob + shore anchor ripples!
+    // 4b. True Waterborne Cao Cao Giant Warship (`boss_caocao_ship`, natively faces LEFT -1 -> mirrors for East!)
     const atk = isStunned
       ? { lungeX: 0, tilt: 0, scaleX: 1, scaleY: 1, strikeGlow: 0 }
-      : computeAttackMotion(e.attackTimer, e.attackInterval, -1, e.blockedByUid !== null, 'crossbow', e.attackAnim);
+      : computeAttackMotion(e.attackTimer, e.attackInterval, enemyFacing, e.blockedByUid !== null, 'crossbow', e.attackAnim);
     const stunJitter = isStunned ? Math.sin(time * 34 + e.uid) * 1.4 : 0;
     const img = assets.get('boss_caocao_ship');
 
@@ -3841,23 +3867,23 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
         ctx.ellipse(e.x, footY - 3, rx, ry, 0, 0, Math.PI * 2);
         ctx.stroke();
       }
-      // Subtle bow shoreline splash froth on left prow
+      // Subtle bow shoreline splash froth on forward prow
       const splashA = 0.42 + 0.24 * Math.sin(time * 4.8 + e.uid);
       ctx.fillStyle = `rgba(230, 252, 255, ${splashA})`;
       ctx.beginPath();
-      ctx.ellipse(e.x - 42, footY - 2, 11, 3.6, 0, 0, Math.PI * 2);
+      ctx.ellipse(e.x + enemyFacing * 42, footY - 2, 11, 3.6, 0, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Gentle sailing stern wake foam lines while navigating river channel
+      // Gentle sailing stern wake foam lines trailing behind `-enemyFacing`
       for (let wIdx = 0; wIdx < 2; wIdx++) {
         const wp = (time * 1.15 + wIdx * 0.5) % 1;
-        const wx = e.x + 24 + wp * 34;
+        const wx = e.x - enemyFacing * (24 + wp * 34);
         const wa = (1 - wp) * 0.48;
         ctx.strokeStyle = `rgba(216, 246, 255, ${wa})`;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(wx, footY - 9 - wp * 4);
-        ctx.quadraticCurveTo(wx + 8, footY - 2, wx, footY + 5 + wp * 4);
+        ctx.quadraticCurveTo(wx - enemyFacing * 8, footY - 2, wx, footY + 5 + wp * 4);
         ctx.stroke();
       }
     }
@@ -3878,23 +3904,24 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
         footY - bobY,
         spriteH,
         maxW,
-        atk.scaleX,
+        -enemyFacing * atk.scaleX,
         atk.scaleY,
         sway + atk.tilt
       );
 
-      // Subtle bow naval cannon muzzle flash when firing artillery volleys
+      // Subtle bow naval cannon muzzle flash on forward prow when firing artillery volleys
       if ((e.attackAnim ?? 0) > 0.16 && !isStunned) {
         const flashA = Math.min(1, ((e.attackAnim ?? 0) - 0.16) / 0.22);
+        const bowX = e.x + enemyFacing * 52;
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        const mg = ctx.createRadialGradient(e.x - 52, footY - 46, 2, e.x - 52, footY - 46, 20);
+        const mg = ctx.createRadialGradient(bowX, footY - 46, 2, bowX, footY - 46, 20);
         mg.addColorStop(0, `rgba(255, 248, 195, ${0.88 * flashA})`);
         mg.addColorStop(0.5, `rgba(255, 146, 48, ${0.52 * flashA})`);
         mg.addColorStop(1, 'rgba(220, 48, 16, 0)');
         ctx.fillStyle = mg;
         ctx.beginPath();
-        ctx.arc(e.x - 52, footY - 46, 20, 0, Math.PI * 2);
+        ctx.arc(bowX, footY - 46, 20, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -3916,7 +3943,7 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
     // Compact bow naval anchor badge (`⚓ 泊岸炮击`) when anchored at shoreline
     if (anchoredAtShore) {
       ctx.save();
-      const tagX = e.x - 36;
+      const tagX = e.x + enemyFacing * 36;
       const tagY = footY - 24 + Math.sin(time * 3.8 + e.uid) * 1.4;
       const tagText = '⚓ 泊岸炮击';
       ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
@@ -7059,11 +7086,12 @@ export function drawRivalHeroSprite(
   ctx.stroke();
   ctx.restore();
 
+  const rivalFacing: 1 | -1 = (h as { facing?: 1 | -1 }).facing === 1 ? 1 : -1;
   const attackAnim = h.attackAnim ?? 0;
   const hitFlash = h.hitFlash ?? 0;
   const disabledTimer = h.disabledTimer ?? 0;
   const breath = Math.sin(time * 3.0 + seed);
-  const atkLungeX = attackAnim > 0 ? -Math.sin(Math.min(1, 1 - attackAnim / 0.4) * Math.PI) * 7.5 : 0;
+  const atkLungeX = attackAnim > 0 ? rivalFacing * Math.sin(Math.min(1, 1 - attackAnim / 0.4) * Math.PI) * 7.5 : 0;
 
   if (img) {
     drawBottomAnchoredSprite(
@@ -7073,9 +7101,9 @@ export function drawRivalHeroSprite(
       footY,
       88,
       96,
-      -(1 - breath * 0.01),
+      rivalFacing * (1 - breath * 0.01),
       1 + breath * 0.018,
-      attackAnim > 0 ? -0.09 : 0
+      attackAnim > 0 ? rivalFacing * 0.09 : 0
     );
 
     if (attackAnim > 0) {
@@ -7086,7 +7114,7 @@ export function drawRivalHeroSprite(
         h.x,
         h.y,
         footY,
-        -1,
+        rivalFacing,
         time,
         h.attackTimer ?? 0,
         h.attackInterval ?? 1.2,

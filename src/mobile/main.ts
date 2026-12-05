@@ -4,13 +4,13 @@ import { HERO_DEFS } from '../data/heroes';
 import { sound } from '../engine/audio';
 import { GameEngine, STAGE_H, VIEW_W } from '../engine/game';
 import { saveStore } from '../engine/storage';
-import { t } from '../i18n';
+import { getLocale, t } from '../i18n';
 import { fwptAuth } from '../net/fwptAuth';
 import { FatalErrorReport, steamBridge } from '../platform/steamBridge';
 import { assets } from '../render/assets';
 import { renderGame } from '../render/canvasRenderer';
 import { MinimapController } from '../render/minimap';
-import { BuildingId, HeroId } from '../types';
+import { BuildingId, HeroId, VoidTerrainKind } from '../types';
 import { MobileHudManager } from './hud';
 
 assets.preloadAll();
@@ -34,6 +34,25 @@ function triggerHaptic(ms: number): void {
   } catch {
     // Ignore on browsers without Vibration API
   }
+}
+
+function formatMobileVoidHint(voidKind?: VoidTerrainKind | null, compact = false): string {
+  const isEn = getLocale() === 'en-US';
+  const vk = voidKind ?? 'cliff';
+  if (vk === 'deep_sea') {
+    if (compact) return isEn ? '🌊 Vast Sea' : '🌊 沧海天险';
+    return isEn ? '🌊 Vast Sea Barrier · Impassable' : '🌊 沧海天险 · 浩瀚海域不可逾越';
+  }
+  if (vk === 'deep_water') {
+    if (compact) return isEn ? '🌊 Deep Bay' : '🌊 深水江湾';
+    return isEn ? '🌊 Deep River Bay · Impassable' : '🌊 深水江湾 · 天然水障不可通行';
+  }
+  if (vk === 'ravine') {
+    if (compact) return isEn ? '🌲 Ravine' : '🌲 密林深涧';
+    return isEn ? '🌲 Forest Ravine · Impassable' : '🌲 密林深涧 · 天然险障不可通行';
+  }
+  if (compact) return isEn ? '⛰ Cliff' : '⛰ 险峻绝壁';
+  return isEn ? '⛰ Sheer Cliff · Impassable' : '⛰ 险峻绝壁 · 不可通行/建造';
 }
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -290,12 +309,24 @@ window.addEventListener('pointermove', (ev) => {
       const world = stageToWorld(pos);
       game.hoverWorldPos = world;
       game.hoverCell = game.worldToCell(world.x, world.y);
+      const hoverTile = game.hoverCell ? game.tiles[game.hoverCell.row]?.[game.hoverCell.col] : undefined;
+      if (hoverTile && hoverTile.playable === false) {
+        elDragGhostLabel.textContent = formatMobileVoidHint(hoverTile.voidKind, true);
+        elDragGhost.classList.add('void-blocked');
+      } else {
+        elDragGhostLabel.textContent =
+          activeDrag.kind === 'building'
+            ? BUILDING_DEFS[activeDrag.id as BuildingId].name
+            : HERO_DEFS[activeDrag.id as HeroId].name;
+        elDragGhost.classList.remove('void-blocked');
+      }
       pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
     } else {
       activeDrag.lastStageX = null;
       activeDrag.lastStageY = null;
       game.hoverWorldPos = null;
       game.hoverCell = null;
+      elDragGhost.classList.remove('void-blocked');
     }
   }
 });
@@ -305,6 +336,7 @@ window.addEventListener('pointerup', (ev) => {
   const drag = activeDrag;
   activeDrag = null;
   elDragGhost.classList.add('hidden');
+  elDragGhost.classList.remove('void-blocked');
 
   if (drag.movedToCanvas) {
     const targetClientX = ev.clientX;
@@ -327,6 +359,7 @@ window.addEventListener('pointercancel', () => {
   game.hoverWorldPos = null;
   game.hoverCell = null;
   elDragGhost.classList.add('hidden');
+  elDragGhost.classList.remove('void-blocked');
 });
 
 // ==================== Battlefield 2D Touch Pan + Two-Finger Pinch Zoom (0.22x..4.00x) + Swipe-to-Sweep ====================
@@ -678,6 +711,14 @@ canvas.addEventListener('pointerup', (ev) => {
     if (panned) {
       pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
       sound.playClick();
+    } else if (game.outcome === 'playing') {
+      const tapCell = game.worldToCell(world.x, world.y);
+      const tapTile = tapCell ? game.tiles[tapCell.row]?.[tapCell.col] : undefined;
+      if (tapTile && tapTile.playable === false) {
+        game.showToast(formatMobileVoidHint(tapTile.voidKind, false), 1.9);
+        triggerHaptic(6);
+        sound.playClick();
+      }
     }
   }
 });
@@ -714,6 +755,39 @@ canvas.addEventListener('contextmenu', (ev) => {
   ) {
     game.cancelTargeting();
     sound.playClick();
+  }
+});
+
+// Optional tablet/external keyboard shortcuts for v3.4 unified & per-class army selection
+window.addEventListener('keydown', (ev) => {
+  if (hud.isTitleVisible() || game.outcome !== 'playing') return;
+  const target = ev.target as HTMLElement | null;
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+    return;
+  }
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'a') {
+    ev.preventDefault();
+    const count = game.selectAllFieldArmy();
+    if (count > 0 && game.isRts2DMap()) {
+      game.armAttackMove();
+    }
+    return;
+  }
+  if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+    const classByDigit: Record<string, 'cavalry' | 'infantry' | 'ranged' | 'heroes'> = {
+      Digit1: 'cavalry',
+      Digit2: 'infantry',
+      Digit3: 'ranged',
+      Digit4: 'heroes'
+    };
+    const cls = classByDigit[ev.code];
+    if (cls) {
+      ev.preventDefault();
+      const count = game.selectArmyByClass(cls, { focusCamera: true });
+      if (count > 0 && game.isRts2DMap()) {
+        game.armAttackMove();
+      }
+    }
   }
 });
 

@@ -40,6 +40,7 @@ import {
   AchievementDef,
   ActiveStrategyInfo,
   AllyUnit,
+  ArmySelectClassId,
   ArtisanWorker,
   BattleLogEntry,
   BuildingId,
@@ -107,6 +108,7 @@ import {
   VoidTerrainKind,
   WaveDef
 } from '../types';
+import { t } from '../i18n';
 import { sound } from './audio';
 import { applyElementalStatus, ReactionContext } from './elements';
 import { VfxPool } from './particles';
@@ -601,8 +603,8 @@ export class GameEngine {
   private endlessWaveDef: WaveDef | null = null;
 
   // Scrollable & ultra-wide zoomable 2D battlefield camera state (0.22x overview .. 4.00x close-up)
-  gridRows: number = ROWS; // 5 for classic modes, 10 for v3.2 2D RTS Development Mode
-  gridCols: number = COLS; // 15 for classic modes, 16..18 for v3.2 2D RTS Development Mode
+  gridRows: number = ROWS; // 5 for classic modes, 12 for v3.4 2D RTS sea-bound continent Development Mode
+  gridCols: number = COLS; // 15 for classic modes, 20 for v3.4 2D RTS sea-bound continent Development Mode
   cameraX = 0;
   targetCameraX = 0;
   cameraY = 0;
@@ -1191,13 +1193,56 @@ export class GameEngine {
     return true;
   }
 
+  // ==================== v3.4 Barracks Prerequisite for Engineer Soldiers ====================
+
+  getPlayerBarracks(): BuildingInstance[] {
+    return this.buildings.filter((b) => b.defId === 'barracks' && b.hp > 0);
+  }
+
+  hasPlayerBarracks(): boolean {
+    return this.getPlayerBarracks().length > 0;
+  }
+
+  isBarracksRequiredForEngineers(): boolean {
+    return this.isRts2DMap();
+  }
+
+  private getDefaultFacingAtX(x: number): 1 | -1 {
+    if (this.isRts2DMap()) {
+      const midX = GRID_X + (this.gridCols * CELL_W) / 2;
+      return midX >= x ? 1 : -1;
+    }
+    return 1;
+  }
+
+  private refreshArtisanHomeAnchors(): void {
+    for (let i = 0; i < this.artisans.length; i++) {
+      const a = this.artisans[i];
+      const home = this.getArtisanHomePos(i);
+      a.homeX = home.x;
+      a.homeY = home.y;
+      if (a.state === 'idle' && Math.hypot(a.x - home.x, a.y - home.y) > 8) {
+        a.state = 'returning';
+      }
+    }
+  }
+
   private getArtisanHomePos(idx: number): { x: number; y: number } {
     if (this.isRts2DMap()) {
-      const ang = (idx / Math.max(1, this.maxArtisans)) * Math.PI * 2 + 0.4;
-      return {
-        x: Math.max(GRID_X + 18, Math.min(this.worldW - 18, this.playerCitadelPos.x + Math.cos(ang) * 32)),
-        y: Math.max(GRID_Y + 24, Math.min(this.worldHeight - 24, this.playerCitadelPos.y + Math.sin(ang) * 28))
-      };
+      const barracksList = this.getPlayerBarracks();
+      const anchor =
+        barracksList.length > 0
+          ? barracksList[idx % barracksList.length]
+          : this.playerCitadelPos;
+      const midX = GRID_X + (this.gridCols * CELL_W) / 2;
+      const midY = GRID_Y + (this.gridRows * CELL_H) / 2;
+      const baseAng = Math.atan2(midY - anchor.y, midX - anchor.x);
+      const ang = baseAng + (idx % 2 === 0 ? 1 : -1) * Math.ceil(idx / 2) * 0.58;
+      const safe = this.clampPointToPassableWorld(
+        anchor.x + Math.cos(ang) * 34,
+        anchor.y + Math.sin(ang) * 30
+      );
+      return { x: safe.x, y: safe.y };
     }
     const colOff = (idx % 2) * 24;
     const baseY = GRID_Y + 78 + idx * 82;
@@ -1208,6 +1253,11 @@ export class GameEngine {
   }
 
   private initArtisans(count: number): void {
+    if (this.isBarracksRequiredForEngineers()) {
+      this.maxArtisans = 0;
+      this.artisans = [];
+      return;
+    }
     this.maxArtisans = Math.max(1, Math.min(MAX_ARTISAN_COUNT, Math.floor(count)));
     this.artisans = [];
     for (let i = 0; i < this.maxArtisans; i++) {
@@ -1220,7 +1270,7 @@ export class GameEngine {
         homeY: home.y,
         state: 'idle',
         targetBuildingUid: null,
-        facing: 1,
+        facing: this.getDefaultFacingAtX(home.x),
         phase: i * 1.15,
         hammerTimer: 0
       });
@@ -1239,14 +1289,27 @@ export class GameEngine {
     return Math.max(0, this.artisans.length - this.getIdleArtisanCount());
   }
 
-  getArtisanHireInfo(): ArtisanHireCost & { affordable: boolean } {
-    const info = getArtisanHireCost(this.maxArtisans, this.difficulty);
+  getArtisanHireInfo(): ArtisanHireCost & { affordable: boolean; requiresBarracks: boolean } {
+    const requiresBarracks = this.isBarracksRequiredForEngineers() && !this.hasPlayerBarracks();
+    const info = getArtisanHireCost(Math.max(1, this.maxArtisans), this.difficulty);
+    const canHire = !requiresBarracks && this.maxArtisans < MAX_ARTISAN_COUNT;
     const affordable =
-      info.canHire && this.grain >= info.grain && this.getAvailableCoins() >= info.coins;
-    return { ...info, affordable };
+      canHire && this.grain >= info.grain && this.getAvailableCoins() >= info.coins;
+    return {
+      ...info,
+      currentMax: this.maxArtisans,
+      nextCount: Math.min(MAX_ARTISAN_COUNT, this.maxArtisans + 1),
+      canHire,
+      affordable,
+      requiresBarracks
+    };
   }
 
   hireArtisan(): boolean {
+    if (this.isBarracksRequiredForEngineers() && !this.hasPlayerBarracks()) {
+      this.showToast('⛺ 请先建造【行军兵营】，方可训练招募工程士兵！', 2.8);
+      return false;
+    }
     const info = this.getArtisanHireInfo();
     if (!info.canHire) {
       this.showToast(`👷 工匠已满编 (${MAX_ARTISAN_COUNT}/${MAX_ARTISAN_COUNT})！`, 2.0);
@@ -1262,20 +1325,31 @@ export class GameEngine {
     }
     this.grain -= info.grain;
     this.spendCoins(info.coins);
-    this.spawnAdditionalArtisan(`👷 新工匠入列 (${info.nextCount}/${MAX_ARTISAN_COUNT})！`);
+    const unitName = this.isBarracksRequiredForEngineers() ? '工程士兵' : '工匠';
+    this.spawnAdditionalArtisan(`👷 新${unitName}入列 (${info.nextCount}/${MAX_ARTISAN_COUNT})！`);
     this.showToast(
-      `👷 成功招募第 ${this.maxArtisans} 名工匠！可同时施工进阶多座设施！`,
+      `👷 成功招募第 ${this.maxArtisans} 名${unitName}！可同时施工进阶多座设施！`,
       2.6
     );
-    this.logEvent('dev', `👷 招募第 ${this.maxArtisans} 名工匠 (-${info.grain}粮/-${info.coins}钱)！`);
+    this.logEvent('dev', `👷 招募第 ${this.maxArtisans} 名${unitName} (-${info.grain}粮/-${info.coins}钱)！`);
     return true;
   }
 
-  private spawnAdditionalArtisan(label?: string): boolean {
+  private spawnAdditionalArtisan(label?: string, anchorOverride?: { x: number; y: number }): boolean {
     if (this.maxArtisans >= MAX_ARTISAN_COUNT) return false;
     const idx = this.artisans.length;
-    this.maxArtisans = Math.min(MAX_ARTISAN_COUNT, this.maxArtisans + 1);
-    const home = this.getArtisanHomePos(idx);
+    this.maxArtisans = Math.min(MAX_ARTISAN_COUNT, Math.max(this.maxArtisans + 1, idx + 1));
+    let home = this.getArtisanHomePos(idx);
+    if (anchorOverride && this.isRts2DMap()) {
+      const midX = GRID_X + (this.gridCols * CELL_W) / 2;
+      const midY = GRID_Y + (this.gridRows * CELL_H) / 2;
+      const ang = Math.atan2(midY - anchorOverride.y, midX - anchorOverride.x);
+      const safe = this.clampPointToPassableWorld(
+        anchorOverride.x + Math.cos(ang) * 34,
+        anchorOverride.y + Math.sin(ang) * 30
+      );
+      home = { x: safe.x, y: safe.y };
+    }
     this.artisans.push({
       uid: this.nextUid++,
       x: home.x,
@@ -1284,13 +1358,13 @@ export class GameEngine {
       homeY: home.y,
       state: 'idle',
       targetBuildingUid: null,
-      facing: 1,
+      facing: this.getDefaultFacingAtX(home.x),
       phase: idx * 1.15,
       hammerTimer: 0
     });
     this.vfx.addWave(home.x, home.y, 68, '#ffd166', 0.36);
     this.vfx.burst(home.x, home.y, '#ffe066', 12, 95, 3.6);
-    this.vfx.addText(home.x + 26, home.y - 24, label ?? '👷 +1 工匠!', '#ffe066', 14);
+    this.vfx.addText(home.x + 26, home.y - 24, label ?? '👷 +1 工程士兵!', '#ffe066', 14);
     sound.playUpgrade();
     return true;
   }
@@ -1318,6 +1392,15 @@ export class GameEngine {
     const cost = getNextUpgradeSpec(b.defId, b.level, this.difficulty);
     if (!cost) return { ok: false, reason: '已满阶' };
     const reqTech = this.getRequiredTechForBuildingLevel(cost.toLevel);
+    if (this.isBarracksRequiredForEngineers() && (!this.hasPlayerBarracks() || this.artisans.length === 0)) {
+      return {
+        ok: false,
+        reason: '⛺ 缺少行军兵营与工程士兵！请先建造【行军兵营】以解锁设施升阶！',
+        needsArtisan: true,
+        requiredTech: reqTech,
+        cost
+      };
+    }
     if (this.techLevel < reqTech) {
       return { ok: false, reason: `需先将主营升至 T${reqTech}`, requiredTech: reqTech, cost };
     }
@@ -1387,6 +1470,10 @@ export class GameEngine {
   }
 
   autoUpgradeBestBuilding(): boolean {
+    if (this.isBarracksRequiredForEngineers() && (!this.hasPlayerBarracks() || this.artisans.length === 0)) {
+      this.showToast('⛺ 缺少行军兵营与工程士兵！请先建造【行军兵营】以解锁设施升阶！', 2.8);
+      return false;
+    }
     const cand = this.getBestAutoUpgradeCandidate();
     if (!cand) {
       this.showToast('当前暂无立即可升阶建筑（请检查粮/铁/钱或空闲工匠）', 2.2);
@@ -1669,9 +1756,130 @@ export class GameEngine {
     return this.selectedAllyUids.size;
   }
 
+  getArmyClassCounts(): {
+    total: number;
+    cavalry: number;
+    infantry: number;
+    ranged: number;
+    heroes: number;
+  } {
+    let cavalry = 0;
+    let infantry = 0;
+    let ranged = 0;
+    let heroes = 0;
+    for (const h of this.heroes) {
+      if (h.hp <= 0) continue;
+      heroes++;
+      const cls = getHeroTroopClass(h.defId);
+      if (cls === 'cavalry') cavalry++;
+      else if (cls === 'ranged') ranged++;
+      else infantry++;
+    }
+    for (const a of this.allies) {
+      if (a.hp <= 0) continue;
+      if (a.kind === 'cavalry') cavalry++;
+      else infantry++;
+    }
+    return {
+      total: cavalry + infantry + ranged,
+      cavalry,
+      infantry,
+      ranged,
+      heroes
+    };
+  }
+
+  selectArmyByClass(cls: ArmySelectClassId, opts?: { focusCamera?: boolean }): number {
+    this.selectedHeroUids.clear();
+    this.selectedAllyUids.clear();
+    this.selection = null;
+    this.rallyPlacementClass = null;
+    this.repositionHeroUid = null;
+    if (this.inspect?.kind === 'building') {
+      this.inspect = null;
+    }
+
+    const matchedHeroes: HeroInstance[] = [];
+    const matchedAllies: AllyUnit[] = [];
+
+    for (const h of this.heroes) {
+      if (h.hp <= 0) continue;
+      if (cls === 'heroes' || getHeroTroopClass(h.defId) === cls) {
+        matchedHeroes.push(h);
+        this.selectedHeroUids.add(h.uid);
+      }
+    }
+    if (cls === 'cavalry' || cls === 'infantry') {
+      for (const a of this.allies) {
+        if (a.hp <= 0) continue;
+        if (
+          (cls === 'cavalry' && a.kind === 'cavalry') ||
+          (cls === 'infantry' && (a.kind === 'footman' || a.kind === 'elite'))
+        ) {
+          matchedAllies.push(a);
+          this.selectedAllyUids.add(a.uid);
+        }
+      }
+    }
+
+    const total = matchedHeroes.length + matchedAllies.length;
+    if (matchedHeroes.length === 1 && matchedAllies.length === 0) {
+      this.inspect = { kind: 'hero', uid: matchedHeroes[0].uid };
+    } else {
+      this.inspect = null;
+    }
+
+    if (total === 0) {
+      const emptyMsg =
+        cls === 'cavalry'
+          ? '🐎 当前暂无在场骑兵系单位，请建造【行军兵营】训练骑兵或派遣赵云/吕布！'
+          : cls === 'infantry'
+          ? '🛡 当前暂无在场步兵系单位，请建造【行军兵营】或派遣近战名将！'
+          : cls === 'ranged'
+          ? '🏹 当前暂无在场弓弩谋士名将，请先派遣远程名将登场！'
+          : '🎖 当前暂无已部署名将，请先派遣名将登场！';
+      this.showToast(emptyMsg, 2.2);
+      sound.playClick();
+      return 0;
+    }
+
+    const okMsg =
+      cls === 'cavalry'
+        ? `🐎 已全选【骑兵系】共 ${total} 骑！右键进攻 · G固守 · Shift+D回防 · K攻敌`
+        : cls === 'infantry'
+        ? `🛡 已全选【步兵系】共 ${total} 员！右键进攻 · G固守 · Shift+D回防 · K攻敌`
+        : cls === 'ranged'
+        ? `🏹 已全选【弓弩谋士】共 ${total} 员！右键进攻 · G固守 · Shift+D回防 · K攻敌`
+        : `🎖 已全选【全部名将】共 ${total} 将！右键进攻 · G固守 · Shift+D回防 · K攻敌`;
+    this.showToast(okMsg, 2.5);
+    sound.playFormationHorn();
+
+    if (opts?.focusCamera) {
+      let sumX = 0;
+      let sumY = 0;
+      for (const h of matchedHeroes) {
+        sumX += h.x;
+        sumY += h.y;
+      }
+      for (const a of matchedAllies) {
+        sumX += a.x;
+        sumY += a.y;
+      }
+      if (this.isRts2DMap()) {
+        this.centerCameraOnWorldPos(sumX / total, sumY / total, false);
+      } else {
+        this.centerCameraOnWorldX(sumX / total, false);
+      }
+    }
+    return total;
+  }
+
   selectAllFieldArmy(): number {
     this.selectedHeroUids.clear();
     this.selectedAllyUids.clear();
+    this.selection = null;
+    this.rallyPlacementClass = null;
+    this.repositionHeroUid = null;
     for (const h of this.heroes) {
       if (h.hp > 0) this.selectedHeroUids.add(h.uid);
     }
@@ -3376,6 +3584,9 @@ export class GameEngine {
   }
 
   getVoidTerrainHint(voidKind?: VoidTerrainKind | null): { label: string; color: string } {
+    if (voidKind === 'deep_sea') {
+      return { label: t('hud.voidDeepSea'), color: '#38bdf8' };
+    }
     if (voidKind === 'deep_water') {
       return { label: '🌊 深水江湾（不可建造）', color: '#7dd3fc' };
     }
@@ -3508,6 +3719,7 @@ export class GameEngine {
     dt: number,
     stopDist = 10
   ): boolean {
+    const prevX = unit.x;
     const dxGoal = targetX - unit.x;
     const dyGoal = targetY - unit.y;
     const distGoal = Math.hypot(dxGoal, dyGoal);
@@ -3528,7 +3740,8 @@ export class GameEngine {
         const es = Math.min(ed, Math.max(speed, 95) * dt);
         unit.x += (edx / ed) * es;
         unit.y += (edy / ed) * es;
-        if (Math.abs(edx) > 0.5) unit.facing = edx >= 0 ? 1 : -1;
+        const movedDx = unit.x - prevX;
+        if (Math.abs(movedDx) > 0.04) unit.facing = movedDx >= 0 ? 1 : -1;
       }
       unit.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
       return false;
@@ -3551,7 +3764,8 @@ export class GameEngine {
         unit.x = Math.max(GRID_X + 14, Math.min(GRID_X + this.gridCols * CELL_W - 14, nextX));
         unit.y = Math.max(GRID_Y + 14, Math.min(GRID_Y + this.gridRows * CELL_H - 14, nextY));
         unit.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
-        if (Math.abs(dxGoal) > 0.5) unit.facing = dxGoal >= 0 ? 1 : -1;
+        const movedDx = unit.x - prevX;
+        if (Math.abs(movedDx) > 0.04) unit.facing = movedDx >= 0 ? 1 : -1;
         return distGoal - step <= stopDist;
       }
     }
@@ -3640,7 +3854,12 @@ export class GameEngine {
           unit.y += (cdy / cd) * Math.min(cd, wstep);
         }
       }
-      if (Math.abs(wdx) > 0.5) unit.facing = wdx >= 0 ? 1 : -1;
+      const movedDx = unit.x - prevX;
+      if (Math.abs(movedDx) > 0.04) {
+        unit.facing = movedDx >= 0 ? 1 : -1;
+      } else if (Math.abs(wdx) > 0.04) {
+        unit.facing = wdx >= 0 ? 1 : -1;
+      }
     }
     unit.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
     return Math.hypot(targetX - unit.x, targetY - unit.y) <= stopDist;
@@ -3854,7 +4073,7 @@ export class GameEngine {
    * vertically around carved cliffs, deep water bays, ravines, and mountain peaks.
    */
   private steerAroundImpassable(
-    unit: { x: number; y: number; row: number },
+    unit: { x: number; y: number; row: number; facing?: 1 | -1 },
     stepX: number,
     dirX: 1 | -1,
     steerSpeed: number,
@@ -3862,6 +4081,7 @@ export class GameEngine {
     preferredRow?: number,
     yJitter = 0
   ): void {
+    const prevX = unit.x;
     const rawCol = Math.floor((unit.x - GRID_X) / CELL_W);
     const curCol = Math.max(0, Math.min(this.gridCols - 1, rawCol));
     const curRow = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
@@ -3919,6 +4139,10 @@ export class GameEngine {
         unit.x -= dirX * stepX * 0.85;
       }
     }
+    const movedDx = unit.x - prevX;
+    if (Math.abs(movedDx) > 0.04) {
+      unit.facing = movedDx >= 0 ? 1 : -1;
+    }
   }
 
   /**
@@ -3926,7 +4150,7 @@ export class GameEngine {
    * around impassable carved void tiles & mountains.
    */
   private steerUnitTowardPoint(
-    unit: { x: number; y: number; row: number },
+    unit: { x: number; y: number; row: number; facing?: 1 | -1 },
     tx: number,
     ty: number,
     speed: number,
@@ -3960,8 +4184,12 @@ export class GameEngine {
       (!probeCell || this.isCellPassableForGround(probeCell.row, probeCell.col));
 
     if (directOk) {
+      const movedDx = candX - unit.x;
       unit.x = candX;
       unit.y = candY;
+      if (Math.abs(movedDx) > 0.04) {
+        unit.facing = movedDx >= 0 ? 1 : -1;
+      }
       unit.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
       return false;
     }
@@ -4522,7 +4750,7 @@ export class GameEngine {
       detectRadius: 172,
       barkTimer: 0,
       chasingSpyUid: null,
-      facing: isEnemy ? -1 : 1,
+      facing: this.isRts2DMap() ? this.getDefaultFacingAtX(pos.x) : isEnemy ? -1 : 1,
       phase: Math.random() * Math.PI * 2
     };
     this.guardHounds.push(hound);
@@ -4628,6 +4856,9 @@ export class GameEngine {
       disabledTimer: 0,
       attackAnim: 0
     };
+    (rh as RivalHeroInstance & { facing?: 1 | -1 }).facing = this.isRts2DMap()
+      ? this.getDefaultFacingAtX(pos.x)
+      : -1;
     this.rivalHeroes.push(rh);
     return rh;
   }
@@ -4918,6 +5149,7 @@ export class GameEngine {
       }
       rh.attackTimer = rh.attackInterval;
       rh.attackAnim = 0.38;
+      (rh as RivalHeroInstance & { facing?: 1 | -1 }).facing = target.x >= rh.x ? 1 : -1;
       if (rh.rangePx > 170) {
         const ang = Math.atan2(target.y - rh.y, target.x - rh.x);
         this.projectiles.push({
@@ -5215,7 +5447,7 @@ export class GameEngine {
       targetPos = this.cellCenter(targetCell.row, targetCell.col);
     }
 
-    this.spies.push({
+    const deployedSpy: SpyUnit & { facing?: 1 | -1 } = {
       uid: this.nextUid++,
       kind,
       faction: 'player',
@@ -5233,8 +5465,10 @@ export class GameEngine {
       infiltrated: false,
       deceived: false,
       lifeTimer: this.isRts2DMap() ? (isCav ? 36 : 46) : isCav ? 22 : 30,
-      phase: 0
-    });
+      phase: 0,
+      facing: targetPos.x >= startX ? 1 : -1
+    };
+    this.spies.push(deployedSpy);
     const tint = isCav ? '#ffd166' : '#38f2d8';
     this.vfx.addWave(startX, startY, 62, tint, 0.35);
     this.vfx.addClickRipple(startX, startY, tint, 54, 0.38);
@@ -5308,7 +5542,7 @@ export class GameEngine {
         const dx = targetSpy.x - h.x;
         const dy = targetSpy.y - h.y;
         const dist = Math.hypot(dx, dy);
-        h.facing = dx >= 0 ? 1 : -1;
+        if (Math.abs(dx) > 0.04) h.facing = dx >= 0 ? 1 : -1;
         if (dist > 4) {
           if (this.isRts2DMap()) {
             this.stepUnitAlong2DPath(h, targetSpy.x, targetSpy.y, h.speed * 1.15, dt, 4);
@@ -5531,13 +5765,15 @@ export class GameEngine {
     }
 
     // 2. Map corners & edge anchors blind to playerCitadelPos, sorted from adjacent flanks to opposite corner
+    const inlandR = Math.min(2, Math.max(1, this.gridRows - 2));
+    const inlandC = Math.min(3, Math.max(1, this.gridCols - 2));
     const rawAnchors = [
-      { row: 1, col: 1 },
-      { row: 1, col: this.gridCols - 2 },
-      { row: this.gridRows - 2, col: 1 },
-      { row: this.gridRows - 2, col: this.gridCols - 2 },
-      { row: midR, col: 1 },
-      { row: midR, col: this.gridCols - 2 }
+      { row: inlandR, col: inlandC },
+      { row: inlandR, col: Math.max(1, this.gridCols - 1 - inlandC) },
+      { row: Math.max(1, this.gridRows - 1 - inlandR), col: inlandC },
+      { row: Math.max(1, this.gridRows - 1 - inlandR), col: Math.max(1, this.gridCols - 1 - inlandC) },
+      { row: midR, col: inlandC },
+      { row: midR, col: Math.max(1, this.gridCols - 1 - inlandC) }
     ]
       .map((cell) => {
         const safe = this.findNearestPassableCell(cell.row, cell.col);
@@ -5562,7 +5798,7 @@ export class GameEngine {
     this.aiNextSearchCornerIdx++;
     const wp = waypoints[searchIdx];
     const startPt = this.clampPointToPassableWorld(this.enemyCitadelPos.x, this.enemyCitadelPos.y);
-    this.spies.push({
+    const reconScout: SpyUnit & { facing?: 1 | -1 } = {
       uid: this.nextUid++,
       kind: 'scout_cavalry',
       faction: 'enemy',
@@ -5583,8 +5819,10 @@ export class GameEngine {
       phase: 0,
       scoutSearchIdx: searchIdx,
       reportTimer: 0,
-      spottedAlerted: false
-    });
+      spottedAlerted: false,
+      facing: wp.x >= startPt.x ? 1 : -1
+    };
+    this.spies.push(reconScout);
   }
 
   private damageEnemySpy(sp: SpyUnit, rawDmg: number): void {
@@ -5690,7 +5928,7 @@ export class GameEngine {
           startY = GRID_Y + row * CELL_H + CELL_H / 2;
           targetY = targetB ? targetB.y : startY;
         }
-        this.spies.push({
+        const stealthSpy: SpyUnit & { facing?: 1 | -1 } = {
           uid: this.nextUid++,
           kind: 'scout_infantry',
           faction: 'enemy',
@@ -5707,8 +5945,10 @@ export class GameEngine {
           detectionProgress: 0,
           infiltrated: false,
           lifeTimer: rts2d ? 48 : 32,
-          phase: 0
-        });
+          phase: 0,
+          facing: targetX >= startX ? 1 : -1
+        };
+        this.spies.push(stealthSpy);
       }
     }
 
@@ -8884,6 +9124,16 @@ export class GameEngine {
       this.advanceTutorial('build');
       if (def.id === 'barracks') {
         this.advanceTutorial('barracks');
+        if (this.isBarracksRequiredForEngineers()) {
+          if (this.artisans.length === 0) {
+            this.spawnAdditionalArtisan('🔨 首位工程士兵出营！', { x: b.x, y: b.y });
+            const msg = '🔨 行军兵营落成！首位【工程士兵】已整装出营，可对全图设施进行升阶与抢修！';
+            this.showToast(msg, 3.4);
+            this.logEvent('dev', msg);
+          } else {
+            this.refreshArtisanHomeAnchors();
+          }
+        }
       }
       this.onActionEvent?.('build');
       this.checkDevelopmentEraAutoAdvance();
@@ -8897,6 +9147,11 @@ export class GameEngine {
       }
       this.grain -= def.grainCost;
       this.iron -= def.ironCost;
+      const initHeroFacing: 1 | -1 = this.isRts2DMap()
+        ? (this.enemyBaseDiscovered ? this.enemyCitadelPos.x : GRID_X + (this.gridCols * CELL_W) / 2) >= pos.x
+          ? 1
+          : -1
+        : 1;
       const h: HeroInstance = {
         uid: this.nextUid++,
         defId: def.id,
@@ -8920,7 +9175,7 @@ export class GameEngine {
         hitFlash: 0,
         totalSpentGrain: def.grainCost,
         totalSpentIron: def.ironCost,
-        facing: 1,
+        facing: initHeroFacing,
         damageDealt: 0,
         kills: 0,
         deployTime: this.elapsedTotal,
@@ -9504,7 +9759,8 @@ export class GameEngine {
     const check = this.canUpgradeBuilding(uid);
     if (!check.ok || !check.cost) {
       if (check.reason) {
-        this.showToast(check.needsArtisan ? `👷 ${check.reason}` : check.reason, 2.4);
+        const hasBadge = check.reason.startsWith('⛺') || check.reason.startsWith('👷');
+        this.showToast(check.needsArtisan && !hasBadge ? `👷 ${check.reason}` : check.reason, 2.6);
       }
       return false;
     }
@@ -9628,6 +9884,14 @@ export class GameEngine {
     }
     this.vfx.addText(b.x, b.y - 24, `变卖 +${refundG}粮/+${refundI}铁`, '#ffd166', 13);
     sound.playGrain();
+    if (b.defId === 'barracks' && this.isBarracksRequiredForEngineers()) {
+      this.refreshArtisanHomeAnchors();
+      if (!this.hasPlayerBarracks()) {
+        const msg = '⚠ 行军兵营全毁！工程兵招募与升阶已暂停，重建兵营后恢复！';
+        this.showToast(msg, 3.2);
+        this.logEvent('dev', msg);
+      }
+    }
     return true;
   }
 
@@ -10947,7 +11211,21 @@ export class GameEngine {
       ? this.clampPointToPassableWorld(x, cy + (Math.random() - 0.5) * 14)
       : { x, y: cy + (Math.random() - 0.5) * 14, row: safeR };
 
-    this.allies.push({
+    const initAllyFacing: 1 | -1 = this.isRts2DMap()
+      ? (() => {
+          if (this.enemyBaseDiscovered) {
+            return this.enemyCitadelPos.x >= clampedPt.x ? 1 : -1;
+          }
+          const st = kind === 'cavalry' ? this.troopStates.cavalry : this.troopStates.infantry;
+          if (st.rallyActive) {
+            const rp = this.cellCenter(st.rallyRow, st.rallyCol);
+            if (Math.abs(rp.x - clampedPt.x) > 8) return rp.x >= clampedPt.x ? 1 : -1;
+          }
+          return this.getDefaultFacingAtX(clampedPt.x);
+        })()
+      : 1;
+
+    const spawnedAlly: AllyUnit & { facing?: 1 | -1 } = {
       uid: this.nextUid++,
       kind,
       tier: resolvedTier,
@@ -10968,8 +11246,10 @@ export class GameEngine {
       flankBurstReady: cavFlankReady ? true : undefined,
       holdingLine: false,
       targetRow: cavFlankReady ? this.troopStates.cavalry.rallyRow : undefined,
-      cmdMode: this.isRts2DMap() ? 'auto' : undefined
-    });
+      cmdMode: this.isRts2DMap() ? 'auto' : undefined,
+      facing: initAllyFacing
+    };
+    this.allies.push(spawnedAlly);
   }
 
   isWaterAtWorld(row: number, x: number): boolean {
@@ -11062,8 +11342,9 @@ export class GameEngine {
       fortressDmg: isArc ? 55 : 65,
       blockedByUid: null,
       bossSkillTimer: 6,
-      attackAnim: 0
-    });
+      attackAnim: 0,
+      facing: -1
+    } as EnemyInstance & { facing?: 1 | -1 });
   }
 
   private spawnEnemy(
@@ -11199,7 +11480,19 @@ export class GameEngine {
       }
     }
 
-    this.enemies.push({
+    const initEnemyFacing: 1 | -1 = this.isRts2DMap()
+      ? patrolTargetX !== undefined && Math.abs(patrolTargetX - spawnX) > 4
+        ? patrolTargetX >= spawnX
+          ? 1
+          : -1
+        : aiRole === 'assault' || aiRole === 'raider'
+        ? this.playerCitadelPos.x >= spawnX
+          ? 1
+          : -1
+        : this.getDefaultFacingAtX(spawnX)
+      : -1;
+
+    const spawnedEnemy: EnemyInstance & { facing?: 1 | -1 } = {
       uid: this.nextUid++,
       kind,
       name: nameOverride ?? sp.name,
@@ -11232,8 +11525,10 @@ export class GameEngine {
       stunImmuneTimer: 0,
       aiRole,
       patrolTargetX,
-      patrolTargetY
-    });
+      patrolTargetY,
+      facing: initEnemyFacing
+    };
+    this.enemies.push(spawnedEnemy);
   }
 
   update(rawDt: number): void {
@@ -11793,6 +12088,7 @@ export class GameEngine {
   }
 
   private updateArtisans(dt: number): void {
+    const rts2d = this.isRts2DMap();
     for (const a of this.artisans) {
       a.phase += dt * 7.5;
       if (a.state === 'idle') {
@@ -11809,20 +12105,39 @@ export class GameEngine {
         }
         const tx = b.x - 30;
         const ty = b.y + 14;
-        const dx = tx - a.x;
-        const dy = ty - a.y;
-        const dist = Math.hypot(dx, dy);
-        a.facing = dx >= -1 ? 1 : -1;
-        if (dist <= 6) {
-          a.x = tx;
-          a.y = ty;
-          a.state = 'working';
-          a.facing = 1;
-          a.hammerTimer = 0.08;
+        if (rts2d) {
+          const safeGoal = this.clampPointToPassableWorld(tx, ty);
+          const mover = {
+            x: a.x,
+            y: a.y,
+            row: Math.max(0, Math.min(this.gridRows - 1, Math.floor((a.y - GRID_Y) / CELL_H))),
+            facing: a.facing
+          };
+          const arrived = this.stepUnitAlong2DPath(mover, safeGoal.x, safeGoal.y, 225, dt, 10);
+          a.x = mover.x;
+          a.y = mover.y;
+          a.facing = mover.facing;
+          if (arrived) {
+            a.state = 'working';
+            a.facing = b.x >= a.x ? 1 : -1;
+            a.hammerTimer = 0.08;
+          }
         } else {
-          const step = Math.min(dist, 225 * dt);
-          a.x += (dx / dist) * step;
-          a.y += (dy / dist) * step;
+          const dx = tx - a.x;
+          const dy = ty - a.y;
+          const dist = Math.hypot(dx, dy);
+          if (Math.abs(dx) > 0.04) a.facing = dx >= 0 ? 1 : -1;
+          if (dist <= 6) {
+            a.x = tx;
+            a.y = ty;
+            a.state = 'working';
+            a.facing = b.x >= a.x ? 1 : -1;
+            a.hammerTimer = 0.08;
+          } else {
+            const step = Math.min(dist, 225 * dt);
+            a.x += (dx / dist) * step;
+            a.y += (dy / dist) * step;
+          }
         }
         continue;
       }
@@ -11833,6 +12148,7 @@ export class GameEngine {
           a.state = 'returning';
           continue;
         }
+        a.facing = b.x >= a.x ? 1 : -1;
         const dur = Math.max(0.8, b.upgradeDuration ?? 2.4);
         b.upgradeProgress = Math.min(1, (b.upgradeProgress ?? 0) + dt / dur);
         a.hammerTimer -= dt;
@@ -11849,19 +12165,38 @@ export class GameEngine {
         continue;
       }
       if (a.state === 'returning') {
-        const dx = a.homeX - a.x;
-        const dy = a.homeY - a.y;
-        const dist = Math.hypot(dx, dy);
-        a.facing = dx >= -1 ? 1 : -1;
-        if (dist <= 5) {
-          a.x = a.homeX;
-          a.y = a.homeY;
-          a.state = 'idle';
-          a.facing = 1;
+        if (rts2d) {
+          const mover = {
+            x: a.x,
+            y: a.y,
+            row: Math.max(0, Math.min(this.gridRows - 1, Math.floor((a.y - GRID_Y) / CELL_H))),
+            facing: a.facing
+          };
+          const arrived = this.stepUnitAlong2DPath(mover, a.homeX, a.homeY, 195, dt, 8);
+          a.x = mover.x;
+          a.y = mover.y;
+          a.facing = mover.facing;
+          if (arrived) {
+            a.x = a.homeX;
+            a.y = a.homeY;
+            a.state = 'idle';
+            a.facing = this.getDefaultFacingAtX(a.homeX);
+          }
         } else {
-          const step = Math.min(dist, 195 * dt);
-          a.x += (dx / dist) * step;
-          a.y += (dy / dist) * step;
+          const dx = a.homeX - a.x;
+          const dy = a.homeY - a.y;
+          const dist = Math.hypot(dx, dy);
+          if (Math.abs(dx) > 0.04) a.facing = dx >= 0 ? 1 : -1;
+          if (dist <= 5) {
+            a.x = a.homeX;
+            a.y = a.homeY;
+            a.state = 'idle';
+            a.facing = 1;
+          } else {
+            const step = Math.min(dist, 195 * dt);
+            a.x += (dx / dist) * step;
+            a.y += (dy / dist) * step;
+          }
         }
       }
     }
@@ -11986,6 +12321,14 @@ export class GameEngine {
         this.vfx.burst(b.x, b.y, '#999', 12, 85, 4);
         sound.playExplosion();
         this.buildings.splice(i, 1);
+        if (b.defId === 'barracks' && this.isBarracksRequiredForEngineers()) {
+          this.refreshArtisanHomeAnchors();
+          if (!this.hasPlayerBarracks()) {
+            const msg = '⚠ 行军兵营全毁！工程兵招募与升阶已暂停，重建兵营后恢复！';
+            this.showToast(msg, 3.4);
+            this.logEvent('dev', msg);
+          }
+        }
         continue;
       }
 
@@ -13612,9 +13955,7 @@ export class GameEngine {
           this.vfx.burst(rivalBuildTarget.x, rivalBuildTarget.y, '#ffaa55', 4, 55, 2.6);
         }
       } else if (canSiegeFort2D || canSiegeFortClassic) {
-        if (rts2d) {
-          aFace.facing = this.enemyCitadelPos.x >= a.x ? 1 : -1;
-        }
+        aFace.facing = rts2d ? (this.enemyCitadelPos.x >= a.x ? 1 : -1) : 1;
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
           a.attackAnim = 0.36;
@@ -14027,9 +14368,7 @@ export class GameEngine {
       const target = this.findEnemyTarget(e, blockLoad);
       if (target) {
         e.blockedByUid = target.unit.uid;
-        if (rts2d) {
-          eFace.facing = target.unit.x >= e.x ? 1 : -1;
-        }
+        eFace.facing = target.unit.x >= e.x ? 1 : -1;
         const cavWaterAtkSpd = e.kind === 'cavalry' && eTerrain === 'water' ? 0.55 : 1;
         e.attackTimer -= dt * cavWaterAtkSpd;
         if (e.attackTimer <= 0) {
@@ -14317,6 +14656,7 @@ export class GameEngine {
           if (isNavalShip) {
             // Waterborne flagship sails straight down its river channel
             e.x -= stepPx;
+            eFace.facing = -1;
           } else {
             // Smart Terrain-Following Steering: smoothly curves around carved cliffs, deep water bays, ravines & mountain crags!
             const steerSpd = Math.max(90, Math.min(132, Math.max(e.speed * speedMult * 1.45, 92)));
