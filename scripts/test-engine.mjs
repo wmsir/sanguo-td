@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Sanguo Frontline TD v3.6.0 — Studio Automated Regression Test Suite
+ * Sanguo Frontline TD v3.6.1 — Studio Automated Regression Test Suite
  *
  * Zero external dependencies beyond Node built-ins + Vite's installed esbuild.
  * Runs headless verification of Save v1->v2 migration, 24 Steam achievements & VDF parity,
@@ -11,7 +11,7 @@
  * limited flying Sky War Kites & anti-air counterplay, 12/12 hero right-to-left facing,
  * unified Hero+Soldier RTS army controls across ALL modes, PC 0.82/1.00 full-cover zoom floor,
  * Territory Granary Cap, Capture-the-Sovereign, asymmetric 3-faction Mandates & Diplomacy,
- * and 24-track per-stage arcade action BGM.
+ * 24-track per-stage arcade action BGM, and Custom Player Sovereign Lord Name persistence/P2P sync.
  */
 
 import assert from 'node:assert/strict';
@@ -206,6 +206,7 @@ function buildEngineBundle() {
     export * from './src/engine/audio.ts';
     export * from './src/engine/rivalAi.ts';
     export * from './src/engine/storage.ts';
+    export { isPeerStateSync, isClientCommand, sanitizePeerLordName } from './src/engine/pvpProtocol.ts';
     export * from './src/i18n/index.ts';
     export * from './src/platform/steamBridge.ts';
     export { GameEngine, FORMATION_PRESETS } from './src/engine/game.ts';
@@ -342,7 +343,7 @@ async function main() {
     }
   }
 
-  console.log('\n=== Sanguo Frontline TD v3.6.0 — Studio Automated Regression Suite ===\n');
+  console.log('\n=== Sanguo Frontline TD v3.6.1 — Studio Automated Regression Suite ===\n');
 
   try {
     const mod = await import(pathToFileURL(tmpBundle).href);
@@ -3080,6 +3081,170 @@ async function main() {
         engine.setPreferredMandate('random');
 
         return '16x28 bridges (destroy/evacuate/sever/repair), Sky-Kites (tech/3-cap/Alt+5/flight/anti-air), 12/12 Hero R->L facing, 3 distinct mandates & diplomacy Win/Coalition/Defeat verified';
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // 15. v3.6.1 Custom Player Sovereign Name, Sanitization, Persistence & P2P Sync
+    // ------------------------------------------------------------------
+    await runCheck(
+      '15. v3.6.1 Custom Player Sovereign Name, Sanitization, Persistence & P2P Sync',
+      () => {
+        // Ensure clean starting state (no saved custom lord name, zh-CN locale)
+        mod.setLocale('zh-CN');
+        mod.saveStore.setPlayerLordName('');
+        assert.equal(mod.saveStore.getPlayerLordName(), '');
+
+        const engine = new mod.GameEngine();
+        engine.setFallbackAccountLordName('');
+
+        // 15a. Default neutral Lord Name (ZH & EN, strictly NOT hardcoded historical ruler)
+        engine.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'hanzhong_basin',
+          devMapSeed: 0x3610
+        });
+        assert.equal(engine.getPlayerLordName(), mod.DEFAULT_PLAYER_LORD_NAME_ZH);
+        assert.equal(engine.getPlayerLordName(), '无双主公');
+        assert.ok(engine.playerSovereign, '15a: playerSovereign must exist in 2D RTS');
+        assert.equal(engine.playerSovereign.name, '无双主公');
+        assert.notEqual(engine.playerSovereign.name, '刘备', '15a: default sovereign must NOT be hardcoded 刘备');
+        assert.equal(engine.factionMandates.player.nameZh, '无双主公（我方）');
+
+        // English default ('Warlord')
+        mod.setLocale('en-US');
+        assert.equal(engine.getPlayerLordName(), mod.DEFAULT_PLAYER_LORD_NAME_EN);
+        assert.equal(engine.getPlayerLordName(), 'Warlord');
+        engine.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'hanzhong_basin',
+          devMapSeed: 0x3610
+        });
+        assert.equal(engine.playerSovereign.name, 'Warlord');
+        assert.equal(engine.factionMandates.player.nameEn, 'Warlord (You)');
+        assert.equal(mod.t('lordName.defaultName'), 'Warlord');
+        assert.ok(mod.t('lordName.savedToast', { name: 'Warlord' }).includes('Warlord'));
+
+        // Switch back to zh-CN
+        mod.setLocale('zh-CN');
+        engine.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'hanzhong_basin',
+          devMapSeed: 0x3610
+        });
+        assert.equal(engine.playerSovereign.name, '无双主公');
+        assert.equal(mod.t('lordName.defaultName'), '无双主公');
+        assert.ok(mod.t('lordName.savedToast', { name: '逍遥侯' }).includes('逍遥侯'));
+
+        // 15b. Fallback account nickname takes effect when no custom name is saved
+        engine.setFallbackAccountLordName('星海将军');
+        assert.equal(engine.getPlayerLordName(), '星海将军');
+        assert.equal(engine.playerSovereign.name, '星海将军');
+        assert.equal(engine.factionMandates.player.nameZh, '星海将军（我方）');
+
+        // Fallback sanitization strips HTML tags cleanly
+        engine.setFallbackAccountLordName('  <b>星海将军</b>  ');
+        assert.equal(engine.getPlayerLordName(), '星海将军');
+
+        // 15c. Custom name HTML sanitization, live Sovereign/Mandate update, persistence & fallback override
+        const sanitized = engine.setPlayerLordName('<b>逍遥侯</b>');
+        assert.equal(sanitized, '逍遥侯');
+        assert.equal(engine.getPlayerLordName(), '逍遥侯');
+        assert.equal(engine.playerLordName, '逍遥侯');
+        assert.equal(engine.playerSovereign.name, '逍遥侯');
+        assert.equal(engine.factionMandates.player.nameZh, '逍遥侯（我方）');
+        assert.equal(engine.factionMandates.player.nameEn, '逍遥侯 (You)');
+        assert.equal(mod.saveStore.getPlayerLordName(), '逍遥侯');
+        assert.equal(mod.saveStore.data.playerLordName, '逍遥侯');
+
+        // Custom name strictly overrides account fallback
+        engine.setFallbackAccountLordName('另一昵称');
+        assert.equal(engine.getPlayerLordName(), '逍遥侯');
+        assert.equal(engine.playerSovereign.name, '逍遥侯');
+
+        // JSON backup export/import round-trip preserves playerLordName
+        const exportedJson = mod.exportSaveJsonFileContent();
+        mod.saveStore.setPlayerLordName('');
+        assert.equal(mod.saveStore.getPlayerLordName(), '');
+        const importRes = mod.importSaveJsonFileContent(exportedJson);
+        assert.equal(importRes.ok, true, '15c: save JSON round-trip must succeed');
+        assert.equal(mod.saveStore.getPlayerLordName(), '逍遥侯', '15c: playerLordName must survive JSON round-trip');
+
+        // 20-char name clamps strictly to <= 12 Unicode code points
+        const raw20 = '一二三四五六七八九十甲乙丙丁戊己庚辛壬癸';
+        assert.equal(Array.from(raw20).length, 20);
+        const clamped = engine.setPlayerLordName(raw20, { silent: true });
+        assert.equal(Array.from(clamped).length, mod.MAX_PLAYER_LORD_NAME_LEN);
+        assert.equal(clamped, '一二三四五六七八九十甲乙');
+        assert.equal(engine.playerSovereign.name, clamped);
+        assert.equal(mod.saveStore.getPlayerLordName(), clamped);
+
+        // Clearing custom name falls back cleanly to account nickname -> default
+        assert.equal(engine.setPlayerLordName('   ', { silent: true }), '另一昵称');
+        assert.equal(mod.saveStore.getPlayerLordName(), '');
+        assert.equal(engine.playerSovereign.name, '另一昵称');
+        engine.setFallbackAccountLordName('');
+        assert.equal(engine.getPlayerLordName(), '无双主公');
+        assert.equal(engine.playerSovereign.name, '无双主公');
+
+        // 15d. P2P Sync: getLocalPeerState().lordName -> receiveRemoteState() -> remote enemySovereign.name
+        engine.setPlayerLordName('逍遥侯', { silent: true });
+        engine.startDevelopmentMode('p2p_host', 'normal', {
+          devMapArchetype: 'hanzhong_basin',
+          devMapSeed: 0x3611
+        });
+        let pushedSync = null;
+        engine.onSyncPvpState = (pkt) => {
+          pushedSync = pkt;
+        };
+        const updatedHostName = engine.setPlayerLordName('沧海霸主', { silent: true });
+        assert.equal(updatedHostName, '沧海霸主');
+        assert.ok(pushedSync, '15d: setPlayerLordName in online PvP must push onSyncPvpState');
+        assert.equal(pushedSync.lordName, '沧海霸主');
+        assert.equal(mod.isPeerStateSync(pushedSync), true);
+
+        const hostSync = engine.getLocalPeerState();
+        assert.equal(hostSync.lordName, '沧海霸主');
+        assert.equal(mod.isPeerStateSync(hostSync), true);
+
+        const guestEngine = new mod.GameEngine();
+        guestEngine.startDevelopmentMode('p2p_guest', 'normal', {
+          devMapArchetype: 'hanzhong_basin',
+          devMapSeed: 0x3611
+        });
+        assert.ok(guestEngine.enemySovereign, '15d: guest enemySovereign must exist');
+        assert.notEqual(guestEngine.enemySovereign.name, '沧海霸主');
+
+        guestEngine.receiveRemoteState(hostSync);
+        assert.equal(
+          guestEngine.enemySovereign.name,
+          '沧海霸主',
+          '15d: receiveRemoteState must update remote enemySovereign.name'
+        );
+        assert.equal(guestEngine.factionMandates.wei.nameZh, '沧海霸主（敌方）');
+        assert.equal(guestEngine.factionMandates.wei.nameEn, '沧海霸主 (Rival)');
+
+        // Dirty incoming P2P lordName is sanitized defensively
+        guestEngine.receiveRemoteState({
+          ...hostSync,
+          lordName: '<b>铁血都督</b>'
+        });
+        assert.equal(guestEngine.enemySovereign.name, '铁血都督');
+        assert.equal(mod.sanitizePeerLordName('<i>南蛮王</i>'), '南蛮王');
+
+        // ClientCommand 'ready' packet lordName validation
+        assert.equal(
+          mod.isClientCommand({ type: 'ready', playerName: '沧海霸主', lordName: '沧海霸主' }),
+          true
+        );
+        assert.equal(
+          mod.isClientCommand({ type: 'ready', lordName: 12345 }),
+          false
+        );
+
+        // Clean up global save/locale state
+        mod.setLocale('zh-CN');
+        engine.setFallbackAccountLordName('');
+        mod.saveStore.setPlayerLordName('');
+
+        return 'default neutral name (无双主公/Warlord != 刘备), account fallback, HTML sanitization, 12-char clamp, saveStore JSON round-trip & P2P enemySovereign sync verified';
       }
     );
   } finally {

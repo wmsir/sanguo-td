@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.6.0)'
+        description: 'Release tag (e.g. v3.6.1)'
         required: false
-        default: 'v3.6.0'
+        default: 'v3.6.1'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -168,7 +168,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -303,7 +303,7 @@ jobs:
           exit 1
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -345,7 +345,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -371,6 +371,12 @@ jobs:
           - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### 👑 v3.6.1 自定义主公名号 × 局内实时更名 × 跨端 P2P 名号互通
+
+          - **👑 自定义玩家主公名号（告别固定刘备）**：
+            - 发展争霸开局面板与「系统设置 / 暂停军帐」内置鎏金 **👑 主公名号** 输入框与 **`🎲` 经典雅号随机骰**（逍遥侯、破虏将军、锦帆游侠、沧海霸主、铁血都督、凌烟阁主等），支持 1–12 字自由定制并持久保存，登录账号自动继承通行证昵称作为默认名号！
+            - 支持 **局内实时更名**：修改后立即同步至战场主公头顶龙旗铭牌、右上角主公状态栏、天命密诏外交面板、军情播报与 **WebRTC P2P 跨端对手视角**！
 
           ### 🦅 v3.6.0 16×28宏大环海大陆 × 断桥修桥河道博弈 × 天工火鸢限量空军 × 非对称天命与三国外交结盟
 

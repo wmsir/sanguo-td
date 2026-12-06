@@ -8232,7 +8232,7 @@ export function drawGuardHoundSprite(
 }
 
 /**
- * Renders a Three Kingdoms Grand Strategy Sovereign (`👑 我方主公` / `👑 敌方主公`, v3.5.0 Capture-the-Sovereign):
+ * Renders a Three Kingdoms Grand Strategy Sovereign (`👑 <customLordName>` / `👑 敌方主公`, v3.6.1 Custom Sovereign Name):
  * - Dignified royal portrait composite (`hero_liubei` for Allied Sovereign, `hero_caocao` for Enemy Sovereign) honoring `facing`
  * - Imperial Dragon Battle Banner (`龙旗`), Golden-Jade / Crimson-Obsidian Royal Canopy Aura (`华盖圣光`),
  *   and protective Guard Barrier Dome when `status === 'guarded'`
@@ -8529,34 +8529,39 @@ export function drawSovereignSprite(
   }
   ctx.restore();
 
-  // 7. Royal Nameplate (`👑 我方主公` / `👑 敌方主公`), Gold-Framed HP Bar & Live Capture Pill!
+  // 7. Royal Custom-Lord Nameplate (`👑 ${sovereign.name}`), Gold-Framed HP Bar & Live Capture Pill!
   const barW = 78;
   const bx = sovereign.x - barW * 0.5;
   const by = Math.max(32, footY - 114);
 
   ctx.save();
-  const titlePrefix = isPlayer
-    ? isEn
-      ? '👑 Allied Lord'
-      : '👑 我方主公'
-    : isEn
-    ? '👑 Enemy Lord'
-    : '👑 敌方主公';
-  const cleanName = sovereign.name && !sovereign.name.includes('主公') ? ` · ${sovereign.name}` : '';
-  const nameLabel = `${titlePrefix}${cleanName}`;
+  const rawName = (sovereign.name ?? '').trim();
+  const displayName =
+    rawName.length > 0
+      ? rawName
+      : isPlayer
+      ? isEn
+        ? 'Warlord'
+        : '无双主公'
+      : isEn
+      ? 'Enemy Lord'
+      : '敌方主公';
+  const nameLabel = `👑 ${displayName}`;
   ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const tw = ctx.measureText(nameLabel).width + 14;
+  const measuredW = ctx.measureText(nameLabel).width;
+  const pillW = Math.max(76, Math.min(204, measuredW + 18));
+  const maxTextW = pillW - 12;
   ctx.fillStyle = isPlayer ? 'rgba(12, 34, 24, 0.92)' : 'rgba(42, 10, 16, 0.92)';
   ctx.beginPath();
-  ctx.roundRect(sovereign.x - tw * 0.5, by - 18, tw, 15.5, 4.5);
+  ctx.roundRect(sovereign.x - pillW * 0.5, by - 19, pillW, 16.5, 4.8);
   ctx.fill();
   ctx.strokeStyle = isUnderAttack ? '#ff5858' : goldCol;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.45;
   ctx.stroke();
   ctx.fillStyle = '#fff3c4';
-  ctx.fillText(nameLabel, sovereign.x, by - 10);
+  ctx.fillText(nameLabel, sovereign.x, by - 10.6, maxTextW);
 
   // Gold-framed Sovereign HP Bar
   ctx.fillStyle = 'rgba(10, 6, 4, 0.94)';

@@ -15,9 +15,9 @@ import { MobileHudManager } from './hud';
 
 assets.preloadAll();
 
-// Register offline PWA Service Worker safely in production with automatic v3.6.0 stale-cache upgrade
+// Register offline PWA Service Worker safely in production with automatic v3.6.1 stale-cache upgrade
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  const SW_RELOAD_TAG = 'v3.6.0';
+  const SW_RELOAD_TAG = 'v3.6.1';
   const hadController = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) return;
@@ -779,7 +779,13 @@ canvas.addEventListener('contextmenu', (ev) => {
 window.addEventListener('keydown', (ev) => {
   if (hud.isTitleVisible() || game.outcome !== 'playing') return;
   const target = ev.target as HTMLElement | null;
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+  if (
+    target &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable)
+  ) {
     return;
   }
   if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'a') {

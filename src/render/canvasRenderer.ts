@@ -4856,7 +4856,7 @@ function drawDynamic2DCitadel(
     : '#ff9ca3';
   const titleLabel = isPlayer
     ? isEn
-      ? `🏯 Han Citadel · T${game.techLevel}`
+      ? `🏯 Your Citadel · T${game.techLevel}`
       : `🏯 我方主城 · T${game.techLevel}`
     : isEn
     ? '🚩 Enemy Base'

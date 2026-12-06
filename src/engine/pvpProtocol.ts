@@ -375,6 +375,8 @@ export type ClientCommand =
   | {
       type: 'ready';
       playerName?: string;
+      /** Optional v3.6.1 custom Sovereign / Lord display name synced at handshake */
+      lordName?: string;
       seed?: number;
       mapTheme?: MapTheme;
       modeVariant?: PvpModeVariant;
@@ -541,6 +543,8 @@ export interface PeerStateSync {
   outcome: 'playing' | 'won' | 'lost';
   elapsedSec: number;
   commanderName: string;
+  /** Optional v3.6.1 custom Sovereign / Lord display name (<=12 code points, sanitized) */
+  lordName?: string;
   /** Optional PvP mode variant ('skirmish' | 'development' | 'siege') */
   modeVariant?: PvpModeVariant;
   /** Optional Development Era (1: 拓荒开垦, 2: 招兵买马, 3: 攻城略地) */
@@ -714,6 +718,19 @@ export function isDiplomaticFactionId(val: unknown): val is DiplomaticFactionId 
   return typeof val === 'string' && VALID_DIPLOMATIC_FACTIONS.has(val);
 }
 
+/** Sanitizes an untrusted P2P Sovereign/Lord name cleanly (<=12 code points, no HTML/control chars). */
+export function sanitizePeerLordName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const stripped = raw
+    .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
+    .replace(/[<>"'`\\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped) return '';
+  return Array.from(stripped).slice(0, 12).join('').trim();
+}
+
 export function isMapTheme(val: unknown): val is MapTheme {
   return typeof val === 'string' && VALID_MAP_THEMES.has(val);
 }
@@ -766,6 +783,8 @@ export function isClientCommand(val: unknown): val is ClientCommand {
       );
     case 'ready':
       return (
+        (obj.lordName === undefined ||
+          (typeof obj.lordName === 'string' && obj.lordName.length <= 32)) &&
         (obj.mapTheme === undefined || isMapTheme(obj.mapTheme)) &&
         (obj.modeVariant === undefined ||
           obj.modeVariant === 'skirmish' ||
@@ -810,6 +829,9 @@ export function isClientCommand(val: unknown): val is ClientCommand {
 export function isPeerStateSync(val: unknown): val is PeerStateSync {
   if (!val || typeof val !== 'object') return false;
   const obj = val as Record<string, unknown>;
+  const validLordName =
+    obj.lordName === undefined ||
+    (typeof obj.lordName === 'string' && obj.lordName.length <= 32);
   const validVariant =
     obj.modeVariant === undefined ||
     obj.modeVariant === 'skirmish' ||
@@ -866,6 +888,7 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     typeof obj.heroCount === 'number' &&
     (obj.techLevel === 1 || obj.techLevel === 2 || obj.techLevel === 3) &&
     (obj.outcome === 'playing' || obj.outcome === 'won' || obj.outcome === 'lost') &&
+    validLordName &&
     validVariant &&
     validEra &&
     validMapTheme &&

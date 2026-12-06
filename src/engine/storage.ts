@@ -115,6 +115,8 @@ export interface SaveData {
   devWins: number;
   trialBestScore: number;
   siegeRecords: Record<string, SiegeScenarioRecord>;
+  /** v3.6.1 Custom player Sovereign / Lord display name (<=12 code points; '' = fallback to default/account nickname) */
+  playerLordName: string;
   updatedAtMs?: number;
 }
 
@@ -180,6 +182,27 @@ const BACKUP_CODE_PREFIX_V2 = 'SGTD2:';
 const SAVE_FILE_FORMAT = 'sanguo-frontline-td-save';
 const MAIN_CAMPAIGN_IDS: readonly string[] = ['hulao', 'bowang', 'changban', 'chibi'];
 const ALL_SLOTS: readonly GearSlot[] = ['weapon', 'armor', 'relic'];
+
+export const DEFAULT_PLAYER_LORD_NAME_ZH = '无双主公';
+export const DEFAULT_PLAYER_LORD_NAME_EN = 'Warlord';
+export const MAX_PLAYER_LORD_NAME_LEN = 12;
+
+/**
+ * Sanitizes a player-entered custom Sovereign/Lord name:
+ * strips HTML/angle brackets & control chars, collapses whitespace, trims,
+ * and clamps cleanly to <= 12 Unicode code points (returns '' when blank).
+ */
+export function sanitizePlayerLordName(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  const stripped = raw
+    .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+    .replace(/[\u0000-\u001F\u007F-\u009F]/g, '')
+    .replace(/[<>"'`\\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped) return '';
+  return Array.from(stripped).slice(0, MAX_PLAYER_LORD_NAME_LEN).join('').trim();
+}
 
 function clamp01(val: unknown, fallback: number): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
@@ -291,6 +314,7 @@ function createDefaultSave(): SaveData {
     devWins: 0,
     trialBestScore: 0,
     siegeRecords: {},
+    playerLordName: '',
     updatedAtMs: Date.now()
   };
 }
@@ -520,6 +544,10 @@ function parseSaveObject(rawObj: unknown): SaveData | null {
     devWins: nonNegInt(parsed.devWins),
     trialBestScore: nonNegInt(parsed.trialBestScore),
     siegeRecords: sanitizeSiegeRecords(parsed.siegeRecords),
+    playerLordName:
+      typeof parsed.playerLordName === 'string'
+        ? sanitizePlayerLordName(parsed.playerLordName)
+        : '',
     updatedAtMs
   };
 }
@@ -692,6 +720,7 @@ function mergeSaveData(target: SaveData, incoming: SaveData): SaveData {
     devWins: Math.max(target.devWins, incoming.devWins),
     trialBestScore: Math.max(target.trialBestScore, incoming.trialBestScore),
     siegeRecords: mergedSiegeRecords,
+    playerLordName: target.playerLordName || incoming.playerLordName || '',
     updatedAtMs: Math.max(target.updatedAtMs ?? 0, incoming.updatedAtMs ?? 0, Date.now())
   };
 }
@@ -1125,6 +1154,20 @@ class SaveStore {
       this.data.autoCollect = clean;
       this.save();
     }
+  }
+
+  getPlayerLordName(): string {
+    return sanitizePlayerLordName(this.data.playerLordName ?? '');
+  }
+
+  setPlayerLordName(raw: string): string {
+    const clean = sanitizePlayerLordName(raw);
+    if (this.data.playerLordName !== clean) {
+      this.data.playerLordName = clean;
+      this.save();
+      this.notifyListeners();
+    }
+    return clean;
   }
 
   isTutorialDone(): boolean {
@@ -1701,6 +1744,14 @@ export function importSaveJsonFileContent(raw: string): SaveFileImportResult {
 
 export function resetActiveProfileSave(): SaveData {
   return saveStore.resetActiveProfileSave();
+}
+
+export function getPlayerLordName(): string {
+  return saveStore.getPlayerLordName();
+}
+
+export function setPlayerLordName(raw: string): string {
+  return saveStore.setPlayerLordName(raw);
 }
 
 export { GEAR_DEFS };

@@ -527,7 +527,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Achievements, Armory, Codex, Settings & Audio -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.6</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.6.1</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill" data-diff="easy">🌿 <span data-i18n="diff.easy">休闲</span></button>
                 <button class="diff-pill active" data-diff="normal">⚔ <span data-i18n="diff.normal">铁血</span> <small>★</small></button>
@@ -630,6 +630,20 @@
                 <button id="btn-dev-seed-reroll" class="dev-seed-btn" data-i18n-title="lobby.devMapReroll" title="随机更换古战图种子号">
                   🎲 <span id="dev-seed-label" data-i18n="lobby.devMapRandom">每局随机</span>
                 </button>
+                <div class="dev-lord-inline">
+                  <label for="input-lord-name-title" class="lord-inline-lbl">👑 <span data-i18n="lordName.label">主公名号</span></label>
+                  <input
+                    id="input-lord-name-title"
+                    class="lord-name-input"
+                    type="text"
+                    maxlength="12"
+                    data-i18n-placeholder="lordName.placeholder"
+                    placeholder="输入自定义主公名号（最多12字）"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button id="btn-lord-name-rand-title" type="button" class="lord-rand-btn" data-i18n-title="lordName.randomBtn" title="随机生成三国雅号">🎲</button>
+                </div>
                 <div class="dev-picker-actions">
                   <button id="btn-dev-showcase-pvp" class="siege-opt-pill">🌐 联机大厅</button>
                   <button id="btn-dev-showcase-launch" class="dev-launch-btn">🌾 立即开局 · 随机古战图</button>
@@ -960,6 +974,20 @@
             <button class="settings-tab" data-stab="save">💾 <span data-i18n="settings.tabSave">存档管理</span></button>
             <button class="settings-tab" data-stab="about">📜 <span data-i18n="settings.tabCredits">制作人员</span></button>
           </div>
+          <div class="lord-name-settings-bar">
+            <label for="input-lord-name-settings" class="lord-settings-lbl">👑 <span data-i18n="lordName.label">主公名号</span></label>
+            <input
+              id="input-lord-name-settings"
+              class="lord-name-input wide"
+              type="text"
+              maxlength="12"
+              data-i18n-placeholder="lordName.placeholder"
+              placeholder="输入自定义主公名号（最多12字）"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="btn-lord-name-rand-settings" type="button" class="lord-rand-btn" data-i18n-title="lordName.randomBtn" title="随机生成三国雅号">🎲</button>
+          </div>
           <div class="settings-body">
             <!-- Tab 1: 4-Channel Commercial Audio Mixer -->
             <div class="settings-panel" data-spanel="audio">
@@ -1079,7 +1107,7 @@
                 <div>· <code>F11 / Alt+Enter</code> 全屏 · <code>N</code> 提前迎战 · <code>U</code> 快捷升阶 · <code>H/J</code> 我营/前线 · <code>E/R</code> 炮火/急援 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
               </div>
               <div class="setting-footer">
-                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.6.0 版本信息</button>
+                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.6.1 版本信息</button>
               </div>
             </div>
           </div>
@@ -1117,13 +1145,13 @@
       <div id="modal-credits" class="modal hidden">
         <div class="modal-card credits-card">
           <div class="modal-head">
-            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.6.0</h2>
+            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.6.1</h2>
             <button id="close-credits" class="btn-close-modal">✕</button>
           </div>
           <div class="credits-body">
             <div class="credits-badge-row">
               <span class="credits-edition-pill" data-i18n="app.edition">Steam 商业典藏版</span>
-              <span class="credits-ver-pill">v3.6.0 Gold Master</span>
+              <span class="credits-ver-pill">v3.6.1 Gold Master</span>
             </div>
             <p class="credits-studio" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</p>
             <p class="credits-tech" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</p>

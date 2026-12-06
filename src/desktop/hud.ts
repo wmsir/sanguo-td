@@ -92,6 +92,28 @@ import {
   TroopQuickActionKind
 } from '../types';
 
+const CLASSIC_LORD_NAMES_ZH = [
+  '逍遥侯',
+  '破虏将军',
+  '锦帆游侠',
+  '卧龙居士',
+  '镇北将军',
+  '沧海霸主',
+  '铁血都督',
+  '凌烟阁主'
+] as const;
+
+const CLASSIC_LORD_NAMES_EN = [
+  'Free Marquis',
+  'Storm Lord',
+  'Jade Corsair',
+  'Dragon Sage',
+  'North Marshal',
+  'Sea Sovereign',
+  'Iron Viceroy',
+  'Cloud Regent'
+] as const;
+
 const ELEMENT_LABELS: Record<string, string> = {
   wind: '风',
   fire: '火',
@@ -325,6 +347,10 @@ export class HudManager {
   private elBtnDevAdvance = document.getElementById('btn-dev-advance') as HTMLButtonElement;
   private elDevMandatePills = document.getElementById('dev-mandate-pills')!;
   private elMpMandatePills = document.getElementById('mp-mandate-pills')!;
+  private elInputLordNameTitle = document.getElementById('input-lord-name-title') as HTMLInputElement;
+  private elBtnLordRandTitle = document.getElementById('btn-lord-name-rand-title') as HTMLButtonElement;
+  private elInputLordNameSettings = document.getElementById('input-lord-name-settings') as HTMLInputElement;
+  private elBtnLordRandSettings = document.getElementById('btn-lord-name-rand-settings') as HTMLButtonElement;
   private elModalDiplomacy = document.getElementById('modal-diplomacy')!;
   private elDiplomacyRuleBanner = document.getElementById('diplomacy-rule-banner')!;
   private elDiplomacyFactionsGrid = document.getElementById('diplomacy-factions-grid')!;
@@ -1545,6 +1571,7 @@ export class HudManager {
     };
     bindMandateBar(this.elDevMandatePills);
     bindMandateBar(this.elMpMandatePills);
+    this.bindLordNameInputs();
     this.elBtnDevAdvance.addEventListener('click', () => {
       sound.unlock();
       this.game.advanceDevelopmentEra();
@@ -2312,6 +2339,7 @@ export class HudManager {
         this.lastBgmLabelKey = '';
         this.lastDiplomacyKey = '';
         this.lastRaidLaneKey = '';
+        this.syncLordNameInputs();
         this.lastSquadKey = '';
         this.lastArtisanKey = '';
         if (!this.elModalAchievements.classList.contains('hidden')) {
@@ -2922,6 +2950,7 @@ export class HudManager {
     });
 
     saveStore.subscribe(() => {
+      this.syncLordNameInputs();
       this.updateTitleRecord();
       this.renderTitleShowcase();
       this.buildCampaignList();
@@ -3070,7 +3099,10 @@ export class HudManager {
   }
 
   private applyAuthStatus(status: AuthStatus): void {
-    this.game.setLocalCommanderName(status.authenticated && status.user ? status.user.name : null);
+    const acctName = status.authenticated && status.user ? status.user.name : '';
+    this.game.setLocalCommanderName(acctName || null);
+    this.game.setFallbackAccountLordName(acctName);
+    this.syncLordNameInputs();
 
     // Strictly hidden when authEnabled === false (0 UI disturbance)
     this.elBtnTitleAccount.classList.toggle('hidden', !status.enabled);
@@ -3647,8 +3679,75 @@ export class HudManager {
       ? `Toggle Audio · Now Playing: ${bgmMeta.label}`
       : `开启或静音古风配乐与音效 · 当前曲目：${bgmMeta.label}`;
     this.elTitleAudio.classList.toggle('muted', sound.isMuted());
+    this.syncLordNameInputs();
     this.syncDifficultyUi();
     this.syncPauseModalUi();
+  }
+
+  private bindLordNameInputs(): void {
+    const commitFromInput = (inp: HTMLInputElement): void => {
+      const nextRaw = inp.value;
+      const prev = this.game.getPlayerLordName();
+      const committed = this.game.setPlayerLordName(nextRaw, {
+        silent: nextRaw.trim() === prev
+      });
+      this.lastSovereignKey = '';
+      this.lastDiplomacyKey = '';
+      this.syncLordNameInputs(true);
+      if (inp.value !== committed) {
+        inp.value = committed;
+      }
+    };
+
+    const wireInput = (inp: HTMLInputElement): void => {
+      inp.addEventListener('keydown', (ev) => {
+        ev.stopPropagation();
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          sound.unlock();
+          commitFromInput(inp);
+          inp.blur();
+          sound.playClick();
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          inp.value = this.game.getPlayerLordName();
+          inp.blur();
+        }
+      });
+      inp.addEventListener('blur', () => {
+        commitFromInput(inp);
+      });
+    };
+
+    const pickRandomLordName = (): void => {
+      sound.unlock();
+      const pool = getLocale() === 'en-US' ? CLASSIC_LORD_NAMES_EN : CLASSIC_LORD_NAMES_ZH;
+      const cur = this.game.getPlayerLordName();
+      const candidates = pool.filter((n) => n !== cur);
+      const chosen = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
+      this.game.setPlayerLordName(chosen);
+      this.lastSovereignKey = '';
+      this.lastDiplomacyKey = '';
+      this.syncLordNameInputs(true);
+      sound.playClick();
+    };
+
+    wireInput(this.elInputLordNameTitle);
+    wireInput(this.elInputLordNameSettings);
+    this.elBtnLordRandTitle.addEventListener('click', pickRandomLordName);
+    this.elBtnLordRandSettings.addEventListener('click', pickRandomLordName);
+    this.syncLordNameInputs(true);
+  }
+
+  private syncLordNameInputs(force = false): void {
+    const effective = this.game.getPlayerLordName();
+    for (const inp of [this.elInputLordNameTitle, this.elInputLordNameSettings]) {
+      if (force || document.activeElement !== inp) {
+        if (inp.value !== effective) {
+          inp.value = effective;
+        }
+      }
+    }
   }
 
   private renderTitleShowcase(): void {
@@ -4546,6 +4645,10 @@ export class HudManager {
     } else if (pSov) {
       const cr = this.game.getCounterReconSnapshot();
       const pHp = Math.max(0, Math.round(pSov.hp));
+      const pHpPct = Math.max(0, Math.min(100, Math.round((pSov.hp / Math.max(1, pSov.maxHp)) * 100)));
+      const pName = pSov.name || this.game.getPlayerLordName();
+      const pNameChars = Array.from(pName);
+      const shortLord = pNameChars.length > 6 ? `${pNameChars.slice(0, 5).join('')}…` : pName;
       const pCapPct =
         pSov.captureProgress > 1
           ? Math.min(100, Math.round(pSov.captureProgress))
@@ -4562,32 +4665,30 @@ export class HudManager {
           ? Math.min(100, Math.round(eSov.captureProgress))
           : Math.min(100, Math.round(eSov.captureProgress * 100))
         : 0;
-      const sovKey = `${pSov.status}|${pHp}|${pCapPct}|${pDanger ? 1 : 0}|${eTargetReady ? eSov!.status : 'ok'}|${eCapPct}|${cr.playerInterceptKills}|${cr.playerHounds}|${cr.watchtowerCount}|${enLoc ? 'en' : 'zh'}`;
+      const sovKey = `${pName}|${pSov.status}|${pHp}|${pCapPct}|${pDanger ? 1 : 0}|${eTargetReady ? eSov!.status : 'ok'}|${eCapPct}|${cr.playerInterceptKills}|${cr.playerHounds}|${cr.watchtowerCount}|${enLoc ? 'en' : 'zh'}`;
       if (sovKey !== this.lastSovereignKey) {
         this.lastSovereignKey = sovKey;
         this.elSovereignStatusRow.classList.remove('hidden');
         this.elBtnSovereignJump.classList.toggle('danger', pDanger);
         if (pSov.status === 'capturing') {
           this.elBtnSovereignJump.textContent = enLoc
-            ? `🚨 Capturing ${pCapPct}%! Rescue`
-            : `🚨 生擒中 ${pCapPct}%! 护驾`;
+            ? `🚨 ${shortLord} ${pCapPct}%!`
+            : `🚨 生擒${pCapPct}%! 护驾`;
           this.elBtnSovereignJump.title = enLoc
-            ? 'Enemy is capturing your Sovereign! Click to jump and press Shift+D to rescue!'
-            : '敌军正在生擒我方主公！点击定位并按 Shift+D 全军火速回援护驾！';
+            ? `Enemy is capturing Sovereign ${pName}! Click to jump and press Shift+D to rescue!`
+            : `敌军正在生擒主公【${pName}】！点击定位并按 Shift+D 全军火速回援护驾！`;
         } else if (pDanger) {
           this.elBtnSovereignJump.textContent = enLoc
-            ? `🚨 Lord Danger! Shift+D`
-            : `🚨 主公遇险! Shift+D护驾`;
+            ? `🚨 ${shortLord} Danger!`
+            : `🚨 ${shortLord}遇险! 护驾`;
           this.elBtnSovereignJump.title = enLoc
-            ? `Your Sovereign (${pHp}/${pSov.maxHp}) is exposed or under attack! Click to jump.`
-            : `我方主公（${pHp}/${pSov.maxHp}）已暴露或遇袭！点击定位并速派兵护驾！`;
+            ? `Sovereign ${pName} (${pHp}/${pSov.maxHp}) is exposed or under attack! Click to jump.`
+            : `我方主公【${pName}】（${pHp}/${pSov.maxHp}）已暴露或遇袭！点击定位并按 Shift+D 护驾！`;
         } else {
-          this.elBtnSovereignJump.textContent = enLoc
-            ? `👑 Lord ${pHp}`
-            : `👑 主公 ${pHp}`;
+          this.elBtnSovereignJump.textContent = `👑 ${shortLord} ${pHpPct}%`;
           this.elBtnSovereignJump.title = enLoc
-            ? `Sovereign ${pSov.name} (${pHp}/${pSov.maxHp}) guarded inside citadel · Click to center camera`
-            : `我方主公【${pSov.name}】（${pHp}/${pSov.maxHp}）由大营守卫 · 点击定位镜头 · 破营擒王即决胜`;
+            ? `Sovereign ${pName} (${pHp}/${pSov.maxHp} · ${pHpPct}%) guarded inside citadel · Click to center camera`
+            : `我方主公【${pName}】（${pHp}/${pSov.maxHp} · ${pHpPct}%）由大营守卫 · 点击定位镜头 · 可在设置中随时更名`;
         }
 
         this.elCounterReconPill.classList.toggle('target-ready', eTargetReady);
@@ -4915,10 +5016,10 @@ export class HudManager {
     const en = getLocale() === 'en-US';
     const g = Math.floor(this.game.grain);
     const coins = Math.floor(this.game.getAvailableCoins());
-    const sig = `${en ? 'en' : 'zh'}|${g >= DIPLOMACY_CONFIG.giftGrain ? 1 : 0}|${coins >= DIPLOMACY_CONFIG.truceCoins ? 1 : 0}|${factions
+    const sig = `${en ? 'en' : 'zh'}|${this.game.getPlayerLordName()}|${g >= DIPLOMACY_CONFIG.giftGrain ? 1 : 0}|${coins >= DIPLOMACY_CONFIG.truceCoins ? 1 : 0}|${factions
       .map(
         (f) =>
-          `${f.factionId}:${f.mandate}:${Math.floor(f.currentValue)}/${f.targetValue}:${f.population}/${f.popCap}:${f.strongholds}:${Math.floor(f.peaceSeconds)}:${f.relation}:${Math.round(f.goodwill)}:${Math.ceil(f.truceTimer)}:${f.completed ? 1 : 0}`
+          `${f.factionId}:${f.nameZh}:${f.nameEn}:${f.mandate}:${Math.floor(f.currentValue)}/${f.targetValue}:${Math.floor(f.population)}/${Math.floor(f.popCap)}:${f.strongholds}:${Math.floor(f.peaceSeconds)}:${f.relation}:${Math.round(f.goodwill)}:${Math.ceil(f.truceTimer)}:${f.completed ? 1 : 0}`
       )
       .join('|')}`;
     if (!force && sig === this.lastDiplomacyKey) return;
@@ -4961,7 +5062,7 @@ export class HudManager {
         <div class="diplo-card-head">
           <div class="diplo-faction-title">
             <span class="diplo-dot" style="background:${f.color}"></span>
-            <b>${en ? f.nameEn : f.nameZh}</b>
+            <b class="diplo-faction-name"></b>
           </div>
           <span class="diplo-rel-badge rel-${isPlayer ? 'player' : f.relation}">${relLabel}</span>
         </div>
@@ -4979,6 +5080,10 @@ export class HudManager {
           <span>🕊 ${en ? 'Peace' : '和平'} <b>${Math.floor(f.peaceSeconds)}s</b></span>
         </div>
       `;
+      const nameEl = card.querySelector('.diplo-faction-name');
+      if (nameEl) {
+        nameEl.textContent = isPlayer ? this.game.getPlayerLordName() : en ? f.nameEn : f.nameZh;
+      }
 
       if (!isPlayer) {
         const targetId = f.factionId as Exclude<DiplomaticFactionId, 'player'>;

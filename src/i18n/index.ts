@@ -284,6 +284,13 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'diplomacy.factionPlayer': '汉室义军',
     'diplomacy.population': '人口 {pop}/{cap}',
 
+    // v3.6.1 Custom Player Sovereign / Lord Name
+    'lordName.label': '主公名号',
+    'lordName.placeholder': '输入自定义主公名号（最多12字）',
+    'lordName.savedToast': '👑 主公名号已更新为【{name}】！',
+    'lordName.defaultName': '无双主公',
+    'lordName.randomBtn': '🎲 随机封号',
+
     // Error Recovery Overlay
     'error.title': '战场引擎遇到意外中断',
     'error.desc': '您的存档与战功已安全保护，可尝试安全恢复或重新载入战局。',
@@ -574,6 +581,13 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'diplomacy.factionWu': 'Wu Vanguard',
     'diplomacy.factionPlayer': 'Allied Realm',
     'diplomacy.population': 'Pop {pop}/{cap}',
+
+    // v3.6.1 Custom Player Sovereign / Lord Name
+    'lordName.label': 'Lord Name',
+    'lordName.placeholder': 'Enter custom lord name (max 12 chars)',
+    'lordName.savedToast': '👑 Sovereign name updated to [{name}]!',
+    'lordName.defaultName': 'Warlord',
+    'lordName.randomBtn': '🎲 Random Title',
 
     // Error Recovery Overlay
     'error.title': 'Battle Engine Interrupted',

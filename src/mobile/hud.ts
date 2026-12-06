@@ -85,6 +85,28 @@ import {
 const MOBILE_PREFS_KEY = 'sanguo_td_mobile_prefs_v2';
 const ALL_GEAR_SLOTS: readonly GearSlot[] = ['weapon', 'armor', 'relic'];
 const ERA_ROMAN = ['', 'Ⅰ 拓荒开垦', 'Ⅱ 招兵买马', 'Ⅲ 攻城略地'] as const;
+const RANDOM_LORD_TITLES_ZH = [
+  '逍遥侯',
+  '破虏将军',
+  '锦帆游侠',
+  '卧龙居士',
+  '镇北将军',
+  '沧海霸主',
+  '铁血都督',
+  '凌烟阁主',
+  '平西大将',
+  '凤雏先生'
+] as const;
+const RANDOM_LORD_TITLES_EN = [
+  'Sky Lord',
+  'Iron Duke',
+  'Jade Warden',
+  'Storm General',
+  'Sea Hegemon',
+  'Dragon Sage',
+  'North Marshal',
+  'Phoenix Lord'
+] as const;
 
 const MAP_THUMB_FILES: Record<MapTheme, string> = {
   loess_pass: 'assets/map/battlefield_base.jpg',
@@ -415,6 +437,11 @@ export class MobileHudManager {
   private elDevMapChips = document.getElementById('dev-map-chips')!;
   private elDevMandateLabel = document.getElementById('dev-mandate-label')!;
   private elDevMandateChips = document.getElementById('dev-mandate-chips')!;
+  private elInputLordNameTitle = document.getElementById('input-lord-name-title') as HTMLInputElement;
+  private elBtnLordNameRandTitle = document.getElementById('btn-lord-name-rand-title') as HTMLButtonElement;
+  private elInputLordNamePause = document.getElementById('input-lord-name-pause') as HTMLInputElement;
+  private elBtnLordNameRandPause = document.getElementById('btn-lord-name-rand-pause') as HTMLButtonElement;
+  private elBtnLordNameSavePause = document.getElementById('btn-lord-name-save-pause') as HTMLButtonElement;
   private selectedMandateOption: MandatePickerOption = 'random';
   private elTitleMapStrip = document.getElementById('title-map-strip')!;
   private elTitleTerrainTip = document.getElementById('title-terrain-tip')!;
@@ -580,6 +607,7 @@ export class MobileHudManager {
     this.syncArmorySummaryBadges();
     this.syncAchievementsBadge();
     this.syncAccountUi(fwptAuth.getStatus());
+    this.syncLordNameInputs();
     this.syncSystemPause();
 
     onLocaleChange(() => {
@@ -588,6 +616,7 @@ export class MobileHudManager {
       this.syncAchievementsBadge();
       this.buildDevMapPicker();
       this.buildDevMandatePicker();
+      this.syncLordNameInputs();
       this.lastDevEraKey = '';
       this.lastReconStatusKey = '__dirty__';
       this.lastMobileArmyKey = '__dirty__';
@@ -1213,6 +1242,7 @@ export class MobileHudManager {
     this.syncArmorySummaryBadges();
     this.syncAchievementsBadge();
     this.syncAccountProgressSummary();
+    this.syncLordNameInputs();
     if (!this.elModalArmory.classList.contains('hidden')) {
       this.renderArmory();
     }
@@ -1273,7 +1303,43 @@ export class MobileHudManager {
     this.syncSystemPause();
   }
 
+  private syncLordNameInputs(): void {
+    const effective = this.game.getPlayerLordName();
+    const ph = t('lordName.placeholder');
+    const randTip = t('lordName.randomBtn');
+    for (const inp of [this.elInputLordNameTitle, this.elInputLordNamePause]) {
+      if (document.activeElement !== inp) {
+        inp.value = effective;
+      }
+      inp.placeholder = ph;
+    }
+    this.elBtnLordNameRandTitle.title = randTip;
+    this.elBtnLordNameRandPause.title = randTip;
+  }
+
+  private pickRandomLordTitle(): string {
+    const pool = getLocale() === 'en-US' ? RANDOM_LORD_TITLES_EN : RANDOM_LORD_TITLES_ZH;
+    const cur = this.game.getPlayerLordName();
+    const choices = pool.filter((x) => x !== cur);
+    const list = choices.length > 0 ? choices : pool;
+    return list[Math.floor(Math.random() * list.length)];
+  }
+
+  private applyCustomLordName(raw: string, silent = false): void {
+    this.game.setPlayerLordName(raw, { silent });
+    this.syncLordNameInputs();
+    this.lastReconStatusKey = '__dirty__';
+    this.lastDevEraKey = '';
+    if (!this.elModalDiplomacy.classList.contains('hidden')) {
+      this.renderDiplomacyModal();
+    }
+  }
+
   private syncAccountUi(status: AuthStatus): void {
+    const loggedInNickname = status.authenticated && status.user?.name ? status.user.name : '';
+    this.game.setFallbackAccountLordName(loggedInNickname);
+    this.syncLordNameInputs();
+    this.lastReconStatusKey = '__dirty__';
     if (!status.enabled) {
       this.elBtnTitleAccount.classList.add('hidden');
       this.elModalAccount.classList.add('hidden');
@@ -2160,6 +2226,40 @@ export class MobileHudManager {
         this.spyIntelDismissedAt = -1;
       }
     });
+    // v3.6.1 Editable Custom Sovereign Name Inputs (Title Screen Dev Setup + Mid-Battle Pause/Settings)
+    const bindLordNameInput = (inp: HTMLInputElement, randBtn: HTMLButtonElement): void => {
+      const commit = (): void => {
+        const trimmed = inp.value.trim();
+        if (trimmed === this.game.getPlayerLordName()) return;
+        this.applyCustomLordName(trimmed, false);
+        sound.sfxUiClick();
+      };
+      inp.addEventListener('keydown', (ev) => {
+        ev.stopPropagation();
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          commit();
+          inp.blur();
+        }
+      });
+      inp.addEventListener('blur', () => commit());
+      randBtn.addEventListener('click', () => {
+        sound.unlock();
+        const nextTitle = this.pickRandomLordTitle();
+        inp.value = nextTitle;
+        this.applyCustomLordName(nextTitle, false);
+        sound.sfxUiClick();
+      });
+    };
+    bindLordNameInput(this.elInputLordNameTitle, this.elBtnLordNameRandTitle);
+    bindLordNameInput(this.elInputLordNamePause, this.elBtnLordNameRandPause);
+    this.elBtnLordNameSavePause.addEventListener('click', () => {
+      sound.unlock();
+      this.applyCustomLordName(this.elInputLordNamePause.value, false);
+      this.elInputLordNamePause.blur();
+      sound.sfxUiClick();
+    });
+
     this.elBtnDevHound.addEventListener('click', () => {
       sound.unlock();
       if (this.game.deployPlayerHound()) {
@@ -3249,6 +3349,7 @@ export class MobileHudManager {
     this.elPausePrimaryRow.classList.toggle('hidden', this.isTitleVisible());
     this.lastPauseBgmKey = '';
     this.syncNowPlayingBgmUi();
+    this.syncLordNameInputs();
     this.syncSettingsUi();
     this.elModalPause.classList.remove('hidden');
     this.syncSystemPause();
@@ -4285,7 +4386,7 @@ export class MobileHudManager {
       musterSec,
       graceSec > 0 ? graceSec : 0,
       raidLocked ? 1 : 0,
-      pSov ? `${pSov.status}:${pHpPct}:${pCapPct}:${pDanger ? 1 : 0}` : 'none',
+      pSov ? `${pSov.name}:${pSov.status}:${pHpPct}:${pCapPct}:${pDanger ? 1 : 0}` : 'none',
       eVuln ? `${eSov?.status}:${eCapPct}` : '0',
       cr.playerInterceptKills,
       cr.playerHounds,
@@ -4352,13 +4453,18 @@ export class MobileHudManager {
           ? 'Enemy Sovereign vulnerable! Tap to locate & capture for Victory!'
           : '敌方主公已暴露！点击定位并率军生擒获胜！';
       } else {
+        const fullLord = pSov.name || this.game.getPlayerLordName();
         this.elBtnSovereignStatus.className = 'sovereign-status-pill safe';
-        this.elBtnSovereignStatus.innerHTML = isEn
-          ? `👑<span class="sov-lbl">King</span>${pHpPct}%`
-          : `👑<span class="sov-lbl">主公</span>${pHpPct}%`;
+        this.elBtnSovereignStatus.textContent = '';
+        this.elBtnSovereignStatus.append('👑');
+        const lblSpan = document.createElement('span');
+        lblSpan.className = 'sov-lbl';
+        lblSpan.textContent = fullLord;
+        this.elBtnSovereignStatus.appendChild(lblSpan);
+        this.elBtnSovereignStatus.append(`${pHpPct}%`);
         this.elBtnSovereignStatus.title = isEn
-          ? `Our Sovereign (${pSov.name}): ${pHpPct}% HP — Tap to locate`
-          : `我方主公【${pSov.name}】生命 ${pHpPct}%（点击定位主公）`;
+          ? `Our Sovereign (${fullLord}): ${pHpPct}% HP — Tap to locate`
+          : `我方主公【${fullLord}】生命 ${pHpPct}%（点击定位主公）`;
       }
     } else {
       this.elBtnSovereignStatus.classList.add('hidden');
@@ -4792,7 +4898,7 @@ export class MobileHudManager {
       card.className = `dip-faction-card faction-${fm.factionId}${fm.relation === 'allied' ? ' allied' : ''}`;
       card.innerHTML = `
         <div class="dfc-head">
-          <span class="dfc-name" style="color:${fm.color}">${isEn ? fm.nameEn : fm.nameZh}</span>
+          <span class="dfc-name" style="color:${fm.color}"></span>
           <span class="dfc-rel ${isPlayer ? 'rel-self' : rm.cls}">${isPlayer ? (isEn ? '★You' : '★我方') : isEn ? rm.en : rm.zh}</span>
         </div>
         <div class="dfc-mandate">
@@ -4801,11 +4907,19 @@ export class MobileHudManager {
         </div>
         <div class="dfc-track"><div class="dfc-fill" style="width:${pct}%;background:${def.color}"></div></div>
         <div class="dfc-stats">
-          <span>🏘${fm.population}/${fm.popCap}</span>
+          <span>🏘${Math.floor(fm.population)}/${Math.floor(fm.popCap)}</span>
           <span>🏯${fm.strongholds}</span>
           <span>🕊${Math.floor(fm.peaceSeconds)}s</span>
         </div>
       `;
+      const nameEl = card.querySelector('.dfc-name');
+      if (nameEl) {
+        nameEl.textContent = isPlayer
+          ? this.game.getPlayerLordName()
+          : isEn
+            ? fm.nameEn
+            : fm.nameZh;
+      }
 
       if (isPlayer) {
         const tip = document.createElement('div');

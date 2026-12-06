@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v3.6 — 16×28史诗山海大桥攻防、天工火鸢空战、非对称天命任务与三国外交合纵连横。"
+      content="烽火三国：阵防奇谋 手游触控版 v3.6.1 — 自定义主公名号、16×28史诗山海大桥攻防、天工火鸢空战与三国外交合纵连横。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -432,7 +432,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Achievements + Armory + Codex + Settings + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v3.6</span>
+              <span class="mobile-badge">📱 手游 v3.6.1</span>
               <h1 class="title-logo" data-i18n="app.title">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -506,6 +506,19 @@
               <div id="dev-mandate-picker" class="dev-mandate-picker">
                 <span id="dev-mandate-label" class="dmp-mandate-label">📜天命</span>
                 <div id="dev-mandate-chips" class="dev-mandate-chips" role="radiogroup" aria-label="本局天命任务偏好"></div>
+              </div>
+              <div id="dev-lord-name-row" class="dev-lord-name-row">
+                <label for="input-lord-name-title" class="lord-name-lbl">👑 <span data-i18n="lordName.label">主公名号</span></label>
+                <input
+                  id="input-lord-name-title"
+                  class="lord-name-input"
+                  type="text"
+                  maxlength="12"
+                  autocomplete="nickname"
+                  spellcheck="false"
+                  placeholder="输入自定义主公名号（最多12字）"
+                />
+                <button id="btn-lord-name-rand-title" class="lord-rand-btn" type="button" title="随机封号" aria-label="随机主公名号">🎲</button>
               </div>
             </div>
             <div id="title-map-strip" class="map-theme-strip visual-maps" role="radiogroup" aria-label="河山地图主题"></div>
@@ -756,6 +769,22 @@
               <span id="pause-bgm-meta" class="pause-bgm-meta">152 BPM</span>
             </div>
 
+            <!-- v3.6.1 Live Custom Sovereign Name Bar (Rename Mid-Battle!) -->
+            <div class="pause-lord-bar">
+              <label for="input-lord-name-pause" class="lord-name-lbl">👑 <span data-i18n="lordName.label">主公名号</span></label>
+              <input
+                id="input-lord-name-pause"
+                class="lord-name-input"
+                type="text"
+                maxlength="12"
+                autocomplete="nickname"
+                spellcheck="false"
+                placeholder="输入自定义主公名号（最多12字）"
+              />
+              <button id="btn-lord-name-rand-pause" class="lord-rand-btn" type="button" title="随机封号" aria-label="随机主公名号">🎲</button>
+              <button id="btn-lord-name-save-pause" class="lord-save-btn" type="button" aria-label="保存主公名号">✓</button>
+            </div>
+
             <!-- Quick War-Room Navigation -->
             <div class="settings-nav-row settings-nav-5">
               <button id="btn-pause-achievements" class="btn-gold-outline nav-action-btn" type="button">🏆 <span data-i18n="pause.achievements">功勋成就</span></button>
@@ -856,7 +885,7 @@
               <div id="settings-about-card" class="settings-about-card">
                 <div class="about-top">
                   <strong data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</strong>
-                  <span class="about-ver-pill">v3.6.0 · Gold Master</span>
+                  <span class="about-ver-pill">v3.6.1 · Gold Master</span>
                 </div>
                 <div class="about-meta" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</div>
                 <div class="about-meta" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</div>

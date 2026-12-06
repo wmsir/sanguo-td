@@ -117,7 +117,7 @@ import {
   VoidTerrainKind,
   WaveDef
 } from '../types';
-import { t } from '../i18n';
+import { getLocale, t } from '../i18n';
 import { sound } from './audio';
 import {
   assignDistinctMandates,
@@ -167,13 +167,17 @@ import {
   PvpEmoteId,
   PvpMode,
   RAID_DEFS,
-  RaidUnitId
+  RaidUnitId,
+  sanitizePeerLordName
 } from './pvpProtocol';
 import {
   BattleLootSummary,
+  DEFAULT_PLAYER_LORD_NAME_EN,
+  DEFAULT_PLAYER_LORD_NAME_ZH,
   evaluateSaveAchievements,
   getDisplaySettings,
   recordCareerStat,
+  sanitizePlayerLordName,
   saveDisplaySettings,
   saveStore,
   unlockAchievement
@@ -699,7 +703,9 @@ export class GameEngine {
   private enemyCitadelBreachAnnounced = false;
   private playerCitadelBreachAnnounced = false;
 
-  // v3.6.0 Grand Strategy: Destructible/Repairable Bridges, Flying War Kites & Asymmetric Mandates / Diplomacy
+  // v3.6.0 / v3.6.1 Grand Strategy: Custom Player Lord Name, Destructible Bridges, Flying War Kites & Mandates / Diplomacy
+  private fallbackAccountLordName = '';
+  playerLordName: string = this.resolveEffectivePlayerLordName();
   bridges: BridgeInstance[] = [];
   selectedMandateOption: MandatePickerOption = 'random';
   factionMandates: Record<DiplomaticFactionId, FactionMandateState> = this.createInitialFactionMandates('random', 1);
@@ -2796,7 +2802,7 @@ export class GameEngine {
     this.vfx.addWave(home.x, home.y, 92, '#4ee09c', 0.42);
     this.showToast(
       this.isRts2DMap() && this.playerSovereign
-        ? `🏯 大军火速回防护驾主公（${total}单位）！`
+        ? `🏯 大军火速回防护驾主公【${this.getPlayerLordName()}】（${total}单位）！`
         : `🏯 大军紧急回援主城（${total}单位）护卫大本营！`,
       2.4
     );
@@ -8617,7 +8623,8 @@ export class GameEngine {
       if (mode === 'pvp_host') {
         this.onSendPvpCommand?.({
           type: 'ready',
-          playerName: this.localCommanderName || '房主统帅',
+          playerName: this.localCommanderName || this.getPlayerLordName(),
+          lordName: this.getPlayerLordName(),
           modeVariant: 'development',
           mapTheme: genMap.mapTheme,
           devMapArchetype: genMap.archetype,
@@ -9319,7 +9326,9 @@ export class GameEngine {
       elapsedSec: Number(this.elapsedTotal.toFixed(1)),
       commanderName:
         this.localCommanderName ||
+        this.getPlayerLordName() ||
         (this.pvpMode === 'pvp_host' ? '房主统帅' : this.pvpMode === 'pvp_guest' ? '挑战统帅' : '汉军统帅'),
+      lordName: this.getPlayerLordName(),
       modeVariant:
         this.gameMode === 'siege'
           ? 'siege'
@@ -9370,6 +9379,68 @@ export class GameEngine {
   setLocalCommanderName(name: string | null): void {
     const cleaned = typeof name === 'string' ? name.trim().slice(0, 16) : '';
     this.localCommanderName = cleaned.length > 0 ? cleaned : null;
+  }
+
+  // ==================== v3.6.1 Custom Player Sovereign Lord Name (`主公名号`) ====================
+
+  private resolveDefaultPlayerLordName(): string {
+    return getLocale() === 'en-US' ? DEFAULT_PLAYER_LORD_NAME_EN : DEFAULT_PLAYER_LORD_NAME_ZH;
+  }
+
+  private resolveEffectivePlayerLordName(): string {
+    const saved = sanitizePlayerLordName(saveStore.getPlayerLordName());
+    if (saved) return saved;
+    if (this.fallbackAccountLordName) return this.fallbackAccountLordName;
+    return this.resolveDefaultPlayerLordName();
+  }
+
+  private syncPlayerLordNameToActiveMatch(): void {
+    this.playerLordName = this.resolveEffectivePlayerLordName();
+    if (this.playerSovereign) {
+      this.playerSovereign.name = this.playerLordName;
+    }
+    if (this.factionMandates?.player) {
+      this.factionMandates.player.nameZh = `${this.playerLordName}（我方）`;
+      this.factionMandates.player.nameEn = `${this.playerLordName} (You)`;
+    }
+  }
+
+  private applyRemoteLordName(rawName: unknown): void {
+    const remoteLord = sanitizePeerLordName(rawName);
+    if (!remoteLord) return;
+    if (this.enemySovereign) {
+      this.enemySovereign.name = remoteLord;
+    }
+    if (this.factionMandates?.wei && isOnlinePvpMode(this.pvpMode)) {
+      this.factionMandates.wei.nameZh = `${remoteLord}（敌方）`;
+      this.factionMandates.wei.nameEn = `${remoteLord} (Rival)`;
+    }
+  }
+
+  getPlayerLordName(): string {
+    this.playerLordName = this.resolveEffectivePlayerLordName();
+    return this.playerLordName;
+  }
+
+  setPlayerLordName(raw: string, opts?: { silent?: boolean }): string {
+    saveStore.setPlayerLordName(raw);
+    this.syncPlayerLordNameToActiveMatch();
+    if (!opts?.silent) {
+      this.showToast(t('lordName.savedToast', { name: this.playerLordName }), 2.6);
+    }
+    this.onModalStateChange?.();
+    if (isOnlinePvpMode(this.pvpMode)) {
+      this.onSyncPvpState?.(this.getLocalPeerState());
+    }
+    return this.playerLordName;
+  }
+
+  setFallbackAccountLordName(raw: string): void {
+    this.fallbackAccountLordName = sanitizePlayerLordName(raw);
+    if (!sanitizePlayerLordName(saveStore.getPlayerLordName())) {
+      this.syncPlayerLordNameToActiveMatch();
+      this.onModalStateChange?.();
+    }
   }
 
   setPvpRaidLane(row: number): void {
@@ -9613,6 +9684,13 @@ export class GameEngine {
         if (cmd.playerName) {
           this.rivalState = { ...this.rivalState, commanderName: cmd.playerName };
         }
+        if (cmd.lordName) {
+          const cleanPeerLord = sanitizePeerLordName(cmd.lordName);
+          if (cleanPeerLord) {
+            this.rivalState = { ...this.rivalState, lordName: cleanPeerLord };
+            this.applyRemoteLordName(cleanPeerLord);
+          }
+        }
         // Guest adopts Host's selected mapTheme and modeVariant seamlessly on handshake!
         if (this.pvpMode === 'pvp_guest') {
           const hostTheme = isMapTheme(cmd.mapTheme) ? cmd.mapTheme : undefined;
@@ -9739,6 +9817,9 @@ export class GameEngine {
   receiveRemoteState(sync: PeerStateSync): void {
     if (!isPvpMode(this.pvpMode)) return;
     this.rivalState = sync;
+    if (sync.lordName) {
+      this.applyRemoteLordName(sync.lordName);
+    }
     if (this.isRts2DMap() && sync.mandate) {
       const wei = this.factionMandates.wei;
       wei.mandate = sync.mandate;
@@ -12432,10 +12513,13 @@ export class GameEngine {
     }
     const pPos = this.computeSovereignPavilionPos(this.playerCitadelPos);
     const ePos = this.computeSovereignPavilionPos(this.enemyCitadelPos);
-    const playerName =
-      this.localCommanderName && !this.localCommanderName.includes('主公')
-        ? this.localCommanderName
-        : '刘备';
+    const playerName = this.getPlayerLordName();
+    const isEn = getLocale() === 'en-US';
+    const remotePeerLord = isOnlinePvpMode(this.pvpMode)
+      ? sanitizePeerLordName(this.rivalState?.lordName) ||
+        sanitizePeerLordName(this.rivalState?.commanderName)
+      : '';
+    const enemyName = remotePeerLord || (isEn ? 'Enemy Lord' : '敌方主公');
     this.playerSovereign = {
       uid: this.nextUid++,
       side: 'player',
@@ -12457,7 +12541,7 @@ export class GameEngine {
     this.enemySovereign = {
       uid: this.nextUid++,
       side: 'enemy',
-      name: '曹操',
+      name: enemyName,
       x: ePos.x,
       y: ePos.y,
       homeX: ePos.x,
@@ -12472,6 +12556,10 @@ export class GameEngine {
       hitFlash: 0,
       attackTimer: 0
     };
+    this.syncPlayerLordNameToActiveMatch();
+    if (remotePeerLord) {
+      this.applyRemoteLordName(remotePeerLord);
+    }
   }
 
   private triggerPlayerSovereignAlarm(msg: string): void {
@@ -12486,7 +12574,7 @@ export class GameEngine {
         this.playerSovereign.x,
         this.playerSovereign.y,
         '#ff4757',
-        '主公遇险 · 按Shift+D护驾!',
+        `主公【${this.getPlayerLordName()}】遇险 · 按Shift+D护驾!`,
         5.5
       );
     }
@@ -12523,12 +12611,13 @@ export class GameEngine {
     this.playerSovereign.underAttackTimer = Math.max(this.playerSovereign.underAttackTimer, 4.0);
     if (!this.playerCitadelBreachAnnounced) {
       this.playerCitadelBreachAnnounced = true;
-      this.triggerPlayerSovereignAlarm('🚨 我方主城告破！主公陷入【受困待擒】，全军按 Shift+D 火速回援护驾！');
+      const lordName = this.getPlayerLordName();
+      this.triggerPlayerSovereignAlarm(`🚨 我方主城告破！主公【${lordName}】陷入【受困待擒】，全军按 Shift+D 火速回援护驾！`);
       this.vfx.triggerShake(7, 0.34);
       this.vfx.addWave(this.playerSovereign.x, this.playerSovereign.y, 135, '#ff4757', 0.55);
       this.vfx.showBanner(
-        '🚨 主城告破 · 主公受困！',
-        '主公已失去护城屏障！全军速按 Shift+D 回援护驾，绝不可令主公被俘！',
+        `🚨 主城告破 · 主公【${lordName}】受困！`,
+        `主公【${lordName}】已失去护城屏障！全军速按 Shift+D 回援护驾，绝不可令主公被俘！`,
         '#ff595e',
         3.6
       );
@@ -12584,7 +12673,8 @@ export class GameEngine {
       );
       this.vfx.burst(sov.x, sov.y - 12, '#ffd166', 5, 72, 3.0);
     } else {
-      this.triggerPlayerSovereignAlarm('🚨 主公遇险！全军按 Shift+D 火速回援护驾！');
+      const lordName = this.getPlayerLordName();
+      this.triggerPlayerSovereignAlarm(`🚨 主公【${lordName}】遇险！全军按 Shift+D 火速回援护驾！`);
       this.vfx.addText(
         sov.x + (Math.random() - 0.5) * 18,
         sov.y - 44,
@@ -12599,10 +12689,10 @@ export class GameEngine {
       const vulnStatus: SovereignStatus = 'vulnerable';
       sov.status = vulnStatus;
       if (!isPlayer) {
-        this.showToast('👑 敌方主公护卫溃散陷入【受困待擒】！进逼 145px 内即可生擒决胜！', 3.4);
-        this.logEvent('boss', '👑 敌方主公陷入【受困待擒】，速派大军生擒！');
+        this.showToast(`👑 【${sov.name}】护卫溃散陷入【受困待擒】！进逼 145px 内即可生擒决胜！`, 3.4);
+        this.logEvent('boss', `👑 【${sov.name}】陷入【受困待擒】，速派大军生擒！`);
       } else {
-        this.triggerPlayerSovereignAlarm('🚨 我方主公血危受困！全军按 Shift+D 火速回援护驾！');
+        this.triggerPlayerSovereignAlarm(`🚨 主公【${this.getPlayerLordName()}】血危受困！全军按 Shift+D 火速回援护驾！`);
       }
     }
 
@@ -12618,6 +12708,7 @@ export class GameEngine {
     sov.captureProgress = 1;
     sov.hp = 0;
     sound.setDangerOverdrive(false);
+    const lordName = this.getPlayerLordName();
     if (sov.side === 'enemy') {
       if (this.factionMandates.player.mandate === 'sovereign_hunt') {
         this.factionMandates.player.currentValue = 1;
@@ -12627,8 +12718,9 @@ export class GameEngine {
       this.vfx.addWave(sov.x, sov.y, 185, '#ffd166', 0.65);
       this.vfx.burst(sov.x, sov.y, '#ffe066', 32, 175, 4.8);
       sound.playSovereignCaptured(true);
-      this.logEvent('boss', '🏆 活捉敌方主公 · 擒贼擒王大捷！');
-      this.winGame('🏆 活捉敌方主公 · 擒贼擒王大捷！');
+      const winMsg = `🏆 主公【${lordName}】活捉【${sov.name}】 · 擒贼擒王大捷！`;
+      this.logEvent('boss', winMsg);
+      this.winGame(winMsg);
     } else {
       if (this.factionMandates.wei.mandate === 'sovereign_hunt') {
         this.factionMandates.wei.currentValue = 1;
@@ -12638,8 +12730,9 @@ export class GameEngine {
       this.vfx.addWave(sov.x, sov.y, 185, '#ff4757', 0.65);
       this.vfx.burst(sov.x, sov.y, '#ff595e', 32, 175, 4.8);
       sound.playSovereignCaptured(false);
-      this.logEvent('boss', '💀 我方主公被俘 · 军心溃散败北！');
-      this.loseGame('💀 我方主公被俘 · 军心溃散败北！');
+      const loseMsg = `💀 主公【${lordName}】被俘 · 军心溃散败北！`;
+      this.logEvent('boss', loseMsg);
+      this.loseGame(loseMsg);
     }
   }
 
@@ -12807,7 +12900,7 @@ export class GameEngine {
             (defenderCount > 0 ? 0.65 : 1.0);
           sov.captureProgress = Math.min(1, sov.captureProgress + 0.28 * speedFactor * dt);
           if (isPlayer) {
-            this.triggerPlayerSovereignAlarm('🚨 敌军正在活捉我方主公！全军按 Shift+D 火速回援护驾！');
+            this.triggerPlayerSovereignAlarm(`🚨 敌军正在活捉主公【${this.getPlayerLordName()}】！全军按 Shift+D 火速回援护驾！`);
           }
           if (sov.captureProgress >= 1) {
             this.completeSovereignCapture(sov);
@@ -12837,11 +12930,12 @@ export class GameEngine {
     const assigned = assignDistinctMandates(playerChoice, seed);
     const basePop = computeFactionPopulation({});
     const baseCap = computeFactionPopCap(0, 0);
+    const lordName = this.getPlayerLordName();
     return {
       player: {
         factionId: 'player',
-        nameZh: '汉军（我方）',
-        nameEn: 'Han (You)',
+        nameZh: `${lordName}（我方）`,
+        nameEn: `${lordName} (You)`,
         color: '#4ea8de',
         mandate: assigned.player,
         currentValue: 0,
@@ -12902,8 +12996,16 @@ export class GameEngine {
   }
 
   private formatMandateSnapshot(f: FactionMandateState): FactionMandateState {
+    const dynamicPlayerNames =
+      f.factionId === 'player'
+        ? (() => {
+            const lord = this.getPlayerLordName();
+            return { nameZh: `${lord}（我方）`, nameEn: `${lord} (You)` };
+          })()
+        : null;
     return {
       ...f,
+      ...(dynamicPlayerNames ?? {}),
       currentValue: Math.floor(f.currentValue),
       population: Math.floor(f.population),
       popCap: Math.floor(f.popCap),

@@ -4826,39 +4826,42 @@ body {
 /* Title Top Bar Compact Guarantee at 667x375 & 844x390 when #btn-title-account is active */
 @media (max-width: 760px) {
   .title-top-row {
-    gap: 4px;
-    flex-wrap: nowrap;
+    gap: 4px 6px;
+    flex-wrap: wrap;
+    justify-content: space-between;
   }
   .title-brand-wrap {
     gap: 4px;
-    flex-shrink: 1;
+    flex-shrink: 0;
   }
   .mobile-badge {
     padding: 2px 6px;
     font-size: 9.5px;
   }
   .title-logo {
-    font-size: 15.5px;
-    letter-spacing: 0.8px;
+    font-size: 15px;
+    letter-spacing: 0.6px;
     white-space: nowrap;
   }
   .title-top-tools {
     gap: 3px;
-    flex-wrap: nowrap;
-    flex-shrink: 0;
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    overflow-x: visible;
   }
   .title-tool-btn {
-    min-height: 30px;
+    min-height: 26px;
     padding: 2px 6px;
-    font-size: 10px;
+    font-size: 9.5px;
     gap: 3px;
   }
   .title-tool-btn.account {
     max-width: 96px;
   }
   .desktop-switch-link {
+    min-height: 26px;
     padding: 2px 6px;
-    font-size: 10px;
+    font-size: 9.5px;
   }
 }
 
@@ -8322,5 +8325,135 @@ body.colorblind-mode .dev-esp-btn.needs-barracks {
   .dfc-btn {
     min-height: 24px;
     font-size: 8.5px;
+  }
+}
+
+/* ==================== v3.6.1 Mobile Custom Sovereign Name Input (Title Dev Setup & Mid-Battle Settings) ==================== */
+
+.dev-lord-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-top: 3px;
+  border-top: 1px solid rgba(201, 154, 74, 0.24);
+  min-width: 0;
+}
+
+.pause-lord-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(224, 184, 90, 0.52);
+  background: linear-gradient(180deg, rgba(46, 30, 16, 0.92) 0%, rgba(22, 14, 9, 0.96) 100%);
+  min-width: 0;
+}
+
+.lord-name-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  color: #ffe399;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lord-name-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid #a87f3d;
+  background: rgba(14, 9, 6, 0.92);
+  color: #fff6dc;
+  font-size: 11px;
+  font-weight: 700;
+  outline: none;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.65);
+}
+
+.lord-name-input::placeholder {
+  color: #9e8a6b;
+  font-weight: 600;
+  font-size: 10px;
+}
+
+.lord-name-input:focus {
+  border-color: #ffe07a;
+  box-shadow: 0 0 0 1.5px rgba(255, 224, 122, 0.32), inset 0 1px 3px rgba(0, 0, 0, 0.65);
+}
+
+.lord-rand-btn,
+.lord-save-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid #b5893e;
+  background: linear-gradient(180deg, #523819 0%, #2a1b0c 100%);
+  color: #fff2cc;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.1s ease, border-color 0.14s ease;
+}
+
+.lord-save-btn {
+  border-color: #5ee69f;
+  background: linear-gradient(180deg, #1d6442 0%, #0f3623 100%);
+  color: #e4fff0;
+}
+
+.lord-rand-btn:active,
+.lord-save-btn:active {
+  transform: scale(0.94);
+}
+
+.sovereign-status-pill {
+  max-width: 102px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sovereign-status-pill .sov-lbl {
+  max-width: 48px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+  vertical-align: bottom;
+}
+
+@media (max-width: 760px) {
+  .dev-lord-name-row {
+    gap: 4px;
+  }
+  .lord-name-input {
+    height: 24px;
+    font-size: 10px;
+    padding: 2px 6px;
+  }
+  .lord-rand-btn,
+  .lord-save-btn {
+    min-width: 24px;
+    height: 24px;
+    padding: 0 5px;
+    font-size: 10px;
+  }
+  .sovereign-status-pill {
+    max-width: 86px;
+  }
+  .sovereign-status-pill .sov-lbl {
+    display: inline-block;
+    max-width: 40px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: bottom;
   }
 }

@@ -97,7 +97,7 @@ class SteamPlatformBridge {
           return {
             os: typeof parsed?.os === 'string' ? parsed.os : 'desktop',
             arch: typeof parsed?.arch === 'string' ? parsed.arch : 'unknown',
-            version: typeof parsed?.version === 'string' ? parsed.version : '3.6.0',
+            version: typeof parsed?.version === 'string' ? parsed.version : '3.6.1',
             isFullscreen: isFs,
             steamCloudDir:
               typeof parsed?.steamCloudDir === 'string' ? parsed.steamCloudDir : '',
@@ -124,7 +124,7 @@ class SteamPlatformBridge {
     return {
       os,
       arch: 'web',
-      version: '3.6.0',
+      version: '3.6.1',
       isFullscreen: webFs,
       steamCloudDir: '',
       steamAppIdPresent: false,
