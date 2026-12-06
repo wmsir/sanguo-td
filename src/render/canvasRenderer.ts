@@ -15,6 +15,7 @@ import {
 } from '../engine/game';
 import { getLocale, t } from '../i18n';
 import {
+  BridgeInstance,
   CavalryOrder,
   DevGeneratedMap,
   InfantryOrder,
@@ -32,6 +33,7 @@ import { AssetKey, assets } from './assets';
 import {
   drawAllySprite,
   drawArtisanSprite,
+  drawBridgeSprite,
   drawBuildingSprite,
   drawEnemySprite,
   drawFocusTargetMarker,
@@ -44,6 +46,7 @@ import {
   drawRivalHeroSprite,
   drawSiegeTacticVfx,
   drawSiegeWallEmbellishments,
+  drawSkyKiteSprite,
   drawSovereignSprite,
   drawSpySprite,
   drawStrategicOutpost,
@@ -63,7 +66,7 @@ const AMBIENT_MOTES = Array.from({ length: 42 }, (_, i) => ({
 }));
 
 // Cached seamless stitched panoramas keyed per mapTheme+worldW+worldH+enemyFortressX+isRts2D+src:
-// Supports Classic 5-row (2080x560), Wide 5-row, AND True 2D RTS Continents (up to ~2328x1060) with ZERO internal seams!
+// Supports Classic 5-row (2080x560), Wide 5-row, AND Epic 16x28 2D RTS Continents (3400x1660) with ZERO internal seams!
 const cachedPanoramas = new Map<string, HTMLCanvasElement>();
 
 function getStitchedPanorama(
@@ -257,10 +260,56 @@ interface Rts2DGameView {
   getMaxCameraY?: () => number;
   playerSovereign?: SovereignUnit | null;
   enemySovereign?: SovereignUnit | null;
+  bridges?: BridgeInstance[];
 }
 
 function rtsView(game: GameEngine): Rts2DGameView {
   return game as unknown as Rts2DGameView;
+}
+
+function getLiveBridges(game: GameEngine): BridgeInstance[] {
+  const bridges = rtsView(game).bridges;
+  return Array.isArray(bridges) ? bridges : [];
+}
+
+function getLiveBridgeCellSet(game: GameEngine): Set<string> | null {
+  const bridges = getLiveBridges(game);
+  if (bridges.length === 0) return null;
+  const set = new Set<string>();
+  for (const b of bridges) {
+    set.add(`${b.row}:${b.col}`);
+  }
+  return set;
+}
+
+function getVisibleGridBounds(
+  game: GameEngine,
+  padCells = 1
+): {
+  rMin: number;
+  rMax: number;
+  cMin: number;
+  cMax: number;
+  visX: number;
+  visY: number;
+  visW: number;
+  visH: number;
+} {
+  const worldW = getWorldW(game);
+  const worldH = getWorldH(game);
+  const gridRows = getGridRows(game);
+  const gridCols = game.gridCols;
+  const visX = Math.max(0, Math.min(worldW, Math.floor(game.cameraX) - 2));
+  const visEndX = Math.min(worldW, Math.ceil(game.cameraX + game.getVisibleWorldW()) + 4);
+  const visW = Math.max(0, visEndX - visX);
+  const visY = Math.max(0, Math.min(worldH, Math.floor(game.cameraY) - 2));
+  const visEndY = Math.min(worldH, Math.ceil(game.cameraY + getVisibleWorldH(game)) + 4);
+  const visH = Math.max(0, visEndY - visY);
+  const cMin = Math.max(0, Math.floor((visX - GRID_X) / CELL_W) - padCells);
+  const cMax = Math.min(gridCols - 1, Math.ceil((visEndX - GRID_X) / CELL_W) + padCells);
+  const rMin = Math.max(0, Math.floor((visY - GRID_Y) / CELL_H) - padCells);
+  const rMax = Math.min(gridRows - 1, Math.ceil((visEndY - GRID_Y) / CELL_H) + padCells);
+  return { rMin, rMax, cMin, cMax, visX, visY, visW, visH };
 }
 
 function getGridRows(game: GameEngine): number {
@@ -459,8 +508,31 @@ export function renderGame(
   // 2a-void. Seamless Organic Carved Outer & Interior Terrain (`cliff` / `deep_water` / `ravine`) on Non-Rectangular Maps
   drawCarvedVoidTerrain(ctx, game, timeSec, prefs.quality);
 
-  // 2a-roads. Winding Historical Military Roads (`古驰道`) & 2.5D Timber-Stone Arched Bridges (`石拱桥/浮桥`)
+  // 2a-roads. Winding Historical Military Roads (`古驰道`) & Static Fallback Bridges
   drawHistoricalRoadsAndBridges(ctx, game, timeSec, prefs.quality, prefs.colorblindMode);
+
+  // 2a-bridges. Live Destructible & Engineer-Repairable Bridges (`game.bridges`, 'h'/'v', 4 states + inspection highlight!)
+  const liveBridges = getLiveBridges(game);
+  if (liveBridges.length > 0) {
+    const localeCode = getLocale() === 'en-US' ? 'en' : 'zh';
+    const bridgeFogActive = game.isFogActive();
+    for (const bridge of liveBridges) {
+      const isBridgeSel = game.inspect?.kind === 'bridge' && game.inspect.id === bridge.id;
+      const hideEnemyRepair =
+        bridgeFogActive &&
+        bridge.state === 'repairing' &&
+        bridge.repairingSide === 'enemy' &&
+        game.getFogAtCell(bridge.row, bridge.col) < 2;
+      const renderBridge: BridgeInstance = hideEnemyRepair
+        ? { ...bridge, state: 'destroyed', repairProgress: 0, repairingSide: null }
+        : bridge;
+      drawBridgeSprite(ctx, renderBridge, timeSec, {
+        isSelected: isBridgeSel,
+        colorblindMode: prefs.colorblindMode,
+        locale: localeCode
+      });
+    }
+  }
 
   // 2a-marks. Classical Three Kingdoms Cartographic Landmark Seals (`剑门险隘` / `白马古渡`, Fog-gated, under units)
   drawCartographicLandmarks(ctx, game, timeSec, prefs.colorblindMode);
@@ -682,8 +754,35 @@ export function renderGame(
     }
   }
 
+  type AerialDrawItem = {
+    y: number;
+    drawShadow: () => void;
+    drawBody: () => void;
+  };
+  const aerialItems: AerialDrawItem[] = [];
+
   for (const a of game.allies) {
     const isAllySel = Boolean(selectedAllyUids?.has(a.uid));
+    if (a.isFlying || a.kind === 'sky_kite') {
+      aerialItems.push({
+        y: a.y,
+        drawShadow: () =>
+          drawSkyKiteSprite(ctx, a, 'player', timeSec, {
+            isSelected: isAllySel,
+            colorblindMode: prefs.colorblindMode,
+            drawShadow: true,
+            drawBody: false
+          }),
+        drawBody: () =>
+          drawSkyKiteSprite(ctx, a, 'player', timeSec, {
+            isSelected: isAllySel,
+            colorblindMode: prefs.colorblindMode,
+            drawShadow: false,
+            drawBody: true
+          })
+      });
+      continue;
+    }
     items.push({
       y: a.y + 2,
       fn: () =>
@@ -697,6 +796,24 @@ export function renderGame(
   for (const e of game.enemies) {
     // Strictly hide enemies shrouded inside unexplored/memory Fog of War (`fog < 2`)!
     if (fogActive && game.getFogAtWorld(e.x, e.y) < 2) continue;
+    if (e.isFlying || e.kind === 'enemy_sky_kite') {
+      aerialItems.push({
+        y: e.y,
+        drawShadow: () =>
+          drawSkyKiteSprite(ctx, e, 'enemy', timeSec, {
+            colorblindMode: prefs.colorblindMode,
+            drawShadow: true,
+            drawBody: false
+          }),
+        drawBody: () =>
+          drawSkyKiteSprite(ctx, e, 'enemy', timeSec, {
+            colorblindMode: prefs.colorblindMode,
+            drawShadow: false,
+            drawBody: true
+          })
+      });
+      continue;
+    }
     items.push({
       y: e.y + 3,
       fn: () => drawEnemySprite(ctx, e, timeSec)
@@ -707,11 +824,26 @@ export function renderGame(
     item.fn();
   }
 
+  // 6a. Dedicated Aerial Pass ABOVE all buildings, bridges, trees, citadels & ground units (`天工火鸢` & `敌营火鸢`)
+  if (aerialItems.length > 0) {
+    aerialItems.sort((a, b) => a.y - b.y);
+    for (const aItem of aerialItems) {
+      aItem.drawShadow();
+    }
+    for (const aItem of aerialItems) {
+      aItem.drawBody();
+    }
+  }
+
   // 6b. Tactical Full-Army Focus Target Reticle (🎯 全军集火)
   if (game.focusEnemyUid !== null) {
     const focused = game.enemies.find((e) => e.uid === game.focusEnemyUid && e.hp > 0);
     if (focused && (!fogActive || game.getFogAtWorld(focused.x, focused.y) >= 2)) {
-      drawFocusTargetMarker(ctx, focused.x, focused.y, focused.isBoss, timeSec);
+      const focusY =
+        focused.isFlying || focused.kind === 'enemy_sky_kite'
+          ? focused.y - (focused.altitude ?? 52) + 18
+          : focused.y;
+      drawFocusTargetMarker(ctx, focused.x, focusY, focused.isBoss, timeSec);
     }
   }
 
@@ -1005,8 +1137,15 @@ function drawFogOfWar(ctx: CanvasRenderingContext2D, game: GameEngine, time: num
   let eastUnexploredCount = 0;
   let eastTotalCount = 0;
 
-  for (let r = 0; r < gridRows; r++) {
-    for (let c = 0; c < cols; c++) {
+  // Viewport-cull 2D RTS Fog of War on large 16x28 continents for locked 60 FPS
+  const visBounds = rts2D ? getVisibleGridBounds(game, 1) : null;
+  const rStart = visBounds ? visBounds.rMin : 0;
+  const rEnd = visBounds ? visBounds.rMax : gridRows - 1;
+  const cStart = visBounds ? visBounds.cMin : 0;
+  const cEnd = visBounds ? visBounds.cMax : cols - 1;
+
+  for (let r = rStart; r <= rEnd; r++) {
+    for (let c = cStart; c <= cEnd; c++) {
       const fog = game.getFogAtCell(r, c);
       if (!rts2D && c >= 17) {
         eastTotalCount++;
@@ -2223,19 +2362,13 @@ function drawGridAndTerrain(
 
   const gridRows = getGridRows(game);
   const gridCols = game.gridCols;
-  const worldW = getWorldW(game);
-  const worldH = getWorldH(game);
   const devMap = getActiveDevMap(game);
   const seed = devMap?.seed ?? 7731;
 
   // 1. Single GPU blit of the offscreen-cached painted cartography layer (contours, fused water/oil-grass/highlands, biome flora!)
   const decorLayer = getPaintedTerrainDecorCanvas(game, quality);
-  const visX = Math.max(0, Math.min(worldW, Math.floor(game.cameraX) - 2));
-  const visEndX = Math.min(worldW, Math.ceil(game.cameraX + game.getVisibleWorldW()) + 4);
-  const visW = Math.max(0, visEndX - visX);
-  const visY = Math.max(0, Math.min(worldH, Math.floor(game.cameraY) - 2));
-  const visEndY = Math.min(worldH, Math.ceil(game.cameraY + getVisibleWorldH(game)) + 4);
-  const visH = Math.max(0, visEndY - visY);
+  const { rMin, rMax, cMin, cMax, visX, visY, visW, visH } = getVisibleGridBounds(game, 1);
+  const liveBridgeCells = getLiveBridgeCellSet(game);
   if (visW > 0 && visH > 0) {
     ctx.drawImage(decorLayer, visX, visY, visW, visH, visX, visY, visW, visH);
   }
@@ -2250,8 +2383,8 @@ function drawGridAndTerrain(
     );
   };
 
-  for (let r = 0; r < gridRows; r++) {
-    for (let c = 0; c < gridCols; c++) {
+  for (let r = rMin; r <= rMax; r++) {
+    for (let c = cMin; c <= cMax; c++) {
       const tile = game.tiles[r]?.[c];
       if (!tile || tile.playable === false) continue;
       const x = GRID_X + c * CELL_W;
@@ -2292,7 +2425,9 @@ function drawGridAndTerrain(
         ctx.restore();
 
         if (tile.occupantKind === 'none') {
-          if (tile.hasBridge) {
+          if (liveBridgeCells?.has(`${r}:${c}`)) {
+            // Skip duplicate static tag: live BridgeInstance renders its own state & nameplate
+          } else if (tile.hasBridge) {
             drawTerrainTag(ctx, x + 7, y + 15, '🌉古渡桥道', '#ffe6a3');
           } else {
             drawTerrainTag(ctx, x + 7, y + 15, '浅滩·水', '#9ee6ff');
@@ -3510,8 +3645,12 @@ function drawCarvedVoidTerrain(
   const staticLayer = getCarvedVoidCanvas(game, quality);
   if (!staticLayer) return;
 
-  // 1. Blit pre-baked monolithic carved mountains, deep bays & ancient pine gorges in a single GPU draw!
-  ctx.drawImage(staticLayer, 0, 0);
+  const { rMin, rMax, cMin, cMax, visX, visY, visW, visH } = getVisibleGridBounds(game, 1);
+
+  // 1. Blit ONLY visible viewport slice of pre-baked carved mountains, deep bays & pine gorges (locked 60 FPS on 16x28!)
+  if (visW > 0 && visH > 0) {
+    ctx.drawImage(staticLayer, visX, visY, visW, visH, visX, visY, visW, visH);
+  }
 
   const gridRows = getGridRows(game);
   const gridCols = game.gridCols;
@@ -3519,10 +3658,10 @@ function drawCarvedVoidTerrain(
   const seed = devMap?.seed ?? 7731;
   const currentCount = quality === 'medium' ? 1 : quality === 'high' ? 2 : 3;
 
-  // 2. Live animated accents: deep-water river currents + shoreline foam surf + drifting mountain/ravine mist
+  // 2. Live animated accents (viewport-culled): deep-water river currents + shoreline foam surf + drifting valley mist
   ctx.save();
-  for (let r = 0; r < gridRows; r++) {
-    for (let c = 0; c < gridCols; c++) {
+  for (let r = rMin; r <= rMax; r++) {
+    for (let c = cMin; c <= cMax; c++) {
       if (!isVoidCellAt(game, r, c)) continue;
       const kind = getVoidKindAt(game, r, c);
       const x = GRID_X + c * CELL_W;
@@ -3918,12 +4057,14 @@ function drawHistoricalRoadsAndBridges(
     ctx.restore();
   }
 
-  // 2. 2.5D Timber-and-Stone Arched Bridges over water crossings
+  // 2. 2.5D Timber-and-Stone Arched Bridges over water crossings (skip cells owned by live BridgeInstance!)
+  const liveBridgeCells = getLiveBridgeCellSet(game);
   const bridgeSeen = new Set<string>();
   const bridgeCells: Array<{ row: number; col: number }> = [];
   if (devMap?.bridges) {
     for (const b of devMap.bridges) {
       const k = `${b.row}:${b.col}`;
+      if (liveBridgeCells?.has(k)) continue;
       if (!bridgeSeen.has(k)) {
         bridgeSeen.add(k);
         bridgeCells.push(b);
@@ -3935,6 +4076,7 @@ function drawHistoricalRoadsAndBridges(
       const tile = game.tiles[r]?.[c];
       if (tile?.hasBridge) {
         const k = `${r}:${c}`;
+        if (liveBridgeCells?.has(k)) continue;
         if (!bridgeSeen.has(k)) {
           bridgeSeen.add(k);
           bridgeCells.push({ row: r, col: c });
@@ -4877,7 +5019,32 @@ function drawSelectedRangeOverlay(ctx: CanvasRenderingContext2D, game: GameEngin
         ctx.stroke();
       }
     }
-  } else {
+  } else if (game.inspect.kind === 'bridge') {
+    const inspectedBridgeId = game.inspect.id;
+    const inspectedBridge = getLiveBridges(game).find((br) => br.id === inspectedBridgeId);
+    if (inspectedBridge) {
+      const needsWork = inspectedBridge.state === 'destroyed' || inspectedBridge.state === 'damaged';
+      const ringR = needsWork ? CELL_W * 1.15 : CELL_W * 0.95;
+      ctx.beginPath();
+      ctx.arc(inspectedBridge.x, inspectedBridge.y, ringR, 0, Math.PI * 2);
+      ctx.fillStyle =
+        inspectedBridge.state === 'destroyed'
+          ? 'rgba(255, 92, 92, 0.06)'
+          : inspectedBridge.state === 'repairing'
+          ? 'rgba(78, 232, 158, 0.07)'
+          : 'rgba(255, 220, 122, 0.05)';
+      ctx.fill();
+      ctx.strokeStyle =
+        inspectedBridge.state === 'destroyed'
+          ? 'rgba(255, 112, 112, 0.52)'
+          : inspectedBridge.state === 'repairing'
+          ? 'rgba(78, 232, 158, 0.62)'
+          : 'rgba(255, 224, 128, 0.48)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+    }
+  } else if (game.inspect.kind === 'building') {
     const b = game.buildings.find((x) => x.uid === game.inspect!.uid);
     if (b) {
       const tile = game.tiles[b.row]?.[b.col];

@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * Sanguo Frontline TD v3.5.0 — Studio Automated Regression Test Suite
+ * Sanguo Frontline TD v3.6.0 — Studio Automated Regression Test Suite
  *
  * Zero external dependencies beyond Node built-ins + Vite's installed esbuild.
  * Runs headless verification of Save v1->v2 migration, 24 Steam achievements & VDF parity,
  * bilingual i18n, all 5 game modes (incl. 4 Historical Sieges x 2 roles), Development Mode
  * espionage/formations/quick-commands/barracks toggle, land/water ship physics invariants,
  * accessibility guards, Steam Store PNG dimensions, zero forbidden legacy terms,
- * procedural 2D sea-bound 12x20 irregular historical continents, random unknown spawn peninsulas,
- * unified Hero+Soldier RTS army controls across ALL modes, symmetric Human & AI fog-of-war scout discovery,
- * Barracks->Engineer/Scout/Hound prerequisite, per-class army selection, zero-moonwalk facing,
- * PC camera min-zoom floor, Territory Granary Cap, Capture-the-Sovereign, symmetric counter-recon,
+ * procedural 2D sea-bound 16x28 epic historical continents, watertight rivers & destructible bridges,
+ * limited flying Sky War Kites & anti-air counterplay, 12/12 hero right-to-left facing,
+ * unified Hero+Soldier RTS army controls across ALL modes, PC 0.82/1.00 full-cover zoom floor,
+ * Territory Granary Cap, Capture-the-Sovereign, asymmetric 3-faction Mandates & Diplomacy,
  * and 24-track per-stage arcade action BGM.
  */
 
@@ -342,7 +342,7 @@ async function main() {
     }
   }
 
-  console.log('\n=== Sanguo Frontline TD v3.5.0 — Studio Automated Regression Suite ===\n');
+  console.log('\n=== Sanguo Frontline TD v3.6.0 — Studio Automated Regression Suite ===\n');
 
   try {
     const mod = await import(pathToFileURL(tmpBundle).href);
@@ -545,14 +545,14 @@ async function main() {
       assert.equal(engine.gameMode, 'defense');
       stepAndAssertHealthy(engine, 'defense:hulao', 30, 0.05);
 
-      // 4b. Development (True 2D 12x20 Sea-Bound Irregular Continent RTS)
+      // 4b. Development (True 2D 16x28 Epic Sea-Bound Continent RTS)
       engine.startDevelopmentMode('ai', 'normal', { mapTheme: 'frontier_bastion' });
       assert.equal(engine.gameMode, 'development');
       assert.equal(engine.isRts2DMap(), true);
-      assert.equal(engine.gridRows, 12, `Expected 2D RTS gridRows === 12, got ${engine.gridRows}`);
-      assert.equal(engine.gridCols, 20, `Expected 2D RTS gridCols === 20, got ${engine.gridCols}`);
-      assert.equal(engine.worldHeight, 1260, `Expected 2D RTS worldHeight === 1260, got ${engine.worldHeight}`);
-      assert.equal(engine.worldWidth, 2536, `Expected 2D RTS worldWidth === 2536, got ${engine.worldWidth}`);
+      assert.equal(engine.gridRows, 16, `Expected 2D RTS gridRows === 16, got ${engine.gridRows}`);
+      assert.equal(engine.gridCols, 28, `Expected 2D RTS gridCols === 28, got ${engine.gridCols}`);
+      assert.equal(engine.worldHeight, 1660, `Expected 2D RTS worldHeight === 1660, got ${engine.worldHeight}`);
+      assert.equal(engine.worldWidth, 3368, `Expected 2D RTS worldWidth === 3368, got ${engine.worldWidth}`);
       assert.equal(engine.isDualBaseMode(), true);
       stepAndAssertHealthy(engine, 'development:rts2d', 30, 0.05);
 
@@ -579,7 +579,7 @@ async function main() {
         }
       }
 
-      return '12 headless simulations (Defense, Dev 2D 12x20, PvP, Trial, 4x2 Sieges) x 30 frames clean';
+      return '12 headless simulations (Defense, Dev 2D 16x28, PvP, Trial, 4x2 Sieges) x 30 frames clean';
     });
 
     // ------------------------------------------------------------------
@@ -593,12 +593,12 @@ async function main() {
       engine.iron = 1500;
       engine.techLevel = 1;
 
-      // True 2D 12x20 sea-bound continent war fog active: own citadel visible (2), enemy citadel hidden (0)
+      // True 2D 16x28 sea-bound continent war fog active: own citadel visible (2), enemy citadel hidden (0)
       assert.equal(engine.isRts2DMap(), true);
-      assert.equal(engine.gridRows, 12);
-      assert.equal(engine.gridCols, 20);
-      assert.equal(engine.worldHeight, 1260);
-      assert.equal(engine.worldWidth, 2536);
+      assert.equal(engine.gridRows, 16);
+      assert.equal(engine.gridCols, 28);
+      assert.equal(engine.worldHeight, 1660);
+      assert.equal(engine.worldWidth, 3368);
       assert.equal(engine.isFogActive(), true);
       assert.equal(engine.enemyBaseDiscovered, false, 'Enemy base must start undiscovered in 2D RTS');
       assert.equal(
@@ -920,10 +920,10 @@ async function main() {
         assert.ok(dm !== null, `${arch}: activeDevMap must be populated`);
         assert.equal(dm.archetype, arch, `${arch}: archetype mismatch`);
         assert.equal(engine.isRts2DMap(), true, `${arch}: isRts2DMap must be true`);
-        assert.equal(engine.gridRows, 12, `${arch}: expected gridRows === 12`);
-        assert.equal(engine.gridCols, 20, `${arch}: expected gridCols === 20`);
-        assert.equal(engine.worldHeight, 1260, `${arch}: expected worldHeight === 1260`);
-        assert.equal(engine.worldWidth, 2536, `${arch}: expected worldWidth === 2536`);
+        assert.equal(engine.gridRows, 16, `${arch}: expected gridRows === 16`);
+        assert.equal(engine.gridCols, 28, `${arch}: expected gridCols === 28`);
+        assert.equal(engine.worldHeight, 1660, `${arch}: expected worldHeight === 1660`);
+        assert.equal(engine.worldWidth, 3368, `${arch}: expected worldWidth === 3368`);
         assert.equal(engine.enemyBaseDiscovered, false, `${arch}: enemy base must start undiscovered`);
         assert.equal(
           engine.getFogAtCell(engine.enemyCitadelPos.row, engine.enemyCitadelPos.col),
@@ -969,16 +969,16 @@ async function main() {
           }
         }
         assert.ok(
-          voidCount >= 85 && voidCount <= 130,
-          `${arch}: expected 85..130 carved void cells for 12x20 sea-bound continent, got ${voidCount}`
+          voidCount >= 165 && voidCount <= 235,
+          `${arch}: expected 165..235 carved void cells for 16x28 sea-bound continent, got ${voidCount}`
         );
         assert.ok(
-          playerCampBuildable >= 14,
-          `${arch}: player camp buildable=${playerCampBuildable} < 14`
+          playerCampBuildable >= 18,
+          `${arch}: player camp buildable=${playerCampBuildable} < 18`
         );
         assert.ok(
-          rivalCampBuildable >= 14,
-          `${arch}: rival camp buildable=${rivalCampBuildable} < 14`
+          rivalCampBuildable >= 18,
+          `${arch}: rival camp buildable=${rivalCampBuildable} < 18`
         );
         totalVoidCellsChecked += voidCount;
         assert.ok(sampleVoid, `${arch}: missing sample void cell`);
@@ -1634,6 +1634,7 @@ async function main() {
         for (const [kind, list] of checkList) {
           for (const u of list) {
             if (typeof u.hp === 'number' && u.hp <= 0) continue;
+            if (u.isFlying) continue;
             const cell = engine.worldToCell(u.x, u.y);
             if (!cell) continue;
             const tile = engine.tiles[cell.row]?.[cell.col];
@@ -1670,10 +1671,10 @@ async function main() {
 
         const dm = engine.activeDevMap;
         assert.ok(dm !== null, `${mc.arch}: activeDevMap missing`);
-        assert.equal(engine.gridRows, 12, `${mc.arch}: gridRows must be 12`);
-        assert.equal(engine.gridCols, 20, `${mc.arch}: gridCols must be 20`);
-        assert.equal(engine.worldHeight, 1260, `${mc.arch}: worldHeight must be 1260`);
-        assert.equal(engine.worldWidth, 2536, `${mc.arch}: worldWidth must be 2536`);
+        assert.equal(engine.gridRows, 16, `${mc.arch}: gridRows must be 16`);
+        assert.equal(engine.gridCols, 28, `${mc.arch}: gridCols must be 28`);
+        assert.equal(engine.worldHeight, 1660, `${mc.arch}: worldHeight must be 1660`);
+        assert.equal(engine.worldWidth, 3368, `${mc.arch}: worldWidth must be 3368`);
 
         let deepSeaCount = 0;
         let playerCampBuildable = 0;
@@ -1707,7 +1708,7 @@ async function main() {
           }
         }
 
-        const minSea = coastalArchetypes.has(dm.archetype) ? 45 : 28;
+        const minSea = coastalArchetypes.has(dm.archetype) ? 50 : 36;
         assert.ok(
           deepSeaCount >= minSea,
           `${mc.arch}(${dm.archetype}): deep_sea=${deepSeaCount} < ${minSea}`
@@ -1955,7 +1956,7 @@ async function main() {
       const counts = engine.getArmyClassCounts();
       assert.deepEqual(
         counts,
-        { total: 8, cavalry: 3, infantry: 4, ranged: 1, heroes: 3 },
+        { total: 8, cavalry: 3, infantry: 4, ranged: 1, flying: 0, heroes: 3 },
         'getArmyClassCounts mismatch'
       );
 
@@ -2139,7 +2140,7 @@ async function main() {
         `Enemy West march facing failed (observed=${enemyWestObserved}, dx=${(marchEnemy.x - eStartWestX).toFixed(1)}, facing=${marchEnemy.facing})`
       );
 
-      return `7 sea-bound 12x20 maps (${totalDeepSeaVerified} deep_sea, >=65% edges, 100% BFS, 0 void steps), Barracks->Engineer lifecycle + classic compat, 5 class selections & E/W directional facing verified`;
+      return `7 sea-bound 16x28 maps (${totalDeepSeaVerified} deep_sea, >=65% edges, 100% BFS, 0 void steps), Barracks->Engineer lifecycle + classic compat, 5 class selections & E/W directional facing verified`;
     });
 
     // ------------------------------------------------------------------
@@ -2348,23 +2349,23 @@ async function main() {
           'Classic Defense soldiers must advance East facing +1 on K assault'
         );
 
-        // 13b. PC Camera Min-Zoom Floor (0.72 in 2D RTS, 0.80 in Classic 5-row, max 1.45)
-        assert.equal(engine.getMinCameraZoom(), 0.8, 'Classic 5-row min zoom floor must be 0.80');
+        // 13b. PC Camera Full-Cover Min-Zoom Floor (0.82 in 2D RTS, 1.00 in Classic 5-row, max 1.45)
+        assert.equal(engine.getMinCameraZoom(), 1.0, 'Classic 5-row min zoom floor must be 1.00');
         engine.setCameraZoom(0.2, 640, 280, true);
-        assert.ok(engine.cameraZoom >= 0.8 && engine.targetZoom >= 0.8, 'Classic setCameraZoom(0.2) breached 0.80 floor');
+        assert.ok(engine.cameraZoom >= 1.0 && engine.targetZoom >= 1.0, 'Classic setCameraZoom(0.2) breached 1.00 floor');
         engine.zoomCameraBy(0.25);
-        assert.ok(engine.targetZoom >= 0.8, 'Classic zoomCameraBy(0.25) breached 0.80 floor');
+        assert.ok(engine.targetZoom >= 1.0, 'Classic zoomCameraBy(0.25) breached 1.00 floor');
         engine.toggleCameraOverview();
-        assert.ok(engine.targetZoom >= 0.8, 'Classic toggleCameraOverview() breached 0.80 floor');
+        assert.ok(engine.targetZoom >= 1.0, 'Classic toggleCameraOverview() breached 1.00 floor');
 
         engine.startDevelopmentMode('ai', 'normal', { devMapArchetype: 'guandu_bend', devMapSeed: 0x3502 });
-        assert.equal(engine.getMinCameraZoom(), 0.72, '2D RTS min zoom floor must be 0.72');
+        assert.equal(engine.getMinCameraZoom(), 0.82, '2D RTS min zoom floor must be 0.82');
         engine.setCameraZoom(0.2, 640, 280, true);
-        assert.ok(engine.cameraZoom >= 0.72 && engine.targetZoom >= 0.72, '2D RTS setCameraZoom(0.2) breached 0.72 floor');
+        assert.ok(engine.cameraZoom >= 0.82 && engine.targetZoom >= 0.82, '2D RTS setCameraZoom(0.2) breached 0.82 floor');
         engine.zoomCameraBy(0.25);
-        assert.ok(engine.targetZoom >= 0.72, '2D RTS zoomCameraBy(0.25) breached 0.72 floor');
+        assert.ok(engine.targetZoom >= 0.82, '2D RTS zoomCameraBy(0.25) breached 0.82 floor');
         engine.toggleCameraOverview();
-        assert.ok(engine.targetZoom >= 0.72, '2D RTS toggleCameraOverview() breached 0.72 floor');
+        assert.ok(engine.targetZoom >= 0.82, '2D RTS toggleCameraOverview() breached 0.82 floor');
         engine.setCameraZoom(3.5, 640, 280, true);
         assert.ok(engine.cameraZoom <= 1.45 + 1e-6 && engine.targetZoom <= 1.45 + 1e-6, 'Camera max zoom must clamp at 1.45');
 
@@ -2422,8 +2423,8 @@ async function main() {
 
         // 13d. Territory-Based Granary Cap (3 base -> capture 1 territory outpost -> 4 max!)
         assert.ok(
-          engine.outposts.length >= 4 && engine.outposts.length <= 5,
-          `Expected 4..5 territory outposts on 12x20 map, got ${engine.outposts.length}`
+          engine.outposts.length >= 5 && engine.outposts.length <= 6,
+          `Expected 5..6 territory outposts on 16x28 map, got ${engine.outposts.length}`
         );
         const capInit = engine.getGranaryCapInfo();
         assert.equal(capInit.baseCap, 3);
@@ -2671,7 +2672,414 @@ async function main() {
           `Every stage/siege/dev-map must map to a distinct BGM track (got ${new Set(resolvedStageTracks).size}/${resolvedStageTracks.length})`
         );
 
-        return `dense-crowd 0-moonwalk + classic 5-row RTS, 0.72/0.80 zoom floor, Barracks->Scout/Hound gate, 3->4 Granary Cap, Sovereign Win/Loss, Watchtower/Hound counter-recon & 24-track (${resolvedStageTracks.length} unique stages) BGM verified`;
+        return `dense-crowd 0-moonwalk + classic 5-row RTS, 0.82/1.00 zoom floor, Barracks->Scout/Hound gate, 3->4 Granary Cap, Sovereign Win/Loss, Watchtower/Hound counter-recon & 24-track (${resolvedStageTracks.length} unique stages) BGM verified`;
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // 14. v3.6.0 Epic 16x28 Bridges, Flying Sky-Kites, 12/12 Hero R->L Facing,
+    //     Asymmetric Mandates & 3-Faction Diplomacy
+    // ------------------------------------------------------------------
+    await runCheck(
+      '14. v3.6.0 16x28 Destructible Bridges, Flying Sky-Kites, 12/12 Hero R->L Facing, Mandates & Diplomacy',
+      () => {
+        const findOpenBuildPlainCells = (count = 5) => {
+          const out = [];
+          for (let r = 0; r < engine.gridRows && out.length < count; r++) {
+            for (let c = 0; c < engine.gridCols && out.length < count; c++) {
+              if (r === engine.playerCitadelPos.row && c === engine.playerCitadelPos.col) continue;
+              const tile = engine.tiles[r]?.[c];
+              if (
+                tile &&
+                tile.playable !== false &&
+                tile.terrain === 'plain' &&
+                tile.occupantKind === 'none' &&
+                engine.isInPlayerBuildZone(r, c)
+              ) {
+                out.push({ r, c });
+              }
+            }
+          }
+          return out;
+        };
+
+        const isGroundReachable = (startPos, goalPos) => {
+          const rows = engine.gridRows;
+          const cols = engine.gridCols;
+          const vis = Array.from({ length: rows }, () => new Array(cols).fill(false));
+          const q = [[startPos.row, startPos.col]];
+          vis[startPos.row][startPos.col] = true;
+          for (let qi = 0; qi < q.length; qi++) {
+            const [r, c] = q[qi];
+            if (r === goalPos.row && c === goalPos.col) return true;
+            for (const [dr, dc] of [
+              [1, 0],
+              [-1, 0],
+              [0, 1],
+              [0, -1]
+            ]) {
+              const nr = r + dr;
+              const nc = c + dc;
+              if (nr < 0 || nr >= rows || nc < 0 || nc >= cols || vis[nr][nc]) continue;
+              const tile = engine.tiles[nr]?.[nc];
+              if (!tile || tile.playable === false || tile.terrain === 'mountain') continue;
+              const br = engine.getBridgeAtCell(nr, nc);
+              if (br && br.state !== 'intact' && br.state !== 'damaged') continue;
+              vis[nr][nc] = true;
+              q.push([nr, nc]);
+            }
+          }
+          return false;
+        };
+
+        // 14a. Epic 16x28 Continent + Destructible & Engineer-Repairable Bridges
+        engine.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'chibi_shoals',
+          devMapSeed: 0x3601
+        });
+        engine.systemPaused = false;
+        engine.paused = false;
+        engine.grain = 6000;
+        engine.iron = 3000;
+        engine.techLevel = 3;
+
+        assert.equal(engine.gridRows, 16);
+        assert.equal(engine.gridCols, 28);
+        assert.equal(engine.worldHeight, 1660);
+        assert.equal(engine.worldWidth, 3368);
+        assert.ok(engine.bridges.length >= 3 && engine.bridges.length <= 4, `Expected 3..4 bridges, got ${engine.bridges.length}`);
+        assert.ok(engine.outposts.length >= 5 && engine.outposts.length <= 6, `Expected 5..6 outposts, got ${engine.outposts.length}`);
+        assert.equal(
+          isGroundReachable(engine.playerCitadelPos, engine.enemyCitadelPos),
+          true,
+          '14a: enemyCitadelPos must be ground-reachable with bridges intact'
+        );
+
+        const br0 = engine.bridges[0];
+        assert.equal(br0.hp, 900);
+        assert.equal(br0.state, 'intact');
+        assert.equal(engine.getBridgeAtCell(br0.row, br0.col)?.id, br0.id);
+        assert.equal(engine.getBridgeAtWorld(br0.x, br0.y)?.id, br0.id);
+
+        // Place a ground soldier directly on br0 before destroying it -> must safely evacuate to riverbank!
+        engine.allies = [];
+        engine.enemies = [];
+        engine.spawnAllyUnit('footman', br0.row, br0.x, 1, br0.y);
+        const evacSoldier = engine.allies[0];
+        assert.ok(evacSoldier);
+
+        assert.equal(engine.damageBridge(br0.id, 400, 'player'), true);
+        assert.equal(br0.state, 'damaged', 'Bridge below 65% HP must transition to damaged');
+
+        // Destroy ALL bridges -> br0 destroyed, soldier safely evacuated, ground BFS across river SEVERED!
+        for (const br of engine.bridges) {
+          engine.damageBridge(br.id, 1200, 'player');
+          assert.equal(br.state, 'destroyed', `Bridge ${br.id} must be destroyed at 0 HP`);
+          assert.equal(br.hp, 0);
+        }
+        const evacCell = engine.worldToCell(evacSoldier.x, evacSoldier.y);
+        assert.ok(evacCell, 'Evacuated soldier must remain inside world bounds');
+        assert.ok(
+          !(evacCell.row === br0.row && evacCell.col === br0.col),
+          'Soldier standing on collapsed bridge must be evacuated off the destroyed deck'
+        );
+        assert.ok(
+          engine.tiles[evacCell.row]?.[evacCell.col]?.playable !== false,
+          'Evacuated soldier must land on a passable riverbank tile'
+        );
+        assert.equal(
+          isGroundReachable(engine.playerCitadelPos, engine.enemyCitadelPos),
+          false,
+          '14a: destroying ALL bridges must sever ground BFS across the river'
+        );
+
+        // Build Barracks (spawns 1st Engineer) & orderRepairBridge(br0.id) -> Engineer walks to bank & restores bridge!
+        const bSpots = findOpenBuildPlainCells(4);
+        assert.ok(bSpots.length >= 3, '14a/b: need >= 3 open camp cells');
+        engine.selection = { kind: 'building', id: 'barracks' };
+        assert.equal(engine.placeOnTile(bSpots[0].r, bSpots[0].c), true);
+
+        const grainPreRep = engine.grain;
+        const ironPreRep = engine.iron;
+        assert.equal(engine.orderRepairBridge(br0.id), true, 'orderRepairBridge must succeed with idle Engineer');
+        assert.equal(engine.grain, grainPreRep - mod.BRIDGE_REPAIR_GRAIN);
+        assert.equal(engine.iron, ironPreRep - mod.BRIDGE_REPAIR_IRON);
+
+        // Move the dispatched Engineer near the bridge bank so headless repair completes rapidly
+        const repEng = engine.artisans.find((a) => a.uid === br0.repairingArtisanUid);
+        assert.ok(repEng, 'Engineer must be assigned to repairingArtisanUid');
+        let sawRepairing = false;
+        for (let step = 0; step < 260 && br0.state !== 'intact'; step++) {
+          engine.update(0.15);
+          if (br0.state === 'repairing') sawRepairing = true;
+        }
+        assert.equal(sawRepairing, true, 'Bridge must pass through repairing state');
+        assert.equal(br0.state, 'intact', 'Engineer must restore destroyed bridge to intact');
+        assert.equal(br0.hp, br0.maxHp);
+        assert.equal(
+          isGroundReachable(engine.playerCitadelPos, engine.enemyCitadelPos),
+          true,
+          '14a: repairing br0 must restore ground BFS reachability across the river'
+        );
+
+        // 14b. Ancient Flying War Kites (天工火鸢): Barracks+Foundry gate, Cap 3, Alt+5, Over-Water Flight & Anti-Air
+        engine.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'guandu_bend',
+          devMapSeed: 0x3602
+        });
+        engine.systemPaused = false;
+        engine.paused = false;
+        engine.grain = 6000;
+        engine.iron = 3000;
+        engine.techLevel = 3;
+        engine.enemies = [];
+        engine.rivalHeroes = [];
+        engine.rivalBuildings = [];
+        engine.allies = [];
+
+        const fCap0 = engine.getFlyingCapInfo();
+        assert.equal(fCap0.unlocked, false);
+        assert.equal(fCap0.requiresBarracks, true);
+        assert.equal(fCap0.requiresFoundry, true);
+        assert.equal(engine.recruitSkyKite(), false, 'sky_kite must be blocked before Barracks + Foundry');
+
+        const kiteSpots = findOpenBuildPlainCells(5);
+        assert.ok(kiteSpots.length >= 4);
+        engine.selection = { kind: 'building', id: 'barracks' };
+        assert.equal(engine.placeOnTile(kiteSpots[0].r, kiteSpots[0].c), true);
+        assert.equal(engine.getFlyingCapInfo().requiresBarracks, false);
+        assert.equal(engine.getFlyingCapInfo().requiresFoundry, true);
+        assert.equal(engine.recruitSkyKite(), false, 'sky_kite must stay blocked until Iron Foundry is also built');
+
+        engine.selection = { kind: 'building', id: 'foundry' };
+        assert.equal(engine.placeOnTile(kiteSpots[1].r, kiteSpots[1].c), true);
+        assert.equal(engine.hasPlayerFoundry(), true);
+        assert.equal(engine.getFlyingCapInfo().unlocked, true);
+
+        // Recruit 3 Sky War Kites -> 4th must be hard-blocked at cap 3!
+        assert.equal(engine.recruitSkyKite(), true, 'Sky Kite #1 failed');
+        assert.equal(engine.recruitSkyKite(), true, 'Sky Kite #2 failed');
+        assert.equal(engine.recruitSkyKite(), true, 'Sky Kite #3 failed');
+        assert.equal(engine.getFlyingCapInfo().current, 3);
+        assert.equal(engine.getFlyingCapInfo().maxCap, 3);
+        assert.equal(engine.recruitSkyKite(), false, '4th Sky Kite must be refused at hard cap 3');
+
+        // Alt+5 selectArmyByClass('flying') & getArmyClassCounts().flying
+        assert.equal(engine.selectArmyByClass('flying'), 3, "selectArmyByClass('flying') must select all 3 sky_kites");
+        assert.equal(engine.getArmyClassCounts().flying, 3);
+        const kites = engine.allies.filter((a) => a.kind === 'sky_kite');
+        assert.equal(kites.length, 3);
+        assert.ok(kites.every((k) => k.isFlying === true && k.altitude === 52));
+
+        // Destroy ALL bridges -> Sky Kite flies straight over destroyed bridge & deep_water river!
+        for (const br of engine.bridges) engine.damageBridge(br.id, 1200, 'player');
+        const hBridge = engine.bridges.find((b) => b.orientation === 'h') ?? engine.bridges[0];
+        const flyer = kites[0];
+        flyer.x = hBridge.x - 130;
+        flyer.y = hBridge.y;
+        engine.selectArmyByClass('flying');
+        engine.issueArmyMoveOrder(hBridge.x + 160, hBridge.y, 'move');
+        for (let f = 0; f < 45; f++) engine.update(0.05);
+        assert.ok(
+          flyer.x > hBridge.x + 30,
+          `Sky Kite must fly unobstructed over destroyed bridge & deep_water (x=${flyer.x.toFixed(1)}, bridgeX=${hBridge.x})`
+        );
+
+        // Anti-Air Counterplay: Ground melee CANNOT damage sky_kite; arrow_tower & ranged hero DO shoot down enemy_sky_kite!
+        engine.allies = [flyer];
+        engine.enemies = [];
+        flyer.hp = flyer.maxHp;
+        flyer.cmdMode = 'hold';
+        flyer.x = engine.playerCitadelPos.x;
+        flyer.y = engine.playerCitadelPos.y;
+        engine.spawnEnemy('infantry', engine.playerCitadelPos.row, flyer.x + 12, flyer.y, 'assault');
+        engine.spawnEnemy('infantry', engine.playerCitadelPos.row, flyer.x - 12, flyer.y, 'assault');
+        for (let f = 0; f < 25; f++) engine.update(0.05);
+        assert.equal(flyer.hp, flyer.maxHp, 'Ground melee enemies must NOT damage flying sky_kite');
+
+        // Player arrow_tower + ranged hero huangzhong shoot down enemy_sky_kite!
+        engine.allies = [];
+        engine.enemies = [];
+        engine.selection = { kind: 'building', id: 'arrow_tower' };
+        assert.equal(engine.placeOnTile(kiteSpots[2].r, kiteSpots[2].c), true);
+        engine.selection = { kind: 'hero', id: 'huangzhong' };
+        assert.equal(engine.placeOnTile(kiteSpots[3].r, kiteSpots[3].c), true);
+        const aaTower = engine.buildings.find((b) => b.defId === 'arrow_tower');
+        assert.ok(aaTower);
+        engine.spawnEnemy('enemy_sky_kite', aaTower.row, aaTower.x + 95, aaTower.y, 'assault');
+        const enemyKite = engine.enemies.find((e) => e.kind === 'enemy_sky_kite');
+        assert.ok(enemyKite && enemyKite.isFlying === true, 'enemy_sky_kite must spawn with isFlying === true');
+        const enemyKiteInitHp = enemyKite.hp;
+        for (let f = 0; f < 50 && enemyKite.hp > 0; f++) {
+          enemyKite.x = aaTower.x + 95;
+          enemyKite.y = aaTower.y;
+          engine.update(0.05);
+        }
+        assert.ok(
+          enemyKite.hp < enemyKiteInitHp,
+          `Anti-air arrow_tower & ranged hero must damage enemy_sky_kite (hp=${enemyKite.hp}/${enemyKiteInitHp})`
+        );
+
+        // 14c. 12/12 Hero Right-to-Left Attack Facing + East-Spawn Default Facing (-1)
+        let eastSeed = 1;
+        for (let s = 1; s <= 64; s++) {
+          const probe = mod.generateDevBattleMap('jiange_gorge', (s * 3571 + 29) & 0xffff);
+          if (probe.playerSpawn.col >= 20) {
+            eastSeed = (s * 3571 + 29) & 0xffff;
+            break;
+          }
+        }
+        engine.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'jiange_gorge',
+          devMapSeed: eastSeed
+        });
+        assert.ok(engine.playerCitadelPos.col >= 20, '14c: expected East-half player spawn');
+        engine.systemPaused = false;
+        engine.paused = false;
+        engine.techLevel = 3;
+
+        const allHeroIds = [
+          'liubei',
+          'guanyu',
+          'zhangfei',
+          'zhugeliang',
+          'zhouyu',
+          'zhaoyun',
+          'caocao',
+          'guojia',
+          'lubu',
+          'diaochan',
+          'huangzhong',
+          'sunshangxiang'
+        ];
+        const eastSlot = findOpenBuildPlainCells(1)[0];
+        assert.ok(eastSlot, '14c: need open East-half camp plain cell');
+
+        for (const hid of allHeroIds) {
+          engine.heroes = [];
+          engine.enemies = [];
+          engine.allies = [];
+          engine.grain = 10000;
+          engine.iron = 5000;
+          engine.tiles[eastSlot.r][eastSlot.c].occupantKind = 'none';
+          engine.tiles[eastSlot.r][eastSlot.c].occupantId = null;
+          engine.selection = { kind: 'hero', id: hid };
+          assert.equal(engine.placeOnTile(eastSlot.r, eastSlot.c), true, `14c: failed to place hero ${hid}`);
+          const h = engine.heroes[0];
+          assert.equal(h.facing, -1, `14c: East-spawn hero ${hid} must default to facing === -1`);
+
+          // Force facing +1, spawn target strictly to the LEFT -> attack tick must flip facing to -1!
+          h.facing = 1;
+          h.attackTimer = 0;
+          engine.spawnEnemy('infantry', eastSlot.r, h.x - 46, h.y, 'assault');
+          const dummy = engine.enemies[0];
+          dummy.hp = 8000;
+          dummy.maxHp = 8000;
+          for (let f = 0; f < 10; f++) {
+            dummy.x = h.x - 46;
+            dummy.y = h.y;
+            engine.update(0.05);
+          }
+          assert.equal(
+            h.facing,
+            -1,
+            `14c: hero ${hid} attacking enemy on its LEFT must have facing === -1 (got ${h.facing})`
+          );
+        }
+
+        // 14d. 3 Distinct Asymmetric Mandates (天命任务) & 3-Faction Diplomacy (合纵连横)
+        for (let s = 1; s <= 6; s++) {
+          engine.setPreferredMandate('random');
+          engine.startDevelopmentMode('ai', 'normal', {
+            devMapArchetype: 'hanzhong_basin',
+            devMapSeed: (0x4100 + s * 313) & 0xffff
+          });
+          const list = engine.getFactionMandates();
+          assert.equal(list.length, 3, 'Expected 3 factions (player, wei, wu)');
+          assert.equal(
+            new Set(list.map((m) => m.mandate)).size,
+            3,
+            `Seed ${s}: player/wei/wu must receive 3 DISTINCT mandates`
+          );
+        }
+
+        // Explicit Peacekeeper mandate + Gift + Truce + Alliance + Player Mandate Victory
+        engine.setPreferredMandate('peacekeeper');
+        engine.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'yiling_forests',
+          devMapSeed: 0x3608
+        });
+        engine.systemPaused = false;
+        engine.paused = false;
+        engine.grain = 3000;
+        engine.coins = 500;
+        const pMandate = engine.getPlayerMandate();
+        assert.ok(pMandate && pMandate.mandate === 'peacekeeper');
+        assert.notEqual(engine.factionMandates.wei.mandate, 'peacekeeper');
+        assert.notEqual(engine.factionMandates.wu.mandate, 'peacekeeper');
+
+        const wuGw0 = engine.factionMandates.wu.goodwill;
+        assert.equal(engine.sendDiplomaticGift('wu'), true, 'sendDiplomaticGift(wu) failed');
+        assert.equal(engine.factionMandates.wu.goodwill, Math.min(100, wuGw0 + mod.DIPLOMACY_CONFIG.giftGoodwill));
+
+        assert.equal(engine.proposeTruce('wei'), true, 'proposeTruce(wei) failed');
+        assert.equal(engine.factionMandates.wei.relation, 'truce');
+        assert.equal(engine.isWeiHostile(), false, 'Active truce must halt Wei hostility');
+        for (let f = 0; f < 20; f++) engine.update(0.05);
+        assert.ok(
+          engine.factionMandates.player.peaceSeconds > 0.5,
+          `Peacekeeper peaceSeconds must increment during truce (got ${engine.factionMandates.player.peaceSeconds})`
+        );
+
+        // Raise Wu goodwill >= 60 & forge Alliance
+        while (engine.factionMandates.wu.goodwill < mod.DIPLOMACY_CONFIG.allianceMinGoodwill) {
+          assert.equal(engine.sendDiplomaticGift('wu'), true);
+        }
+        assert.equal(engine.proposeAlliance('wu'), true, 'proposeAlliance(wu) must succeed at goodwill >= 60');
+        assert.equal(engine.factionMandates.wu.relation, 'allied');
+
+        // Completing Player Mandate triggers immediate Victory
+        engine.factionMandates.player.peaceSeconds = 150;
+        engine.update(0.05);
+        assert.equal(engine.factionMandates.player.completed, true);
+        assert.equal(engine.outcome, 'won', 'Completing Player Mandate must trigger Victory');
+
+        // Allied Coalition Victory (Allied Wu completes mandate -> Player wins!)
+        engine.setPreferredMandate('sovereign_hunt');
+        engine.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'qishan_ridge',
+          devMapSeed: 0x3609
+        });
+        engine.systemPaused = false;
+        engine.paused = false;
+        engine.grain = 3000;
+        engine.factionMandates.wu.goodwill = 70;
+        assert.equal(engine.proposeAlliance('wu'), true);
+        engine.factionMandates.wu.mandate = 'prosperity';
+        engine.factionMandates.wu.population = 60;
+        engine.update(0.05);
+        assert.equal(engine.factionMandates.wu.completed, true);
+        assert.equal(engine.outcome, 'won', 'Allied Wu completing its Mandate must trigger Allied Coalition Victory');
+
+        // Un-Allied Rival Mandate completion -> Defeat!
+        engine.setPreferredMandate('sovereign_hunt');
+        engine.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'qishan_ridge',
+          devMapSeed: 0x360a
+        });
+        engine.systemPaused = false;
+        engine.paused = false;
+        assert.notEqual(engine.factionMandates.wu.relation, 'allied');
+        engine.factionMandates.wu.mandate = 'prosperity';
+        engine.factionMandates.wu.population = 60;
+        engine.update(0.05);
+        assert.equal(engine.factionMandates.wu.completed, true);
+        assert.equal(engine.outcome, 'lost', 'Un-allied rival completing its Mandate first must trigger Defeat');
+
+        // Restore default mandate preference
+        engine.setPreferredMandate('random');
+
+        return '16x28 bridges (destroy/evacuate/sever/repair), Sky-Kites (tech/3-cap/Alt+5/flight/anti-air), 12/12 Hero R->L facing, 3 distinct mandates & diplomacy Win/Coalition/Defeat verified';
       }
     );
   } finally {

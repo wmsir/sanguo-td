@@ -60,6 +60,12 @@ import {
   RAID_LIST
 } from '../engine/pvpProtocol';
 import {
+  BRIDGE_REPAIR_GRAIN,
+  BRIDGE_REPAIR_IRON,
+  DIPLOMACY_CONFIG,
+  MANDATE_DEFS
+} from '../engine/rivalAi';
+import {
   exportSaveJsonFileContent,
   getAchievementProgress,
   importSaveJsonFileContent,
@@ -77,7 +83,9 @@ import {
   BuildingId,
   ComboId,
   DevMapArchetypeId,
+  DiplomaticFactionId,
   HeroId,
+  MandatePickerOption,
   MapTheme,
   TroopClassId,
   TroopOrder,
@@ -135,6 +143,8 @@ export class HudManager {
   private lastReconStatusKey = '';
   private lastSovereignKey = '';
   private lastBgmLabelKey = '';
+  private lastDiplomacyKey = '';
+  private preferredMandate: MandatePickerOption = 'random';
   private lastRadarAlertKey = '';
   private lastSpyIntelKey = '';
   private lastStrategyKey = '';
@@ -310,7 +320,14 @@ export class HudManager {
   private elBtnDevScoutCav = document.getElementById('btn-dev-scout-cav') as HTMLButtonElement;
   private elBtnDevSpy = document.getElementById('btn-dev-spy') as HTMLButtonElement;
   private elBtnDevHound = document.getElementById('btn-dev-hound') as HTMLButtonElement;
+  private elBtnRecruitSkyKite = document.getElementById('btn-recruit-sky-kite') as HTMLButtonElement;
+  private elBtnOpenDiplomacy = document.getElementById('btn-open-diplomacy') as HTMLButtonElement;
   private elBtnDevAdvance = document.getElementById('btn-dev-advance') as HTMLButtonElement;
+  private elDevMandatePills = document.getElementById('dev-mandate-pills')!;
+  private elMpMandatePills = document.getElementById('mp-mandate-pills')!;
+  private elModalDiplomacy = document.getElementById('modal-diplomacy')!;
+  private elDiplomacyRuleBanner = document.getElementById('diplomacy-rule-banner')!;
+  private elDiplomacyFactionsGrid = document.getElementById('diplomacy-factions-grid')!;
 
   // Dual-Base Silk-Scroll Recon Intel Dispatch & Active Stage Strategy Pill
   private elSpyIntelCard = document.getElementById('spy-intel-card')!;
@@ -717,6 +734,7 @@ export class HudManager {
       this.elModalCredits,
       this.elModalAchievements,
       this.elModalPause,
+      this.elModalDiplomacy,
       this.elModalTroopConfig,
       this.elModalArmory,
       this.elModalMp,
@@ -792,10 +810,66 @@ export class HudManager {
     if (this.tooltipSource === 'ui') return;
     const hit = this.game.getHoverEntityAt(worldX, worldY);
     if (!hit) {
-      // Hovering a carved void tile, ancient bridge, special terrain tile, or wasteland/fertile plot!
+      // Hovering a live destructible/repairable bridge, carved void tile, special terrain tile, or wasteland/fertile plot!
       const cell = this.game.worldToCell(worldX, worldY);
       const tile = cell ? this.game.tiles[cell.row]?.[cell.col] : undefined;
       const en = getLocale() === 'en-US';
+      const bridge =
+        this.game.getBridgeAtWorld(worldX, worldY) ??
+        (cell ? this.game.getBridgeAtCell(cell.row, cell.col) : null);
+      const bridgeFog = bridge
+        ? this.game.isFogActive()
+          ? this.game.getFogAtCell(bridge.row, bridge.col)
+          : 2
+        : 0;
+      if (bridge && bridgeFog >= 1) {
+        const effState =
+          bridge.state === 'repairing' && bridge.repairingSide === 'enemy' && bridgeFog < 2
+            ? 'destroyed'
+            : bridge.state;
+        const pct = Math.min(100, Math.round(bridge.repairProgress * 100));
+        const stateTag =
+          effState === 'intact'
+            ? en
+              ? 'Intact'
+              : '完好通车'
+            : effState === 'damaged'
+            ? en
+              ? 'Damaged'
+              : '受损警戒'
+            : effState === 'repairing'
+            ? en
+              ? `Repairing ${pct}%`
+              : `抢修中 ${pct}%`
+            : en
+            ? 'Destroyed'
+            : '💥 已断桥';
+        const hintLine =
+          effState === 'destroyed'
+            ? en
+              ? `Bridge severed! Ground troops cannot cross river. Click to send an Engineer Soldier (${BRIDGE_REPAIR_GRAIN}G/${BRIDGE_REPAIR_IRON}I) to rebuild.`
+              : `河道已断绝，陆军无法渡河！左键点击可派【👷 工程兵】(${BRIDGE_REPAIR_GRAIN}粮/${BRIDGE_REPAIR_IRON}铁) 抵岸抢修；🦅 天工火鸢可飞越。`
+            : effState === 'repairing'
+            ? en
+              ? `Engineers are reconstructing this crossing (${pct}%). Enemy repairs can be disrupted by firepower.`
+              : `工程兵正在搭架抢修桥梁（${pct}%）；敌方修桥可被我方火力或飞鸢打断！`
+            : en
+            ? 'Key river crossing. Select troops and right-click (or click to inspect) to bombard & sever enemy advance!'
+            : '战略渡河咽喉：左键点击可检视/修桥，选中部队右键集火（或派 🦅 天工火鸢投弹 1.6× 伤）可炸毁断路！';
+        const html = `
+          <div class="tt-head">
+            <span class="tt-title">🌉 ${en ? bridge.nameEn : bridge.nameZh}</span>
+            <span class="tt-tag">${stateTag}</span>
+          </div>
+          <div class="tt-stats">
+            <span>${en ? 'Durability' : '桥体耐久'} <b>${Math.max(0, Math.round(bridge.hp))}/${bridge.maxHp}</b></span>
+            <span>${en ? 'Crossing' : '桥向'} <b>${bridge.orientation === 'v' ? (en ? 'North-South' : '南北渡') : en ? 'West-East' : '东西渡'}</b></span>
+          </div>
+          <div class="tt-desc">· ${hintLine}</div>
+        `;
+        this.showTooltipAt(clientX, clientY, html, 'field');
+        return;
+      }
       if (tile && tile.playable === false) {
         const vk = tile.voidKind ?? 'cliff';
         const title =
@@ -1062,6 +1136,7 @@ export class HudManager {
       !this.elModalCamp.classList.contains('hidden') ||
       !this.elModalCodex.classList.contains('hidden') ||
       !this.elModalSettings.classList.contains('hidden') ||
+      !this.elModalDiplomacy.classList.contains('hidden') ||
       !this.elModalTroopConfig.classList.contains('hidden') ||
       !this.elModalAchievements.classList.contains('hidden') ||
       !this.elModalCredits.classList.contains('hidden') ||
@@ -1079,6 +1154,7 @@ export class HudManager {
     this.elModalPause.classList.add('hidden');
     this.elModalCamp.classList.add('hidden');
     this.elModalSettings.classList.add('hidden');
+    this.elModalDiplomacy.classList.add('hidden');
     this.elModalTroopConfig.classList.add('hidden');
     this.elModalAchievements.classList.add('hidden');
     this.elModalCredits.classList.add('hidden');
@@ -1098,6 +1174,7 @@ export class HudManager {
     this.lastPlacementKey = '';
     this.lastTroopBarKey = '';
     this.lastFormationPopKey = '';
+    this.lastDiplomacyKey = '';
     this.formationPopOpen = false;
     this.dismissedSpyReportAt = -1;
     this.elSpyIntelCard.classList.add('hidden');
@@ -1160,6 +1237,7 @@ export class HudManager {
     const arch = opts?.devMapArchetype ?? this.devMapArchetype;
     const seed = opts?.devMapSeed !== undefined ? opts.devMapSeed : this.devMapSeed;
     this.game.setDevMapSelection(arch, seed);
+    this.game.setPreferredMandate(this.preferredMandate);
     this.game.startDevelopmentMode(rival, opts?.difficulty ?? this.mpDifficulty, {
       rivalName: opts?.rivalName,
       mapTheme: opts?.mapTheme ?? this.mpMapTheme,
@@ -1168,6 +1246,7 @@ export class HudManager {
     });
     this.lastDevEraKey = '';
     this.lastRadarMetaKey = '';
+    this.lastDiplomacyKey = '';
     this.syncPvpChrome();
     this.syncSystemPause();
     this.syncTutorialBanner();
@@ -1438,6 +1517,34 @@ export class HudManager {
       this.game.deployPlayerHound();
       this.lastDevEraKey = '';
     });
+    this.elBtnRecruitSkyKite.addEventListener('click', () => {
+      sound.unlock();
+      this.game.recruitSkyKite();
+      this.lastDevEraKey = '';
+    });
+    this.elBtnOpenDiplomacy.addEventListener('click', () => {
+      sound.unlock();
+      this.openDiplomacyModal();
+    });
+    document.getElementById('close-diplomacy')!.addEventListener('click', () => {
+      this.elModalDiplomacy.classList.add('hidden');
+      this.syncSystemPause();
+      sound.playClick();
+    });
+    const bindMandateBar = (container: HTMLElement): void => {
+      container.querySelectorAll<HTMLButtonElement>('.mandate-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sound.unlock();
+          const opt = (btn.dataset.mandate || 'random') as MandatePickerOption;
+          this.preferredMandate = opt;
+          this.game.setPreferredMandate(opt);
+          this.syncMandatePickerUi();
+          sound.playClick();
+        });
+      });
+    };
+    bindMandateBar(this.elDevMandatePills);
+    bindMandateBar(this.elMpMandatePills);
     this.elBtnDevAdvance.addEventListener('click', () => {
       sound.unlock();
       this.game.advanceDevelopmentEra();
@@ -2203,6 +2310,7 @@ export class HudManager {
         this.lastReconStatusKey = '';
         this.lastSovereignKey = '';
         this.lastBgmLabelKey = '';
+        this.lastDiplomacyKey = '';
         this.lastRaidLaneKey = '';
         this.lastSquadKey = '';
         this.lastArtisanKey = '';
@@ -3563,8 +3671,9 @@ export class HudManager {
     if (this.showcaseMode === 'development') {
       const en = getLocale() === 'en-US';
       this.elShowcaseBgmHint.textContent = en
-        ? '👑 12×20 sea-bound continent: Capture Enemy Sovereign, claim territories (+1 Granary cap each), build Barracks for Scouts/Spies/Hounds!'
-        : '👑 12×20 环海古战图：擒王拓土双胜局 · 占领领地+1粮仓上限 · 建兵营解锁工程兵/斥候/密探/军犬 · Alt+1~4统军！';
+        ? '🦅 16×28 Continent: Destructible/Repairable Bridges, Sky-Kites (Alt+5, cap 3), Asymmetric Mandates & 3-Faction Alliances!'
+        : '🦅 16×28 宏大环海大陆：可炸可修古渡桥 · 🦅 天工火鸢(限3) · 三方非对称天命任务与赠粮停战结盟！';
+      this.syncMandatePickerUi();
       this.buildDevMapPickers();
 
       for (const archId of CONCRETE_DEV_MAP_ARCHETYPES) {
@@ -3697,7 +3806,7 @@ export class HudManager {
     const bestTrialSec = saveStore.getBestTrialTimeSec();
     const trialBestStr = bestTrialSec !== null ? ` · ⏱ 最快 ${formatMinSec(bestTrialSec)}` : '';
     const modeHintMap = {
-      development: '👑 12×20 环海双营争霸：占领领地扩展粮仓上限，建兵营派斥候/密探/军犬反侦察，攻破敌垒活捉敌方主公决胜！',
+      development: '🦅 16×28 宏大环海争霸：炸桥断敌/修桥通车、打造限量【🦅 天工火鸢】、完成非对称天命或合纵结盟共赢天下！',
       pvp: '🤝 择一河山开启诸侯 1v1 双雄对弈与战线奇袭（支持 AI 与 PC↔手机跨端 WebRTC P2P）',
       trial: `🔥 全 12 名将上阵挑战四大名将 Boss 极限速通冲榜，双倍神兵掉率${trialBestStr}`
     };
@@ -3883,12 +3992,14 @@ export class HudManager {
       <div class="codex-sec">
         <h3>⚔ 全选 / 分类选兵 / 攻防编队快捷键速查 &amp; 工程士兵体系</h3>
         <ul>
-          <li><b>全选与分类选兵 (Ctrl+A / Alt+1~4)</b>：<code>Ctrl+A</code> 全选野战大军 · <code>Alt+1</code> 全选骑兵 · <code>Alt+2</code> 全选步兵 · <code>Alt+3</code> 全选弓弩谋士 · <code>Alt+4</code> 全选名将 · <b>双击士兵</b> 同选同兵种 · <code>Shift+点击</code> 底部兵种钮快速选兵！</li>
+          <li><b>全选与分类选兵 (Ctrl+A / Alt+1~5)</b>：<code>Ctrl+A</code> 全选野战大军 · <code>Alt+1</code> 骑兵 · <code>Alt+2</code> 步兵 · <code>Alt+3</code> 弓弩 · <code>Alt+4</code> 名将 · <code>Alt+5</code> 🦅 天工火鸢 · <b>双击士兵/飞鸢</b> 同选同兵种！</li>
+          <li><b>16×28 断桥修桥 &amp; 🦅 天工火鸢空军</b>：六大古战图均设 3~4 座可炸可修古渡桥（右键集火/飞鸢炸桥断路，点击断桥派工程兵 40粮/20铁 修复）；建成<b>兵营+工坊</b>可招最多 3 架 🦅 天工火鸢越河投弹（受箭塔/弓将防空克制）！</li>
+          <li><b>📜 非对称天命 &amp; 🤝 三国外交结盟</b>：汉/魏/吴三方各持不同天命（止戈和平/攻城略地/人口鼎盛/擒贼擒王），可向魏/吴赠粮、停战65s 或好感≥60缔结同盟共赢天下！</li>
           <li><b>攻防编队与右键微操</b>：<code>左键框选</code> 混合选定名将与士兵 · <code>右键地图/舆图</code> 率军进军/集火 · <code>Shift+A</code> 进军强攻 · <code>X</code> 攻敌/探雾 · <code>G</code> 原地固守 · <code>Shift+D</code> 回防主城 · <code>Shift+F1~F3 / F1~F3</code> 存/唤混合编队 · <code>K</code> 跳敌营 · <code>V</code> 秘计！</li>
           <li><b>行军兵营解锁工程士兵</b>：2D 发展模式开局需先修建 <b>⛺ 行军兵营</b> 免费出营首位 <b>👷 工程士兵</b>，方可升阶全图建筑并招募更多工程兵；若兵营全毁，重建后立即恢复！</li>
           <li><b>12 件传世神兵</b>：每局自动清扫战场宝箱/粮包结算铜钱、精铁与神兵掉落，在【⚔ 军库】佩戴可激活专属特效与战场发光护体特效！</li>
           <li><b>未知出生方位与对称迷雾侦察</b>：12×20 古战图每局随机未知出生方位，开局前 28 秒安心发育，实体敌斥候踏入视野时速派军犬/箭塔拦截可保我营隐蔽！</li>
-          <li><b>舒适缩放与实景舆图</b>：鼠标滚轮缩放 <b>72%~145%（经典战役 80%~145%）</b>，右键拖拽或 <code>WASD</code> 滚屏，<code>M</code> 一键切换最大视野，<code>Tab</code> 看实时 DPS！</li>
+          <li><b>舒适缩放与实景舆图</b>：鼠标滚轮缩放 <b>82%~145%（经典战役 100%~145%）</b>，右键拖拽或 <code>WASD</code> 滚屏，<code>M</code> 一键切换最大视野，<code>Tab</code> 看实时 DPS！</li>
           <li><b>诸侯谍战与反间</b>：双营发展模式支持 <code>C</code> 轻骑斥候（快马绕犬、易中疑兵）、<code>I</code> 密探步兵（隐身识疑兵窃粮、畏敌犬）、<code>B</code> 营哨军犬（嗅探擒获敌细作）！</li>
           <li><b>分兵种排兵布阵 (T/Y/O &amp; P)</b>：双营发展模式支持 <code>T / Y / O</code>（可在设置中自定义安全热键与快捷动作）分别号令 🐎骑兵 / 🛡步兵 / 🏹弓弩，按 <code>P</code> 一键循环切换四大经典三国阵型，并可点 🚩 在战场竖旗集结！</li>
           <li><b>四大玩法模式</b>：守塔战役、从0发展模式（AI/联机）、1v1 极速联机、神兵无双试炼！</li>
@@ -4545,6 +4656,9 @@ export class HudManager {
     this.updateBattleLog();
     this.updateDpsOverlay(false);
     this.updateInspector();
+    if (!this.elModalDiplomacy.classList.contains('hidden')) {
+      this.renderDiplomacyModal(false);
+    }
     this.updateTroopCommandBar();
     this.updatePlacementHintBar();
     this.updateAchievementToast();
@@ -4579,12 +4693,23 @@ export class HudManager {
     const houndReqB = Boolean(houndChk?.requiresBarracks);
     const houndCnt = houndChk ? houndChk.activeCount : 0;
     const houndMax = houndChk ? houndChk.maxCount : 3;
+    const flyInfo = dualBase ? this.game.getFlyingCapInfo() : null;
+    const playerMandate = dualBase ? this.game.getPlayerMandate() : null;
+    const allMandates = dualBase ? this.game.getFactionMandates() : [];
+    const hasAlliance = allMandates.some((f) => f.factionId !== 'player' && f.relation === 'allied');
+    const hasTruce = allMandates.some((f) => f.factionId !== 'player' && f.relation === 'truce');
     const devInfo = this.game.getActiveDevMapInfo();
     const en = getLocale() === 'en-US';
     const mapKey = devInfo
       ? `${devInfo.archetype}:${devInfo.seedCode}:${devInfo.playerCorner}:${devInfo.enemyBaseDiscovered ? 1 : 0}:${en ? 'en' : 'zh'}`
       : '';
-    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${rivalEra}|${remWaste}|${dualBase ? 1 : 0}|${spyRevealInt}|${cavCdInt}|${cavOk ? 1 : 0}|${cavReqB ? 1 : 0}|${spyCdInt}|${spyOk ? 1 : 0}|${spyReqB ? 1 : 0}|${houndCdInt}|${houndOk ? 1 : 0}|${houndReqB ? 1 : 0}|${houndCnt}/${houndMax}|${mapKey}`;
+    const flyKey = flyInfo
+      ? `${flyInfo.current}/${flyInfo.maxCap}:${flyInfo.unlocked ? 1 : 0}:${flyInfo.canRecruit ? 1 : 0}`
+      : '';
+    const mandKey = playerMandate
+      ? `${playerMandate.mandate}:${Math.floor(playerMandate.currentValue)}/${playerMandate.targetValue}:${hasAlliance ? 'A' : hasTruce ? 'T' : 'W'}`
+      : '';
+    const key = `${info.era}|${info.goalText}|${info.canAdvance}|${rivalEra}|${remWaste}|${dualBase ? 1 : 0}|${spyRevealInt}|${cavCdInt}|${cavOk ? 1 : 0}|${cavReqB ? 1 : 0}|${spyCdInt}|${spyOk ? 1 : 0}|${spyReqB ? 1 : 0}|${houndCdInt}|${houndOk ? 1 : 0}|${houndReqB ? 1 : 0}|${houndCnt}/${houndMax}|${flyKey}|${mandKey}|${mapKey}`;
     if (key === this.lastDevEraKey) return;
     this.lastDevEraKey = key;
 
@@ -4605,8 +4730,8 @@ export class HudManager {
         : 'Enemy Base Unknown (Scout Fog)';
       this.elDevMapPill.classList.remove('hidden');
       this.elDevMapPill.textContent = en
-        ? `🗺 ${compactEn} · ${devInfo.playerCornerEn} #${devInfo.seedCode}`
-        : `🗺 ${devInfo.nameZh} · 我营${devInfo.playerCornerZh} #${devInfo.seedCode}`;
+        ? `🗺 ${compactEn} #${devInfo.seedCode}`
+        : `🗺 ${devInfo.nameZh} #${devInfo.seedCode}`;
       this.elDevMapPill.title = en
         ? `${devInfo.nameEn} (#${devInfo.seedCode}) · ${devInfo.gridRows}×${devInfo.gridCols} 2D RTS · Spawn: ${devInfo.playerCornerEn} · ${enemyHintEn} — ${devInfo.subtitleEn}`
         : `${devInfo.nameZh}（图号 #${devInfo.seedCode} · ${devInfo.gridRows}×${devInfo.gridCols} 真2D古战图 · 我营${devInfo.playerCornerZh} · ${enemyHintZh}）— ${devInfo.subtitleZh}`;
@@ -4638,7 +4763,7 @@ export class HudManager {
         this.elBtnDevScoutCav.disabled = true;
         this.elBtnDevScoutCav.title = `轻骑斥候冷却中（${cavCdInt}s），消耗 ${cavChk.grainCost}粮/${cavChk.ironCost}铁`;
       } else {
-        this.elBtnDevScoutCav.textContent = '🐎 轻骑斥候 [C]';
+        this.elBtnDevScoutCav.textContent = en ? '🐎 Scout [C]' : '🐎 斥候 [C]';
         this.elBtnDevScoutCav.classList.toggle('ready', cavOk);
         this.elBtnDevScoutCav.classList.remove('cooling', 'needs-barracks');
         this.elBtnDevScoutCav.disabled = !cavOk;
@@ -4669,7 +4794,7 @@ export class HudManager {
         this.elBtnDevSpy.disabled = true;
         this.elBtnDevSpy.title = `密探步兵冷却中（${spyCdInt}s），消耗 ${spyChk.grainCost}粮/${spyChk.ironCost}铁`;
       } else {
-        this.elBtnDevSpy.textContent = '🗡 密探步兵 [I]';
+        this.elBtnDevSpy.textContent = en ? '🗡 Spy [I]' : '🗡 密探 [I]';
         this.elBtnDevSpy.classList.toggle('ready', spyOk);
         this.elBtnDevSpy.classList.remove('revealing', 'cooling', 'needs-barracks');
         this.elBtnDevSpy.disabled = !spyOk;
@@ -4688,7 +4813,7 @@ export class HudManager {
           ? 'Build a Marching Barracks first to train Camp Guard Hounds (Click for guidance)'
           : '需先建造【行军兵营】方可训练营哨军犬反侦察（点击查看指引）';
       } else if (houndCnt >= houndMax) {
-        this.elBtnDevHound.textContent = `🐕 营哨军犬 ${houndCnt}/${houndMax}`;
+        this.elBtnDevHound.textContent = en ? `🐕 Hound ${houndCnt}/${houndMax}` : `🐕 军犬 ${houndCnt}/${houndMax}`;
         this.elBtnDevHound.classList.add('full');
         this.elBtnDevHound.classList.remove('ready', 'cooling', 'needs-barracks');
         this.elBtnDevHound.disabled = true;
@@ -4700,7 +4825,7 @@ export class HudManager {
         this.elBtnDevHound.disabled = true;
         this.elBtnDevHound.title = `军犬冷却中（${houndCdInt}s），当前 ${houndCnt}/${houndMax} 只`;
       } else {
-        this.elBtnDevHound.textContent = `🐕 营哨军犬 ${houndCnt}/${houndMax} [B]`;
+        this.elBtnDevHound.textContent = en ? `🐕 Hound ${houndCnt}/${houndMax} [B]` : `🐕 军犬 ${houndCnt}/${houndMax} [B]`;
         this.elBtnDevHound.classList.toggle('ready', houndOk);
         this.elBtnDevHound.classList.remove('cooling', 'full', 'needs-barracks');
         this.elBtnDevHound.disabled = !houndOk;
@@ -4708,8 +4833,264 @@ export class HudManager {
           ? `部署我方营哨巡逻军犬（${houndChk.grainCost}粮/${houndChk.ironCost}铁，${houndCnt}/${houndMax}，快捷键 B）：自动嗅探识破并擒获敌方隐身密探，防窃粮！`
           : `${houndChk.reason ?? '资源不足'}（需要 ${houndChk.grainCost}粮/${houndChk.ironCost}铁）`;
       }
+
+      // 4. Ancient Flying War Kite (天工火鸢, cap 3, unlocked by Barracks + Foundry)
+      if (flyInfo) {
+        if (!flyInfo.unlocked) {
+          this.elBtnRecruitSkyKite.textContent = en ? '🔒🦅Kite' : '🔒🦅火鸢';
+          this.elBtnRecruitSkyKite.classList.add('needs-barracks');
+          this.elBtnRecruitSkyKite.classList.remove('ready', 'full');
+          this.elBtnRecruitSkyKite.disabled = false;
+          this.elBtnRecruitSkyKite.title = en
+            ? 'Build BOTH Marching Barracks and Blacksmith Foundry to unlock Sky-Kites (Click for guidance)'
+            : '需先建造【行军兵营】与【铁匠工坊】方可打造天工火鸢（点击查看指引）';
+        } else if (flyInfo.current >= flyInfo.maxCap) {
+          this.elBtnRecruitSkyKite.textContent = en
+            ? `🦅Kite ${flyInfo.current}/${flyInfo.maxCap}`
+            : `🦅火鸢 ${flyInfo.current}/${flyInfo.maxCap}`;
+          this.elBtnRecruitSkyKite.classList.add('full');
+          this.elBtnRecruitSkyKite.classList.remove('ready', 'needs-barracks');
+          this.elBtnRecruitSkyKite.disabled = false;
+          this.elBtnRecruitSkyKite.title = en
+            ? `Sky-Kites at cap (${flyInfo.current}/${flyInfo.maxCap}) · Press Alt+5 to select all flying kites`
+            : `天工火鸢已满编（${flyInfo.current}/${flyInfo.maxCap}）· 按 Alt+5 一键全选出击！`;
+        } else {
+          this.elBtnRecruitSkyKite.textContent = en
+            ? `🦅Kite ${flyInfo.current}/${flyInfo.maxCap}`
+            : `🦅火鸢 ${flyInfo.current}/${flyInfo.maxCap}`;
+          this.elBtnRecruitSkyKite.classList.toggle('ready', flyInfo.canRecruit);
+          this.elBtnRecruitSkyKite.classList.remove('full', 'needs-barracks');
+          this.elBtnRecruitSkyKite.disabled = false;
+          this.elBtnRecruitSkyKite.title = en
+            ? `Launch Sky-Kite (${flyInfo.grainCost}G/${flyInfo.ironCost}I, ${flyInfo.current}/${flyInfo.maxCap}, Alt+5): Flies over rivers & cliffs, 1.6x vs bridges/buildings, countered by Watchtowers & Archers`
+            : `打造【天工火鸢】（${flyInfo.grainCost}粮/${flyInfo.ironCost}铁，${flyInfo.current}/${flyInfo.maxCap}，Alt+5全选）：无视江河断桥绝壁，炸桥建筑1.6×伤，畏箭塔与远程弓将防空！`;
+        }
+      }
+    }
+
+    // Compact Mandate + Diplomacy Chip inside #dev-era-banner (0 extra floating bars!)
+    const showDiploBtn = dualBase && Boolean(playerMandate);
+    this.elBtnOpenDiplomacy.classList.toggle('hidden', !showDiploBtn);
+    if (showDiploBtn && playerMandate) {
+      const mDef = MANDATE_DEFS[playerMandate.mandate];
+      const curVal = Math.floor(playerMandate.currentValue);
+      const compactProg =
+        playerMandate.mandate === 'peacekeeper'
+          ? `${curVal}/${playerMandate.targetValue}s`
+          : playerMandate.mandate === 'sovereign_hunt'
+          ? en
+            ? 'Hunt'
+            : '擒王'
+          : `${curVal}/${playerMandate.targetValue}`;
+      const relTag = hasAlliance ? (en ? 'Allied' : '同盟') : hasTruce ? (en ? 'Truce' : '停战') : en ? 'Diplo' : '外交';
+      this.elBtnOpenDiplomacy.textContent = `${mDef.icon}${compactProg}·🤝${relTag}`;
+      this.elBtnOpenDiplomacy.classList.toggle('allied', hasAlliance);
+      this.elBtnOpenDiplomacy.classList.toggle('truce', !hasAlliance && hasTruce);
+      this.elBtnOpenDiplomacy.title = en
+        ? `Mandate: ${mDef.nameEn} (${curVal}/${playerMandate.targetValue} ${mDef.unitEn}) — Click to open 3-Faction Diplomacy & Coalition Modal`
+        : `己方天命：【${mDef.nameZh}】（${curVal}/${playerMandate.targetValue} ${mDef.unitZh}）· 点击打开【天命密诏 · 三国外交结盟】`;
     }
     this.elBtnDevAdvance.classList.toggle('hidden', !info.canAdvance);
+  }
+
+  private syncMandatePickerUi(): void {
+    const bars = [this.elDevMandatePills, this.elMpMandatePills];
+    for (const bar of bars) {
+      bar.querySelectorAll<HTMLButtonElement>('.mandate-pill').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.mandate === this.preferredMandate);
+      });
+    }
+  }
+
+  private openDiplomacyModal(): void {
+    this.lastDiplomacyKey = '';
+    this.renderDiplomacyModal(true);
+    this.elModalDiplomacy.classList.remove('hidden');
+    this.syncSystemPause();
+    sound.playClick();
+  }
+
+  private renderDiplomacyModal(force = false): void {
+    const factions = this.game.getFactionMandates();
+    const en = getLocale() === 'en-US';
+    const g = Math.floor(this.game.grain);
+    const coins = Math.floor(this.game.getAvailableCoins());
+    const sig = `${en ? 'en' : 'zh'}|${g >= DIPLOMACY_CONFIG.giftGrain ? 1 : 0}|${coins >= DIPLOMACY_CONFIG.truceCoins ? 1 : 0}|${factions
+      .map(
+        (f) =>
+          `${f.factionId}:${f.mandate}:${Math.floor(f.currentValue)}/${f.targetValue}:${f.population}/${f.popCap}:${f.strongholds}:${Math.floor(f.peaceSeconds)}:${f.relation}:${Math.round(f.goodwill)}:${Math.ceil(f.truceTimer)}:${f.completed ? 1 : 0}`
+      )
+      .join('|')}`;
+    if (!force && sig === this.lastDiplomacyKey) return;
+    this.lastDiplomacyKey = sig;
+
+    this.elDiplomacyRuleBanner.textContent = en
+      ? '⚖ Distinct Mandates: Complete your Mandate first OR achieve Allied Coalition Victory with a sworn ally; if an un-allied rival completes theirs first, you lose!'
+      : '⚖ 三方各持不同天命：率先完成己方天命，或与盟友共达【🤝 盟约共赢】即刻胜出；若未结盟的敌对诸侯抢先完成其天命则争霸失利！';
+
+    this.elDiplomacyFactionsGrid.innerHTML = '';
+    for (const f of factions) {
+      const mDef = MANDATE_DEFS[f.mandate];
+      const isPlayer = f.factionId === 'player';
+      const pct = Math.max(0, Math.min(100, Math.round(f.progress * 100)));
+      const gwPct = Math.max(0, Math.min(100, Math.round(f.goodwill)));
+      const relLabel =
+        isPlayer
+          ? en
+            ? '👑 Player'
+            : '👑 我方主公'
+          : f.relation === 'allied'
+          ? en
+            ? '🤝 Sworn Ally'
+            : '🤝 缔结同盟'
+          : f.relation === 'truce'
+          ? en
+            ? `🕊 Truce ${Math.ceil(f.truceTimer)}s`
+            : `🕊 停战 ${Math.ceil(f.truceTimer)}s`
+          : f.relation === 'neutral'
+          ? en
+            ? '⚖ Neutral'
+            : '⚖ 观望中立'
+          : en
+          ? '⚔ At War'
+          : '⚔ 兵戎交战';
+
+      const card = document.createElement('div');
+      card.className = `diplo-card ${f.factionId} rel-${f.relation}${f.completed ? ' completed' : ''}`;
+      card.innerHTML = `
+        <div class="diplo-card-head">
+          <div class="diplo-faction-title">
+            <span class="diplo-dot" style="background:${f.color}"></span>
+            <b>${en ? f.nameEn : f.nameZh}</b>
+          </div>
+          <span class="diplo-rel-badge rel-${isPlayer ? 'player' : f.relation}">${relLabel}</span>
+        </div>
+        <div class="diplo-mandate-box">
+          <div class="diplo-mandate-top">
+            <span class="diplo-m-name" style="color:${mDef.color}">${mDef.icon} ${en ? mDef.nameEn : mDef.nameZh}</span>
+            <span class="diplo-m-val">${Math.floor(f.currentValue)} / ${f.targetValue} ${en ? mDef.unitEn : mDef.unitZh}</span>
+          </div>
+          <div class="diplo-prog-track"><div class="diplo-prog-fill" style="width:${pct}%;background:${mDef.color}"></div></div>
+          <div class="diplo-m-desc">${en ? mDef.descEn : mDef.descZh}</div>
+        </div>
+        <div class="diplo-stats-row">
+          <span>🏘 ${en ? 'Pop' : '人口'} <b>${Math.floor(f.population)}/${Math.floor(f.popCap)}</b></span>
+          <span>🏯 ${en ? 'Cities' : '城寨'} <b>${Math.floor(f.strongholds)}</b></span>
+          <span>🕊 ${en ? 'Peace' : '和平'} <b>${Math.floor(f.peaceSeconds)}s</b></span>
+        </div>
+      `;
+
+      if (!isPlayer) {
+        const targetId = f.factionId as Exclude<DiplomaticFactionId, 'player'>;
+        const gwRow = document.createElement('div');
+        gwRow.className = 'diplo-goodwill-row';
+        gwRow.innerHTML = `
+          <div class="diplo-gw-head">
+            <span>💛 ${en ? 'Goodwill' : '外交好感'}</span>
+            <b>${gwPct} / 100 ${gwPct >= DIPLOMACY_CONFIG.allianceMinGoodwill ? (en ? '(Ally Ready)' : '(可结盟)') : `(${en ? 'Need' : '结盟需'} ≥${DIPLOMACY_CONFIG.allianceMinGoodwill})`}</b>
+          </div>
+          <div class="diplo-gw-track"><div class="diplo-gw-fill" style="width:${gwPct}%"></div></div>
+        `;
+        card.appendChild(gwRow);
+
+        const acts = document.createElement('div');
+        acts.className = 'diplo-actions';
+
+        // 1. Send Grain Gift
+        const giftBtn = document.createElement('button');
+        giftBtn.type = 'button';
+        giftBtn.className = 'diplo-act-btn gift';
+        giftBtn.disabled = g < DIPLOMACY_CONFIG.giftGrain;
+        giftBtn.textContent = en
+          ? `🎁 Gift (${DIPLOMACY_CONFIG.giftGrain}G)`
+          : `🎁 赠粮 (${DIPLOMACY_CONFIG.giftGrain}粮)`;
+        giftBtn.title = en
+          ? `Send ${DIPLOMACY_CONFIG.giftGrain} Grain to gain +${DIPLOMACY_CONFIG.giftGoodwill} Goodwill`
+          : `赠送 ${DIPLOMACY_CONFIG.giftGrain} 粮草，立即提升 +${DIPLOMACY_CONFIG.giftGoodwill} 好感`;
+        giftBtn.addEventListener('click', () => {
+          sound.unlock();
+          this.game.sendDiplomaticGift(targetId);
+          this.lastDiplomacyKey = '';
+          this.lastDevEraKey = '';
+          this.renderDiplomacyModal(true);
+        });
+        acts.appendChild(giftBtn);
+
+        // 2. Propose Truce (when not already allied)
+        if (f.relation !== 'allied') {
+          const truceBtn = document.createElement('button');
+          truceBtn.type = 'button';
+          truceBtn.className = 'diplo-act-btn truce';
+          truceBtn.disabled = coins < DIPLOMACY_CONFIG.truceCoins || f.relation === 'truce';
+          truceBtn.textContent =
+            f.relation === 'truce'
+              ? en
+                ? `🕊 ${Math.ceil(f.truceTimer)}s`
+                : `🕊 停战 ${Math.ceil(f.truceTimer)}s`
+              : en
+              ? `🕊 Truce (${DIPLOMACY_CONFIG.truceCoins}C)`
+              : `🕊 停战 (${DIPLOMACY_CONFIG.truceCoins}钱)`;
+          truceBtn.title = en
+            ? `Pay ${DIPLOMACY_CONFIG.truceCoins} Coins for a ${DIPLOMACY_CONFIG.truceDurationSec}s Truce`
+            : `消耗 ${DIPLOMACY_CONFIG.truceCoins} 铜钱签订 ${DIPLOMACY_CONFIG.truceDurationSec} 秒停战盟约，暂停攻袭并累计和平时长`;
+          truceBtn.addEventListener('click', () => {
+            sound.unlock();
+            this.game.proposeTruce(targetId);
+            this.lastDiplomacyKey = '';
+            this.lastDevEraKey = '';
+            this.renderDiplomacyModal(true);
+          });
+          acts.appendChild(truceBtn);
+
+          // 3. Propose Alliance (requires goodwill >= 60)
+          const allyBtn = document.createElement('button');
+          allyBtn.type = 'button';
+          allyBtn.className = 'diplo-act-btn ally';
+          allyBtn.disabled = f.goodwill < DIPLOMACY_CONFIG.allianceMinGoodwill;
+          allyBtn.textContent = en
+            ? `🤝 Ally (≥${DIPLOMACY_CONFIG.allianceMinGoodwill})`
+            : `🤝 结盟 (≥${DIPLOMACY_CONFIG.allianceMinGoodwill})`;
+          allyBtn.title = en
+            ? `Forge a Sworn Alliance (Requires Goodwill ≥ ${DIPLOMACY_CONFIG.allianceMinGoodwill}) for Coalition Victory & Wu reinforcements`
+            : `缔结三方同盟（需好感 ≥ ${DIPLOMACY_CONFIG.allianceMinGoodwill}）：开启盟约共赢，与吴结盟定时获赠粮草与援军骑兵`;
+          allyBtn.addEventListener('click', () => {
+            sound.unlock();
+            this.game.proposeAlliance(targetId);
+            this.lastDiplomacyKey = '';
+            this.lastDevEraKey = '';
+            this.renderDiplomacyModal(true);
+          });
+          acts.appendChild(allyBtn);
+        }
+
+        // 4. Declare War (when not already at war)
+        if (f.relation !== 'war') {
+          const warBtn = document.createElement('button');
+          warBtn.type = 'button';
+          warBtn.className = 'diplo-act-btn war';
+          warBtn.textContent = en ? '⚔ Declare War' : '⚔ 宣战';
+          warBtn.addEventListener('click', () => {
+            sound.unlock();
+            this.game.declareWarOnFaction(targetId);
+            this.lastDiplomacyKey = '';
+            this.lastDevEraKey = '';
+            this.renderDiplomacyModal(true);
+          });
+          acts.appendChild(warBtn);
+        }
+
+        card.appendChild(acts);
+      } else {
+        const selfFoot = document.createElement('div');
+        selfFoot.className = 'diplo-self-note';
+        selfFoot.textContent = en
+          ? '💡 Forge an alliance with Wu for periodic +55 Grain & allied cavalry reinforcements, or sign a truce with Wei to advance Peacekeeper!'
+          : '💡 与江东吴结盟每 ~38 秒获赠 +55粮与援军骑兵；与魏停战可止戈休兵并助推【太平盛世】天命！';
+        card.appendChild(selfFoot);
+      }
+
+      this.elDiplomacyFactionsGrid.appendChild(card);
+    }
   }
 
   private updateRadarChrome(): void {
@@ -5092,7 +5473,8 @@ export class HudManager {
       { cls: 'cavalry', label: en ? '🐎 Cavalry' : '🐎 全选骑兵', keyTag: 'Alt+1', count: counts.cavalry, styleCls: 'cav' },
       { cls: 'infantry', label: en ? '🛡 Infantry' : '🛡 全选步兵', keyTag: 'Alt+2', count: counts.infantry, styleCls: 'inf' },
       { cls: 'ranged', label: en ? '🏹 Ranged' : '🏹 全选弓弩', keyTag: 'Alt+3', count: counts.ranged, styleCls: 'rng' },
-      { cls: 'heroes', label: en ? '👑 Heroes' : '👑 全选名将', keyTag: 'Alt+4', count: counts.heroes, styleCls: 'hero' }
+      { cls: 'heroes', label: en ? '👑 Heroes' : '👑 全选名将', keyTag: 'Alt+4', count: counts.heroes, styleCls: 'hero' },
+      { cls: 'flying', label: en ? '🦅 Sky Kites' : '🦅 全选飞鸢', keyTag: 'Alt+5', count: counts.flying, styleCls: 'fly' }
     ];
     for (const item of selectItems) {
       const b = document.createElement('button');
@@ -5492,14 +5874,16 @@ export class HudManager {
 
     let infCnt = 0;
     let cavCnt = 0;
+    let flyCnt = 0;
     for (const a of selectedAllies) {
-      if (a.kind === 'cavalry') cavCnt++;
+      if (a.kind === 'sky_kite') flyCnt++;
+      else if (a.kind === 'cavalry') cavCnt++;
       else infCnt++;
     }
     const en = getLocale() === 'en-US';
     const inspVisible = !this.elInspector.classList.contains('hidden');
     const enemyFound = !isRts2D || this.game.enemyBaseDiscovered;
-    const sig = `${isRts2D ? 1 : 0}|${enemyFound ? 1 : 0}|${en ? 'en' : 'zh'}|${inspVisible ? 1 : 0}|${this.game.attackMoveArmed ? 1 : 0}|${infCnt}:${cavCnt}|${selectedHeroes
+    const sig = `${isRts2D ? 1 : 0}|${enemyFound ? 1 : 0}|${en ? 'en' : 'zh'}|${inspVisible ? 1 : 0}|${this.game.attackMoveArmed ? 1 : 0}|${infCnt}:${cavCnt}:${flyCnt}|${selectedHeroes
       .map((h) => `${h.uid}:${h.stance}:${h.rage >= 100 ? 1 : 0}`)
       .join(',')}`;
     if (sig === this.lastSquadKey) return;
@@ -5539,6 +5923,7 @@ export class HudManager {
     const soldierParts: string[] = [];
     if (infCnt > 0) soldierParts.push(`🛡${infCnt}`);
     if (cavCnt > 0) soldierParts.push(`🐎${cavCnt}`);
+    if (flyCnt > 0) soldierParts.push(`🦅${flyCnt}`);
     const soldierChip =
       soldierParts.length > 0
         ? `<span class="squad-soldier-pill">${soldierParts.join(' ')}</span>`
@@ -6148,6 +6533,115 @@ export class HudManager {
         this.game.sellBuilding(b.uid);
       });
       this.elInspActions.appendChild(sellBtn);
+    } else if (this.game.inspect.kind === 'bridge') {
+      const bridgeId = this.game.inspect.id;
+      const br = this.game.bridges.find((x) => x.id === bridgeId);
+      if (!br) {
+        this.game.inspect = null;
+        this.elInspector.classList.add('hidden');
+        return;
+      }
+      const en = getLocale() === 'en-US';
+      const base = import.meta.env.BASE_URL || './';
+      const brFog = this.game.isFogActive() ? this.game.getFogAtCell(br.row, br.col) : 2;
+      const effState =
+        br.state === 'repairing' && br.repairingSide === 'enemy' && brFog < 2 ? 'destroyed' : br.state;
+      const hpRatio = Math.max(0, Math.min(1, br.hp / Math.max(1, br.maxHp)));
+      const repPct = Math.min(100, Math.round(br.repairProgress * 100));
+
+      this.elInspector.classList.remove('hidden');
+      this.elInspAvatar.src = `${base}assets/portraits/bld_barricade.png`;
+      this.elInspTitle.textContent = `🌉 ${en ? br.nameEn : br.nameZh}`;
+      this.elInspBadge.textContent =
+        effState === 'intact'
+          ? en
+            ? 'Intact'
+            : '完好通车'
+          : effState === 'damaged'
+          ? en
+            ? 'Damaged'
+            : '受损警戒'
+          : effState === 'repairing'
+          ? en
+            ? `Repairing ${repPct}%`
+            : `🔨 抢修 ${repPct}%`
+          : en
+          ? '💥 Destroyed'
+          : '💥 已断桥';
+      this.elInspSub.textContent =
+        effState === 'destroyed'
+          ? en
+            ? 'River crossing severed — ground armies blocked until rebuilt by an Engineer.'
+            : '桥体坍塌断绝陆路！需派【👷 工程兵】抵岸抢修恢复通车；🦅 天工火鸢可凌空飞越。'
+          : effState === 'repairing'
+          ? en
+            ? `${br.repairingSide === 'enemy' ? 'Enemy' : 'Allied'} engineers reconstructing bridge (${repPct}%).`
+            : `${br.repairingSide === 'enemy' ? '敌方' : '我方'}工程兵正在搭架抢修（${repPct}%）！`
+          : en
+          ? 'Strategic river bridge (+8% speed). Attack to sever enemy land routes!'
+          : '战略渡河咽喉（陆军全速通行 +8%）；炸毁此桥可彻底阻断敌方陆路进犯！';
+      this.elInspHpFill.style.width = `${hpRatio * 100}%`;
+      this.elInspHpTxt.textContent = `${Math.max(0, Math.round(br.hp))}/${br.maxHp}`;
+      this.elInspRageRow.classList.add('hidden');
+
+      if (effState === 'repairing') {
+        this.elInspUpgradeProg.classList.remove('hidden');
+        this.elInspUpLabel.textContent =
+          br.repairingSide === 'enemy'
+            ? en
+              ? '⚠ Enemy Rebuilding Bridge'
+              : '⚠ 敌军抢修桥梁中'
+            : en
+            ? '🔨 Engineer Rebuilding Bridge'
+            : '🔨 我方工程兵修桥中';
+        this.elInspUpPct.textContent = `${repPct}%`;
+        this.elInspUpFill.style.width = `${repPct}%`;
+      } else {
+        this.elInspUpgradeProg.classList.add('hidden');
+      }
+
+      const gOk = this.game.grain >= BRIDGE_REPAIR_GRAIN;
+      const iOk = this.game.iron >= BRIDGE_REPAIR_IRON;
+      const hasBar = this.game.hasPlayerBarracks();
+      const idleEng = this.game.getIdleArtisanCount();
+      const brKey = `br:${br.id}:${effState}:${br.repairingSide ?? ''}:${gOk ? 1 : 0}:${iOk ? 1 : 0}:${hasBar ? 1 : 0}:${idleEng > 0 ? 1 : 0}:${en ? 'en' : 'zh'}`;
+      if (brKey === this.lastInspKey) return;
+      this.lastInspKey = brKey;
+
+      this.elInspTierCompare.classList.remove('hidden');
+      this.elInspTierCompare.innerHTML = `
+        <div class="tier-cmp-cost">
+          <span class="${gOk ? 'ok' : 'lack'}">🌾${BRIDGE_REPAIR_GRAIN}</span>
+          <span class="${iOk ? 'ok' : 'lack'}">⚒${BRIDGE_REPAIR_IRON}</span>
+          <span class="${hasBar && idleEng > 0 ? 'ok' : 'lack'}">${hasBar ? `👷空闲工程兵 ${idleEng}` : '🔒需行军兵营'}</span>
+        </div>
+      `;
+
+      this.elInspActions.innerHTML = '';
+      if (effState === 'intact' || effState === 'damaged' || (effState === 'repairing' && br.repairingSide === 'enemy')) {
+        const atkBtn = document.createElement('button');
+        atkBtn.className = 'insp-btn primary full';
+        atkBtn.textContent = en ? '🔥 Focus Fire & Destroy Bridge' : '🔥 集火炸桥（断敌陆路）';
+        atkBtn.addEventListener('click', () => {
+          sound.unlock();
+          this.game.commandSelectedArmyAttackBridge(br.id);
+          this.lastInspKey = '';
+        });
+        this.elInspActions.appendChild(atkBtn);
+      }
+      if (effState === 'destroyed' || effState === 'damaged') {
+        const repBrBtn = document.createElement('button');
+        repBrBtn.className = 'insp-btn gold full';
+        repBrBtn.textContent = en
+          ? `🔨 Send Engineer to Repair (${BRIDGE_REPAIR_GRAIN}G ${BRIDGE_REPAIR_IRON}I)`
+          : `🔨 派工程兵修桥 (${BRIDGE_REPAIR_GRAIN}粮 ${BRIDGE_REPAIR_IRON}铁)`;
+        repBrBtn.addEventListener('click', () => {
+          sound.unlock();
+          this.game.orderRepairBridge(br.id);
+          this.lastInspKey = '';
+        });
+        this.elInspActions.appendChild(repBrBtn);
+      }
     } else {
       this.elInspUpgradeProg.classList.add('hidden');
       this.elInspTierCompare.classList.add('hidden');

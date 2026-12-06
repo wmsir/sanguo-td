@@ -85,14 +85,14 @@
             <button
               id="btn-zoom-out"
               class="btn-hud btn-zoom-step"
-              title="缩小视野 (快捷键 -，舒适缩放下限 72% / 80%)"
+              title="缩小视野 (快捷键 -，全铺缩放下限 82% / 经典战役 100%)"
             >
               －
             </button>
             <button
               id="btn-zoom"
               class="btn-hud btn-zoom"
-              title="鼠标滚轮自由缩放视野 (72%~145% / 80%~145%)，点击或按 0 恢复 100%"
+              title="鼠标滚轮自由缩放视野 (82%~145% / 经典战役 100%~145%)，点击或按 0 恢复 100%"
             >
               <span class="zoom-ico">🔍</span><span id="zoom-pct-txt">100%</span>
             </button>
@@ -143,11 +143,13 @@
               <span id="dev-era-goal" class="dev-era-goal">点击荒地开垦 (0/3) · 升至主营 T2</span>
               <span id="dev-era-rival" class="dev-era-rival hidden">对手 E1</span>
               <button id="btn-dev-reclaim" class="dev-reclaim-btn hidden" title="一键开垦最近一块荒地，转化为高产沃土良田">🌱 一键开荒</button>
-              <div id="dev-intel-group" class="dev-intel-group hidden" role="group" aria-label="侦察与反间指令">
-                <button id="btn-dev-scout-cav" class="dev-scout-btn" title="派遣轻骑斥候高速突进侦察敌营（需先建造【行军兵营】，40粮/10铁，快捷键 C）：快马大视野可绕军犬，但易受疑兵假营欺骗！">🐎 轻骑斥候 [C]</button>
-                <button id="btn-dev-spy" class="dev-spy-btn" title="派遣密探步兵潜行渗透敌营（需先建造【行军兵营】，50粮/20铁，快捷键 I）：隐身潜入可识破疑兵、核实真情报并窃粮瘫痪敌塔，但畏惧敌营军犬！">🗡 密探步兵 [I]</button>
-                <button id="btn-dev-hound" class="dev-hound-btn" title="部署我方营哨巡逻军犬（需先建造【行军兵营】，35粮/10铁，上限3只，快捷键 B）：自动嗅探并擒获敌方隐身密探，防止我方粮仓被窃！">🐕 营哨军犬 0/3 [B]</button>
+              <div id="dev-intel-group" class="dev-intel-group hidden" role="group" aria-label="侦察、空军与反间指令">
+                <button id="btn-dev-scout-cav" class="dev-scout-btn" title="派遣轻骑斥候高速突进侦察敌营（需先建造【行军兵营】，40粮/10铁，快捷键 C）：快马大视野可绕军犬，但易受疑兵假营欺骗！">🐎 斥候 [C]</button>
+                <button id="btn-dev-spy" class="dev-spy-btn" title="派遣密探步兵潜行渗透敌营（需先建造【行军兵营】，50粮/20铁，快捷键 I）：隐身潜入可识破疑兵、核实真情报并窃粮瘫痪敌塔，但畏惧敌营军犬！">🗡 密探 [I]</button>
+                <button id="btn-dev-hound" class="dev-hound-btn" title="部署我方营哨巡逻军犬（需先建造【行军兵营】，35粮/10铁，上限3只，快捷键 B）：自动嗅探并擒获敌方隐身密探，防止我方粮仓被窃！">🐕 军犬 0/3 [B]</button>
+                <button id="btn-recruit-sky-kite" class="dev-kite-btn" title="打造古代飞行兵种【天工火鸢】（需行军兵营+铁匠工坊，135粮/65铁，上限3架，Alt+5全选）：无视江河断桥绝壁，炸桥建筑1.6倍伤，畏箭塔与弓将防空！">🔒🦅火鸢</button>
               </div>
+              <button id="btn-open-diplomacy" class="dev-diplo-btn hidden" title="点击打开【天命密诏 · 三国外交结盟】：查看三方非对称天命进度，执行赠粮、停战、缔结同盟或宣战！">📜 天命 · 🤝外交</button>
               <button id="btn-dev-advance" class="dev-era-btn hidden" title="达成里程碑，点击立即晋升下一发展阶段！">⬆ 晋升阶段</button>
             </div>
 
@@ -525,7 +527,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Achievements, Armory, Codex, Settings & Audio -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.5</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.6</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill" data-diff="easy">🌿 <span data-i18n="diff.easy">休闲</span></button>
                 <button class="diff-pill active" data-diff="normal">⚔ <span data-i18n="diff.normal">铁血</span> <small>★</small></button>
@@ -584,7 +586,7 @@
             </button>
             <button id="btn-title-dev" class="btn-title-dev mode-card-btn" data-showcase="development">
               <span class="mc-title">👑 <span data-i18n="mode.development">发展争霸</span></span>
-              <span class="mc-sub">擒王拓土 · 12×20环海</span>
+              <span class="mc-sub">16×28断桥·火鸢·天命外交</span>
             </button>
             <button id="btn-title-pvp" class="btn-title-pvp mode-card-btn" data-showcase="pvp">
               <span class="mc-title">🤝 <span data-i18n="mode.pvp">诸侯联机</span></span>
@@ -634,6 +636,16 @@
                 </div>
               </div>
               <div id="dev-map-chips" class="dev-map-chips" role="radiogroup" aria-label="选择发展模式历史古战图"></div>
+              <div class="dev-mandate-row">
+                <span class="dev-mandate-lbl">📜 <span data-i18n="mandate.title">天命任务</span></span>
+                <div id="dev-mandate-pills" class="dev-mandate-pills" role="radiogroup" aria-label="选择己方天命胜负目标">
+                  <button type="button" class="mandate-pill active" data-mandate="random" data-i18n="mandate.random">🎲 随机天命</button>
+                  <button type="button" class="mandate-pill" data-mandate="peacekeeper" data-i18n="mandate.peacekeeper">🕊 太平盛世</button>
+                  <button type="button" class="mandate-pill" data-mandate="conqueror" data-i18n="mandate.conqueror">⚔ 拓土开疆</button>
+                  <button type="button" class="mandate-pill" data-mandate="prosperity" data-i18n="mandate.prosperity">🏘 富国安民</button>
+                  <button type="button" class="mandate-pill" data-mandate="sovereign_hunt" data-i18n="mandate.sovereign_hunt">👑 擒贼擒王</button>
+                </div>
+              </div>
             </div>
             <div id="title-showcase-grid" class="title-showcase-grid"></div>
           </div>
@@ -802,7 +814,7 @@
             <button id="close-multiplayer" class="btn-close-modal">✕</button>
           </div>
           <p class="modal-desc">
-            15格极速对战 / 12×20 环海不规则历史古战图（擒王拓土双胜局、每占1处中立领地+1粮仓上限、行军兵营统训工程兵与斥候/密探/军犬、全模式名将士兵统一框选与 Alt+1~4 分类选兵）：防守或进攻的同时可切换右侧<b>【⚔ 奇袭】</b>页签施压，发展模式更可派<b>【🐎 轻骑斥候】</b>与<b>【🗡 密探步兵】</b>探雾寻敌、布<b>【🐕 营哨军犬】</b>严防敌细作，并攻破敌垒活捉敌方主公决胜！
+            15格极速对战 / 16×28 宏大环海历史古战图（天然水险河道与可炸可修古渡桥、限量空军【🦅 天工火鸢】与箭塔防空、三方非对称【📜 天命任务】与【🤝 赠粮停战结盟】、每占1处领地+1粮仓上限、全模式 Alt+1~5 分类选兵）：防守或进攻的同时可切换右侧<b>【⚔ 奇袭】</b>页签施压，发展模式更可派斥候/密探/军犬反侦察、炸断或抢修桥梁，以天命胜局、盟约共赢或活捉主公定鼎天下！
           </p>
 
           <div class="mp-variant-bar">
@@ -828,6 +840,16 @@
               </button>
             </div>
             <div id="mp-dev-map-selector" class="mp-dev-map-selector"></div>
+            <div class="mp-mandate-row">
+              <span class="mp-map-label">📜 <span data-i18n="mandate.title">天命任务</span>：</span>
+              <div id="mp-mandate-pills" class="dev-mandate-pills" role="radiogroup" aria-label="选择发展模式天命任务">
+                <button type="button" class="mandate-pill active" data-mandate="random" data-i18n="mandate.random">🎲 随机天命</button>
+                <button type="button" class="mandate-pill" data-mandate="peacekeeper" data-i18n="mandate.peacekeeper">🕊 太平盛世</button>
+                <button type="button" class="mandate-pill" data-mandate="conqueror" data-i18n="mandate.conqueror">⚔ 拓土开疆</button>
+                <button type="button" class="mandate-pill" data-mandate="prosperity" data-i18n="mandate.prosperity">🏘 富国安民</button>
+                <button type="button" class="mandate-pill" data-mandate="sovereign_hunt" data-i18n="mandate.sovereign_hunt">👑 擒贼擒王</button>
+              </div>
+            </div>
           </div>
 
           <div id="mp-map-bar-wrap" class="mp-map-bar">
@@ -1050,14 +1072,14 @@
             <div class="settings-panel hidden" data-spanel="about">
               <div class="setting-shortcuts">
                 <div><b>PC 全模式键鼠统军操作总览：</b></div>
-                <div>· <code>左键拖拽</code> 框选名将与士兵 · <code>双击士兵</code> 全选同兵种 · <code>Ctrl+A</code> 全选野战大军 · <code>Alt+1/2/3/4</code> 分类选骑/步/弓/名将</div>
-                <div>· <code>右键地图/舆图</code> 进军集火 · <code>Shift+A</code> 进军强攻 · <code>Shift+D</code> 回防护驾 · <code>G/Z</code> 固守 · <code>X/K</code> 冲锋/攻敌 · <code>F1~F3 / Ctrl+1~3</code> 混合编队</div>
-                <div>· <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 滚屏 · <code>鼠标滚轮</code> / <code>+ -</code> 舒适缩放 (72%~145% / 80%~145%) · <code>M</code> 最大视野 · <code>0</code> 重置</div>
-                <div>· <code>C / I / B</code> 斥候/密探/军犬(需兵营) · <code>T / Y / O</code> 骑/步/弓军令 · <code>P</code> 排兵布阵 · <code>V</code> 守城秘计/姿态 · <code>Shift+左键</code> 连建 · <code>Tab</code> 实时DPS</div>
+                <div>· <code>左键拖拽</code> 框选名将与士兵 · <code>双击士兵/飞鸢</code> 全选同兵种 · <code>Ctrl+A</code> 全选野战大军 · <code>Alt+1~5</code> 分类选骑/步/弓/名将/飞鸢</div>
+                <div>· <code>右键地图/桥梁/舆图</code> 进军集火/炸桥 · <code>点击断桥</code> 派工程兵修桥 · <code>Shift+A</code> 进军强攻 · <code>Shift+D</code> 回防护驾 · <code>G/Z</code> 固守 · <code>X/K</code> 冲锋/攻敌</div>
+                <div>· <code>右键/中键拖拽</code> 或 <code>WASD / ↑↓←→</code> 滚屏 · <code>鼠标滚轮</code> / <code>+ -</code> 舒适缩放 (82%~145% / 经典战役 100%~145%) · <code>M</code> 最大视野 · <code>0</code> 重置</div>
+                <div>· <code>C / I / B</code> 斥候/密探/军犬(需兵营) · <code>🦅 天工火鸢</code>(需兵营+工坊,限3) · <code>T / Y / O</code> 骑/步/弓军令 · <code>P</code> 排兵布阵 · <code>V</code> 守城秘计/姿态</div>
                 <div>· <code>F11 / Alt+Enter</code> 全屏 · <code>N</code> 提前迎战 · <code>U</code> 快捷升阶 · <code>H/J</code> 我营/前线 · <code>E/R</code> 炮火/急援 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
               </div>
               <div class="setting-footer">
-                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.5.0 版本信息</button>
+                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.6.0 版本信息</button>
               </div>
             </div>
           </div>
@@ -1095,13 +1117,13 @@
       <div id="modal-credits" class="modal hidden">
         <div class="modal-card credits-card">
           <div class="modal-head">
-            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.5.0</h2>
+            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.6.0</h2>
             <button id="close-credits" class="btn-close-modal">✕</button>
           </div>
           <div class="credits-body">
             <div class="credits-badge-row">
               <span class="credits-edition-pill" data-i18n="app.edition">Steam 商业典藏版</span>
-              <span class="credits-ver-pill">v3.5.0 Gold Master</span>
+              <span class="credits-ver-pill">v3.6.0 Gold Master</span>
             </div>
             <p class="credits-studio" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</p>
             <p class="credits-tech" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</p>
@@ -1132,7 +1154,7 @@
             <div id="troop-class-select-btns" class="tcsp-btns"></div>
             <div class="tcsp-cheatsheet">
               <span><code>Ctrl+A</code> 全选大军</span>
-              <span><code>Alt+1~4</code> 选骑/步/弓/将</span>
+              <span><code>Alt+1~5</code> 选骑/步/弓/将/鸢</span>
               <span><code>T / Y / O</code> 兵种军令</span>
               <span><code>Shift+F1~F3 / F1~F3</code> 存/唤编队</span>
               <span><code>右键</code> 进军/集火</span>
@@ -1144,6 +1166,23 @@
           <div class="troop-cfg-footer">
             <button id="btn-troop-cfg-reset" class="btn-secondary">↺ 恢复默认</button>
             <button id="btn-troop-cfg-save" class="btn-gold">✅ 保存并生效</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- v3.6.0 Asymmetric Mandates & 3-Faction Diplomacy Modal (#modal-diplomacy) -->
+      <div id="modal-diplomacy" class="modal hidden">
+        <div class="modal-card modal-wide diplo-modal">
+          <div class="modal-head">
+            <h2>📜 天命密诏 · 三国外交结盟</h2>
+            <button id="close-diplomacy" class="btn-close-modal">✕</button>
+          </div>
+          <div id="diplomacy-rule-banner" class="diplo-rule-banner">
+            ⚖ 三方各持不同天命：率先完成己方天命，或与盟友共达【🤝 盟约共赢】即刻胜出；若未结盟的敌对诸侯抢先完成其天命则争霸失利！
+          </div>
+          <div id="diplomacy-factions-grid" class="diplo-factions-grid"></div>
+          <div class="diplo-coalition-note">
+            <span>💡 <b>合纵连横策略</b>：向魏/吴<b>🎁 赠粮 (80粮)</b>提升 +24 好感；<b>🕊 停战65s (60钱)</b>暂停魏军进犯并累计止戈和平时长；好感 ≥ 60 可<b>🤝 缔结同盟</b>（江东吴盟每隔 ~38s 进贡 +55粮与援军骑兵！）。</span>
           </div>
         </div>
       </div>

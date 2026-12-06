@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.5.0)'
+        description: 'Release tag (e.g. v3.6.0)'
         required: false
-        default: 'v3.5.0'
+        default: 'v3.6.0'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -168,7 +168,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -303,7 +303,7 @@ jobs:
           exit 1
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -345,7 +345,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.5.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -371,6 +371,28 @@ jobs:
           - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### 🦅 v3.6.0 16×28宏大环海大陆 × 断桥修桥河道博弈 × 天工火鸢限量空军 × 非对称天命与三国外交结盟
+
+          - **🗺 16×28 宏大不规则环海大陆 × 真实江河水险与可炸可修古渡桥**：
+            - 发展争霸六大历史古战图面积近乎翻倍（**`16×28 = 448` 格**、`5~6` 座领地城寨），每张古战图横贯天然不可逾越的深水江河，并架设 **3~4 座命名古渡桥梁 (`900 HP`)**；
+            - 炮火、冲车、天工火鸢或右键集火可将敌方咽喉桥梁炸毁断绝陆路通道（桥上陆军安全撤至岸边，绝不卡水）；点击断桥即可调遣 **👷 工程兵 (`40粮/20铁`)** 抵岸搭架抢修恢复通车，AI 亦会对称修桥且可被截断！
+          - **🦅 古代飞行兵种「天工火鸢」（严格限 3 架 + 防空反制）**：
+            - 建成 **行军兵营 + 铁匠工坊** 解锁招募 **天工火鸢 (`135粮/65铁`, 每方上限 `3` 架)**：展翼凌空无视江河断桥与绝壁高山，投掷孔明火弹对桥梁与建筑造成 `1.6×` 毁伤，免疫地面近战，受箭塔与远程弓谋名将精准防空克制！支持 **`Alt+5`** 与双击全选飞鸢！
+          - **📜 非对称「天命任务」× 🤝 三国外交结盟（赠粮 / 停战 / 同盟共赢）**：
+            - 开局前可自选或随机分配 **🕊 止戈和平 (150s)**、**⚔ 攻城略地 (4城寨)**、**🏘 人口鼎盛 (60万人口)**、**👑 擒贼擒王 (生擒主公)**，汉/魏/吴三方每局必然持有互不相同的天命目标！
+            - 内置 **「天命密诏 · 三国外交结盟」** 面板：向魏/吴 **🎁 赠粮 (`80粮`)** 提升好感、**🕊 停战 (`60钱`, 65s 休兵)** 累加和平进度、好感 ≥ 60 即可 **🤝 缔结同盟**（江东吴盟定时进贡粮草与援军骑兵！），支持己方天命胜出或 **🤝 盟约共赢**！
+          - **🔍 全铺无黑边缩放 (`82%/100%`) × 12名将右向左精准面朝 × PWA 永久免旧缓存**：
+            - 2D 发展下限 `82%`（经典 5 路 `100%`）彻底杜绝缩成小图与暗边；全量校准 12 位名将/坐骑/兵器右向左朝向；`sw.js` 全面切换 `no-store` Network-First HTML 导航并内置一次性热升级重载！
+
+          ### 🛠 v3.5.1 全铺缩放下限升级 × 12名将右向左精准面朝 × PWA 永久免缓存陷阱
+
+          - **🔍 全铺无黑边缩放下限 (`82%` / `100%`)**：
+            - 2D 发展争霸缩放下限提升至 **`82%`**（经典 5 路模式 **`100%`**），即使按 `M` 切换全景视野，大陆战区亦 100% 铺满画布、彻底杜绝缩成小图与暗色留边！
+          - **⚔ 12 位写实名将从右往左精准面朝修复**：
+            - 全量校对 12 位名将贴图原生朝向与普攻/绝技/坐骑/兵器偏移逻辑；东侧出生点默认面朝敌方，无论近战、远程、谋士或骑将从右向左攻击时，人物、坐骑与挥兵方向 100% 精准朝左！
+          - **🚀 PWA Service Worker 强制 Network-First 永不卡旧版**：
+            - `sw.js` 升级至 `sanguo-td-v3.5.1`，所有 HTML 页面与目录导航改用严格 `no-store` Network-First 策略（仅对哈希 `/assets/*` 启用缓存优先），并内置一次性自动热重载，老版本玩家打开即自动升级至最新版！
 
           ### 👑 v3.5.0 擒贼擒王·抓主公决胜 × 领地粮仓上限 × 全模式鼠键统军 × 24首燃系原声 × 写实山脉光影
 

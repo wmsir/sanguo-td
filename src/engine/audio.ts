@@ -2038,6 +2038,61 @@ class SoundEngine {
     }
   }
 
+  private sfxSweepNoise(
+    duration: number,
+    startFreq: number,
+    endFreq: number,
+    gainPeak: number,
+    delay = 0,
+    color: 'white' | 'pink' = 'pink'
+  ): void {
+    const dest = this.sfxGain ?? this.masterGain;
+    if (this.sfxMuted || !this.ctx || !dest) return;
+    try {
+      const now = this.ctx.currentTime + delay;
+      const buf = color === 'pink' ? this.pinkNoiseBuf ?? this.whiteNoiseBuf : this.whiteNoiseBuf;
+      let src: AudioBufferSourceNode;
+      if (buf) {
+        src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+      } else {
+        const sr = this.ctx.sampleRate;
+        const len = Math.max(1, Math.floor(sr * duration));
+        const fallback = this.ctx.createBuffer(1, len, sr);
+        const data = fallback.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+        }
+        src = this.ctx.createBufferSource();
+        src.buffer = fallback;
+      }
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.value = 1.15;
+      filter.frequency.setValueAtTime(Math.max(40, startFreq), now);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + Math.min(0.035, duration * 0.25));
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(dest);
+      if (buf) {
+        src.start(now, Math.random() * Math.max(0.01, buf.duration - 0.1));
+        src.stop(now + duration + 0.025);
+      } else {
+        src.start(now);
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
   // ==================== Gameplay SFX ====================
 
   playClick(): void {
@@ -2281,6 +2336,82 @@ class SoundEngine {
     this.tone(495, 225, 0.095, 'sawtooth', 0.1, 0.105);
     this.noise(0.055, 1280, 0.08, 0.105);
     this.tone(1174.66, 1567.98, 0.14, 'triangle', 0.085, 0.2);
+  }
+
+  /** Deep timber splintering crack + heavy stone plunge + rushing river water splash */
+  playBridgeCollapse(): void {
+    // Timber splintering cracks
+    this.noise(0.065, 1650, 0.16, 0);
+    this.tone(460, 140, 0.08, 'sawtooth', 0.11, 0);
+    this.noise(0.075, 2250, 0.14, 0.065);
+    this.tone(340, 95, 0.11, 'square', 0.085, 0.065);
+    // Heavy masonry plunge & rubble thud
+    this.tone(118, 32, 0.34, 'sine', 0.24, 0.11);
+    this.tone(190, 52, 0.26, 'triangle', 0.14, 0.12);
+    this.noise(0.24, 340, 0.17, 0.12);
+    // Rushing river water splash & spray crest
+    this.sfxSweepNoise(0.46, 1350, 360, 0.17, 0.2, 'pink');
+    this.noise(0.26, 2800, 0.095, 0.24);
+  }
+
+  /** Bright triumphant carpenter hammer chords + resonant Three Kingdoms brass fanfare */
+  playBridgeRepaired(): void {
+    // Rhythmic carpenter hammer strikes on timber & iron bolts
+    this.noise(0.04, 2400, 0.085, 0);
+    this.tone(880, 460, 0.065, 'triangle', 0.085, 0);
+    this.tone(1320, 980, 0.05, 'sine', 0.05, 0.01);
+    this.noise(0.045, 2650, 0.09, 0.095);
+    this.tone(990, 520, 0.07, 'triangle', 0.09, 0.095);
+    this.tone(1480, 1120, 0.055, 'sine', 0.052, 0.105);
+    // Resonant triumphant brass fanfare chord (D major arpeggio + taiko accent)
+    this.tone(293.66, 293.66, 0.22, 'sawtooth', 0.065, 0.18);
+    this.tone(369.99, 369.99, 0.22, 'triangle', 0.09, 0.245);
+    this.tone(440.0, 440.0, 0.26, 'sawtooth', 0.072, 0.31);
+    this.tone(587.33, 592.0, 0.38, 'triangle', 0.11, 0.375);
+    this.tone(293.66, 293.66, 0.34, 'triangle', 0.08, 0.375);
+    this.tone(142, 54, 0.22, 'sine', 0.16, 0.37);
+  }
+
+  /** Dramatic whooshing wind gust + taut silk-wing snap + high whistling Kongming fire-lantern hum */
+  playSkyKiteLaunch(): void {
+    // Rising wind gust lift-off
+    this.sfxSweepNoise(0.38, 280, 1480, 0.15, 0, 'pink');
+    // Taut silk-wing snap
+    this.noise(0.055, 2200, 0.13, 0.07);
+    this.tone(260, 520, 0.065, 'triangle', 0.085, 0.07);
+    // Kongming fire-lantern burner whoosh & ascending sky whistle hum
+    this.noise(0.16, 860, 0.075, 0.13);
+    this.tone(783.99, 1318.5, 0.28, 'sine', 0.075, 0.14);
+    this.tone(1174.66, 1760.0, 0.32, 'triangle', 0.048, 0.17);
+  }
+
+  /** Crisp rapid twanging anti-air crossbow volley ascending in pitch */
+  playAntiAirVolley(): void {
+    const pitches = [440.0, 523.25, 659.25, 783.99];
+    pitches.forEach((f, idx) => {
+      const delay = idx * 0.042;
+      this.tone(f, f * 1.65, 0.068, 'sawtooth', 0.062, delay);
+      this.tone(f * 1.5, f * 0.92, 0.045, 'triangle', 0.055, delay + 0.008);
+      this.noise(0.032, 2600 + idx * 380, 0.06, delay);
+    });
+  }
+
+  /** Warm heroic jade-bell chime + Three Kingdoms ceremonial brass harmony chord when forging an alliance */
+  playAllianceForged(): void {
+    // Shimmering rising jade-bell harmonics (D5 -> F#5 -> A5 -> D6)
+    const bells = [587.33, 739.99, 880.0, 1174.66];
+    bells.forEach((f, idx) => {
+      const delay = idx * 0.075;
+      this.tone(f, f * 0.998, idx === bells.length - 1 ? 0.58 : 0.36, 'sine', 0.075, delay);
+      this.tone(f * 2, f * 1.996, 0.3, 'triangle', 0.032, delay + 0.01);
+    });
+    // Ceremonial taiko anchor + warm open D-major brass harmony chord
+    this.tone(130, 50, 0.28, 'sine', 0.16, 0.18);
+    this.tone(146.83, 146.83, 0.54, 'triangle', 0.095, 0.19);
+    this.tone(220.0, 220.0, 0.52, 'sawtooth', 0.052, 0.2);
+    this.tone(293.66, 293.66, 0.52, 'sawtooth', 0.06, 0.21);
+    this.tone(369.99, 369.99, 0.5, 'triangle', 0.08, 0.22);
+    this.tone(440.0, 443.0, 0.54, 'triangle', 0.085, 0.23);
   }
 
   sfxFocusLock(): void {

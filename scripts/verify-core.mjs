@@ -196,6 +196,9 @@ const desktopOnlyHooks = [
   'troop-class-select-panel',
   'sovereign-status-row',
   'settings-now-playing',
+  'modal-diplomacy',
+  'btn-open-diplomacy',
+  'btn-recruit-sky-kite',
   'mobile.html'
 ];
 for (const hook of desktopOnlyHooks) {
@@ -311,6 +314,11 @@ for (const [label, dir] of [
 
 const swText = fs.readFileSync(path.join(DIST_WEB, 'sw.js'), 'utf8');
 assert(swText.includes('/config.json'), 'dist/sw.js must bypass caching for runtime /config.json');
+assert(
+  swText.includes("cache: 'no-store'") && swText.includes("mode === 'navigate'"),
+  'dist/sw.js must enforce strict no-store Network-First on HTML navigations to prevent stale cache traps'
+);
+assert(swText.includes('sanguo-td-v3.6.0'), 'dist/sw.js CACHE_NAME must match v3.6.0');
 assert(fs.existsSync(path.join(ROOT, 'docs/FWPT_AUTH_SETUP.md')), 'Missing docs/FWPT_AUTH_SETUP.md');
 
 const capConf = JSON.parse(fs.readFileSync(path.join(ROOT, 'capacitor.config.json'), 'utf8'));

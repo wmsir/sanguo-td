@@ -5,9 +5,29 @@ import {
   isSiegeRole,
   isSiegeScenarioId
 } from '../data/siegeScenarios';
-import type { DevMapArchetypeId, EnemyKind, RivalBaseSnapshot, SpawnCornerId } from '../types';
+import type {
+  DevMapArchetypeId,
+  DiplomacyActionKind,
+  DiplomacyRelation,
+  DiplomaticFactionId,
+  EnemyKind,
+  FactionMandateId,
+  RivalBaseSnapshot,
+  SpawnCornerId
+} from '../types';
+import { isFactionMandateId } from './rivalAi';
 
-export type { DevMapArchetypeId, RivalBaseSnapshot, SiegeRole, SiegeScenarioId, SpawnCornerId };
+export type {
+  DevMapArchetypeId,
+  DiplomacyActionKind,
+  DiplomacyRelation,
+  DiplomaticFactionId,
+  FactionMandateId,
+  RivalBaseSnapshot,
+  SiegeRole,
+  SiegeScenarioId,
+  SpawnCornerId
+};
 
 /**
  * Battle mode selector:
@@ -374,6 +394,25 @@ export type ClientCommand =
   | {
       type: 'surrender';
       reason?: string;
+    }
+  | {
+      type: 'diplomacy_action';
+      action: DiplomacyActionKind;
+      targetFaction?: DiplomaticFactionId;
+      grainAmount?: number;
+      coinsAmount?: number;
+      sentAt?: number;
+    }
+  | {
+      type: 'mandate_sync';
+      mandate: FactionMandateId;
+      currentValue: number;
+      targetValue: number;
+      progress: number;
+      population?: number;
+      relation?: DiplomacyRelation;
+      completed?: boolean;
+      sentAt?: number;
     };
 
 export type PvpConfigMsg = Extract<ClientCommand, { type: 'ready' }>;
@@ -435,6 +474,41 @@ export function createCommanderStrikeCommand(
   });
 }
 
+export function createDiplomacyActionCommand(
+  action: DiplomacyActionKind,
+  opts?: { targetFaction?: DiplomaticFactionId; grainAmount?: number; coinsAmount?: number }
+): ClientCommand {
+  return {
+    type: 'diplomacy_action',
+    action,
+    targetFaction: opts?.targetFaction,
+    grainAmount: opts?.grainAmount,
+    coinsAmount: opts?.coinsAmount,
+    sentAt: Date.now()
+  };
+}
+
+export function createMandateSyncCommand(
+  mandate: FactionMandateId,
+  currentValue: number,
+  targetValue: number,
+  opts?: { population?: number; relation?: DiplomacyRelation; completed?: boolean }
+): ClientCommand {
+  const safeTarget = Math.max(1, targetValue);
+  const progress = Math.max(0, Math.min(1, currentValue / safeTarget));
+  return {
+    type: 'mandate_sync',
+    mandate,
+    currentValue,
+    targetValue: safeTarget,
+    progress: Number(progress.toFixed(3)),
+    population: opts?.population,
+    relation: opts?.relation,
+    completed: opts?.completed ?? progress >= 1,
+    sentAt: Date.now()
+  };
+}
+
 export type PvpModeVariant = 'skirmish' | 'development' | 'siege';
 export type DevelopmentEra = 1 | 2 | 3;
 export type MapTheme =
@@ -487,6 +561,11 @@ export interface PeerStateSync {
   playerSpawnCorner?: SpawnCornerId;
   /** Optional v3.3 symmetric fog-of-war flag indicating whether AI has scouted player's base */
   aiDiscoveredPlayerBase?: boolean;
+  /** Optional v3.6 asymmetric mandate & diplomacy telemetry for P2P sync */
+  mandate?: FactionMandateId;
+  mandateProgress?: number;
+  population?: number;
+  diplomacyRelation?: DiplomacyRelation;
   /** Optional rival base layout snapshot for Development Mode Dual-Base P2P sync */
   baseSnapshot?: RivalBaseSnapshot;
 }
@@ -619,6 +698,21 @@ const VALID_MAP_THEMES = new Set<string>([
   'yangtze_river',
   'frontier_bastion'
 ]);
+const VALID_DIPLOMACY_ACTIONS = new Set<string>(['gift', 'truce', 'ally', 'war']);
+const VALID_DIPLOMACY_RELATIONS = new Set<string>(['war', 'neutral', 'truce', 'allied']);
+const VALID_DIPLOMATIC_FACTIONS = new Set<string>(['player', 'wei', 'wu']);
+
+export function isDiplomacyActionKind(val: unknown): val is DiplomacyActionKind {
+  return typeof val === 'string' && VALID_DIPLOMACY_ACTIONS.has(val);
+}
+
+export function isDiplomacyRelation(val: unknown): val is DiplomacyRelation {
+  return typeof val === 'string' && VALID_DIPLOMACY_RELATIONS.has(val);
+}
+
+export function isDiplomaticFactionId(val: unknown): val is DiplomaticFactionId {
+  return typeof val === 'string' && VALID_DIPLOMATIC_FACTIONS.has(val);
+}
 
 export function isMapTheme(val: unknown): val is MapTheme {
   return typeof val === 'string' && VALID_MAP_THEMES.has(val);
@@ -688,6 +782,26 @@ export function isClientCommand(val: unknown): val is ClientCommand {
       return true;
     case 'heartbeat':
       return typeof obj.sentAt === 'number' && Number.isFinite(obj.sentAt);
+    case 'diplomacy_action':
+      return (
+        isDiplomacyActionKind(obj.action) &&
+        (obj.targetFaction === undefined || isDiplomaticFactionId(obj.targetFaction)) &&
+        (obj.grainAmount === undefined ||
+          (typeof obj.grainAmount === 'number' && Number.isFinite(obj.grainAmount))) &&
+        (obj.coinsAmount === undefined ||
+          (typeof obj.coinsAmount === 'number' && Number.isFinite(obj.coinsAmount)))
+      );
+    case 'mandate_sync':
+      return (
+        isFactionMandateId(obj.mandate) &&
+        typeof obj.currentValue === 'number' &&
+        Number.isFinite(obj.currentValue) &&
+        typeof obj.targetValue === 'number' &&
+        Number.isFinite(obj.targetValue) &&
+        typeof obj.progress === 'number' &&
+        Number.isFinite(obj.progress) &&
+        (obj.relation === undefined || isDiplomacyRelation(obj.relation))
+      );
     default:
       return false;
   }
@@ -725,6 +839,15 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     obj.playerSpawnCorner === undefined || isSpawnCornerId(obj.playerSpawnCorner);
   const validAiDiscovered =
     obj.aiDiscoveredPlayerBase === undefined || typeof obj.aiDiscoveredPlayerBase === 'boolean';
+  const validMandate = obj.mandate === undefined || isFactionMandateId(obj.mandate);
+  const validMandateProgress =
+    obj.mandateProgress === undefined ||
+    (typeof obj.mandateProgress === 'number' && Number.isFinite(obj.mandateProgress));
+  const validPopulation =
+    obj.population === undefined ||
+    (typeof obj.population === 'number' && Number.isFinite(obj.population));
+  const validDiplomacyRel =
+    obj.diplomacyRelation === undefined || isDiplomacyRelation(obj.diplomacyRelation);
   const rawBaseSnapshot = obj.baseSnapshot;
   const validBaseSnapshot =
     rawBaseSnapshot === undefined ||
@@ -753,6 +876,10 @@ export function isPeerStateSync(val: unknown): val is PeerStateSync {
     validDevMapSeed &&
     validSpawnCorner &&
     validAiDiscovered &&
+    validMandate &&
+    validMandateProgress &&
+    validPopulation &&
+    validDiplomacyRel &&
     validBaseSnapshot
   );
 }

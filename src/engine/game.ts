@@ -43,6 +43,7 @@ import {
   ArmySelectClassId,
   ArtisanWorker,
   BattleLogEntry,
+  BridgeInstance,
   BuildingId,
   BuildingInstance,
   BuildingTier,
@@ -55,6 +56,7 @@ import {
   CounterReconSnapshot,
   DevGeneratedMap,
   DevMapArchetypeId,
+  DiplomaticFactionId,
   DisplaySettings,
   EarlyWaveStatus,
   EmoteBannerState,
@@ -62,6 +64,8 @@ import {
   EnemyInstance,
   EnemyKind,
   EnemyStrategyId,
+  FactionMandateState,
+  FlyingCapInfo,
   FogLevel,
   FormationPresetId,
   GameMode,
@@ -73,6 +77,7 @@ import {
   HeroInstance,
   InfantryOrder,
   InspectSelection,
+  MandatePickerOption,
   MapTheme,
   MarchWaypointEffect,
   MutualReconStatus,
@@ -115,11 +120,24 @@ import {
 import { t } from '../i18n';
 import { sound } from './audio';
 import {
+  assignDistinctMandates,
   BASE_GRANARY_CAP,
+  BRIDGE_DEFAULT_HP,
+  BRIDGE_REPAIR_GRAIN,
+  BRIDGE_REPAIR_IRON,
   computeAiGranaryCap,
+  computeFactionPopCap,
+  computeFactionPopulation,
+  computeFlyingCapInfo,
   computeGranaryCapInfo,
+  DIPLOMACY_CONFIG,
+  isMandatePickerOption,
+  MANDATE_DEFS,
+  MAX_FLYING_UNITS_PER_SIDE,
   MAX_SYMMETRIC_GUARD_HOUNDS,
-  RivalGrandStrategyAI
+  RivalGrandStrategyAI,
+  SKY_KITE_GRAIN,
+  SKY_KITE_IRON
 } from './rivalAi';
 import { applyElementalStatus, ReactionContext } from './elements';
 import { VfxPool } from './particles';
@@ -129,7 +147,9 @@ import {
   CommanderStrikeKind,
   createCommanderStrikeCommand,
   createDefaultRivalState,
+  createDiplomacyActionCommand,
   createEmoteCommand,
+  createMandateSyncCommand,
   createSendRaidCommand,
   createSiegeShockwaveCommand,
   DevelopmentEra,
@@ -613,7 +633,7 @@ export class GameEngine {
   private crateKillAccum = 0;
   private endlessWaveDef: WaveDef | null = null;
 
-  // Scrollable & comfortable zoomable 2D battlefield camera state (72%/80% floor .. 145% close-up)
+  // Scrollable & comfortable full-cover 2D battlefield camera state (82%/100% floor .. 145% close-up)
   gridRows: number = ROWS; // 5 for classic modes, 12 for v3.4 2D RTS sea-bound continent Development Mode
   gridCols: number = COLS; // 15 for classic modes, 20 for v3.4 2D RTS sea-bound continent Development Mode
   cameraX = 0;
@@ -629,7 +649,14 @@ export class GameEngine {
   }
 
   getMinCameraZoom(): number {
-    return this.isRts2DMap() ? 0.72 : 0.8;
+    const coverZoom = Math.max(
+      VIEW_W / Math.max(1, this.worldWidth),
+      STAGE_H / Math.max(1, this.worldHeight)
+    );
+    if (this.isRts2DMap()) {
+      return Math.max(0.82, coverZoom);
+    }
+    return Math.max(1.0, coverZoom);
   }
 
   getCameraMinZoom(): number {
@@ -671,6 +698,17 @@ export class GameEngine {
   private enemySovereignRescueActive = false;
   private enemyCitadelBreachAnnounced = false;
   private playerCitadelBreachAnnounced = false;
+
+  // v3.6.0 Grand Strategy: Destructible/Repairable Bridges, Flying War Kites & Asymmetric Mandates / Diplomacy
+  bridges: BridgeInstance[] = [];
+  selectedMandateOption: MandatePickerOption = 'random';
+  factionMandates: Record<DiplomaticFactionId, FactionMandateState> = this.createInitialFactionMandates('random', 1);
+  private unitBridgeTargets = new Map<number, string>();
+  private artisanRepairBridges = new Map<number, { bridgeId: string; bankX: number; bankY: number }>();
+  private wuTributeTimer = 38.0;
+  private wuPopCarry = 0;
+  private mandateSyncTimer = 0;
+  private lastAntiAirSfxSec = -10;
 
   get worldWidth(): number {
     return this.isRts2DMap()
@@ -1258,6 +1296,90 @@ export class GameEngine {
     return this.getPlayerBarracks().length > 0;
   }
 
+  hasPlayerFoundry(): boolean {
+    return this.buildings.some((b) => b.defId === 'foundry' && b.hp > 0);
+  }
+
+  getFlyingCapInfo(): FlyingCapInfo {
+    const current = this.allies.filter((a) => a.hp > 0 && (a.kind === 'sky_kite' || a.isFlying)).length;
+    return computeFlyingCapInfo(current, this.hasPlayerBarracks(), this.hasPlayerFoundry());
+  }
+
+  recruitSkyKite(): boolean {
+    if (this.outcome !== 'playing') return false;
+    const info = this.getFlyingCapInfo();
+    if (!info.unlocked) {
+      this.showToast('⛺ 需先建造【行军兵营】与【铁匠工坊】，方可打造【天工火鸢】！', 3.0);
+      return false;
+    }
+    if (info.current >= info.maxCap) {
+      this.showToast(`🦅 天工火鸢已达数量上限 (${info.current}/${info.maxCap})！`, 2.6);
+      return false;
+    }
+    if (this.grain < info.grainCost) {
+      this.showToast(`🌾 粮草不足！打造【天工火鸢】需 ${info.grainCost} 粮草`, 2.4);
+      return false;
+    }
+    if (this.iron < info.ironCost) {
+      this.showToast(`⚒ 铁矿不足！打造【天工火鸢】需 ${info.ironCost} 铁矿`, 2.4);
+      return false;
+    }
+    this.grain -= info.grainCost;
+    this.iron -= info.ironCost;
+
+    const foundry = this.buildings.find((b) => b.defId === 'foundry' && b.hp > 0);
+    const barracks = this.getPlayerBarracks()[0];
+    const anchor = foundry ?? barracks ?? this.playerCitadelPos;
+    const spawnX = Math.max(GRID_X + 24, Math.min(this.worldW - 24, anchor.x + (Math.random() - 0.5) * 28));
+    const spawnY = Math.max(GRID_Y + 24, Math.min(this.worldHeight - 24, anchor.y + (Math.random() - 0.5) * 28));
+    const spawnRow = Math.max(0, Math.min(this.gridRows - 1, Math.floor((spawnY - GRID_Y) / CELL_H)));
+    const initFacing: 1 | -1 = this.isRts2DMap() ? this.getPlayerDefaultFacingAtX(spawnX) : 1;
+
+    const kite: AllyUnit & { facing?: 1 | -1 } = {
+      uid: this.nextUid++,
+      kind: 'sky_kite',
+      tier: Math.max(2, this.techLevel) as BuildingTier,
+      row: spawnRow,
+      x: spawnX,
+      y: spawnY,
+      hp: 290,
+      maxHp: 290,
+      atk: 46,
+      speed: 128,
+      attackTimer: 0,
+      attackInterval: 1.25,
+      hitFlash: 0,
+      color: '#ff9f43',
+      attackAnim: 0,
+      armorPierce: 0.2,
+      cleaveRadius: 54,
+      holdingLine: false,
+      cmdMode: this.isRts2DMap() ? 'auto' : undefined,
+      isFlying: true,
+      altitude: 52,
+      facing: initFacing
+    };
+    this.allies.push(kite);
+    this.vfx.addWave(spawnX, spawnY, 72, '#ff9f43', 0.36);
+    this.vfx.burst(spawnX, spawnY, '#ffd166', 14, 110, 3.6);
+    this.vfx.addText(spawnX, spawnY - 36, '🦅 天工火鸢升空!', '#ffe066', 14);
+    sound.playSkyKiteLaunch();
+    const nextCount = info.current + 1;
+    this.showToast(
+      `🦅 【天工火鸢】起飞入列 (${nextCount}/${info.maxCap})！可飞越江河绝壁轰炸桥梁与敌营（注意敌方箭塔与弓手防空）！`,
+      3.2
+    );
+    this.logEvent('dev', `🦅 打造起飞【天工火鸢】(${nextCount}/${info.maxCap}，-${info.grainCost}粮/-${info.ironCost}铁)！`);
+    return true;
+  }
+
+  private playAntiAirSfxThrottled(): void {
+    if (this.elapsedTotal - this.lastAntiAirSfxSec >= 0.45) {
+      this.lastAntiAirSfxSec = this.elapsedTotal;
+      sound.playAntiAirVolley();
+    }
+  }
+
   isBarracksRequiredForEngineers(): boolean {
     return this.isRts2DMap();
   }
@@ -1268,6 +1390,49 @@ export class GameEngine {
       return midX >= x ? 1 : -1;
     }
     return 1;
+  }
+
+  /**
+   * Authoritative default facing for PLAYER units/heroes at world X:
+   * - In 2D RTS: faces discovered Enemy Sovereign/Citadel; while enemy base is hidden,
+   *   East-spawn players (`playerCitadelPos.x > midX`) always orient LEFT (-1) toward incoming threats
+   *   and West-spawn players orient RIGHT (+1), never staring off into the coastal sea!
+   * - In Classic 5-row modes: defaults East (+1).
+   */
+  private getPlayerDefaultFacingAtX(x: number): 1 | -1 {
+    if (!this.isRts2DMap()) return 1;
+    if (this.enemyBaseDiscovered) {
+      const refX =
+        this.enemySovereign && this.enemySovereign.status !== 'captured'
+          ? this.enemySovereign.x
+          : this.enemyCitadelPos.x;
+      return refX >= x ? 1 : -1;
+    }
+    const midX = GRID_X + (this.gridCols * CELL_W) / 2;
+    if (this.playerCitadelPos.x > midX + 20) return -1;
+    if (this.playerCitadelPos.x < midX - 20) return 1;
+    return midX >= x ? 1 : -1;
+  }
+
+  /**
+   * Authoritative default facing for ENEMY / RIVAL units/heroes at world X:
+   * - In 2D RTS: faces discovered Player Citadel/Sovereign; while hidden, faces away from
+   *   enemy's own spawn hemisphere toward the contested continent interior.
+   * - In Classic 5-row modes: defaults West (-1).
+   */
+  private getEnemyDefaultFacingAtX(x: number): 1 | -1 {
+    if (!this.isRts2DMap()) return -1;
+    if (this.aiDiscoveredPlayerBase) {
+      const refX =
+        this.playerSovereign && this.playerSovereign.status !== 'captured'
+          ? this.playerSovereign.x
+          : this.playerCitadelPos.x;
+      return refX >= x ? 1 : -1;
+    }
+    const midX = GRID_X + (this.gridCols * CELL_W) / 2;
+    if (this.enemyCitadelPos.x > midX + 20) return -1;
+    if (this.enemyCitadelPos.x < midX - 20) return 1;
+    return midX >= x ? 1 : -1;
   }
 
   /**
@@ -1867,11 +2032,13 @@ export class GameEngine {
     cavalry: number;
     infantry: number;
     ranged: number;
+    flying: number;
     heroes: number;
   } {
     let cavalry = 0;
     let infantry = 0;
     let ranged = 0;
+    let flying = 0;
     let heroes = 0;
     for (const h of this.heroes) {
       if (h.hp <= 0) continue;
@@ -1883,14 +2050,16 @@ export class GameEngine {
     }
     for (const a of this.allies) {
       if (a.hp <= 0) continue;
-      if (a.kind === 'cavalry') cavalry++;
+      if (a.kind === 'sky_kite' || a.isFlying) flying++;
+      else if (a.kind === 'cavalry') cavalry++;
       else infantry++;
     }
     return {
-      total: cavalry + infantry + ranged,
+      total: cavalry + infantry + ranged + flying,
       cavalry,
       infantry,
       ranged,
+      flying,
       heroes
     };
   }
@@ -1901,26 +2070,30 @@ export class GameEngine {
     this.selection = null;
     this.rallyPlacementClass = null;
     this.repositionHeroUid = null;
-    if (this.inspect?.kind === 'building') {
+    if (this.inspect?.kind === 'building' || this.inspect?.kind === 'bridge') {
       this.inspect = null;
     }
 
     const matchedHeroes: HeroInstance[] = [];
     const matchedAllies: AllyUnit[] = [];
 
-    for (const h of this.heroes) {
-      if (h.hp <= 0) continue;
-      if (cls === 'heroes' || getHeroTroopClass(h.defId) === cls) {
-        matchedHeroes.push(h);
-        this.selectedHeroUids.add(h.uid);
+    if (cls !== 'flying') {
+      for (const h of this.heroes) {
+        if (h.hp <= 0) continue;
+        if (cls === 'heroes' || getHeroTroopClass(h.defId) === cls) {
+          matchedHeroes.push(h);
+          this.selectedHeroUids.add(h.uid);
+        }
       }
     }
-    if (cls === 'cavalry' || cls === 'infantry') {
+    if (cls === 'cavalry' || cls === 'infantry' || cls === 'flying') {
       for (const a of this.allies) {
         if (a.hp <= 0) continue;
+        const isFly = Boolean(a.kind === 'sky_kite' || a.isFlying);
         if (
-          (cls === 'cavalry' && a.kind === 'cavalry') ||
-          (cls === 'infantry' && (a.kind === 'footman' || a.kind === 'elite'))
+          (cls === 'flying' && isFly) ||
+          (cls === 'cavalry' && !isFly && a.kind === 'cavalry') ||
+          (cls === 'infantry' && !isFly && (a.kind === 'footman' || a.kind === 'elite'))
         ) {
           matchedAllies.push(a);
           this.selectedAllyUids.add(a.uid);
@@ -1937,7 +2110,9 @@ export class GameEngine {
 
     if (total === 0) {
       const emptyMsg =
-        cls === 'cavalry'
+        cls === 'flying'
+          ? '🦅 当前暂无在场【天工火鸢】，请先建造【行军兵营】与【铁匠工坊】后招募！'
+          : cls === 'cavalry'
           ? '🐎 当前暂无在场骑兵系单位，请建造【行军兵营】训练骑兵或派遣赵云/吕布！'
           : cls === 'infantry'
           ? '🛡 当前暂无在场步兵系单位，请建造【行军兵营】或派遣近战名将！'
@@ -1950,7 +2125,9 @@ export class GameEngine {
     }
 
     const okMsg =
-      cls === 'cavalry'
+      cls === 'flying'
+        ? `🦅 已全选【天工火鸢】共 ${total} 架！跨河飞越绝壁轰炸 · 右键指定目标或桥梁`
+        : cls === 'cavalry'
         ? `🐎 已全选【骑兵系】共 ${total} 骑！右键进攻 · G固守 · Shift+D回防 · K攻敌`
         : cls === 'infantry'
         ? `🛡 已全选【步兵系】共 ${total} 员！右键进攻 · G固守 · Shift+D回防 · K攻敌`
@@ -2332,10 +2509,13 @@ export class GameEngine {
     }
 
     const basePt = this.clampPointToPassableWorld(worldX, worldY);
+    const clampedFlyX = Math.max(GRID_X + 18, Math.min(this.worldW - 18, worldX));
+    const clampedFlyY = Math.max(GRID_Y + 18, Math.min(this.worldHeight - 18, worldY));
     let idx = 0;
     for (const h of heroes) {
       const off = this.computeFormationOffset(idx++, total);
       const slot = this.clampPointToPassableWorld(basePt.x + off.dx, basePt.y + off.dy);
+      this.unitBridgeTargets.delete(h.uid);
       h.cmdMode = mode;
       h.cmdTargetX = slot.x;
       h.cmdTargetY = slot.y;
@@ -2345,7 +2525,14 @@ export class GameEngine {
     }
     for (const a of allies) {
       const off = this.computeFormationOffset(idx++, total);
-      const slot = this.clampPointToPassableWorld(basePt.x + off.dx, basePt.y + off.dy);
+      const isFly = Boolean(a.isFlying || a.kind === 'sky_kite');
+      const slot = isFly
+        ? {
+            x: Math.max(GRID_X + 18, Math.min(this.worldW - 18, clampedFlyX + off.dx)),
+            y: Math.max(GRID_Y + 18, Math.min(this.worldHeight - 18, clampedFlyY + off.dy))
+          }
+        : this.clampPointToPassableWorld(basePt.x + off.dx, basePt.y + off.dy);
+      this.unitBridgeTargets.delete(a.uid);
       a.cmdMode = mode;
       a.cmdTargetX = slot.x;
       a.cmdTargetY = slot.y;
@@ -2450,6 +2637,21 @@ export class GameEngine {
       targetY = this.enemyCitadelPos.y;
     }
 
+    // 5. v3.6 Right-clicking a visible intact/damaged bridge focuses army to destroy it!
+    if (!targetKind && this.isRts2DMap() && this.bridges.length > 0) {
+      const clickedBr = this.getBridgeAtWorld(worldX, worldY, 44);
+      if (
+        clickedBr &&
+        (clickedBr.state === 'intact' ||
+          clickedBr.state === 'damaged' ||
+          (clickedBr.state === 'repairing' && clickedBr.repairingSide === 'enemy')) &&
+        (!fogActive || this.getFogAtCell(clickedBr.row, clickedBr.col) >= 1)
+      ) {
+        const count = this.commandSelectedArmyAttackBridge(clickedBr.id);
+        return { kind: count > 0 ? 'attack' : 'none', count };
+      }
+    }
+
     if (!targetKind) {
       const moved = this.issueArmyMoveOrder(worldX, worldY, 'attack_move');
       return { kind: moved > 0 ? 'move' : 'none', count: moved };
@@ -2463,6 +2665,7 @@ export class GameEngine {
     }
 
     for (const h of heroes) {
+      this.unitBridgeTargets.delete(h.uid);
       h.cmdMode = 'attack_target';
       h.cmdTargetX = targetX;
       h.cmdTargetY = targetY;
@@ -2471,6 +2674,7 @@ export class GameEngine {
       h.stance = 'assault';
     }
     for (const a of allies) {
+      this.unitBridgeTargets.delete(a.uid);
       a.cmdMode = 'attack_target';
       a.cmdTargetX = targetX;
       a.cmdTargetY = targetY;
@@ -2511,6 +2715,7 @@ export class GameEngine {
     let sx = 0;
     let sy = 0;
     for (const h of heroes) {
+      this.unitBridgeTargets.delete(h.uid);
       h.cmdMode = 'hold';
       h.cmdTargetX = h.x;
       h.cmdTargetY = h.y;
@@ -2528,6 +2733,7 @@ export class GameEngine {
       sy += h.y;
     }
     for (const a of allies) {
+      this.unitBridgeTargets.delete(a.uid);
       a.cmdMode = 'hold';
       a.cmdTargetX = a.x;
       a.cmdTargetY = a.y;
@@ -2565,6 +2771,7 @@ export class GameEngine {
       : { x: GRID_X + 2.2 * CELL_W, y: STAGE_H / 2 };
     let idx = 0;
     for (const h of heroes) {
+      this.unitBridgeTargets.delete(h.uid);
       const off = this.computeFormationOffset(idx++, total);
       const slot = this.clampPointToPassableWorld(home.x + off.dx, home.y + off.dy);
       h.cmdMode = 'defend_base';
@@ -2575,6 +2782,7 @@ export class GameEngine {
       h.stance = 'assault';
     }
     for (const a of allies) {
+      this.unitBridgeTargets.delete(a.uid);
       const off = this.computeFormationOffset(idx++, total);
       const slot = this.clampPointToPassableWorld(home.x + off.dx, home.y + off.dy);
       a.cmdMode = 'defend_base';
@@ -2617,6 +2825,7 @@ export class GameEngine {
           : { x: this.enemyFortressX - 24, y: STAGE_H / 2 };
       let idx = 0;
       for (const h of heroes) {
+        this.unitBridgeTargets.delete(h.uid);
         const off = this.computeFormationOffset(idx++, total);
         const slot = this.clampPointToPassableWorld(tgt.x + off.dx * 0.7, tgt.y + off.dy * 0.7);
         h.cmdMode = 'attack_target';
@@ -2627,6 +2836,7 @@ export class GameEngine {
         h.stance = 'assault';
       }
       for (const a of allies) {
+        this.unitBridgeTargets.delete(a.uid);
         const off = this.computeFormationOffset(idx++, total);
         const slot = this.clampPointToPassableWorld(tgt.x + off.dx * 0.7, tgt.y + off.dy * 0.7);
         a.cmdMode = 'attack_target';
@@ -2652,6 +2862,7 @@ export class GameEngine {
     const explorePt = this.findUnexploredExploreCell();
     let idx = 0;
     for (const h of heroes) {
+      this.unitBridgeTargets.delete(h.uid);
       const off = this.computeFormationOffset(idx++, total);
       const slot = this.clampPointToPassableWorld(explorePt.x + off.dx, explorePt.y + off.dy);
       h.cmdMode = 'attack_move';
@@ -2662,6 +2873,7 @@ export class GameEngine {
       h.stance = 'assault';
     }
     for (const a of allies) {
+      this.unitBridgeTargets.delete(a.uid);
       const off = this.computeFormationOffset(idx++, total);
       const slot = this.clampPointToPassableWorld(explorePt.x + off.dx, explorePt.y + off.dy);
       a.cmdMode = 'attack_move';
@@ -3059,6 +3271,14 @@ export class GameEngine {
     this.enemySovereignRescueActive = false;
     this.enemyCitadelBreachAnnounced = false;
     this.playerCitadelBreachAnnounced = false;
+    this.bridges = [];
+    this.unitBridgeTargets.clear();
+    this.artisanRepairBridges.clear();
+    this.wuTributeTimer = 38.0;
+    this.wuPopCarry = 0;
+    this.mandateSyncTimer = 0;
+    this.lastAntiAirSfxSec = -10;
+    this.factionMandates = this.createInitialFactionMandates(this.selectedMandateOption, 1);
     if (isRts2D) {
       // True 2D RTS continent: starts 100% unexplored (0); recomputeFogOfWar unveils playerSpawn radius!
       this.fogGrid = Array.from({ length: rows }, () =>
@@ -3701,10 +3921,11 @@ export class GameEngine {
     x: number,
     y: number,
     maxRange: number,
-    order: RangedOrder
+    order: RangedOrder,
+    allowFlying = true
   ): EnemyInstance | null {
     if (order === 'snipe_boss') {
-      return this.findPrioritySniperTarget(x, y, maxRange);
+      return this.findPrioritySniperTarget(x, y, maxRange, allowFlying);
     }
     if (order === 'protect_flank') {
       let closestToBase: EnemyInstance | null = null;
@@ -3712,6 +3933,7 @@ export class GameEngine {
       const rts2d = this.isRts2DMap();
       for (const e of this.enemies) {
         if (e.hp <= 0) continue;
+        if (!allowFlying && (e.isFlying || e.kind === 'enemy_sky_kite')) continue;
         if (Math.hypot(e.x - x, e.y - y) <= maxRange) {
           const metric = rts2d
             ? Math.hypot(e.x - this.playerCitadelPos.x, e.y - this.playerCitadelPos.y)
@@ -3724,7 +3946,7 @@ export class GameEngine {
       }
       return closestToBase;
     }
-    return this.findNearestEnemy(x, y, maxRange, this.gridRows);
+    return this.findNearestEnemy(x, y, maxRange, this.gridRows, allowFlying);
   }
 
   // ==================== v2.7–v3.2 2D RTS War Maps, Fog of War, 2D Pathfinding & Map Info ====================
@@ -3840,14 +4062,385 @@ export class GameEngine {
   }
 
   isUnbridgedWaterTile(tile: TileState | undefined): boolean {
-    return Boolean(tile && tile.terrain === 'water' && !tile.hasBridge);
+    if (!tile || tile.terrain !== 'water') return false;
+    const bridge = this.getBridgeAtCell(tile.row, tile.col);
+    if (bridge) {
+      return bridge.state === 'destroyed' || bridge.state === 'repairing';
+    }
+    return !tile.hasBridge;
   }
 
   isCellPassableForGround(row: number, col: number): boolean {
     if (row < 0 || row >= this.gridRows) return false;
-    if (col < 0) return isTilePassableForGround(this.tiles[row]?.[0]);
-    if (col >= this.gridCols) return isTilePassableForGround(this.tiles[row]?.[this.gridCols - 1]);
-    return isTilePassableForGround(this.tiles[row]?.[col]);
+    const safeC = col < 0 ? 0 : col >= this.gridCols ? this.gridCols - 1 : col;
+    const tile = this.tiles[row]?.[safeC];
+    if (!tile) return false;
+    const bridge = this.getBridgeAtCell(row, safeC);
+    if (bridge) {
+      return bridge.state === 'intact' || bridge.state === 'damaged';
+    }
+    return isTilePassableForGround(tile);
+  }
+
+  // ==================== v3.6.0 Destructible & Engineer-Repairable Bridges & Flying Motion ====================
+
+  getBridgeAtCell(row: number, col: number): BridgeInstance | null {
+    for (const br of this.bridges) {
+      if (br.row === row && br.col === col) return br;
+    }
+    return null;
+  }
+
+  getBridgeAtWorld(worldX: number, worldY: number, hitRadius = 46): BridgeInstance | null {
+    let best: BridgeInstance | null = null;
+    let bestDist = hitRadius;
+    for (const br of this.bridges) {
+      const d = Math.hypot(br.x - worldX, br.y - worldY);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = br;
+      }
+    }
+    return best;
+  }
+
+  private findBridgeBankCell(
+    bridge: BridgeInstance,
+    fromX: number,
+    fromY: number
+  ): { row: number; col: number; x: number; y: number } {
+    const dirs = [
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+      [-1, -1],
+      [-1, 1],
+      [1, -1],
+      [1, 1]
+    ];
+    let best: { row: number; col: number; x: number; y: number } | null = null;
+    let bestDist = Infinity;
+    const fromCell = this.worldToCell(fromX, fromY);
+    const fromField = fromCell ? this.compute2DFlowField(fromCell.row, fromCell.col) : null;
+
+    for (const [dr, dc] of dirs) {
+      const nr = bridge.row + dr;
+      const nc = bridge.col + dc;
+      if (!this.isCellPassableForGround(nr, nc)) continue;
+      if (nr === bridge.row && nc === bridge.col) continue;
+      const pt = this.cellCenter(nr, nc);
+      const reachable = fromField ? Number.isFinite(fromField[nr]?.[nc] ?? Infinity) : true;
+      const d = Math.hypot(pt.x - fromX, pt.y - fromY) + (reachable ? 0 : 12000);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { row: nr, col: nc, x: pt.x, y: pt.y };
+      }
+    }
+    if (best) return best;
+    // Fallback: search wider ring around bridge
+    for (let rad = 2; rad <= 4; rad++) {
+      for (let dr = -rad; dr <= rad; dr++) {
+        for (let dc = -rad; dc <= rad; dc++) {
+          const nr = bridge.row + dr;
+          const nc = bridge.col + dc;
+          if (!this.isCellPassableForGround(nr, nc)) continue;
+          const pt = this.cellCenter(nr, nc);
+          const d = Math.hypot(pt.x - fromX, pt.y - fromY);
+          if (d < bestDist) {
+            bestDist = d;
+            best = { row: nr, col: nc, x: pt.x, y: pt.y };
+          }
+        }
+      }
+      if (best) return best;
+    }
+    const safe = this.findNearestPassableCell(bridge.row, bridge.col);
+    const sp = this.cellCenter(safe.row, safe.col);
+    return { row: safe.row, col: safe.col, x: sp.x, y: sp.y };
+  }
+
+  private evacuateGroundUnitsFromBridge(bridge: BridgeInstance): void {
+    const isOnBridge = (x: number, y: number): boolean => {
+      const c = this.worldToCell(x, y);
+      if (c && c.row === bridge.row && c.col === bridge.col) return true;
+      return Math.hypot(x - bridge.x, y - bridge.y) <= CELL_W * 0.46;
+    };
+    const relocate = (u: { x: number; y: number; row?: number; col?: number }, anchorX: number, anchorY: number) => {
+      const bank = this.findBridgeBankCell(bridge, anchorX, anchorY);
+      u.x = bank.x + (Math.random() - 0.5) * 14;
+      u.y = bank.y + (Math.random() - 0.5) * 14;
+      if (u.row !== undefined) u.row = bank.row;
+      if (u.col !== undefined) u.col = bank.col;
+    };
+
+    for (const h of this.heroes) {
+      if (h.hp > 0 && isOnBridge(h.x, h.y)) {
+        relocate(h, this.playerCitadelPos.x, this.playerCitadelPos.y);
+      }
+    }
+    for (const a of this.allies) {
+      if (a.hp > 0 && !a.isFlying && a.kind !== 'sky_kite' && isOnBridge(a.x, a.y)) {
+        relocate(a, this.playerCitadelPos.x, this.playerCitadelPos.y);
+      }
+    }
+    for (const e of this.enemies) {
+      if (e.hp > 0 && !e.isFlying && e.kind !== 'enemy_sky_kite' && isOnBridge(e.x, e.y)) {
+        relocate(e, this.enemyCitadelPos.x, this.enemyCitadelPos.y);
+      }
+    }
+    for (const art of this.artisans) {
+      if (isOnBridge(art.x, art.y)) {
+        relocate(art, art.homeX, art.homeY);
+      }
+    }
+    for (const sp of this.spies) {
+      if (sp.hp > 0 && isOnBridge(sp.x, sp.y)) {
+        const home = sp.faction === 'player' ? this.playerCitadelPos : this.enemyCitadelPos;
+        relocate(sp, home.x, home.y);
+      }
+    }
+    for (const hd of this.guardHounds) {
+      if (hd.hp > 0 && isOnBridge(hd.x, hd.y)) {
+        relocate(hd, hd.homeX, hd.homeY);
+      }
+    }
+  }
+
+  damageBridge(
+    bridgeId: string,
+    rawDmg: number,
+    attackerSide: 'player' | 'enemy' = 'player'
+  ): boolean {
+    const br = this.bridges.find((b) => b.id === bridgeId);
+    if (!br || rawDmg <= 0) return false;
+    if (br.state === 'destroyed') return false;
+
+    const dmg = Math.max(1, Math.round(rawDmg));
+    br.hitFlash = 0.2;
+
+    if (br.state === 'repairing') {
+      // Opposing attacks disrupt ongoing bridge repair!
+      if (br.repairingSide && br.repairingSide !== attackerSide) {
+        br.repairProgress = Math.max(0, br.repairProgress - Math.min(0.45, dmg / Math.max(250, br.maxHp)));
+        this.vfx.burst(br.x, br.y, '#ff6b6b', 6, 76, 3.0);
+        this.vfx.addText(br.x, br.y - 26, '💥 阻断修桥!', '#ff6b6b', 13);
+        if (br.repairProgress <= 0.01) {
+          if (br.repairingArtisanUid !== null) {
+            const art = this.artisans.find((a) => a.uid === br.repairingArtisanUid);
+            if (art) art.state = 'returning';
+            this.artisanRepairBridges.delete(br.repairingArtisanUid);
+          }
+          br.state = 'destroyed';
+          br.repairProgress = 0;
+          br.repairingArtisanUid = null;
+          br.repairingSide = null;
+          this.showToast(`💥 【${br.nameZh}】抢修工程被击溃中断！`, 2.6);
+        }
+        return true;
+      }
+      return false;
+    }
+
+    br.hp = Math.max(0, br.hp - dmg);
+    this.vfx.burst(br.x, br.y, '#ff9f43', 6, 72, 3.0);
+    this.vfx.addText(br.x, br.y - 24, `🌉 -${dmg}`, '#ffb347', 13);
+
+    if (br.hp <= 0) {
+      br.hp = 0;
+      br.state = 'destroyed';
+      br.repairProgress = 0;
+      br.repairingArtisanUid = null;
+      br.repairingSide = null;
+      br.collapseFxTimer = 1.6;
+      const tile = this.tiles[br.row]?.[br.col];
+      if (tile) {
+        tile.hasBridge = false;
+      }
+      // Clear ground pathfinding caches immediately so land armies cannot cross!
+      this.rebuildTerrainFlowFields();
+      this.evacuateGroundUnitsFromBridge(br);
+      for (const [uid, bid] of this.unitBridgeTargets.entries()) {
+        if (bid === br.id) this.unitBridgeTargets.delete(uid);
+      }
+      this.vfx.addWave(br.x, br.y, 128, '#ff7722', 0.55);
+      this.vfx.rockBurst(br.x, br.y, 18, 175, true, false);
+      this.vfx.triggerShake(6.5, 0.34);
+      sound.playBridgeCollapse();
+      const msg = `💥 【${br.nameZh}】已被摧毁！河道断绝，陆军无法通行，需派遣工程兵修复！`;
+      this.showToast(msg, 3.8);
+      this.logEvent('dev', msg);
+      this.addRadarPing(br.x, br.y, '#ff595e', `断桥 · ${br.nameZh}`, 5.5);
+    } else if (br.hp < br.maxHp * 0.65 && br.state === 'intact') {
+      br.state = 'damaged';
+    }
+    return true;
+  }
+
+  commandSelectedArmyAttackBridge(bridgeId: string): number {
+    const br = this.bridges.find((b) => b.id === bridgeId);
+    if (!br) return 0;
+    if (
+      br.state === 'destroyed' ||
+      (br.state === 'repairing' && br.repairingSide === 'player')
+    ) {
+      this.showToast(`🌉 【${br.nameZh}】当前不可攻击！`, 2.0);
+      return 0;
+    }
+    this.attackMoveArmed = false;
+    const { heroes, allies } = this.gatherCommandArmy(true);
+    const total = heroes.length + allies.length;
+    if (total === 0) {
+      this.showToast('⚔ 当前暂无可调遣兵马！', 1.8);
+      return 0;
+    }
+
+    for (const h of heroes) {
+      const bank = this.findBridgeBankCell(br, h.x, h.y);
+      this.unitBridgeTargets.set(h.uid, br.id);
+      h.cmdMode = 'attack_target';
+      h.cmdTargetX = bank.x;
+      h.cmdTargetY = bank.y;
+      h.cmdTargetUid = null;
+      h.cmdTargetKind = null;
+      h.stance = 'assault';
+    }
+    for (const a of allies) {
+      const isFly = Boolean(a.isFlying || a.kind === 'sky_kite');
+      const bank = isFly ? { x: br.x, y: br.y } : this.findBridgeBankCell(br, a.x, a.y);
+      this.unitBridgeTargets.set(a.uid, br.id);
+      a.cmdMode = 'attack_target';
+      a.cmdTargetX = bank.x;
+      a.cmdTargetY = bank.y;
+      a.cmdTargetUid = null;
+      a.cmdTargetKind = null;
+      a.holdingLine = false;
+    }
+    this.addMarchWaypoint(br.x, br.y, 'attack');
+    this.vfx.addClickRipple(br.x, br.y, '#ff7722', 58, 0.42);
+    this.showToast(`🔥 已命 ${total} 单位集火摧毁【${br.nameZh}】！断桥可阻截敌军陆路行军！`, 2.6);
+    sound.playFormationHorn();
+    return total;
+  }
+
+  orderRepairBridge(bridgeId: string): boolean {
+    if (this.outcome !== 'playing') return false;
+    const br = this.bridges.find((b) => b.id === bridgeId);
+    if (!br) return false;
+    if (br.state === 'intact' && br.hp >= br.maxHp) {
+      this.showToast(`🌉 【${br.nameZh}】完好无损，无需修复！`, 2.2);
+      return false;
+    }
+    if (br.state === 'repairing' && br.repairingSide === 'player') {
+      this.showToast(`🔨 【${br.nameZh}】已有工程士兵正在抢修中 (${Math.round(br.repairProgress * 100)}%)！`, 2.2);
+      return false;
+    }
+    if (!this.hasPlayerBarracks() || this.artisans.length === 0) {
+      this.showToast('⛺ 请先建造【行军兵营】并配备工程士兵，方可派遣修桥！', 2.8);
+      return false;
+    }
+    const worker = this.artisans.find(
+      (a) => (a.state === 'idle' || a.state === 'returning') && !this.artisanRepairBridges.has(a.uid)
+    );
+    if (!worker) {
+      this.showToast('👷 当前工程士兵忙碌中，请稍候或招募更多工程士兵！', 2.4);
+      return false;
+    }
+    if (this.grain < BRIDGE_REPAIR_GRAIN) {
+      this.showToast(`🌾 粮草不足！修复【${br.nameZh}】需 ${BRIDGE_REPAIR_GRAIN} 粮草`, 2.4);
+      return false;
+    }
+    if (this.iron < BRIDGE_REPAIR_IRON) {
+      this.showToast(`⚒ 铁矿不足！修复【${br.nameZh}】需 ${BRIDGE_REPAIR_IRON} 铁矿`, 2.4);
+      return false;
+    }
+
+    this.grain -= BRIDGE_REPAIR_GRAIN;
+    this.iron -= BRIDGE_REPAIR_IRON;
+    const bank = this.findBridgeBankCell(br, worker.x, worker.y);
+    worker.state = 'walking_to';
+    worker.targetBuildingUid = null;
+    this.artisanRepairBridges.set(worker.uid, {
+      bridgeId: br.id,
+      bankX: bank.x,
+      bankY: bank.y
+    });
+    br.repairingArtisanUid = worker.uid;
+    sound.playClick();
+    this.vfx.addClickRipple(br.x, br.y, '#64df85', 52, 0.42);
+    const msg = `🔨 已派遣工程士兵前往修复【${br.nameZh}】(-${BRIDGE_REPAIR_GRAIN}粮/-${BRIDGE_REPAIR_IRON}铁)！`;
+    this.showToast(msg, 2.8);
+    this.logEvent('dev', msg);
+    return true;
+  }
+
+  private completeBridgeRepair(br: BridgeInstance, side: 'player' | 'enemy'): void {
+    br.state = 'intact';
+    br.hp = br.maxHp;
+    br.repairProgress = 0;
+    br.repairingArtisanUid = null;
+    br.repairingSide = null;
+    br.collapseFxTimer = 0;
+    const tile = this.tiles[br.row]?.[br.col];
+    if (tile) {
+      tile.hasBridge = true;
+    }
+    this.rebuildTerrainFlowFields();
+    this.vfx.addWave(br.x, br.y, 96, side === 'player' ? '#64df85' : '#ff9f43', 0.45);
+    this.vfx.burst(br.x, br.y, '#ffe066', 16, 115, 3.6);
+    sound.playBridgeRepaired();
+    const msg =
+      side === 'player'
+        ? `🔨 【${br.nameZh}】修复通车！我军陆路大军现可自由渡河！`
+        : `🔨 敌军工程兵已抢修贯通【${br.nameZh}】！`;
+    this.showToast(msg, 3.2);
+    this.logEvent('dev', msg);
+  }
+
+  private updateBridges(dt: number): void {
+    if (!this.isRts2DMap() || this.bridges.length === 0) return;
+    for (const br of this.bridges) {
+      if (br.hitFlash > 0) br.hitFlash = Math.max(0, br.hitFlash - dt);
+      if (br.collapseFxTimer > 0) br.collapseFxTimer = Math.max(0, br.collapseFxTimer - dt);
+      if (br.state === 'repairing' && br.repairingSide === 'enemy') {
+        br.repairProgress = Math.min(1, br.repairProgress + dt / 9.0);
+        br.hp = Math.min(br.maxHp, Math.round(br.maxHp * Math.max(0.08, br.repairProgress)));
+        if (br.repairProgress >= 1) {
+          this.completeBridgeRepair(br, 'enemy');
+        }
+      }
+    }
+  }
+
+  /**
+   * Direct 2D aerial flight step: ignores deep_water, destroyed bridges, cliffs, ravines & mountains,
+   * clamped only to continent world bounds, preserving zero-moonwalk facing via `faceNavigationIntent`.
+   */
+  private stepFlyingUnitToward(
+    unit: { x: number; y: number; row: number; facing?: 1 | -1 },
+    destX: number,
+    destY: number,
+    speed: number,
+    dt: number,
+    arriveDist = 14
+  ): boolean {
+    const safeDestX = Math.max(GRID_X + 18, Math.min(this.worldW - 18, destX));
+    const safeDestY = Math.max(GRID_Y + 18, Math.min(this.worldHeight - 18, destY));
+    const dx = safeDestX - unit.x;
+    const dy = safeDestY - unit.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= arriveDist) {
+      unit.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
+      return true;
+    }
+    const step = Math.min(dist, speed * dt);
+    const intentDx = (dx / dist) * step;
+    const intentDy = (dy / dist) * step;
+    unit.x = Math.max(GRID_X + 18, Math.min(this.worldW - 18, unit.x + intentDx));
+    unit.y = Math.max(GRID_Y + 18, Math.min(this.worldHeight - 18, unit.y + intentDy));
+    unit.row = Math.max(0, Math.min(this.gridRows - 1, Math.floor((unit.y - GRID_Y) / CELL_H)));
+    this.faceNavigationIntent(unit, intentDx, intentDy, safeDestX, dt);
+    return Math.hypot(safeDestX - unit.x, safeDestY - unit.y) <= arriveDist;
   }
 
   findNearestPassableCell(
@@ -4989,7 +5582,13 @@ export class GameEngine {
       detectRadius: this.isRts2DMap() ? 240 : 172,
       barkTimer: 0,
       chasingSpyUid: null,
-      facing: this.isRts2DMap() ? this.getDefaultFacingAtX(pos.x) : isEnemy ? -1 : 1,
+      facing: this.isRts2DMap()
+        ? isEnemy
+          ? this.getEnemyDefaultFacingAtX(pos.x)
+          : this.getPlayerDefaultFacingAtX(pos.x)
+        : isEnemy
+        ? -1
+        : 1,
       phase: Math.random() * Math.PI * 2
     };
     this.guardHounds.push(hound);
@@ -5096,7 +5695,7 @@ export class GameEngine {
       attackAnim: 0
     };
     (rh as RivalHeroInstance & { facing?: 1 | -1 }).facing = this.isRts2DMap()
-      ? this.getDefaultFacingAtX(pos.x)
+      ? this.getEnemyDefaultFacingAtX(pos.x)
       : -1;
     this.rivalHeroes.push(rh);
     return rh;
@@ -5185,7 +5784,7 @@ export class GameEngine {
         attackAnim: existing?.attackAnim ?? 0,
         facing:
           (existing as (RivalHeroInstance & { facing?: 1 | -1 }) | undefined)?.facing ??
-          (is2D ? this.getDefaultFacingAtX(pos.x) : -1)
+          (is2D ? this.getEnemyDefaultFacingAtX(pos.x) : -1)
       };
       nextH.push(syncedHero);
     }
@@ -5295,6 +5894,13 @@ export class GameEngine {
       ).length;
 
       let tempoMult = 1.0;
+      const enemySkyKiteCount = this.enemies.filter(
+        (e) => e.hp > 0 && (e.kind === 'enemy_sky_kite' || e.isFlying)
+      ).length;
+      const destroyedBridgeCount = this.bridges.filter((br) => br.state === 'destroyed').length;
+      const hasEnemyFoundry = this.rivalBuildings.some((rb) => rb.defId === 'foundry' && rb.hp > 0);
+      const hasEnemyBarracks = this.rivalBuildings.some((rb) => rb.defId === 'barracks' && rb.hp > 0);
+
       if (rts2d) {
         const aiDirective = this.rivalGrandAi.tick(dt, {
           elapsedSec: this.elapsedTotal,
@@ -5321,10 +5927,63 @@ export class GameEngine {
           enemyGranaryCap: aiGranaryCap,
           enemyHoundCount,
           playerSpiesNearBase,
-          totalTerritories: this.outposts.length
+          totalTerritories: this.outposts.length,
+          enemySkyKiteCount,
+          destroyedBridgeCount,
+          hasEnemyFoundry,
+          hasEnemyBarracks
         });
         tempoMult = aiDirective.economyTempoMult;
         this.enemySovereignRescueActive = aiDirective.rescueSovereignActive;
+
+        // v3.6 Symmetric AI Strategic Bridge Repair (~9s so player can disrupt!)
+        if (
+          aiDirective.triggerBridgeRepair &&
+          this.rivalGrain >= BRIDGE_REPAIR_GRAIN &&
+          this.rivalIron >= BRIDGE_REPAIR_IRON
+        ) {
+          let bestBr: BridgeInstance | null = null;
+          let bestD = Infinity;
+          for (const br of this.bridges) {
+            if (br.state !== 'destroyed') continue;
+            const d = Math.hypot(br.x - this.enemyCitadelPos.x, br.y - this.enemyCitadelPos.y);
+            if (d < bestD) {
+              bestD = d;
+              bestBr = br;
+            }
+          }
+          if (bestBr) {
+            this.rivalGrain -= BRIDGE_REPAIR_GRAIN;
+            this.rivalIron -= BRIDGE_REPAIR_IRON;
+            bestBr.state = 'repairing';
+            bestBr.repairingSide = 'enemy';
+            bestBr.repairProgress = 0;
+            bestBr.repairingArtisanUid = null;
+            if (!this.isFogActive() || this.getFogAtCell(bestBr.row, bestBr.col) >= 2) {
+              this.showToast(`🔨 敌军工程兵正抢修【${bestBr.nameZh}】，可发兵或火鸢阻断！`, 3.0);
+            }
+            this.logEvent('dev', `🔨 敌军启动抢修断桥【${bestBr.nameZh}】！`);
+          }
+        }
+
+        // v3.6 Symmetric Enemy Sky War Kite (`魏军火鸢`, max 3, requires Barracks + Foundry)
+        if (
+          aiDirective.triggerSkyKiteSpawn &&
+          this.isWeiHostile() &&
+          enemySkyKiteCount < MAX_FLYING_UNITS_PER_SIDE &&
+          this.rivalGrain >= SKY_KITE_GRAIN &&
+          this.rivalIron >= SKY_KITE_IRON
+        ) {
+          const rFoundry = this.rivalBuildings.find((rb) => rb.defId === 'foundry' && rb.hp > 0);
+          const rBarracks = this.rivalBuildings.find((rb) => rb.defId === 'barracks' && rb.hp > 0);
+          const anchor = rFoundry ?? rBarracks ?? this.enemyCitadelPos;
+          this.rivalGrain -= SKY_KITE_GRAIN;
+          this.rivalIron -= SKY_KITE_IRON;
+          this.spawnEnemy('enemy_sky_kite', anchor.row, anchor.x, anchor.y, 'assault');
+          sound.playSkyKiteLaunch();
+          this.showToast('🦅 警报！敌营起飞【魏军火鸢】，速以弓箭塔与弓弩名将防空拦截！', 3.2);
+          this.logEvent('boss', '🦅 敌军起飞【魏军火鸢】跨河来袭！');
+        }
 
         // Symmetric Sovereign Rescue (`回师护驾`): recall nearby army & deploy immediate royal guards!
         if (aiDirective.rescueSovereignActive && this.enemySovereign && this.enemySovereign.status !== 'captured') {
@@ -5431,26 +6090,37 @@ export class GameEngine {
 
       if (rb.defId === 'barracks' && isAi) {
         rb.actionTimer = Math.max(7.2, 12.0 - rb.level * 1.1) / hardMult;
+        const weiPeace = this.isRts2DMap() && !this.isWeiHostile();
         const enemyCap =
-          this.isRts2DMap() && (!this.aiDiscoveredPlayerBase || this.aiMusterCountdownSec > 0) ? 14 : 44;
+          this.isRts2DMap() && (weiPeace || !this.aiDiscoveredPlayerBase || this.aiMusterCountdownSec > 0) ? 14 : 44;
         if (this.enemies.length < enemyCap) {
           const kind: EnemyKind =
             rb.level >= 3 ? 'cavalry' : rb.level >= 2 ? (Math.random() < 0.45 ? 'archer' : 'infantry') : 'infantry';
           const spawnX = this.isRts2DMap() ? rb.x : rb.x - 24;
-          this.spawnEnemy(kind, rb.row, spawnX, this.isRts2DMap() ? rb.y : undefined);
+          this.spawnEnemy(kind, rb.row, spawnX, this.isRts2DMap() ? rb.y : undefined, weiPeace ? 'garrison' : undefined);
         }
       } else if (rb.defId === 'arrow_tower' || rb.defId === 'trebuchet') {
+        if (this.isRts2DMap() && !this.isWeiHostile()) {
+          rb.actionTimer = 0.5;
+          continue;
+        }
         const rangePx = rb.defId === 'trebuchet' ? 540 : 390;
-        const target = this.findRivalDefenseTarget(rb.x, rb.y, rangePx);
+        const canHitAir = rb.defId === 'arrow_tower';
+        const target = this.findRivalDefenseTarget(rb.x, rb.y, rangePx, canHitAir);
         if (!target) {
           rb.actionTimer = 0.28;
           continue;
+        }
+        const hittingAir = target.kind === 'ally' && Boolean(target.ally.isFlying || target.ally.kind === 'sky_kite');
+        if (hittingAir) {
+          this.playAntiAirSfxThrottled();
         }
         rb.actionTimer = rb.defId === 'trebuchet' ? 2.4 : 1.05;
         rb.attackAnim = 0.35;
         const ang = Math.atan2(target.y - rb.y, target.x - rb.x);
         const spd = rb.defId === 'trebuchet' ? 320 : 480;
-        const dmg = Math.round((rb.defId === 'trebuchet' ? 42 : 20) * (1 + (rb.level - 1) * 0.25) * hardMult);
+        const baseDmg = (rb.defId === 'trebuchet' ? 42 : 20) * (hittingAir ? 1.25 : 1);
+        const dmg = Math.round(baseDmg * (1 + (rb.level - 1) * 0.25) * hardMult);
         const isTreb = rb.defId === 'trebuchet';
         this.projectiles.push({
           uid: this.nextUid++,
@@ -5489,24 +6159,33 @@ export class GameEngine {
         rh.disabledTimer = Math.max(0, rh.disabledTimer - dt);
         continue;
       }
+      if (this.isRts2DMap() && !this.isWeiHostile()) {
+        continue;
+      }
       rh.attackTimer = Math.max(0, rh.attackTimer - dt);
-      const target = this.findRivalDefenseTarget(rh.x, rh.y, rh.rangePx);
+      const isRangedRivalHero = rh.rangePx > 170;
+      const target = this.findRivalDefenseTarget(rh.x, rh.y, rh.rangePx, isRangedRivalHero);
       if (!target) {
         if (rh.attackTimer <= 0) rh.attackTimer = 0.25;
         continue;
       }
-      this.faceCombatTarget(rh as RivalHeroInstance & { facing?: 1 | -1 }, target.x);
+      const rhFace = rh as RivalHeroInstance & { facing?: 1 | -1 };
+      this.faceCombatTarget(rhFace, target.x);
       if (rh.attackTimer > 0) continue;
       rh.attackTimer = rh.attackInterval;
       rh.attackAnim = 0.38;
-      if (rh.rangePx > 170) {
+      const rFacing: 1 | -1 = rhFace.facing ?? -1;
+      if (isRangedRivalHero) {
+        if (target.kind === 'ally' && (target.ally.isFlying || target.ally.kind === 'sky_kite')) {
+          this.playAntiAirSfxThrottled();
+        }
         const ang = Math.atan2(target.y - rh.y, target.x - rh.x);
         this.projectiles.push({
           uid: this.nextUid++,
           fromEnemy: true,
           kind: 'arrow',
           row: target.row,
-          x: rh.x - 12,
+          x: rh.x + rFacing * 12,
           y: rh.y - 8,
           vx: Math.cos(ang) * 490,
           vy: Math.sin(ang) * 490,
@@ -5525,7 +6204,8 @@ export class GameEngine {
         } else if (target.kind === 'spy') {
           target.spy.hp -= rh.atk;
         }
-        this.vfx.addSlash(target.x + 12, target.y, 44, Math.PI, '#ff4d6d', 0.22);
+        const slashAng = Math.atan2(target.y - rh.y, target.x - rh.x);
+        this.vfx.addSlash(target.x - rFacing * 10, target.y, 44, slashAng, '#ff4d6d', 0.22);
       }
     }
   }
@@ -5586,7 +6266,8 @@ export class GameEngine {
   private findRivalDefenseTarget(
     x: number,
     y: number,
-    rangePx: number
+    rangePx: number,
+    allowFlying = true
   ):
     | { kind: 'hero'; hero: HeroInstance; x: number; y: number; row: number }
     | { kind: 'ally'; ally: AllyUnit; x: number; y: number; row: number }
@@ -5600,6 +6281,7 @@ export class GameEngine {
       | null = null;
     for (const a of this.allies) {
       if (a.hp <= 0) continue;
+      if (!allowFlying && (a.isFlying || a.kind === 'sky_kite')) continue;
       const d = Math.hypot(a.x - x, a.y - y);
       if (d <= bestDist) {
         bestDist = d;
@@ -6962,7 +7644,7 @@ export class GameEngine {
     }
     for (const b of this.buildings) revealCircle(b.x, b.y, 3.4);
     for (const h of this.heroes) revealCircle(h.x, h.y, 3.8);
-    for (const a of this.allies) revealCircle(a.x, a.y, 3.0);
+    for (const a of this.allies) revealCircle(a.x, a.y, a.isFlying || a.kind === 'sky_kite' ? 3.4 : 3.0);
     for (const sp of this.spies) {
       if (sp.faction === 'player') revealCircle(sp.x, sp.y, sp.visionTiles);
     }
@@ -7586,6 +8268,14 @@ export class GameEngine {
     this.enemySovereignRescueActive = false;
     this.enemyCitadelBreachAnnounced = false;
     this.playerCitadelBreachAnnounced = false;
+    this.bridges = [];
+    this.unitBridgeTargets.clear();
+    this.artisanRepairBridges.clear();
+    this.wuTributeTimer = 38.0;
+    this.wuPopCarry = 0;
+    this.mandateSyncTimer = 0;
+    this.lastAntiAirSfxSec = -10;
+    this.factionMandates = this.createInitialFactionMandates(this.selectedMandateOption, 1);
     sound.stopHeroVoice();
     sound.setBossIntensity(false);
     sound.setDangerOverdrive(false);
@@ -7770,6 +8460,33 @@ export class GameEngine {
         hasBridge: bridgeKeys.has(`${r},${c}`)
       }))
     );
+
+    // v3.6.0 Initialize destructible & engineer-repairable strategic bridges from devMap.bridges
+    this.bridges = genMap.bridges.map((bp) => {
+      const pos = this.cellCenter(bp.row, bp.col);
+      const maxHp = bp.maxHp > 0 ? bp.maxHp : BRIDGE_DEFAULT_HP;
+      return {
+        ...bp,
+        maxHp,
+        x: pos.x,
+        y: pos.y,
+        hp: maxHp,
+        state: 'intact',
+        repairProgress: 0,
+        repairingArtisanUid: null,
+        repairingSide: null,
+        hitFlash: 0,
+        collapseFxTimer: 0
+      };
+    });
+    this.unitBridgeTargets.clear();
+    this.artisanRepairBridges.clear();
+
+    // v3.6.0 Assign 3 DISTINCT Asymmetric Imperial Mandates (天命任务) across Player, Wei & Wu!
+    this.factionMandates = this.createInitialFactionMandates(this.selectedMandateOption, genMap.seed);
+    this.wuTributeTimer = 38.0;
+    this.wuPopCarry = 0;
+    this.mandateSyncTimer = 0;
 
     this.rebuildTerrainFlowFields();
     this.initOutposts();
@@ -8617,7 +9334,11 @@ export class GameEngine {
             devMapArchetype: this.activeDevMap.archetype,
             devMapSeed: this.activeDevMap.seed,
             playerSpawnCorner: this.activeDevMap.playerSpawn.corner,
-            aiDiscoveredPlayerBase: this.aiDiscoveredPlayerBase && this.aiMusterCountdownSec <= 0
+            aiDiscoveredPlayerBase: this.aiDiscoveredPlayerBase && this.aiMusterCountdownSec <= 0,
+            mandate: this.factionMandates.player.mandate,
+            mandateProgress: Number(this.factionMandates.player.progress.toFixed(3)),
+            population: this.factionMandates.player.population,
+            diplomacyRelation: this.factionMandates.wei.relation
           }
         : {}),
       ...(this.isDualBaseMode() ? { baseSnapshot: this.buildLocalBaseSnapshot() } : {}),
@@ -8955,12 +9676,81 @@ export class GameEngine {
       }
       case 'heartbeat':
         break;
+      case 'diplomacy_action': {
+        if (!this.isRts2DMap()) break;
+        const wei = this.factionMandates.wei;
+        if (cmd.action === 'gift') {
+          const amt = Math.max(10, Math.round(cmd.grainAmount ?? DIPLOMACY_CONFIG.giftGrain));
+          this.grain += amt;
+          wei.goodwill = Math.min(100, wei.goodwill + DIPLOMACY_CONFIG.giftGoodwill);
+          sound.playGrain();
+          this.showToast(`🎁 联机对手赠粮示好 (+${amt} 粮草)，双方好感升至 ${wei.goodwill}！`, 3.0);
+          this.logEvent('pvp', `🎁 联机对手向我方赠粮 +${amt} 担！`);
+        } else if (cmd.action === 'truce') {
+          wei.relation = 'truce';
+          wei.truceTimer = DIPLOMACY_CONFIG.truceDurationSec;
+          wei.goodwill = Math.min(100, wei.goodwill + 12);
+          sound.playFormationHorn();
+          this.showToast(`🕊 联机对手缔结停战盟约 (${DIPLOMACY_CONFIG.truceDurationSec}秒)！`, 3.2);
+          this.logEvent('pvp', '🕊 联机双方达成临时停战盟约！');
+        } else if (cmd.action === 'ally') {
+          wei.relation = 'allied';
+          wei.truceTimer = 0;
+          wei.goodwill = Math.max(wei.goodwill, 80);
+          sound.playAllianceForged();
+          this.showToast('🤝 联机对手与我方正式合纵结盟，共襄【盟约共赢】！', 3.4);
+          this.logEvent('pvp', '🤝 联机双方正式合纵结盟！');
+        } else if (cmd.action === 'war') {
+          wei.relation = 'war';
+          wei.truceTimer = 0;
+          wei.goodwill = Math.max(0, wei.goodwill - 35);
+          sound.playDrum();
+          this.showToast('⚔ 联机对手解除盟约向我方宣战！', 3.0);
+          this.logEvent('pvp', '⚔ 联机对手正式向我方宣战！');
+        }
+        break;
+      }
+      case 'mandate_sync': {
+        if (!this.isRts2DMap()) break;
+        const wei = this.factionMandates.wei;
+        wei.mandate = cmd.mandate;
+        wei.currentValue = cmd.currentValue;
+        wei.targetValue = Math.max(1, cmd.targetValue);
+        wei.progress = Math.max(0, Math.min(1, cmd.progress));
+        if (typeof cmd.population === 'number' && Number.isFinite(cmd.population)) {
+          wei.population = Math.max(0, Math.round(cmd.population));
+        }
+        wei.completed = Boolean(cmd.completed || wei.progress >= 1);
+        if (wei.completed && this.outcome === 'playing') {
+          const mDef = MANDATE_DEFS[wei.mandate];
+          if (wei.relation === 'allied') {
+            sound.playAllianceForged();
+            this.winGame(`🤝 盟约共赢 · 联机盟友率先完成【${mDef.nameZh}】，共享盛世大捷！`);
+          } else {
+            sound.playSovereignCaptured(false);
+            this.loseGame(`📜 诸侯率先完成天命 · 对手达成【${mDef.nameZh}】，争霸失利！`);
+          }
+        }
+        break;
+      }
     }
   }
 
   receiveRemoteState(sync: PeerStateSync): void {
     if (!isPvpMode(this.pvpMode)) return;
     this.rivalState = sync;
+    if (this.isRts2DMap() && sync.mandate) {
+      const wei = this.factionMandates.wei;
+      wei.mandate = sync.mandate;
+      wei.targetValue = MANDATE_DEFS[sync.mandate].targetValue;
+      if (typeof sync.mandateProgress === 'number' && Number.isFinite(sync.mandateProgress)) {
+        wei.progress = Math.max(0, Math.min(1, sync.mandateProgress));
+        wei.currentValue = Number((wei.progress * wei.targetValue).toFixed(1));
+      }
+      if (typeof sync.population === 'number' && Number.isFinite(sync.population)) {
+        wei.population = Math.max(0, Math.round(sync.population));
+      }
+    }
     // Safety fallback: if Guest missed Host's initial ready seed packet, synchronize identical war map on early state sync
     if (
       this.pvpMode === 'pvp_guest' &&
@@ -9732,11 +10522,7 @@ export class GameEngine {
       }
       this.grain -= def.grainCost;
       this.iron -= def.ironCost;
-      const initHeroFacing: 1 | -1 = this.isRts2DMap()
-        ? (this.enemyBaseDiscovered ? this.enemyCitadelPos.x : GRID_X + (this.gridCols * CELL_W) / 2) >= pos.x
-          ? 1
-          : -1
-        : 1;
+      const initHeroFacing: 1 | -1 = this.getPlayerDefaultFacingAtX(pos.x);
       const h: HeroInstance = {
         uid: this.nextUid++,
         defId: def.id,
@@ -9901,6 +10687,7 @@ export class GameEngine {
       h.col = col;
       h.x = dstPos.x;
       h.y = dstPos.y;
+      h.facing = this.getPlayerDefaultFacingAtX(dstPos.x);
       targetTile.occupantKind = 'hero';
       targetTile.occupantId = h.uid;
       this.recalcHeroTileAtk(h);
@@ -9930,6 +10717,7 @@ export class GameEngine {
       h.col = col;
       h.x = dstPos.x;
       h.y = dstPos.y;
+      h.facing = this.getPlayerDefaultFacingAtX(dstPos.x);
 
       other.homeRow = oldRow;
       other.homeCol = oldCol;
@@ -9937,6 +10725,7 @@ export class GameEngine {
       other.col = oldCol;
       other.x = oldPos.x;
       other.y = oldPos.y;
+      other.facing = this.getPlayerDefaultFacingAtX(oldPos.x);
 
       targetTile.occupantKind = 'hero';
       targetTile.occupantId = h.uid;
@@ -10052,6 +10841,13 @@ export class GameEngine {
         for (const rh of [...this.rivalHeroes]) {
           if (Math.hypot(rh.x - x, rh.y - y) <= radius) {
             this.damageRivalHero(rh, dmg);
+          }
+        }
+      }
+      if (this.isRts2DMap() && this.bridges.length > 0) {
+        for (const br of this.bridges) {
+          if (Math.hypot(br.x - x, br.y - y) <= radius + 24) {
+            this.damageBridge(br.id, Math.round(dmg * 1.4), 'player');
           }
         }
       }
@@ -10314,6 +11110,21 @@ export class GameEngine {
       }
     }
 
+    // 3c. In 2D RTS Development Mode, clicking a visible bridge selects it for inspection (Repair / Destroy)!
+    if (this.isRts2DMap() && !this.selection && this.repositionHeroUid === null && !this.activeCommanderSkill) {
+      const clickedBridge = this.getBridgeAtWorld(x, y, 42);
+      if (
+        clickedBridge &&
+        (!this.isFogActive() || this.getFogAtCell(clickedBridge.row, clickedBridge.col) >= 1)
+      ) {
+        this.inspect = { kind: 'bridge', id: clickedBridge.id };
+        this.selectedHeroUids.clear();
+        this.selectedAllyUids.clear();
+        sound.playClick();
+        return true;
+      }
+    }
+
     const tile = this.tiles[cell.row][cell.col];
     if (tile.occupantKind === 'building' && tile.occupantId !== null) {
       this.inspect = { kind: 'building', uid: tile.occupantId };
@@ -10542,6 +11353,24 @@ export class GameEngine {
     const prevSource = this.activeHeroSourceUid;
     const prevProjLen = this.projectiles.length;
     this.activeHeroSourceUid = h.uid;
+    // Rule (a): Immediately face the hero's nearest visible combat threat before casting ANY active skill!
+    const skillThreat =
+      this.findNearestEnemy(h.x, h.y, 760, this.gridRows) ??
+      (this.isDualBaseMode()
+        ? this.rivalHeroes.find((rh) => rh.hp > 0 && Math.hypot(rh.x - h.x, rh.y - h.y) <= 640) ??
+          this.rivalBuildings.find((rb) => rb.hp > 0 && Math.hypot(rb.x - h.x, rb.y - h.y) <= 640) ??
+          (this.isRts2DMap() &&
+          this.enemySovereign &&
+          this.enemySovereign.status !== 'captured' &&
+          (this.enemyBaseDiscovered || this.getFogAtWorld(this.enemySovereign.x, this.enemySovereign.y) >= 2)
+            ? this.enemySovereign
+            : this.isRts2DMap() && this.enemyBaseDiscovered
+            ? this.enemyCitadelPos
+            : null)
+        : null);
+    if (skillThreat) {
+      this.faceCombatTarget(h, skillThreat.x);
+    }
     try {
     switch (h.defId) {
       case 'liubei': {
@@ -10566,16 +11395,12 @@ export class GameEngine {
         } else if (this.isRts2DMap() && this.enemyBaseDiscovered) {
           this.faceCombatTarget(h, this.enemyCitadelPos.x);
         }
-        const gAng = this.isRts2DMap()
-          ? gTarget
-            ? Math.atan2(gTarget.y - h.y, gTarget.x - h.x)
-            : this.enemyBaseDiscovered
-            ? Math.atan2(this.enemyCitadelPos.y - h.y, this.enemyCitadelPos.x - h.x)
-            : h.facing < 0
-            ? Math.PI
-            : 0
-          : gTarget
-          ? Math.max(-0.52, Math.min(0.52, Math.atan2(gTarget.y - h.y, Math.max(40, gTarget.x - h.x))))
+        const gAng = gTarget
+          ? Math.atan2(gTarget.y - h.y, gTarget.x - h.x)
+          : this.isRts2DMap() && this.enemyBaseDiscovered
+          ? Math.atan2(this.enemyCitadelPos.y - h.y, this.enemyCitadelPos.x - h.x)
+          : h.facing < 0
+          ? Math.PI
           : 0;
         this.projectiles.push({
           uid: this.nextUid++,
@@ -10669,18 +11494,14 @@ export class GameEngine {
           this.faceCombatTarget(h, this.enemyCitadelPos.x);
         }
         const targetRow = zTarget ? zTarget.row : h.row;
-        const zAng = this.isRts2DMap()
-          ? zTarget
-            ? Math.atan2(zTarget.y - h.y, zTarget.x - h.x)
-            : this.enemyBaseDiscovered
-            ? Math.atan2(this.enemyCitadelPos.y - h.y, this.enemyCitadelPos.x - h.x)
-            : h.facing < 0
-            ? Math.PI
-            : 0
-          : zTarget
-          ? Math.max(-0.55, Math.min(0.55, Math.atan2(zTarget.y - h.y, Math.max(40, zTarget.x - h.x))))
+        const zAng = zTarget
+          ? Math.atan2(zTarget.y - h.y, zTarget.x - h.x)
+          : this.isRts2DMap() && this.enemyBaseDiscovered
+          ? Math.atan2(this.enemyCitadelPos.y - h.y, this.enemyCitadelPos.x - h.x)
+          : h.facing < 0
+          ? Math.PI
           : 0;
-        const waterStartX = !this.isRts2DMap() ? this.findWaterLaunchX(h.row, h.x + 20) : null;
+        const waterStartX = !this.isRts2DMap() && h.facing > 0 ? this.findWaterLaunchX(h.row, h.x + 20) : null;
         const useBoat = waterStartX !== null;
         this.projectiles.push({
           uid: this.nextUid++,
@@ -10741,7 +11562,7 @@ export class GameEngine {
       case 'guojia': {
         sound.playLightning();
         this.vfx.triggerShake(5, 0.25);
-        const gjTarget = this.isRts2DMap() ? this.findNearestEnemy(h.x, h.y, 520, this.gridRows) : null;
+        const gjTarget = this.findNearestEnemy(h.x, h.y, 520, this.gridRows);
         if (gjTarget) {
           this.faceCombatTarget(h, gjTarget.x);
         }
@@ -10749,7 +11570,7 @@ export class GameEngine {
           ? gjTarget.x
           : this.isRts2DMap()
           ? h.x + h.facing * 180
-          : Math.min(this.enemyFortressX - 110, h.x + 260);
+          : Math.max(GRID_X + 60, Math.min(this.enemyFortressX - 110, h.x + h.facing * 260));
         const cy = gjTarget ? gjTarget.y : h.y;
         this.vfx.addWave(cx, cy, 190, '#7cf5e6', 0.45);
         for (const e of this.enemies) {
@@ -10765,7 +11586,7 @@ export class GameEngine {
         sound.playExplosion();
         sound.playFire();
         this.vfx.triggerShake(8, 0.35);
-        const waveX = this.isRts2DMap() ? h.x + h.facing * 45 : h.x + 90;
+        const waveX = h.x + h.facing * (this.isRts2DMap() ? 45 : 90);
         this.vfx.addWave(waveX, h.y, 210, '#ff4238', 0.48);
         this.vfx.addSlash(h.x + h.facing * 45, h.y - 6, 95, h.facing < 0 ? Math.PI : 0, '#ff5238', 0.3);
         const yingxiong = this.isComboPassiveActive('yingxiong');
@@ -10868,20 +11689,18 @@ export class GameEngine {
       case 'sunshangxiang': {
         sound.playLightning();
         const lanes = [Math.max(0, h.row - 1), h.row, Math.min(this.gridRows - 1, h.row + 1)];
-        const ssxTarget = this.isRts2DMap() ? this.findNearestEnemy(h.x, h.y, 620, this.gridRows) : null;
+        const ssxTarget = this.findNearestEnemy(h.x, h.y, 620, this.gridRows);
         if (ssxTarget) {
           this.faceCombatTarget(h, ssxTarget.x);
         } else if (this.isRts2DMap() && this.enemyBaseDiscovered) {
           this.faceCombatTarget(h, this.enemyCitadelPos.x);
         }
-        const baseAng = this.isRts2DMap()
-          ? ssxTarget
-            ? Math.atan2(ssxTarget.y - h.y, ssxTarget.x - h.x)
-            : this.enemyBaseDiscovered
-            ? Math.atan2(this.enemyCitadelPos.y - h.y, this.enemyCitadelPos.x - h.x)
-            : h.facing < 0
-            ? Math.PI
-            : 0
+        const baseAng = ssxTarget
+          ? Math.atan2(ssxTarget.y - h.y, ssxTarget.x - h.x)
+          : this.isRts2DMap() && this.enemyBaseDiscovered
+          ? Math.atan2(this.enemyCitadelPos.y - h.y, this.enemyCitadelPos.x - h.x)
+          : h.facing < 0
+          ? Math.PI
           : 0;
         for (let k = 0; k < 5; k++) {
           const r = lanes[k % lanes.length];
@@ -10892,10 +11711,10 @@ export class GameEngine {
             fromEnemy: false,
             kind: 'chakram',
             row: r,
-            x: h.x + (this.isRts2DMap() ? Math.cos(a) * 16 : 16),
-            y: h.y - 6 + (this.isRts2DMap() ? Math.sin(a) * 12 : 0),
-            vx: this.isRts2DMap() ? Math.cos(a) * 520 : 500,
-            vy: this.isRts2DMap() ? Math.sin(a) * 520 : (ly - h.y) * 1.1,
+            x: h.x + Math.cos(a) * 16,
+            y: h.y - 6 + Math.sin(a) * 12,
+            vx: this.isRts2DMap() || ssxTarget ? Math.cos(a) * 520 : h.facing * 500,
+            vy: this.isRts2DMap() || ssxTarget ? Math.sin(a) * 520 : (ly - h.y) * 1.1,
             dmg: Math.round(105 * skillMult),
             splashRadius: 0,
             pierce: 1,
@@ -10946,6 +11765,17 @@ export class GameEngine {
     const mult = techBonus * stratBonus;
 
     const def = COMBO_DEFS.find((c) => c.id === comboId)!;
+    // Orient participating combo heroes toward their nearest combat target before combo VFX!
+    for (const ch of this.heroes) {
+      if (ch.hp > 0 && def.heroes.includes(ch.defId)) {
+        const ct = this.findNearestEnemy(ch.x, ch.y, 760, this.gridRows);
+        if (ct) {
+          this.faceCombatTarget(ch, ct.x);
+        } else {
+          ch.facing = this.getPlayerDefaultFacingAtX(ch.x);
+        }
+      }
+    }
     this.vfx.triggerFlash(def.color, 0.32);
     this.vfx.showBanner(`合体技 · ${def.ultName}`, def.ultDesc, def.color, 2.3);
     this.logEvent('combo', `🌟 释放合体技【${def.name} · ${def.ultName}】！`);
@@ -11616,7 +12446,7 @@ export class GameEngine {
       homeY: pPos.y,
       hp: 1800,
       maxHp: 1800,
-      facing: this.getDefaultFacingAtX(pPos.x),
+      facing: this.getPlayerDefaultFacingAtX(pPos.x),
       status: 'guarded',
       captureProgress: 0,
       captorsCount: 0,
@@ -11634,7 +12464,7 @@ export class GameEngine {
       homeY: ePos.y,
       hp: 1800,
       maxHp: 1800,
-      facing: this.getDefaultFacingAtX(ePos.x),
+      facing: this.getEnemyDefaultFacingAtX(ePos.x),
       status: 'guarded',
       captureProgress: 0,
       captorsCount: 0,
@@ -11789,12 +12619,22 @@ export class GameEngine {
     sov.hp = 0;
     sound.setDangerOverdrive(false);
     if (sov.side === 'enemy') {
+      if (this.factionMandates.player.mandate === 'sovereign_hunt') {
+        this.factionMandates.player.currentValue = 1;
+        this.factionMandates.player.progress = 1;
+        this.factionMandates.player.completed = true;
+      }
       this.vfx.addWave(sov.x, sov.y, 185, '#ffd166', 0.65);
       this.vfx.burst(sov.x, sov.y, '#ffe066', 32, 175, 4.8);
       sound.playSovereignCaptured(true);
       this.logEvent('boss', '🏆 活捉敌方主公 · 擒贼擒王大捷！');
       this.winGame('🏆 活捉敌方主公 · 擒贼擒王大捷！');
     } else {
+      if (this.factionMandates.wei.mandate === 'sovereign_hunt') {
+        this.factionMandates.wei.currentValue = 1;
+        this.factionMandates.wei.progress = 1;
+        this.factionMandates.wei.completed = true;
+      }
       this.vfx.addWave(sov.x, sov.y, 185, '#ff4757', 0.65);
       this.vfx.burst(sov.x, sov.y, '#ff595e', 32, 175, 4.8);
       sound.playSovereignCaptured(false);
@@ -11835,7 +12675,7 @@ export class GameEngine {
           let threat: EnemyInstance | null = null;
           let bestD = 175;
           for (const e of this.enemies) {
-            if (e.hp <= 0) continue;
+            if (e.hp <= 0 || e.isFlying || e.kind === 'enemy_sky_kite') continue;
             const d = Math.hypot(e.x - sov.x, e.y - sov.y);
             if (d <= bestD) {
               bestD = d;
@@ -11868,7 +12708,7 @@ export class GameEngine {
             }
           }
           for (const a of this.allies) {
-            if (a.hp <= 0) continue;
+            if (a.hp <= 0 || a.isFlying || a.kind === 'sky_kite') continue;
             const d = Math.hypot(a.x - sov.x, a.y - sov.y);
             if (d <= bestD) {
               bestD = d;
@@ -11984,6 +12824,464 @@ export class GameEngine {
         if (sov.captureProgress > 0) {
           sov.captureProgress = Math.max(0, sov.captureProgress - 0.14 * dt);
         }
+      }
+    }
+  }
+
+  // ==================== v3.6.0 Asymmetric Mandates (`天命任务`) & 3-Faction Diplomacy (`合纵连横`) ====================
+
+  private createInitialFactionMandates(
+    playerChoice: MandatePickerOption,
+    seed: number
+  ): Record<DiplomaticFactionId, FactionMandateState> {
+    const assigned = assignDistinctMandates(playerChoice, seed);
+    const basePop = computeFactionPopulation({});
+    const baseCap = computeFactionPopCap(0, 0);
+    return {
+      player: {
+        factionId: 'player',
+        nameZh: '汉军（我方）',
+        nameEn: 'Han (You)',
+        color: '#4ea8de',
+        mandate: assigned.player,
+        currentValue: 0,
+        targetValue: MANDATE_DEFS[assigned.player].targetValue,
+        progress: 0,
+        completed: false,
+        population: basePop,
+        popCap: baseCap,
+        strongholds: 0,
+        peaceSeconds: 0,
+        relation: 'allied',
+        goodwill: 100,
+        truceTimer: 0
+      },
+      wei: {
+        factionId: 'wei',
+        nameZh: '曹魏（北疆强敌）',
+        nameEn: 'Cao Wei (Rival)',
+        color: '#ff595e',
+        mandate: assigned.wei,
+        currentValue: 0,
+        targetValue: MANDATE_DEFS[assigned.wei].targetValue,
+        progress: 0,
+        completed: false,
+        population: basePop,
+        popCap: baseCap,
+        strongholds: 0,
+        peaceSeconds: 0,
+        relation: 'war',
+        goodwill: 10,
+        truceTimer: 0
+      },
+      wu: {
+        factionId: 'wu',
+        nameZh: '孙吴（江东诸侯）',
+        nameEn: 'Sun Wu (East)',
+        color: '#52b788',
+        mandate: assigned.wu,
+        currentValue: 0,
+        targetValue: MANDATE_DEFS[assigned.wu].targetValue,
+        progress: 0,
+        completed: false,
+        population: 12,
+        popCap: computeFactionPopCap(1, 2),
+        strongholds: 1,
+        peaceSeconds: 0,
+        relation: 'neutral',
+        goodwill: 32,
+        truceTimer: 0
+      }
+    };
+  }
+
+  setPreferredMandate(opt: MandatePickerOption): void {
+    this.selectedMandateOption = isMandatePickerOption(opt) ? opt : 'random';
+    sound.playClick();
+    this.onModalStateChange?.();
+  }
+
+  private formatMandateSnapshot(f: FactionMandateState): FactionMandateState {
+    return {
+      ...f,
+      currentValue: Math.floor(f.currentValue),
+      population: Math.floor(f.population),
+      popCap: Math.floor(f.popCap),
+      strongholds: Math.floor(f.strongholds),
+      peaceSeconds: Math.floor(f.peaceSeconds),
+      goodwill: Math.round(f.goodwill),
+      truceTimer: Math.ceil(Math.max(0, f.truceTimer))
+    };
+  }
+
+  getFactionMandates(): FactionMandateState[] {
+    return [
+      this.formatMandateSnapshot(this.factionMandates.player),
+      this.formatMandateSnapshot(this.factionMandates.wei),
+      this.formatMandateSnapshot(this.factionMandates.wu)
+    ];
+  }
+
+  getPlayerMandate(): FactionMandateState | null {
+    return this.isRts2DMap() ? this.formatMandateSnapshot(this.factionMandates.player) : null;
+  }
+
+  isWeiHostile(): boolean {
+    if (!this.isRts2DMap()) return true;
+    return this.factionMandates.wei.relation === 'war';
+  }
+
+  private calmWeiHostileForces(): void {
+    this.pendingSpawns = [];
+    for (const e of this.enemies) {
+      if (e.hp > 0 && (e.aiRole === 'assault' || e.aiRole === 'raider')) {
+        e.aiRole = 'garrison';
+      }
+    }
+  }
+
+  sendDiplomaticGift(factionId: 'wei' | 'wu'): boolean {
+    if (!this.isRts2DMap() || this.outcome !== 'playing') return false;
+    const f = this.factionMandates[factionId];
+    if (!f) return false;
+    if (this.grain < DIPLOMACY_CONFIG.giftGrain) {
+      this.showToast(`🌾 粮草不足！向【${f.nameZh}】赠粮示好需 ${DIPLOMACY_CONFIG.giftGrain} 粮草`, 2.4);
+      return false;
+    }
+    this.grain -= DIPLOMACY_CONFIG.giftGrain;
+    f.goodwill = Math.min(100, f.goodwill + DIPLOMACY_CONFIG.giftGoodwill);
+    sound.playGrain();
+    const msg = `🎁 已向【${f.nameZh}】赠粮 ${DIPLOMACY_CONFIG.giftGrain} 担，好感度 +${DIPLOMACY_CONFIG.giftGoodwill}（当前 ${f.goodwill}）！`;
+    this.showToast(msg, 2.8);
+    this.logEvent('dev', msg);
+    if (factionId === 'wei' && isOnlinePvpMode(this.pvpMode)) {
+      this.onSendPvpCommand?.(
+        createDiplomacyActionCommand('gift', {
+          targetFaction: 'wei',
+          grainAmount: DIPLOMACY_CONFIG.giftGrain
+        })
+      );
+    }
+    return true;
+  }
+
+  proposeTruce(factionId: 'wei' | 'wu'): boolean {
+    if (!this.isRts2DMap() || this.outcome !== 'playing') return false;
+    const f = this.factionMandates[factionId];
+    if (!f) return false;
+    if (f.relation === 'allied') {
+      this.showToast(`🤝 与【${f.nameZh}】已结同盟，无需停战！`, 2.2);
+      return false;
+    }
+    if (this.getAvailableCoins() < DIPLOMACY_CONFIG.truceCoins) {
+      this.showToast(`💰 钱财不足！与【${f.nameZh}】缔结停战需 ${DIPLOMACY_CONFIG.truceCoins} 钱财`, 2.4);
+      return false;
+    }
+    this.spendCoins(DIPLOMACY_CONFIG.truceCoins);
+    f.relation = 'truce';
+    f.truceTimer = DIPLOMACY_CONFIG.truceDurationSec;
+    f.goodwill = Math.min(100, f.goodwill + 12);
+    if (factionId === 'wei') {
+      this.calmWeiHostileForces();
+    }
+    sound.playFormationHorn();
+    const msg = `🕊 已与【${f.nameZh}】签订 ${DIPLOMACY_CONFIG.truceDurationSec} 秒停战盟约！双方止戈休兵，计入【太平盛世】和平进度！`;
+    this.showToast(msg, 3.2);
+    this.logEvent('dev', msg);
+    if (factionId === 'wei' && isOnlinePvpMode(this.pvpMode)) {
+      this.onSendPvpCommand?.(
+        createDiplomacyActionCommand('truce', {
+          targetFaction: 'wei',
+          coinsAmount: DIPLOMACY_CONFIG.truceCoins
+        })
+      );
+    }
+    return true;
+  }
+
+  proposeAlliance(factionId: 'wei' | 'wu'): boolean {
+    if (!this.isRts2DMap() || this.outcome !== 'playing') return false;
+    const f = this.factionMandates[factionId];
+    if (!f) return false;
+    if (f.relation === 'allied') {
+      this.showToast(`🤝 已与【${f.nameZh}】缔结同盟！`, 2.2);
+      return false;
+    }
+    if (f.goodwill < DIPLOMACY_CONFIG.allianceMinGoodwill) {
+      this.showToast(
+        `🤝 好感度不足！与【${f.nameZh}】合纵结盟需好感 >= ${DIPLOMACY_CONFIG.allianceMinGoodwill}（当前 ${f.goodwill}），请先赠粮示好或停战！`,
+        3.0
+      );
+      return false;
+    }
+    f.relation = 'allied';
+    f.truceTimer = 0;
+    f.goodwill = Math.max(f.goodwill, 80);
+    if (factionId === 'wei') {
+      this.calmWeiHostileForces();
+    } else if (factionId === 'wu') {
+      this.wuTributeTimer = Math.min(this.wuTributeTimer, 12.0);
+    }
+    sound.playAllianceForged();
+    const benefit =
+      factionId === 'wu'
+        ? '孙吴将定期驰援 +55 粮草与 2 队轻骑，并开启【盟约共赢】！'
+        : '曹魏全面止戈休战，并开启【盟约共赢】！';
+    this.vfx.showBanner(`🤝 合纵结盟 · ${f.nameZh}`, benefit, '#64df85', 3.0);
+    const msg = `🤝 已与【${f.nameZh}】正式合纵结盟！${benefit}`;
+    this.showToast(msg, 3.6);
+    this.logEvent('boss', msg);
+    if (factionId === 'wei' && isOnlinePvpMode(this.pvpMode)) {
+      this.onSendPvpCommand?.(createDiplomacyActionCommand('ally', { targetFaction: 'wei' }));
+    }
+    return true;
+  }
+
+  declareWarOnFaction(factionId: 'wei' | 'wu'): boolean {
+    if (!this.isRts2DMap() || this.outcome !== 'playing') return false;
+    const f = this.factionMandates[factionId];
+    if (!f) return false;
+    if (f.relation === 'war') {
+      this.showToast(`⚔ 已与【${f.nameZh}】处于交战状态！`, 2.0);
+      return false;
+    }
+    f.relation = 'war';
+    f.truceTimer = 0;
+    f.goodwill = Math.max(0, f.goodwill - 35);
+    sound.playDrum();
+    const msg = `⚔ 已向【${f.nameZh}】正式宣战！止戈盟约解除，全面开战！`;
+    this.showToast(msg, 2.8);
+    this.logEvent('dev', msg);
+    if (factionId === 'wei' && isOnlinePvpMode(this.pvpMode)) {
+      this.onSendPvpCommand?.(createDiplomacyActionCommand('war', { targetFaction: 'wei' }));
+    }
+    return true;
+  }
+
+  private updateMandatesAndDiplomacy(dt: number): void {
+    if (!this.isRts2DMap() || this.outcome !== 'playing') return;
+
+    const p = this.factionMandates.player;
+    const wei = this.factionMandates.wei;
+    const wu = this.factionMandates.wu;
+
+    // 1. Decay active Truce timers
+    for (const fid of ['wei', 'wu'] as const) {
+      const f = this.factionMandates[fid];
+      if (f.relation === 'truce' && f.truceTimer > 0) {
+        f.truceTimer = Math.max(0, f.truceTimer - dt);
+        if (f.truceTimer <= 0) {
+          f.relation = fid === 'wei' ? 'war' : 'neutral';
+          const msg =
+            fid === 'wei'
+              ? '⏳ 与【曹魏】的停战期已满，敌军重新恢复战备！'
+              : '⏳ 与【孙吴】的停战期已满，江东恢复中立观望！';
+          this.showToast(msg, 2.8);
+          this.logEvent('dev', msg);
+        }
+      }
+    }
+
+    // 2. Allied Sun Wu periodic grain tribute (+55粮) & friendly cavalry reinforcements (~38s)
+    if (wu.relation === 'allied') {
+      this.wuTributeTimer -= dt;
+      if (this.wuTributeTimer <= 0) {
+        this.wuTributeTimer = 38.0;
+        this.grain += 55;
+        const sp = this.getPlayerBarracksSpawnPoint();
+        this.spawnAllyUnit('cavalry', sp.row, sp.x - 14, 3, sp.y - 10);
+        this.spawnAllyUnit('cavalry', sp.row, sp.x + 14, 3, sp.y + 10);
+        this.vfx.addWave(sp.x, sp.y, 92, '#52b788', 0.45);
+        this.vfx.addText(sp.x, sp.y - 34, '🤝 孙吴援军 (+55粮 · 2轻骑)!', '#64df85', 14);
+        sound.playGrain();
+        const msg = '🤝 盟友【孙吴】送来军粮 +55 并驰援 2 队江东轻骑！';
+        this.showToast(msg, 3.0);
+        this.logEvent('dev', msg);
+      }
+    }
+
+    // 3. Recompute live Player metrics
+    let pGranaries = 0;
+    let pGranaryLvl = 0;
+    let pBarracks = 0;
+    let pFoundries = 0;
+    for (const b of this.buildings) {
+      if (b.hp <= 0) continue;
+      if (b.defId === 'granary') {
+        pGranaries++;
+        pGranaryLvl += b.level;
+      } else if (b.defId === 'barracks') {
+        pBarracks++;
+      } else if (b.defId === 'foundry') {
+        pFoundries++;
+      }
+    }
+    const pStrongholds = this.outposts.filter((op) => op.owner === 'player').length;
+    const pSkyKites = this.allies.filter((a) => a.hp > 0 && (a.isFlying || a.kind === 'sky_kite')).length;
+    const pGroundAllies = this.allies.filter((a) => a.hp > 0 && !a.isFlying && a.kind !== 'sky_kite').length;
+    const pHeroes = this.heroes.filter((h) => h.hp > 0).length;
+
+    p.strongholds = pStrongholds;
+    p.population = computeFactionPopulation({
+      granaries: pGranaries,
+      granaryLevelSum: pGranaryLvl,
+      barracks: pBarracks,
+      foundries: pFoundries,
+      strongholds: pStrongholds,
+      heroes: pHeroes,
+      allies: pGroundAllies,
+      artisans: this.artisans.length,
+      skyKites: pSkyKites
+    });
+    p.popCap = computeFactionPopCap(pStrongholds, pGranaries);
+
+    const playerAtPeace = wei.relation !== 'war' && wu.relation !== 'war';
+    if (playerAtPeace) {
+      p.peaceSeconds += dt;
+    }
+    p.targetValue = MANDATE_DEFS[p.mandate].targetValue;
+    p.currentValue =
+      p.mandate === 'peacekeeper'
+        ? Math.floor(p.peaceSeconds)
+        : p.mandate === 'conqueror'
+        ? p.strongholds
+        : p.mandate === 'prosperity'
+        ? Math.floor(p.population)
+        : this.enemySovereign?.status === 'captured'
+        ? 1
+        : 0;
+    const pRawMetric = p.mandate === 'peacekeeper' ? p.peaceSeconds : p.currentValue;
+    p.progress = Math.max(0, Math.min(1, pRawMetric / Math.max(1, p.targetValue)));
+    p.completed = pRawMetric >= p.targetValue;
+
+    // 4. Recompute live Cao Wei metrics (local AI mode; online P2P also synced via mandate_sync)
+    if (!isOnlinePvpMode(this.pvpMode)) {
+      let wGranaries = 0;
+      let wGranaryLvl = 0;
+      let wBarracks = 0;
+      let wFoundries = 0;
+      for (const rb of this.rivalBuildings) {
+        if (rb.hp <= 0) continue;
+        if (rb.defId === 'granary') {
+          wGranaries++;
+          wGranaryLvl += rb.level;
+        } else if (rb.defId === 'barracks') {
+          wBarracks++;
+        } else if (rb.defId === 'foundry') {
+          wFoundries++;
+        }
+      }
+      const wStrongholds = this.outposts.filter((op) => op.owner === 'enemy').length;
+      const wSkyKites = this.enemies.filter((e) => e.hp > 0 && (e.isFlying || e.kind === 'enemy_sky_kite')).length;
+      const wGroundEnemies = this.enemies.filter((e) => e.hp > 0 && !e.isFlying && e.kind !== 'enemy_sky_kite').length;
+      const wHeroes = this.rivalHeroes.filter((rh) => rh.hp > 0).length;
+
+      wei.strongholds = wStrongholds;
+      wei.population = computeFactionPopulation({
+        granaries: wGranaries,
+        granaryLevelSum: wGranaryLvl,
+        barracks: wBarracks,
+        foundries: wFoundries,
+        strongholds: wStrongholds,
+        heroes: wHeroes,
+        allies: Math.min(12, wGroundEnemies),
+        artisans: wBarracks > 0 ? 1 : 0,
+        skyKites: wSkyKites
+      });
+      wei.popCap = computeFactionPopCap(wStrongholds, wGranaries);
+      if (wei.relation === 'truce' || wei.relation === 'allied') {
+        wei.peaceSeconds += dt;
+      }
+      wei.targetValue = MANDATE_DEFS[wei.mandate].targetValue;
+      wei.currentValue =
+        wei.mandate === 'peacekeeper'
+          ? Math.floor(wei.peaceSeconds)
+          : wei.mandate === 'conqueror'
+          ? wei.strongholds
+          : wei.mandate === 'prosperity'
+          ? Math.floor(wei.population)
+          : this.playerSovereign?.status === 'captured'
+          ? 1
+          : 0;
+      const wRawMetric = wei.mandate === 'peacekeeper' ? wei.peaceSeconds : wei.currentValue;
+      wei.progress = Math.max(0, Math.min(1, wRawMetric / Math.max(1, wei.targetValue)));
+      wei.completed = wRawMetric >= wei.targetValue;
+    }
+
+    // 5. Organic 3rd-Faction East Sun Wu progression (slowed if player declares war; accelerated if allied!)
+    const wuWarPenalty = wu.relation === 'war' ? 0.45 : 1.0;
+    const wuPopRate = (wu.relation === 'allied' ? 0.16 : 0.11) * wuWarPenalty;
+    const wuPopLimit = wu.mandate === 'prosperity' ? 60 : 54;
+    this.wuPopCarry += wuPopRate * dt;
+    if (this.wuPopCarry >= 1) {
+      const whole = Math.floor(this.wuPopCarry);
+      this.wuPopCarry -= whole;
+      wu.population = Math.min(wuPopLimit, Math.floor(wu.population) + whole);
+    } else {
+      wu.population = Math.floor(wu.population);
+    }
+    const wuMilestoneSec = this.elapsedTotal * wuWarPenalty;
+    wu.strongholds = Math.min(4, 1 + Math.floor(wuMilestoneSec / 140));
+    wu.popCap = computeFactionPopCap(wu.strongholds, 3);
+    if (wu.relation !== 'war') {
+      wu.peaceSeconds += (wu.relation === 'allied' ? 0.85 : 0.36) * dt;
+    }
+    wu.targetValue = MANDATE_DEFS[wu.mandate].targetValue;
+    wu.currentValue =
+      wu.mandate === 'peacekeeper'
+        ? Math.floor(wu.peaceSeconds)
+        : wu.mandate === 'conqueror'
+        ? wu.strongholds
+        : wu.mandate === 'prosperity'
+        ? Math.floor(wu.population)
+        : wu.relation === 'allied' && this.enemySovereign?.status === 'captured'
+        ? 1
+        : 0;
+    const wuRawMetric = wu.mandate === 'peacekeeper' ? wu.peaceSeconds : wu.currentValue;
+    wu.progress = Math.max(0, Math.min(1, wuRawMetric / Math.max(1, wu.targetValue)));
+    wu.completed = wuRawMetric >= wu.targetValue;
+
+    // 6. Periodic P2P Mandate Sync in Online PvP
+    if (isOnlinePvpMode(this.pvpMode)) {
+      this.mandateSyncTimer += dt;
+      if (this.mandateSyncTimer >= 2.5 || p.completed) {
+        this.mandateSyncTimer = 0;
+        this.onSendPvpCommand?.(
+          createMandateSyncCommand(p.mandate, p.currentValue, p.targetValue, {
+            population: p.population,
+            relation: wei.relation,
+            completed: p.completed
+          })
+        );
+      }
+    }
+
+    // 7. Evaluate Asymmetric Mandate & Allied Coalition Win / Loss
+    if (p.completed) {
+      const mDef = MANDATE_DEFS[p.mandate];
+      sound.playSovereignCaptured(true);
+      this.logEvent('boss', `🏆 天命功成 · 完成【${mDef.nameZh}】天命大捷！`);
+      this.winGame(`🏆 天命功成 · 率先完成【${mDef.nameZh}】天命，天下归心大捷！`);
+      return;
+    }
+
+    for (const ally of [wu, wei]) {
+      if (ally.relation === 'allied' && ally.completed) {
+        const mDef = MANDATE_DEFS[ally.mandate];
+        sound.playAllianceForged();
+        this.logEvent('boss', `🤝 盟约共赢 · 盟友【${ally.nameZh}】完成【${mDef.nameZh}】，共享盛世大捷！`);
+        this.winGame(`🤝 盟约共赢 · 与【${ally.nameZh}】合纵共襄【${mDef.nameZh}】大业，同登大捷！`);
+        return;
+      }
+    }
+
+    for (const rival of [wei, wu]) {
+      if (rival.relation !== 'allied' && rival.completed) {
+        const mDef = MANDATE_DEFS[rival.mandate];
+        sound.playSovereignCaptured(false);
+        this.logEvent('boss', `📜 诸侯【${rival.nameZh}】率先完成【${mDef.nameZh}】天命，争霸失利！`);
+        this.loseGame(`📜 诸侯率先完成天命 · 【${rival.nameZh}】达成【${mDef.nameZh}】，争霸失利！`);
+        return;
       }
     }
   }
@@ -12236,7 +13534,7 @@ export class GameEngine {
             const rp = this.cellCenter(st.rallyRow, st.rallyCol);
             if (Math.abs(rp.x - clampedPt.x) > 8) return rp.x >= clampedPt.x ? 1 : -1;
           }
-          return this.getDefaultFacingAtX(clampedPt.x);
+          return this.getPlayerDefaultFacingAtX(clampedPt.x);
         })()
       : 1;
 
@@ -12393,7 +13691,13 @@ export class GameEngine {
     let spawnY = overrideY ?? GRID_Y + r * CELL_H + CELL_H / 2;
 
     if (this.isRts2DMap()) {
-      if (overrideX === undefined && overrideY === undefined) {
+      if (kind === 'enemy_sky_kite') {
+        const rawX = overrideX ?? this.enemyCitadelPos.x + (Math.random() - 0.5) * 34;
+        const rawY = overrideY ?? this.enemyCitadelPos.y + (Math.random() - 0.5) * 34;
+        spawnX = Math.max(GRID_X + 24, Math.min(this.worldW - 24, rawX));
+        spawnY = Math.max(GRID_Y + 24, Math.min(this.worldHeight - 24, rawY));
+        r = Math.max(0, Math.min(this.gridRows - 1, Math.floor((spawnY - GRID_Y) / CELL_H)));
+      } else if (overrideX === undefined && overrideY === undefined) {
         const jitX = (Math.random() - 0.5) * 34;
         const jitY = (Math.random() - 0.5) * 34;
         const safe = this.clampPointToPassableWorld(
@@ -12442,7 +13746,8 @@ export class GameEngine {
       boss_huaxiong: { name: '猛将华雄', isBoss: true, hp: 1600, atk: 52, speed: 26, range: 48, interval: 1.1, grain: 120, iron: 55, fortDmg: 340 },
       boss_xiahoudun: { name: '独眼夏侯惇', isBoss: true, hp: 2050, atk: 58, speed: 28, range: 52, interval: 1.08, grain: 140, iron: 65, fortDmg: 380 },
       boss_caoren: { name: '八门曹仁', isBoss: true, hp: 2650, atk: 62, speed: 24, range: 52, interval: 1.12, grain: 160, iron: 80, fortDmg: 430 },
-      boss_caocao_ship: { name: '楼船曹操', isBoss: true, hp: 3550, atk: 70, speed: 22, range: 175, interval: 1.2, grain: 220, iron: 100, fortDmg: 540 }
+      boss_caocao_ship: { name: '楼船曹操', isBoss: true, hp: 3550, atk: 70, speed: 22, range: 175, interval: 1.2, grain: 220, iron: 100, fortDmg: 540 },
+      enemy_sky_kite: { name: '魏军火鸢', isBoss: false, hp: 260, atk: 32, speed: 82, range: 210, interval: 1.35, grain: 38, iron: 18, fortDmg: 145 }
     };
 
     const sp = specs[kind];
@@ -12504,7 +13809,7 @@ export class GameEngine {
         ? this.playerCitadelPos.x >= spawnX
           ? 1
           : -1
-        : this.getDefaultFacingAtX(spawnX)
+        : this.getEnemyDefaultFacingAtX(spawnX)
       : -1;
 
     const spawnedEnemy: EnemyInstance & { facing?: 1 | -1 } = {
@@ -12541,6 +13846,8 @@ export class GameEngine {
       aiRole,
       patrolTargetX,
       patrolTargetY,
+      isFlying: kind === 'enemy_sky_kite' ? true : undefined,
+      altitude: kind === 'enemy_sky_kite' ? 52 : undefined,
       facing: initEnemyFacing
     };
     this.enemies.push(spawnedEnemy);
@@ -12786,7 +14093,8 @@ export class GameEngine {
     // PvP ambient skirmish waves, AI Rival Commander tick & online P2P state sync
     if (isPvpMode(this.pvpMode)) {
       const rts2d = this.isRts2DMap();
-      const aiAssaultReady = !rts2d || (this.aiDiscoveredPlayerBase && this.aiMusterCountdownSec <= 0);
+      const weiHostile = !rts2d || this.isWeiHostile();
+      const aiAssaultReady = !rts2d || (weiHostile && this.aiDiscoveredPlayerBase && this.aiMusterCountdownSec <= 0);
       const suppressRtsAmbient = rts2d && (!aiAssaultReady || this.elapsedTotal < 48);
 
       if (this.gameMode !== 'siege' && !suppressRtsAmbient) {
@@ -12818,6 +14126,9 @@ export class GameEngine {
         const tick = this.pvpAi.update(dt, this.getLocalPeerState());
         this.rivalState = tick.state;
         for (const cmd of tick.commands) {
+          if (rts2d && !weiHostile && (cmd.type === 'send_raid' || cmd.type === 'siege_shockwave')) {
+            continue;
+          }
           this.receiveRemoteCommand(cmd);
         }
         if (this.pvpAi.isDefeated() && this.outcome === 'playing') {
@@ -12844,6 +14155,7 @@ export class GameEngine {
     }
 
     this.updateTiles(dt);
+    this.updateBridges(dt);
     this.updateOutposts(dt);
     this.updateCrates(dt);
     this.updateOrbs(dt);
@@ -12857,6 +14169,7 @@ export class GameEngine {
     this.updateGuardHounds(dt);
     this.updateRivalBase(dt);
     this.updateSovereigns(dt);
+    this.updateMandatesAndDiplomacy(dt);
     this.updateFogOfWar(dt);
     this.updateProjectiles(dt);
 
@@ -13179,6 +14492,38 @@ export class GameEngine {
         continue;
       }
       if (a.state === 'walking_to') {
+        const bridgeJob = this.artisanRepairBridges.get(a.uid);
+        if (bridgeJob) {
+          const br = this.bridges.find((x) => x.id === bridgeJob.bridgeId);
+          if (!br || (br.state === 'intact' && br.hp >= br.maxHp)) {
+            this.artisanRepairBridges.delete(a.uid);
+            a.state = 'returning';
+            continue;
+          }
+          const safeGoal = this.clampPointToPassableWorld(bridgeJob.bankX, bridgeJob.bankY);
+          const mover = {
+            x: a.x,
+            y: a.y,
+            row: Math.max(0, Math.min(this.gridRows - 1, Math.floor((a.y - GRID_Y) / CELL_H))),
+            facing: a.facing
+          };
+          const arrived = this.stepUnitAlong2DPath(mover, safeGoal.x, safeGoal.y, 225, dt, 12);
+          a.x = mover.x;
+          a.y = mover.y;
+          a.facing = mover.facing;
+          if (arrived) {
+            a.state = 'working';
+            this.faceCombatTarget(a, br.x);
+            if (br.repairingSide === 'enemy') {
+              br.repairProgress = 0;
+            }
+            br.state = 'repairing';
+            br.repairingSide = 'player';
+            br.repairingArtisanUid = a.uid;
+            a.hammerTimer = 0.08;
+          }
+          continue;
+        }
         const b = this.buildings.find((x) => x.uid === a.targetBuildingUid && x.hp > 0);
         if (!b || !b.upgradeTargetLevel) {
           a.targetBuildingUid = null;
@@ -13226,6 +14571,30 @@ export class GameEngine {
         continue;
       }
       if (a.state === 'working') {
+        const bridgeJob = this.artisanRepairBridges.get(a.uid);
+        if (bridgeJob) {
+          const br = this.bridges.find((x) => x.id === bridgeJob.bridgeId);
+          if (!br || (br.state === 'intact' && br.hp >= br.maxHp) || br.repairingSide !== 'player') {
+            this.artisanRepairBridges.delete(a.uid);
+            a.state = 'returning';
+            continue;
+          }
+          this.faceCombatTarget(a, br.x);
+          br.repairProgress = Math.min(1, br.repairProgress + dt / 6.0);
+          br.hp = Math.min(br.maxHp, Math.round(br.maxHp * Math.max(0.1, br.repairProgress)));
+          a.hammerTimer -= dt;
+          if (a.hammerTimer <= 0) {
+            a.hammerTimer = 0.48;
+            sound.playHammer();
+            this.vfx.burst(br.x, br.y - 6, '#ffe066', 4, 65, 2.5);
+          }
+          if (br.repairProgress >= 1) {
+            this.completeBridgeRepair(br, 'player');
+            this.artisanRepairBridges.delete(a.uid);
+            a.state = 'returning';
+          }
+          continue;
+        }
         const b = this.buildings.find((x) => x.uid === a.targetBuildingUid && x.hp > 0);
         if (!b || !b.upgradeTargetLevel) {
           a.targetBuildingUid = null;
@@ -13548,9 +14917,14 @@ export class GameEngine {
           const isCrit = foundryBuff.critBonus > 0 && Math.random() < foundryBuff.critBonus;
           const snipeBonus =
             rangedOrder === 'snipe_boss' && (useRivalHero || target?.isBoss) ? 1.15 : 1;
+          const hittingAir = Boolean(!useRivalHero && target && (target.isFlying || target.kind === 'enemy_sky_kite'));
+          const antiAirBonus = hittingAir ? 1.25 : 1;
           const dmg = Math.round(
-            baseDmg * highlandDmg * foundryAtk * towerStratDmg * techAtkMult * snipeBonus * (isCrit ? 1.45 : 1)
+            baseDmg * highlandDmg * foundryAtk * towerStratDmg * techAtkMult * snipeBonus * antiAirBonus * (isCrit ? 1.45 : 1)
           );
+          if (hittingAir) {
+            this.playAntiAirSfxThrottled();
+          }
           if (rangedOrder === 'protect_flank' && target) {
             target.statuses.water = Math.max(target.statuses.water, 0.85);
           }
@@ -13592,8 +14966,8 @@ export class GameEngine {
           const dual = this.isDualBaseMode();
           const rangedOrder = dual ? (this.troopStates.ranged.order as RangedOrder) : null;
           const target = rangedOrder
-            ? this.findRangedOrderEnemy(b.x, b.y, rangePx, rangedOrder)
-            : this.findNearestEnemy(b.x, b.y, rangePx, this.gridRows);
+            ? this.findRangedOrderEnemy(b.x, b.y, rangePx, rangedOrder, false)
+            : this.findNearestEnemy(b.x, b.y, rangePx, this.gridRows, false);
           const rivalHeroTarget =
             dual && (!target || (rangedOrder === 'snipe_boss' && !target.isBoss && target.kind !== 'ram'))
               ? this.rivalHeroes.find((rh) => rh.hp > 0 && Math.hypot(rh.x - b.x, rh.y - b.y) <= rangePx)
@@ -13879,6 +15253,7 @@ export class GameEngine {
           let bestD = maxDist;
           for (const e of this.enemies) {
             if (e.hp <= 0) continue;
+            if (!isRangedHero && (e.isFlying || e.kind === 'enemy_sky_kite')) continue;
             if (this.isFogActive() && this.getFogAtWorld(e.x, e.y) < 1) continue;
             const d = Math.hypot(e.x - originX, e.y - originY);
             if (d < bestD) {
@@ -13949,13 +15324,29 @@ export class GameEngine {
           }
         } else if (mode === 'attack_target') {
           let tgt: { x: number; y: number } | null = null;
-          if (h.cmdTargetKind === 'enemy' && h.cmdTargetUid !== undefined) {
-            tgt = this.enemies.find((e) => e.uid === h.cmdTargetUid && e.hp > 0) ?? null;
-          } else if (h.cmdTargetKind === 'rival_hero' && h.cmdTargetUid !== undefined) {
+          const focusBridgeId = this.unitBridgeTargets.get(h.uid);
+          if (focusBridgeId) {
+            const br = this.bridges.find(
+              (b) =>
+                b.id === focusBridgeId &&
+                (b.state === 'intact' ||
+                  b.state === 'damaged' ||
+                  (b.state === 'repairing' && b.repairingSide === 'enemy'))
+            );
+            if (br) {
+              tgt = isRangedHero ? { x: br.x, y: br.y } : this.findBridgeBankCell(br, h.x, h.y);
+            } else {
+              this.unitBridgeTargets.delete(h.uid);
+            }
+          }
+          if (!tgt && h.cmdTargetKind === 'enemy' && h.cmdTargetUid !== undefined) {
+            const foundE = this.enemies.find((e) => e.uid === h.cmdTargetUid && e.hp > 0);
+            tgt = foundE && (isRangedHero || (!foundE.isFlying && foundE.kind !== 'enemy_sky_kite')) ? foundE : null;
+          } else if (!tgt && h.cmdTargetKind === 'rival_hero' && h.cmdTargetUid !== undefined) {
             tgt = this.rivalHeroes.find((rh) => rh.uid === h.cmdTargetUid && rh.hp > 0) ?? null;
-          } else if (h.cmdTargetKind === 'rival_building' && h.cmdTargetUid !== undefined) {
+          } else if (!tgt && h.cmdTargetKind === 'rival_building' && h.cmdTargetUid !== undefined) {
             tgt = this.rivalBuildings.find((rb) => rb.uid === h.cmdTargetUid && rb.hp > 0) ?? null;
-          } else if (h.cmdTargetKind === 'enemy_citadel') {
+          } else if (!tgt && h.cmdTargetKind === 'enemy_citadel') {
             if (
               this.enemySovereign &&
               this.enemySovereign.status !== 'captured' &&
@@ -13975,8 +15366,9 @@ export class GameEngine {
           } else {
             h.cmdTargetX = tgt.x;
             h.cmdTargetY = tgt.y;
-            if (Math.hypot(tgt.x - h.x, tgt.y - h.y) > desiredEngageDist) {
-              this.stepUnitAlong2DPath(h, tgt.x, tgt.y, moveSpd, dt, desiredEngageDist);
+            const bridgeEngageDist = focusBridgeId ? Math.max(desiredEngageDist, 54) : desiredEngageDist;
+            if (Math.hypot(tgt.x - h.x, tgt.y - h.y) > bridgeEngageDist) {
+              this.stepUnitAlong2DPath(h, tgt.x, tgt.y, moveSpd, dt, bridgeEngageDist);
             } else {
               this.faceCombatTarget(h, tgt.x);
             }
@@ -14017,10 +15409,8 @@ export class GameEngine {
             if (this.stepUnitAlong2DPath(h, gx, gy, moveSpd, dt, 14)) {
               h.homeRow = h.row;
               h.homeCol = h.col;
-              if (this.enemyBaseDiscovered) {
-                this.faceCombatTarget(h, this.enemyCitadelPos.x);
-              } else {
-                h.facing = this.getDefaultFacingAtX(h.x);
+              if (!h.inCombat && (h.attackAnim ?? 0) <= 0) {
+                h.facing = this.getPlayerDefaultFacingAtX(h.x);
               }
               if (!h.inCombat && h.hp < h.maxHp) {
                 h.hp = Math.min(h.maxHp, h.hp + 6 * dt);
@@ -14051,10 +15441,8 @@ export class GameEngine {
             const dist = Math.hypot(homePos.x - h.x, homePos.y - h.y);
             if (dist > 6) {
               this.stepUnitAlong2DPath(h, homePos.x, homePos.y, Math.max(moveSpd, 130), dt, 6);
-            } else if (this.enemyBaseDiscovered) {
-              this.faceCombatTarget(h, this.enemyCitadelPos.x);
-            } else {
-              h.facing = this.getDefaultFacingAtX(h.x);
+            } else if (!h.inCombat && (h.attackAnim ?? 0) <= 0) {
+              h.facing = this.getPlayerDefaultFacingAtX(h.x);
             }
             if (h.stance === 'guard' && h.hp < h.maxHp) {
               h.hp = Math.min(h.maxHp, h.hp + 6 * dt);
@@ -14121,7 +15509,7 @@ export class GameEngine {
           if (Math.hypot(hx - h.x, hy - h.y) > 10) {
             this.steerUnitTowardPoint(h, hx, hy, cSpd, dt, 10);
           } else {
-            if (!h.inCombat) h.facing = 1;
+            if (!h.inCombat && (h.attackAnim ?? 0) <= 0) h.facing = 1;
             if (!h.inCombat && h.hp < h.maxHp) {
               h.hp = Math.min(h.maxHp, h.hp + 6 * dt);
             }
@@ -14190,7 +15578,7 @@ export class GameEngine {
           }
         } else if (h.cmdMode === 'attack_move') {
           const engageRadius = isRangedHero ? rangePx * 0.95 : 195;
-          const nearby = this.findNearestEnemy(h.x, h.y, engageRadius, this.gridRows);
+          const nearby = this.findNearestEnemy(h.x, h.y, engageRadius, this.gridRows, isRangedHero);
           if (nearby) {
             if (!isRangedHero && Math.hypot(nearby.x - h.x, nearby.y - h.y) > 42) {
               this.steerUnitTowardPoint(h, nearby.x, nearby.y, cSpd, dt, 42);
@@ -14221,13 +15609,13 @@ export class GameEngine {
           h.hp = Math.min(h.maxHp, h.hp + 6 * dt);
         }
       } else if (isMeleeAdvancer) {
-        let chaseEnemy = this.findNearestEnemyInLane(h.row, h.x - 20);
+        let chaseEnemy = this.findNearestEnemyInLane(h.row, h.x - 20, false);
         if (!chaseEnemy) {
           // Cross-lane assist: if own lane is clear, move diagonally toward nearby adjacent-lane enemy!
           let bestAssist: EnemyInstance | null = null;
           let bestDist = 2.4 * CELL_W;
           for (const e of this.enemies) {
-            if (e.hp > 0 && Math.abs(e.row - h.row) <= 1 && e.x >= h.x - 90) {
+            if (e.hp > 0 && !e.isFlying && e.kind !== 'enemy_sky_kite' && Math.abs(e.row - h.row) <= 1 && e.x >= h.x - 90) {
               const d = Math.hypot(e.x - h.x, e.y - h.y);
               if (d < bestDist) {
                 bestDist = d;
@@ -14334,10 +15722,32 @@ export class GameEngine {
       let forcedEnemy: EnemyInstance | null = null;
       let forcedRivalHero: RivalHeroInstance | undefined = undefined;
       let forcedRivalBld: RivalBuildingInstance | undefined = undefined;
-      if (h.cmdMode === 'attack_target' && h.cmdTargetUid !== undefined) {
+      let forcedBridge: BridgeInstance | undefined = undefined;
+      const focusBridgeIdCombat = this.unitBridgeTargets.get(h.uid);
+      if (focusBridgeIdCombat) {
+        const br = this.bridges.find(
+          (b) =>
+            b.id === focusBridgeIdCombat &&
+            (b.state === 'intact' ||
+              b.state === 'damaged' ||
+              (b.state === 'repairing' && b.repairingSide === 'enemy'))
+        );
+        if (br && Math.hypot(br.x - h.x, br.y - h.y) <= Math.max(rangePx, 108)) {
+          forcedBridge = br;
+        } else if (!br) {
+          this.unitBridgeTargets.delete(h.uid);
+        }
+      }
+      if (!forcedBridge && h.cmdMode === 'attack_target' && h.cmdTargetUid !== undefined) {
         if (h.cmdTargetKind === 'enemy') {
           const fe = this.enemies.find((e) => e.uid === h.cmdTargetUid && e.hp > 0);
-          if (fe && Math.hypot(fe.x - h.x, fe.y - h.y) <= rangePx) forcedEnemy = fe;
+          if (
+            fe &&
+            (isRangedHero || (!fe.isFlying && fe.kind !== 'enemy_sky_kite')) &&
+            Math.hypot(fe.x - h.x, fe.y - h.y) <= rangePx
+          ) {
+            forcedEnemy = fe;
+          }
         } else if (h.cmdTargetKind === 'rival_hero') {
           const frh = this.rivalHeroes.find((rh) => rh.uid === h.cmdTargetUid && rh.hp > 0);
           if (frh && Math.hypot(frh.x - h.x, frh.y - h.y) <= rangePx) forcedRivalHero = frh;
@@ -14365,15 +15775,15 @@ export class GameEngine {
       const focusEnemyCitadel =
         h.cmdMode === 'attack_target' && h.cmdTargetKind === 'enemy_citadel' && (canHitFort || canHitEnemySovereign);
 
-      const rawTarget = focusEnemyCitadel
+      const rawTarget = focusEnemyCitadel || forcedBridge
         ? null
         : forcedEnemy ??
           (dualRangedOrder
-            ? this.findRangedOrderEnemy(h.x, h.y, rangePx, dualRangedOrder)
+            ? this.findRangedOrderEnemy(h.x, h.y, rangePx, dualRangedOrder, isRangedHero)
             : h.defId === 'huangzhong' && h.stance === 'guard'
-            ? this.findPrioritySniperTarget(h.x, h.y, rangePx)
-            : this.findNearestEnemy(h.x, h.y, rangePx, this.gridRows));
-      const rivalHeroInRange = focusEnemyCitadel
+            ? this.findPrioritySniperTarget(h.x, h.y, rangePx, true)
+            : this.findNearestEnemy(h.x, h.y, rangePx, this.gridRows, isRangedHero));
+      const rivalHeroInRange = focusEnemyCitadel || forcedBridge
         ? undefined
         : forcedRivalHero ??
           (this.isDualBaseMode() &&
@@ -14382,21 +15792,21 @@ export class GameEngine {
             ? this.rivalHeroes.find((rh) => rh.hp > 0 && Math.hypot(rh.x - h.x, rh.y - h.y) <= rangePx)
             : undefined);
       const target =
-        focusEnemyCitadel || forcedRivalHero || forcedRivalBld
+        focusEnemyCitadel || forcedBridge || forcedRivalHero || forcedRivalBld
           ? null
           : dualRangedOrder === 'snipe_boss' &&
             rivalHeroInRange &&
             (!rawTarget || (!rawTarget.isBoss && rawTarget.kind !== 'ram'))
           ? null
           : rawTarget;
-      const rivalBuildInRange = focusEnemyCitadel
+      const rivalBuildInRange = focusEnemyCitadel || forcedBridge
         ? undefined
         : forcedRivalBld ??
           (!target && !rivalHeroInRange && this.isDualBaseMode()
             ? this.rivalBuildings.find((rb) => rb.hp > 0 && Math.hypot(rb.x - h.x, rb.y - h.y) <= rangePx)
             : undefined);
       const enemySpyInRange =
-        !focusEnemyCitadel && !target && !rivalHeroInRange && !rivalBuildInRange && this.isDualBaseMode()
+        !focusEnemyCitadel && !forcedBridge && !target && !rivalHeroInRange && !rivalBuildInRange && this.isDualBaseMode()
           ? this.spies.find(
               (sp) =>
                 sp.faction === 'enemy' &&
@@ -14408,21 +15818,23 @@ export class GameEngine {
           : undefined;
       const hitEnemySovNow =
         canHitEnemySovereign &&
+        !forcedBridge &&
         !target &&
         !rivalHeroInRange &&
         !rivalBuildInRange &&
         !enemySpyInRange &&
         (focusEnemyCitadel || !canHitFort || this.enemyFortressHp <= 0 || this.enemySovereign?.status !== 'guarded');
 
-      if (!target && !rivalHeroInRange && !rivalBuildInRange && !enemySpyInRange && !hitEnemySovNow && !canHitFort) {
+      if (!forcedBridge && !target && !rivalHeroInRange && !rivalBuildInRange && !enemySpyInRange && !hitEnemySovNow && !canHitFort) {
         // Strict idle poise when no enemy in range: hold attackTimer at 0 (no 0.18s reset jitter!)
         h.inCombat = false;
         h.currentTargetUid = null;
         h.attackTimer = 0;
-        // Only snap East once settled at classic home post in auto mode (never overwrite westbound retreat/return facing!)
+        // Only snap East once settled at classic home post in auto mode & not mid-attackAnim!
         if (
           !this.isRts2DMap() &&
           (!h.cmdMode || h.cmdMode === 'auto') &&
+          (h.attackAnim ?? 0) <= 0 &&
           Math.hypot(homePos.x - h.x, homePos.y - h.y) <= 8
         ) {
           h.facing = 1;
@@ -14432,7 +15844,9 @@ export class GameEngine {
 
       h.inCombat = true;
       h.currentTargetUid = target ? target.uid : null;
-      if (target) {
+      if (forcedBridge) {
+        this.faceCombatTarget(h, forcedBridge.x);
+      } else if (target) {
         this.faceCombatTarget(h, target.x);
       } else if (rivalHeroInRange) {
         this.faceCombatTarget(h, rivalHeroInRange.x);
@@ -14449,6 +15863,23 @@ export class GameEngine {
       }
       if (h.attackTimer > 0) continue;
 
+      if (forcedBridge) {
+        h.attackTimer = def.attackInterval;
+        h.attackAnim = 0.4;
+        h.rage = Math.min(100, h.rage + 10 * (1 + (h.gearRagePct ?? 0)));
+        const hitDmg = Math.round(
+          h.atk * foundryAtk * foundryCritMult * 1.25 * (h.stance === 'assault' ? 1.2 : 1)
+        );
+        this.damageBridge(forcedBridge.id, hitDmg, 'player');
+        const sAng = Math.atan2(forcedBridge.y - h.y, forcedBridge.x - h.x);
+        this.vfx.addSlash(forcedBridge.x, forcedBridge.y, 48, sAng, def.accentColor, 0.24);
+        continue;
+      }
+
+      if (target && isRangedHero && (target.isFlying || target.kind === 'enemy_sky_kite')) {
+        this.playAntiAirSfxThrottled();
+      }
+
       if (!target && (rivalHeroInRange || rivalBuildInRange || enemySpyInRange || hitEnemySovNow)) {
         h.attackTimer = def.attackInterval;
         h.attackAnim = 0.4;
@@ -14459,16 +15890,20 @@ export class GameEngine {
         );
         if (rivalHeroInRange) {
           this.damageRivalHero(rivalHeroInRange, hitDmg, h.uid);
-          this.vfx.addSlash(rivalHeroInRange.x, rivalHeroInRange.y, 46, 0, def.accentColor, 0.24);
+          const sAng = Math.atan2(rivalHeroInRange.y - h.y, rivalHeroInRange.x - h.x);
+          this.vfx.addSlash(rivalHeroInRange.x, rivalHeroInRange.y, 46, sAng, def.accentColor, 0.24);
         } else if (rivalBuildInRange) {
           this.damageRivalBuilding(rivalBuildInRange, Math.round(hitDmg * 1.15), h.uid);
-          this.vfx.addSlash(rivalBuildInRange.x, rivalBuildInRange.y, 46, 0, def.accentColor, 0.24);
+          const sAng = Math.atan2(rivalBuildInRange.y - h.y, rivalBuildInRange.x - h.x);
+          this.vfx.addSlash(rivalBuildInRange.x, rivalBuildInRange.y, 46, sAng, def.accentColor, 0.24);
         } else if (enemySpyInRange) {
           this.damageEnemySpy(enemySpyInRange, hitDmg);
-          this.vfx.addSlash(enemySpyInRange.x, enemySpyInRange.y, 42, 0, def.accentColor, 0.22);
+          const sAng = Math.atan2(enemySpyInRange.y - h.y, enemySpyInRange.x - h.x);
+          this.vfx.addSlash(enemySpyInRange.x, enemySpyInRange.y, 42, sAng, def.accentColor, 0.22);
         } else if (hitEnemySovNow && this.enemySovereign) {
           this.damageSovereign(this.enemySovereign, hitDmg, h.x, h.uid);
-          this.vfx.addSlash(this.enemySovereign.x, this.enemySovereign.y, 48, 0, def.accentColor, 0.24);
+          const sAng = Math.atan2(this.enemySovereign.y - h.y, this.enemySovereign.x - h.x);
+          this.vfx.addSlash(this.enemySovereign.x, this.enemySovereign.y, 48, sAng, def.accentColor, 0.24);
         }
         continue;
       }
@@ -14567,6 +16002,7 @@ export class GameEngine {
     const isAssault = h.stance === 'assault';
     const tx = target ? target.x : this.isRts2DMap() ? this.enemyCitadelPos.x : this.enemyFortressX + 18;
     const ty = target ? target.y : this.isRts2DMap() ? this.enemyCitadelPos.y : h.y;
+    this.faceCombatTarget(h, tx);
 
     const dealMelee = (enemy: EnemyInstance, dmg: number, status?: StatusEffect) => {
       let mult = 1;
@@ -14623,7 +16059,7 @@ export class GameEngine {
       case 'guanyu': {
         sound.playSlash();
         const wide = h.gearSpecials?.includes('qinglong_wide');
-        const gx = target ? (h.x + tx) * 0.5 : h.x + 28;
+        const gx = target ? (h.x + tx) * 0.5 : h.x + h.facing * 28;
         const gy = target ? (h.y + ty) * 0.5 : h.y;
         this.vfx.addSlash(gx, gy - 6, wide ? 68 : 54, aimAng, '#58dbff', 0.24);
         this.vfx.addWave(gx, gy, wide ? 88 : 68, '#3ec9ff', 0.22);
@@ -14675,7 +16111,7 @@ export class GameEngine {
             fromEnemy: false,
             kind: 'wind_blade',
             row: h.row,
-            x: h.x + 14,
+            x: h.x + h.facing * 14,
             y: h.y - 8,
             vx: Math.cos(ang) * 430,
             vy: Math.sin(ang) * 430,
@@ -14709,7 +16145,7 @@ export class GameEngine {
           fromEnemy: false,
           kind: 'fire_arrow',
           row: h.row,
-          x: h.x + 14,
+          x: h.x + h.facing * 14,
           y: h.y - 10,
           vx: Math.cos(ang) * 480,
           vy: Math.sin(ang) * 480,
@@ -14732,7 +16168,7 @@ export class GameEngine {
           fromEnemy: false,
           kind: 'sword_beam',
           row: h.row,
-          x: h.x + 16,
+          x: h.x + h.facing * 16,
           y: h.y - 8,
           vx: Math.cos(ang) * 460,
           vy: Math.sin(ang) * 460,
@@ -14763,7 +16199,7 @@ export class GameEngine {
             fromEnemy: false,
             kind: status === 'lightning' ? 'lightning_orb' : 'frost_bolt',
             row: target ? target.row : h.row,
-            x: h.x + 14,
+            x: h.x + h.facing * 14,
             y: h.y - 8,
             vx: Math.cos(a) * 435,
             vy: Math.sin(a) * 435,
@@ -14782,7 +16218,7 @@ export class GameEngine {
       case 'lubu': {
         sound.playSlash();
         if (isAssault) sound.playFire();
-        const lx = target ? (h.x + tx) * 0.52 : h.x + 38;
+        const lx = target ? (h.x + tx) * 0.52 : h.x + h.facing * 38;
         const ly = target ? (h.y + ty) * 0.52 : h.y;
         this.vfx.addSlash(lx, ly - 6, 72, aimAng, isAssault ? '#ff5238' : '#e63946', 0.25);
         this.vfx.addWave(lx, ly, 82, '#ff4d38', 0.24);
@@ -14815,7 +16251,7 @@ export class GameEngine {
             fromEnemy: false,
             kind: 'petal_ribbon',
             row: h.row,
-            x: h.x + 14,
+            x: h.x + h.facing * 14,
             y: h.y - 8,
             vx: Math.cos(ang) * 430,
             vy: Math.sin(ang) * 430,
@@ -14838,7 +16274,7 @@ export class GameEngine {
             fromEnemy: false,
             kind: 'petal_ribbon',
             row: h.row,
-            x: h.x + 14,
+            x: h.x + h.facing * 14,
             y: h.y - 8,
             vx: Math.cos(ang) * 470,
             vy: Math.sin(ang) * 470,
@@ -14867,7 +16303,7 @@ export class GameEngine {
             fromEnemy: false,
             kind: 'sniper_arrow',
             row: target ? target.row : h.row,
-            x: h.x + 18,
+            x: h.x + h.facing * 18,
             y: h.y - 10,
             vx: Math.cos(ang) * 740,
             vy: Math.sin(ang) * 740,
@@ -14889,7 +16325,7 @@ export class GameEngine {
               fromEnemy: false,
               kind: 'fire_arrow',
               row: h.row,
-              x: h.x + 16,
+              x: h.x + h.facing * 16,
               y: h.y - 10,
               vx: Math.cos(a) * 560,
               vy: Math.sin(a) * 560,
@@ -14915,7 +16351,7 @@ export class GameEngine {
             fromEnemy: false,
             kind: 'chakram',
             row: h.row,
-            x: h.x + 14,
+            x: h.x + h.facing * 14,
             y: h.y - 8,
             vx: Math.cos(ang) * 520,
             vy: Math.sin(ang) * 520,
@@ -14937,7 +16373,7 @@ export class GameEngine {
               fromEnemy: false,
               kind: 'chakram',
               row: h.row,
-              x: h.x + 14,
+              x: h.x + h.facing * 14,
               y: h.y - 8,
               vx: Math.cos(a) * 540,
               vy: Math.sin(a) * 540,
@@ -15037,6 +16473,213 @@ export class GameEngine {
         );
       }
 
+      // v3.6.0 Aerial Flying War Kite (`天工火鸢`) Branch: direct flight ignoring rivers/destroyed bridges/cliffs + 1.6x incendiary bombs vs bridges & buildings!
+      if (a.isFlying || a.kind === 'sky_kite') {
+        const bombRange = 170;
+        const skipAirCombat = a.cmdMode === 'move';
+        const mwMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
+        const airSpd = a.speed * (this.frenzyTimer > 0 ? 1.25 : 1) * (this.siegeAssaultBuffTimer > 0 ? 1.2 : 1);
+
+        let airBridgeTarget: BridgeInstance | null = null;
+        const focusBridgeId = this.unitBridgeTargets.get(a.uid);
+        if (focusBridgeId) {
+          const br = this.bridges.find(
+            (b) =>
+              b.id === focusBridgeId &&
+              (b.state === 'intact' ||
+                b.state === 'damaged' ||
+                (b.state === 'repairing' && b.repairingSide === 'enemy'))
+          );
+          if (br) airBridgeTarget = br;
+          else this.unitBridgeTargets.delete(a.uid);
+        }
+
+        let airCombatFired = false;
+        if (!skipAirCombat) {
+          // 1. Focused bridge bombing (1.6x damage!)
+          if (airBridgeTarget && Math.hypot(airBridgeTarget.x - a.x, airBridgeTarget.y - a.y) <= bombRange) {
+            this.faceCombatTarget(aFace, airBridgeTarget.x);
+            airCombatFired = true;
+            if (a.attackTimer <= 0) {
+              a.attackTimer = a.attackInterval;
+              a.attackAnim = 0.42;
+              const bombDmg = Math.round(a.atk * mwMult * 1.6);
+              this.damageBridge(airBridgeTarget.id, bombDmg, 'player');
+              this.vfx.addWave(airBridgeTarget.x, airBridgeTarget.y, 68, '#ff7722', 0.34);
+              this.vfx.burst(airBridgeTarget.x, airBridgeTarget.y, '#ff9f43', 10, 95, 3.4);
+              sound.playBoulderImpact(true);
+            }
+          }
+          // 2. Enemy unit (ground or air) within bombRange
+          if (!airCombatFired) {
+            let bestAirE: EnemyInstance | null = null;
+            let bestAirD = bombRange;
+            if (a.cmdMode === 'attack_target' && a.cmdTargetKind === 'enemy' && a.cmdTargetUid !== undefined) {
+              const fe = this.enemies.find((e) => e.uid === a.cmdTargetUid && e.hp > 0);
+              if (fe && Math.hypot(fe.x - a.x, fe.y - a.y) <= bombRange) bestAirE = fe;
+            }
+            if (!bestAirE) {
+              for (const e of this.enemies) {
+                if (e.hp <= 0) continue;
+                if (this.isFogActive() && this.getFogAtWorld(e.x, e.y) < 1) continue;
+                const d = Math.hypot(e.x - a.x, e.y - a.y);
+                if (d <= bestAirD) {
+                  bestAirD = d;
+                  bestAirE = e;
+                }
+              }
+            }
+            if (bestAirE) {
+              this.faceCombatTarget(aFace, bestAirE.x);
+              airCombatFired = true;
+              if (a.attackTimer <= 0) {
+                a.attackTimer = a.attackInterval;
+                a.attackAnim = 0.42;
+                const bombDmg = Math.round(a.atk * mwMult);
+                const splashR = a.cleaveRadius ?? 54;
+                this.vfx.addWave(bestAirE.x, bestAirE.y, splashR, '#ff7722', 0.3);
+                this.vfx.burst(bestAirE.x, bestAirE.y, '#ff9f43', 8, 85, 3.0);
+                for (const sub of this.enemies) {
+                  if (sub.hp > 0 && Math.hypot(sub.x - bestAirE.x, sub.y - bestAirE.y) <= splashR) {
+                    this.damageEnemy(
+                      sub,
+                      sub.uid === bestAirE.uid ? bombDmg : Math.round(bombDmg * 0.68),
+                      false,
+                      sub.uid === bestAirE.uid ? '🔥 火鸢投弹!' : undefined,
+                      '#ff9f43',
+                      undefined,
+                      'fire'
+                    );
+                    this.applyStatus(sub, 'fire', 3.5);
+                  }
+                }
+              }
+            }
+          }
+          // 3. Rival hero / building / enemy sovereign / enemy citadel (1.6x bomb damage vs buildings & citadel!)
+          if (!airCombatFired && this.isDualBaseMode()) {
+            const rb = this.rivalBuildings.find(
+              (b) => b.hp > 0 && Math.hypot(b.x - a.x, b.y - a.y) <= bombRange
+            );
+            const rh = !rb
+              ? this.rivalHeroes.find((h) => h.hp > 0 && Math.hypot(h.x - a.x, h.y - a.y) <= bombRange)
+              : undefined;
+            const hitSov =
+              !rb &&
+              !rh &&
+              rts2d &&
+              this.enemySovereign &&
+              this.enemySovereign.status !== 'captured' &&
+              (this.enemyBaseDiscovered || this.getFogAtWorld(this.enemySovereign.x, this.enemySovereign.y) >= 2) &&
+              Math.hypot(this.enemySovereign.x - a.x, this.enemySovereign.y - a.y) <= bombRange;
+            const hitFort =
+              !rb &&
+              !rh &&
+              !hitSov &&
+              this.enemyFortressHp > 0 &&
+              (!rts2d || this.enemyBaseDiscovered || this.getFogAtCell(this.enemyCitadelPos.row, this.enemyCitadelPos.col) >= 1) &&
+              (rts2d
+                ? Math.hypot(this.enemyCitadelPos.x - a.x, this.enemyCitadelPos.y - a.y) <= bombRange
+                : a.x >= this.enemyFortressX - bombRange);
+            if (rb || rh || hitSov || hitFort) {
+              const tx = rb ? rb.x : rh ? rh.x : hitSov ? this.enemySovereign!.x : this.enemyCitadelPos.x;
+              const ty = rb ? rb.y : rh ? rh.y : hitSov ? this.enemySovereign!.y : this.enemyCitadelPos.y;
+              this.faceCombatTarget(aFace, tx);
+              airCombatFired = true;
+              if (a.attackTimer <= 0) {
+                a.attackTimer = a.attackInterval;
+                a.attackAnim = 0.42;
+                this.vfx.addWave(tx, ty, 64, '#ff7722', 0.32);
+                this.vfx.burst(tx, ty, '#ff9f43', 10, 95, 3.2);
+                if (rb) {
+                  this.damageRivalBuilding(rb, Math.round(a.atk * mwMult * 1.6));
+                } else if (rh) {
+                  this.damageRivalHero(rh, Math.round(a.atk * mwMult));
+                } else if (hitSov && this.enemySovereign) {
+                  this.damageSovereign(this.enemySovereign, Math.round(a.atk * mwMult), a.x);
+                } else if (hitFort) {
+                  this.damageEnemyFortress(Math.round(a.atk * mwMult * 1.6));
+                }
+              }
+            }
+          }
+        }
+
+        // Direct 2D aerial navigation (completely bypasses rivers, cliffs, ravines & destroyed bridges!)
+        if (!airCombatFired) {
+          const mode = a.cmdMode ?? 'auto';
+          if (mode === 'move') {
+            if (this.stepFlyingUnitToward(aFace, a.cmdTargetX ?? a.x, a.cmdTargetY ?? a.y, airSpd, dt, 14)) {
+              a.cmdMode = 'hold';
+            }
+          } else if (mode === 'hold') {
+            a.holdingLine = true;
+            if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 3 * dt);
+          } else if (mode === 'attack_target') {
+            let tgt: { x: number; y: number } | null = airBridgeTarget;
+            if (!tgt && a.cmdTargetKind === 'enemy' && a.cmdTargetUid !== undefined) {
+              tgt = this.enemies.find((e) => e.uid === a.cmdTargetUid && e.hp > 0) ?? null;
+            } else if (!tgt && a.cmdTargetKind === 'rival_hero' && a.cmdTargetUid !== undefined) {
+              tgt = this.rivalHeroes.find((rh) => rh.uid === a.cmdTargetUid && rh.hp > 0) ?? null;
+            } else if (!tgt && a.cmdTargetKind === 'rival_building' && a.cmdTargetUid !== undefined) {
+              tgt = this.rivalBuildings.find((rb) => rb.uid === a.cmdTargetUid && rb.hp > 0) ?? null;
+            } else if (!tgt && a.cmdTargetKind === 'enemy_citadel') {
+              tgt =
+                this.enemySovereign && this.enemySovereign.status !== 'captured' && this.enemyFortressHp <= 0
+                  ? this.enemySovereign
+                  : this.enemyCitadelPos;
+            }
+            if (!tgt) {
+              a.cmdMode = 'attack_move';
+              a.cmdTargetUid = undefined;
+              a.cmdTargetKind = undefined;
+            } else {
+              a.cmdTargetX = tgt.x;
+              a.cmdTargetY = tgt.y;
+              this.stepFlyingUnitToward(aFace, tgt.x, tgt.y, airSpd, dt, bombRange * 0.72);
+            }
+          } else if (mode === 'defend_base') {
+            const defCenter =
+              this.playerSovereign && this.playerSovereign.status !== 'captured'
+                ? this.playerSovereign
+                : this.playerCitadelPos;
+            let inv: { x: number; y: number } | null = null;
+            let bestInv = 480;
+            for (const e of this.enemies) {
+              if (e.hp <= 0) continue;
+              const d = Math.hypot(e.x - defCenter.x, e.y - defCenter.y);
+              if (d < bestInv) {
+                bestInv = d;
+                inv = e;
+              }
+            }
+            const dest = inv ?? { x: a.cmdTargetX ?? defCenter.x, y: a.cmdTargetY ?? defCenter.y };
+            this.stepFlyingUnitToward(aFace, dest.x, dest.y, airSpd, dt, inv ? bombRange * 0.75 : 22);
+          } else if (mode === 'attack_move') {
+            if (this.stepFlyingUnitToward(aFace, a.cmdTargetX ?? a.x, a.cmdTargetY ?? a.y, airSpd, dt, 18)) {
+              a.cmdMode = 'hold';
+            }
+          } else {
+            // 'auto': fly straight toward discovered enemy base or patrol perimeter
+            const dest =
+              rts2d && this.enemyBaseDiscovered
+                ? this.enemyFortressHp > 0
+                  ? this.enemyCitadelPos
+                  : this.enemySovereign && this.enemySovereign.status !== 'captured'
+                  ? this.enemySovereign
+                  : this.enemyCitadelPos
+                : rts2d
+                ? {
+                    x: this.playerCitadelPos.x + Math.cos(this.elapsedTotal * 0.55 + a.uid) * 185,
+                    y: this.playerCitadelPos.y + Math.sin(this.elapsedTotal * 0.55 + a.uid) * 145
+                  }
+                : { x: this.enemyFortressX - 90, y: a.y };
+            this.stepFlyingUnitToward(aFace, dest.x, dest.y, airSpd, dt, rts2d ? 24 : 40);
+          }
+        }
+        continue;
+      }
+
       const skipCombat = a.cmdMode === 'move';
       const canHitEnemySovAlly = Boolean(
         rts2d &&
@@ -15063,13 +16706,37 @@ export class GameEngine {
       let rivalHeroTarget: RivalHeroInstance | undefined = undefined;
       let rivalBuildTarget: RivalBuildingInstance | undefined = undefined;
       let enemySpyTarget: SpyUnit | undefined = undefined;
+      let bridgeTarget: BridgeInstance | undefined = undefined;
 
-      if (!skipCombat && !focusEnemyCitadelAlly) {
+      if (!skipCombat && rts2d) {
+        const focusBrId = this.unitBridgeTargets.get(a.uid);
+        if (focusBrId) {
+          const br = this.bridges.find(
+            (b) =>
+              b.id === focusBrId &&
+              (b.state === 'intact' ||
+                b.state === 'damaged' ||
+                (b.state === 'repairing' && b.repairingSide === 'enemy'))
+          );
+          if (br && Math.hypot(br.x - a.x, br.y - a.y) <= 92) {
+            bridgeTarget = br;
+          } else if (!br) {
+            this.unitBridgeTargets.delete(a.uid);
+          }
+        }
+      }
+
+      if (!skipCombat && !focusEnemyCitadelAlly && !bridgeTarget) {
         if (rts2d) {
           if (a.cmdMode === 'attack_target' && a.cmdTargetUid !== undefined) {
             if (a.cmdTargetKind === 'enemy') {
               const fe = this.enemies.find(
-                (e) => e.uid === a.cmdTargetUid && e.hp > 0 && Math.hypot(e.x - a.x, e.y - a.y) <= 48
+                (e) =>
+                  e.uid === a.cmdTargetUid &&
+                  e.hp > 0 &&
+                  !e.isFlying &&
+                  e.kind !== 'enemy_sky_kite' &&
+                  Math.hypot(e.x - a.x, e.y - a.y) <= 48
               );
               if (fe) target = fe;
             } else if (a.cmdTargetKind === 'rival_hero') {
@@ -15087,7 +16754,7 @@ export class GameEngine {
           if (!target && !rivalHeroTarget && !rivalBuildTarget) {
             let bestED = 48;
             for (const e of this.enemies) {
-              if (e.hp <= 0) continue;
+              if (e.hp <= 0 || e.isFlying || e.kind === 'enemy_sky_kite') continue;
               const d = Math.hypot(e.x - a.x, e.y - a.y);
               if (d <= bestED) {
                 bestED = d;
@@ -15132,7 +16799,12 @@ export class GameEngine {
         } else {
           if (a.cmdMode === 'attack_target' && a.cmdTargetKind === 'enemy' && a.cmdTargetUid !== undefined) {
             const fe = this.enemies.find(
-              (e) => e.uid === a.cmdTargetUid && e.hp > 0 && Math.hypot(e.x - a.x, e.y - a.y) <= 48
+              (e) =>
+                e.uid === a.cmdTargetUid &&
+                e.hp > 0 &&
+                !e.isFlying &&
+                e.kind !== 'enemy_sky_kite' &&
+                Math.hypot(e.x - a.x, e.y - a.y) <= 48
             );
             if (fe) target = fe;
           }
@@ -15141,6 +16813,8 @@ export class GameEngine {
             target = this.enemies.find(
               (e) =>
                 e.hp > 0 &&
+                !e.isFlying &&
+                e.kind !== 'enemy_sky_kite' &&
                 ((e.row === a.row && Math.abs(e.x - a.x) <= 40) ||
                   ((interceptRange > 0 || hasCmdOrder) && Math.hypot(e.x - a.x, e.y - a.y) <= 46))
             );
@@ -15177,7 +16851,20 @@ export class GameEngine {
             ? cavOrder === 'charge' || cavOrder === 'flank'
             : infOrder === 'advance'));
 
-      if (target) {
+      if (bridgeTarget) {
+        this.faceCombatTarget(aFace, bridgeTarget.x);
+        if (a.attackTimer <= 0) {
+          a.attackTimer = a.attackInterval;
+          a.attackAnim = 0.36;
+          const mwMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
+          const siegeBonus = (a.kind === 'cavalry' ? 1.3 : 1.15) * orderSiegeMult;
+          this.damageBridge(
+            bridgeTarget.id,
+            Math.round(a.atk * cavDmgMult * mwMult * orderAtkMult * siegeBonus),
+            'player'
+          );
+        }
+      } else if (target) {
         this.faceCombatTarget(aFace, target.x);
         if (a.attackTimer <= 0) {
           a.attackTimer = a.attackInterval;
@@ -15290,7 +16977,7 @@ export class GameEngine {
             let best: { x: number; y: number } | null = null;
             let bestD = maxDist;
             for (const e of this.enemies) {
-              if (e.hp <= 0) continue;
+              if (e.hp <= 0 || e.isFlying || e.kind === 'enemy_sky_kite') continue;
               if (this.isFogActive() && this.getFogAtWorld(e.x, e.y) < 1) continue;
               const d = Math.hypot(e.x - a.x, e.y - a.y);
               if (d < bestD) {
@@ -15344,9 +17031,27 @@ export class GameEngine {
             }
           } else if (mode === 'attack_target') {
             let tgt: { x: number; y: number } | null = null;
-            if (a.cmdTargetKind === 'enemy' && a.cmdTargetUid !== undefined) {
-              tgt = this.enemies.find((e) => e.uid === a.cmdTargetUid && e.hp > 0) ?? null;
-            } else if (a.cmdTargetKind === 'rival_hero' && a.cmdTargetUid !== undefined) {
+            const focusBrId = this.unitBridgeTargets.get(a.uid);
+            if (focusBrId) {
+              const br = this.bridges.find(
+                (b) =>
+                  b.id === focusBrId &&
+                  (b.state === 'intact' ||
+                    b.state === 'damaged' ||
+                    (b.state === 'repairing' && b.repairingSide === 'enemy'))
+              );
+              if (br) {
+                tgt = this.findBridgeBankCell(br, a.x, a.y);
+              } else {
+                this.unitBridgeTargets.delete(a.uid);
+              }
+            }
+            if (!tgt && a.cmdTargetKind === 'enemy' && a.cmdTargetUid !== undefined) {
+              tgt =
+                this.enemies.find(
+                  (e) => e.uid === a.cmdTargetUid && e.hp > 0 && !e.isFlying && e.kind !== 'enemy_sky_kite'
+                ) ?? null;
+            } else if (!tgt && a.cmdTargetKind === 'rival_hero' && a.cmdTargetUid !== undefined) {
               tgt = this.rivalHeroes.find((rh) => rh.uid === a.cmdTargetUid && rh.hp > 0) ?? null;
             } else if (a.cmdTargetKind === 'rival_building' && a.cmdTargetUid !== undefined) {
               tgt = this.rivalBuildings.find((rb) => rb.uid === a.cmdTargetUid && rb.hp > 0) ?? null;
@@ -15410,7 +17115,7 @@ export class GameEngine {
                 if (this.enemyBaseDiscovered) {
                   this.faceCombatTarget(aFace, this.enemyCitadelPos.x);
                 } else {
-                  aFace.facing = this.getDefaultFacingAtX(a.x);
+                  aFace.facing = this.getPlayerDefaultFacingAtX(a.x);
                 }
                 if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
               }
@@ -15454,7 +17159,7 @@ export class GameEngine {
                 if (this.enemyBaseDiscovered) {
                   this.faceCombatTarget(aFace, this.enemyCitadelPos.x);
                 } else {
-                  aFace.facing = this.getDefaultFacingAtX(a.x);
+                  aFace.facing = this.getPlayerDefaultFacingAtX(a.x);
                 }
                 if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
               }
@@ -15468,7 +17173,7 @@ export class GameEngine {
                 if (this.enemyBaseDiscovered) {
                   this.faceCombatTarget(aFace, this.enemyCitadelPos.x);
                 } else {
-                  aFace.facing = this.getDefaultFacingAtX(a.x);
+                  aFace.facing = this.getPlayerDefaultFacingAtX(a.x);
                 }
                 if (a.hp < a.maxHp) a.hp = Math.min(a.maxHp, a.hp + 4 * dt);
               }
@@ -15509,7 +17214,7 @@ export class GameEngine {
                 } else if (this.enemyBaseDiscovered) {
                   this.faceCombatTarget(aFace, this.enemyCitadelPos.x);
                 } else {
-                  aFace.facing = this.getDefaultFacingAtX(a.x);
+                  aFace.facing = this.getPlayerDefaultFacingAtX(a.x);
                 }
               }
             }
@@ -15757,11 +17462,14 @@ export class GameEngine {
         }
       }
 
-      // Shallow water terrain effect (bridges keep ground troops dry & at full plain speed!)
+      // Shallow water terrain effect (bridges keep ground troops dry & at full plain speed; flying units soar above!)
+      const isFlyingEnemyUnit = Boolean(e.isFlying || e.kind === 'enemy_sky_kite');
       const cell = this.worldToCell(e.x, e.y);
       const eTile = cell ? this.tiles[cell.row]?.[cell.col] : undefined;
       const isNavalShip = e.kind === 'boss_caocao_ship' && !e.isLandVariant;
-      const inWater = isNavalShip
+      const inWater = isFlyingEnemyUnit
+        ? false
+        : isNavalShip
         ? eTile?.terrain === 'water'
         : this.isUnbridgedWaterTile(eTile);
       if (inWater && e.statuses.water < 0.85) {
@@ -15818,11 +17526,140 @@ export class GameEngine {
       // Find blocker / target within rangePx (360° 2D in RTS Development Mode, same-row in classic modes)
       const rts2d = this.isRts2DMap();
       const eFace = e as EnemyInstance & { facing?: 1 | -1 };
+      const weiPeaceful = rts2d && !this.isWeiHostile();
+
+      // v3.6.0 Aerial Enemy Sky War Kite (`魏军火鸢`) Branch: flies over rivers/destroyed bridges/cliffs to bomb player bridges & camp!
+      if (isFlyingEnemyUnit) {
+        const flySpeed = e.speed * (e.statuses.wind > 0 ? 0.85 : 1) * (e.statuses.charm > 0 ? 0.35 : 1);
+        const bombRange = Math.max(175, e.rangePx);
+        e.attackTimer = Math.max(0, e.attackTimer - dt);
+
+        if (weiPeaceful) {
+          const orbitAng = this.elapsedTotal * 0.65 + (e.uid % 5) * 1.25;
+          this.stepFlyingUnitToward(
+            eFace,
+            this.enemyCitadelPos.x + Math.cos(orbitAng) * 165,
+            this.enemyCitadelPos.y + Math.sin(orbitAng) * 135,
+            flySpeed,
+            dt,
+            20
+          );
+          continue;
+        }
+
+        // Priority bombing targets: intact bridges (for bridge-bomber kites), player buildings (1.6x), player units, sovereign, citadel
+        let bombed = false;
+        const charmAtkMult = e.statuses.charm > 0 ? 0.4 : 1;
+        const hitBaseDmg = Math.max(1, Math.round(e.atk * charmAtkMult));
+        let targetBridge: BridgeInstance | null = null;
+        if (rts2d && this.bridges.length > 0) {
+          let bestBrD = bombRange;
+          for (const br of this.bridges) {
+            if (br.state !== 'intact' && br.state !== 'damaged' && !(br.state === 'repairing' && br.repairingSide === 'player')) continue;
+            const d = Math.hypot(br.x - e.x, br.y - e.y);
+            if (d <= bestBrD) {
+              bestBrD = d;
+              targetBridge = br;
+            }
+          }
+        }
+        const nearBld = this.buildings.find((b) => b.hp > 0 && Math.hypot(b.x - e.x, b.y - e.y) <= bombRange);
+        const nearHero = !nearBld
+          ? this.heroes.find((h) => h.hp > 0 && Math.hypot(h.x - e.x, h.y - e.y) <= bombRange)
+          : undefined;
+        const nearAlly = !nearBld && !nearHero
+          ? this.allies.find((a) => a.hp > 0 && Math.hypot(a.x - e.x, a.y - e.y) <= bombRange)
+          : undefined;
+        const nearSov =
+          rts2d &&
+          this.playerSovereign &&
+          this.playerSovereign.status !== 'captured' &&
+          Math.hypot(this.playerSovereign.x - e.x, this.playerSovereign.y - e.y) <= bombRange;
+        const nearCit =
+          this.ownHp > 0 &&
+          (rts2d
+            ? Math.hypot(this.playerCitadelPos.x - e.x, this.playerCitadelPos.y - e.y) <= bombRange
+            : e.x <= PLAYER_CITADEL_X + bombRange);
+
+        if (targetBridge && (e.uid % 2 === 0 || (!nearBld && !nearHero && !nearSov && !nearCit))) {
+          this.faceCombatTarget(eFace, targetBridge.x);
+          bombed = true;
+          if (e.attackTimer <= 0) {
+            e.attackTimer = e.attackInterval;
+            e.attackAnim = 0.42;
+            this.damageBridge(targetBridge.id, Math.round(hitBaseDmg * 1.6), 'enemy');
+            this.vfx.addWave(targetBridge.x, targetBridge.y, 62, '#ff595e', 0.32);
+            this.vfx.burst(targetBridge.x, targetBridge.y, '#ff7722', 8, 85, 3.0);
+          }
+        } else if (nearBld || nearHero || nearAlly || nearSov || nearCit) {
+          const tx = nearBld
+            ? nearBld.x
+            : nearHero
+            ? nearHero.x
+            : nearAlly
+            ? nearAlly.x
+            : nearSov
+            ? this.playerSovereign!.x
+            : this.playerCitadelPos.x;
+          const ty = nearBld
+            ? nearBld.y
+            : nearHero
+            ? nearHero.y
+            : nearAlly
+            ? nearAlly.y
+            : nearSov
+            ? this.playerSovereign!.y
+            : this.playerCitadelPos.y;
+          this.faceCombatTarget(eFace, tx);
+          bombed = true;
+          if (e.attackTimer <= 0) {
+            e.attackTimer = e.attackInterval;
+            e.attackAnim = 0.42;
+            this.vfx.addWave(tx, ty, 58, '#ff595e', 0.3);
+            this.vfx.burst(tx, ty, '#ff7722', 8, 85, 3.0);
+            if (nearBld) {
+              nearBld.hp -= Math.round(hitBaseDmg * 1.6);
+              nearBld.hitFlash = 0.16;
+            } else if (nearHero) {
+              this.damageHero(nearHero, hitBaseDmg, e);
+            } else if (nearAlly) {
+              this.damageAllyUnit(nearAlly, hitBaseDmg);
+            } else if (nearSov && this.playerSovereign) {
+              this.damageSovereign(this.playerSovereign, hitBaseDmg, e.x);
+            } else if (nearCit) {
+              if (rts2d) {
+                this.damagePlayerCitadel2D(Math.max(1, Math.round(hitBaseDmg * 1.35 * this.getSiegeWallArmorMult())));
+              } else {
+                this.ownHp = Math.max(0, this.ownHp - Math.max(1, Math.round(hitBaseDmg * this.getSiegeWallArmorMult())));
+              }
+            }
+          }
+        }
+
+        if (!bombed) {
+          let destX = this.playerCitadelPos.x;
+          let destY = this.playerCitadelPos.y;
+          if (rts2d && this.ownHp <= 0 && this.playerSovereign && this.playerSovereign.status !== 'captured') {
+            destX = this.playerSovereign.x;
+            destY = this.playerSovereign.y;
+          } else if (rts2d && e.uid % 2 === 0) {
+            const intactBr = this.bridges.find((b) => b.state === 'intact' || b.state === 'damaged');
+            if (intactBr) {
+              destX = intactBr.x;
+              destY = intactBr.y;
+            }
+          }
+          this.stepFlyingUnitToward(eFace, destX, destY, flySpeed, dt, bombRange * 0.72);
+        }
+        continue;
+      }
+
       const eTerrain =
         !isNavalShip && eTile?.hasBridge ? 'plain' : eTile?.terrain ?? 'plain';
-      const target = this.findEnemyTarget(e, blockLoad);
+      const target = weiPeaceful ? null : this.findEnemyTarget(e, blockLoad);
       const canHitPlayerSov = Boolean(
         rts2d &&
+          !weiPeaceful &&
           !target &&
           this.playerSovereign &&
           this.playerSovereign.status !== 'captured' &&
@@ -15838,6 +17675,9 @@ export class GameEngine {
           e.attackTimer = e.attackInterval;
           e.attackAnim = 0.4;
           if (e.kind === 'archer' || e.kind === 'boss_caocao_ship') {
+            if (target.kind === 'ally' && (target.unit.isFlying || target.unit.kind === 'sky_kite')) {
+              this.playAntiAirSfxThrottled();
+            }
             const charmAtkMult = e.statuses.charm > 0 ? 0.4 : 1;
             const aimAng = rts2d
               ? Math.atan2(target.unit.y - e.y, target.unit.x - e.x)
@@ -15926,9 +17766,10 @@ export class GameEngine {
 
         if (rts2d) {
           // True 2D Dijkstra Pathfinding & Symmetric Fog Garrison / Outpost Patrol / Assault AI
-          const aiHoldingBeforeAssault = !this.aiDiscoveredPlayerBase || this.aiMusterCountdownSec > 0;
-          const effectiveRole: EnemyAiRole =
-            e.aiRole ?? (aiHoldingBeforeAssault ? 'garrison' : 'assault');
+          const aiHoldingBeforeAssault = weiPeaceful || !this.aiDiscoveredPlayerBase || this.aiMusterCountdownSec > 0;
+          const effectiveRole: EnemyAiRole = weiPeaceful
+            ? 'garrison'
+            : e.aiRole ?? (aiHoldingBeforeAssault ? 'garrison' : 'assault');
           let goalX =
             this.ownHp <= 0 && this.playerSovereign && this.playerSovereign.status !== 'captured'
               ? this.playerSovereign.x
@@ -16231,6 +18072,7 @@ export class GameEngine {
     let bestAllyDist = meleeReach;
     for (const a of this.allies) {
       if (a.hp <= 0 || !hasSlot('ally', a)) continue;
+      if (!isRangedEnemy && (a.isFlying || a.kind === 'sky_kite')) continue;
       if (!rts2d && a.row !== e.row) continue;
       const dist = rts2d ? Math.hypot(e.x - a.x, e.y - a.y) : e.x - a.x;
       if ((rts2d || dist >= -20) && dist <= bestAllyDist) {
@@ -16413,7 +18255,9 @@ export class GameEngine {
         }
         if (!hit) {
           for (const a of this.allies) {
-            if (Math.hypot(a.x - p.x, a.y - p.y) <= 22) {
+            const isFlyA = Boolean(a.isFlying || a.kind === 'sky_kite');
+            if (p.kind === 'boulder' && isFlyA) continue;
+            if (Math.hypot(a.x - p.x, a.y - p.y) <= (isFlyA ? 30 : 22)) {
               this.damageAllyUnit(a, p.dmg);
               hit = true;
               break;
@@ -16475,7 +18319,7 @@ export class GameEngine {
           this.vfx.addText(p.x, p.y - 26, '💥 火船撞岸爆燃!', '#ffb347', 14);
           sound.playExplosion();
           for (const e of this.enemies) {
-            if (e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= detonateRadius) {
+            if (e.hp > 0 && !e.isFlying && e.kind !== 'enemy_sky_kite' && Math.hypot(e.x - p.x, e.y - p.y) <= detonateRadius) {
               this.damageEnemy(
                 e,
                 Math.round(p.dmg * 1.15),
@@ -16486,6 +18330,13 @@ export class GameEngine {
                 'fireboat'
               );
               this.applyStatus(e, 'fire', 6.0);
+            }
+          }
+          if (this.isRts2DMap() && this.bridges.length > 0) {
+            for (const br of this.bridges) {
+              if (Math.hypot(br.x - p.x, br.y - p.y) <= detonateRadius + 24) {
+                this.damageBridge(br.id, Math.round(p.dmg * 1.4), 'player');
+              }
             }
           }
           for (let tr = 0; tr < this.gridRows; tr++) {
@@ -16635,7 +18486,7 @@ export class GameEngine {
             }
           }
           for (const e of this.enemies) {
-            if (e.hp > 0 && Math.hypot(e.x - p.x, e.y - p.y) <= p.splashRadius) {
+            if (e.hp > 0 && !e.isFlying && e.kind !== 'enemy_sky_kite' && Math.hypot(e.x - p.x, e.y - p.y) <= p.splashRadius) {
               const mult = e.kind === 'ram' ? p.siegeMult : 1;
               this.damageEnemy(
                 e,
@@ -16650,6 +18501,13 @@ export class GameEngine {
               if (isMeteor) {
                 e.statuses.water = Math.max(e.statuses.water, 3.0);
                 e.stunTimer = Math.max(e.stunTimer, 0.45);
+              }
+            }
+          }
+          if (this.isRts2DMap() && this.bridges.length > 0) {
+            for (const br of this.bridges) {
+              if (Math.hypot(br.x - p.x, br.y - p.y) <= p.splashRadius + 24) {
+                this.damageBridge(br.id, Math.round(p.dmg * p.siegeMult * 1.25), 'player');
               }
             }
           }
@@ -16678,16 +18536,22 @@ export class GameEngine {
         continue;
       }
 
-      // Direct hit on enemies
+      // Direct hit on enemies (ground-locked waves/fireboats skip airborne kites; arrows/bolts/orbs shoot them down!)
+      const projHitsAir =
+        p.kind !== 'fireboat' && p.kind !== 'flame_wave' && p.kind !== 'water_wave';
       let consumed = false;
       for (const e of this.enemies) {
         if (e.hp <= 0 || p.hitIds.has(e.uid)) continue;
+        const isFlyE = Boolean(e.isFlying || e.kind === 'enemy_sky_kite');
+        if (!projHitsAir && isFlyE) continue;
         const hitDist =
           p.kind === 'fireboat' ||
           p.kind === 'flame_wave' ||
           p.kind === 'water_wave' ||
           p.kind === 'meteor_arrow'
             ? 42
+            : isFlyE
+            ? 34
             : 28;
         if (Math.hypot(e.x - p.x, e.y - p.y) <= hitDist) {
           p.hitIds.add(e.uid);
@@ -16782,10 +18646,19 @@ export class GameEngine {
     }
   }
 
-  private findPrioritySniperTarget(x: number, y: number, maxRange: number): EnemyInstance | null {
+  private findPrioritySniperTarget(
+    x: number,
+    y: number,
+    maxRange: number,
+    allowFlying = true
+  ): EnemyInstance | null {
     if (this.focusEnemyUid !== null) {
       const focused = this.enemies.find((e) => e.uid === this.focusEnemyUid && e.hp > 0);
-      if (focused && Math.hypot(focused.x - x, focused.y - y) <= maxRange) {
+      if (
+        focused &&
+        (allowFlying || (!focused.isFlying && focused.kind !== 'enemy_sky_kite')) &&
+        Math.hypot(focused.x - x, focused.y - y) <= maxRange
+      ) {
         return focused;
       }
     }
@@ -16793,9 +18666,16 @@ export class GameEngine {
     let bestScore = -1;
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
+      if (!allowFlying && (e.isFlying || e.kind === 'enemy_sky_kite')) continue;
       const d = Math.hypot(e.x - x, e.y - y);
       if (d > maxRange) continue;
-      const priorityBonus = e.isBoss ? 100000 : e.kind === 'ram' ? 50000 : 0;
+      const priorityBonus = e.isBoss
+        ? 100000
+        : e.isFlying || e.kind === 'enemy_sky_kite'
+        ? 65000
+        : e.kind === 'ram'
+        ? 50000
+        : 0;
       const score = priorityBonus + e.hp;
       if (score > bestScore) {
         bestScore = score;
@@ -16805,13 +18685,20 @@ export class GameEngine {
     return bestPriority;
   }
 
-  private findNearestEnemy(x: number, y: number, maxRange: number, maxRowDiff: number): EnemyInstance | null {
+  private findNearestEnemy(
+    x: number,
+    y: number,
+    maxRange: number,
+    maxRowDiff: number,
+    allowFlying = true
+  ): EnemyInstance | null {
     const cxCell = this.worldToCell(x, y);
     const originRow = cxCell ? cxCell.row : Math.floor((y - GRID_Y) / CELL_H);
     if (this.focusEnemyUid !== null) {
       const focused = this.enemies.find((e) => e.uid === this.focusEnemyUid && e.hp > 0);
       if (
         focused &&
+        (allowFlying || (!focused.isFlying && focused.kind !== 'enemy_sky_kite')) &&
         Math.abs(focused.row - originRow) <= maxRowDiff &&
         Math.hypot(focused.x - x, focused.y - y) <= maxRange
       ) {
@@ -16822,6 +18709,7 @@ export class GameEngine {
     let bestDist = maxRange;
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
+      if (!allowFlying && (e.isFlying || e.kind === 'enemy_sky_kite')) continue;
       if (Math.abs(e.row - originRow) > maxRowDiff) continue;
       const d = Math.hypot(e.x - x, e.y - y);
       if (d <= bestDist) {
@@ -16832,17 +18720,32 @@ export class GameEngine {
     return best;
   }
 
-  private findNearestEnemyInLane(row: number, minX: number): EnemyInstance | null {
+  private findNearestEnemyInLane(
+    row: number,
+    minX: number,
+    allowFlying = true
+  ): EnemyInstance | null {
     if (this.focusEnemyUid !== null) {
       const focused = this.enemies.find(
-        (e) => e.uid === this.focusEnemyUid && e.hp > 0 && e.row === row && e.x >= minX
+        (e) =>
+          e.uid === this.focusEnemyUid &&
+          e.hp > 0 &&
+          (allowFlying || (!e.isFlying && e.kind !== 'enemy_sky_kite')) &&
+          e.row === row &&
+          e.x >= minX
       );
       if (focused) return focused;
     }
     let best: EnemyInstance | null = null;
     let bestX = Infinity;
     for (const e of this.enemies) {
-      if (e.hp > 0 && e.row === row && e.x >= minX && e.x < bestX) {
+      if (
+        e.hp > 0 &&
+        (allowFlying || (!e.isFlying && e.kind !== 'enemy_sky_kite')) &&
+        e.row === row &&
+        e.x >= minX &&
+        e.x < bestX
+      ) {
         bestX = e.x;
         best = e;
       }

@@ -1,6 +1,9 @@
 import type {
   DifficultyMode,
+  FactionMandateId,
+  FlyingCapInfo,
   GranaryCapInfo,
+  MandatePickerOption,
   RivalAiDirective,
   RivalAiSnapshot,
   RivalAiStance
@@ -17,6 +20,204 @@ export const SOVEREIGN_RESCUE_HP_THRESHOLD = 0.78;
 
 /** Maximum symmetric counter-recon Guard Hounds per faction. */
 export const MAX_SYMMETRIC_GUARD_HOUNDS = 3;
+
+/** v3.6 Maximum symmetric flying Sky War Kites (`天工火鸢`) per side. */
+export const MAX_FLYING_UNITS_PER_SIDE = 3;
+
+/** v3.6 Default HP of each named destructible strategic bridge. */
+export const BRIDGE_DEFAULT_HP = 900;
+
+/** v3.6 Grain cost to dispatch an Engineer Soldier to repair a damaged/destroyed bridge. */
+export const BRIDGE_REPAIR_GRAIN = 40;
+
+/** v3.6 Iron cost to dispatch an Engineer Soldier to repair a damaged/destroyed bridge. */
+export const BRIDGE_REPAIR_IRON = 20;
+
+/** v3.6 Grain cost to recruit a Sky War Kite (`天工火鸢`). */
+export const SKY_KITE_GRAIN = 135;
+
+/** v3.6 Iron cost to recruit a Sky War Kite (`天工火鸢`). */
+export const SKY_KITE_IRON = 65;
+
+// ==================== v3.6 Asymmetric Mandates (天命任务) & Diplomacy Constants ====================
+
+export interface MandateDef {
+  id: FactionMandateId;
+  icon: string;
+  nameZh: string;
+  nameEn: string;
+  descZh: string;
+  descEn: string;
+  targetValue: number;
+  unitZh: string;
+  unitEn: string;
+  color: string;
+}
+
+export const MANDATE_DEFS: Record<FactionMandateId, MandateDef> = {
+  peacekeeper: {
+    id: 'peacekeeper',
+    icon: '🕊',
+    nameZh: '太平盛世',
+    nameEn: 'Peacekeeper',
+    descZh: '以外交停战与合纵结盟累计维持 150 秒和平即可登基胜出',
+    descEn: 'Maintain 150 cumulative seconds of peace through truces and alliances',
+    targetValue: 150,
+    unitZh: '秒和平',
+    unitEn: 's peace',
+    color: '#64df85'
+  },
+  conqueror: {
+    id: 'conqueror',
+    icon: '⚔',
+    nameZh: '拓土开疆',
+    nameEn: 'Conqueror',
+    descZh: '同时攻占并控制 4 处战略城寨要隘，威加海内即刻大捷',
+    descEn: 'Capture and hold 4 strategic territory strongholds simultaneously',
+    targetValue: 4,
+    unitZh: '处城寨',
+    unitEn: 'strongholds',
+    color: '#ff6b6b'
+  },
+  prosperity: {
+    id: 'prosperity',
+    icon: '🏘',
+    nameZh: '富国安民',
+    nameEn: 'Grand Prosperity',
+    descZh: '兴修屯田工坊与强军，治下总人口达到 60 万即达盛世大捷',
+    descEn: 'Reach 60 realm population through granaries, foundries, strongholds & forces',
+    targetValue: 60,
+    unitZh: '万人口',
+    unitEn: 'population',
+    color: '#ffd166'
+  },
+  sovereign_hunt: {
+    id: 'sovereign_hunt',
+    icon: '👑',
+    nameZh: '擒贼擒王',
+    nameEn: 'Sovereign Hunt',
+    descZh: '突破敌阵生擒敌方主公，一战定鼎乾坤',
+    descEn: 'Breach enemy defenses and capture the rival Sovereign',
+    targetValue: 1,
+    unitZh: '位主公',
+    unitEn: 'sovereign',
+    color: '#c77dff'
+  }
+};
+
+export const MANDATE_LIST: readonly MandateDef[] = [
+  MANDATE_DEFS.peacekeeper,
+  MANDATE_DEFS.conqueror,
+  MANDATE_DEFS.prosperity,
+  MANDATE_DEFS.sovereign_hunt
+];
+
+export const ALL_MANDATE_IDS: readonly FactionMandateId[] = [
+  'peacekeeper',
+  'conqueror',
+  'prosperity',
+  'sovereign_hunt'
+];
+
+export function isFactionMandateId(val: unknown): val is FactionMandateId {
+  return typeof val === 'string' && val in MANDATE_DEFS;
+}
+
+export function isMandatePickerOption(val: unknown): val is MandatePickerOption {
+  return val === 'random' || isFactionMandateId(val);
+}
+
+/** v3.6 3-Faction Diplomacy economy & relation thresholds. */
+export const DIPLOMACY_CONFIG = {
+  giftGrain: 80,
+  giftGoodwill: 24,
+  truceCoins: 60,
+  truceDurationSec: 65,
+  allianceMinGoodwill: 60
+} as const;
+
+export interface FactionPopulationParams {
+  granaries?: number;
+  granaryLevelSum?: number;
+  barracks?: number;
+  foundries?: number;
+  strongholds?: number;
+  heroes?: number;
+  allies?: number;
+  artisans?: number;
+  skyKites?: number;
+}
+
+/**
+ * Deterministic realm population calculator for the `prosperity` (`富国安民`) Mandate:
+ * `base 8 + granaries*6 + granaryLevelSum*3 + barracks*5 + foundries*4 + strongholds*5 + heroes*3 + allies*2 + artisans*2 + skyKites*3`
+ */
+export function computeFactionPopulation(params: FactionPopulationParams): number {
+  const n = (v?: number) => Math.max(0, Math.floor(v ?? 0));
+  return (
+    8 +
+    n(params.granaries) * 6 +
+    n(params.granaryLevelSum) * 3 +
+    n(params.barracks) * 5 +
+    n(params.foundries) * 4 +
+    n(params.strongholds) * 5 +
+    n(params.heroes) * 3 +
+    n(params.allies) * 2 +
+    n(params.artisans) * 2 +
+    n(params.skyKites) * 3
+  );
+}
+
+/**
+ * Computes soft realm population cap for HUD display (`base 28 + strongholds*12 + granaries*8`).
+ */
+export function computeFactionPopCap(strongholds = 0, granaries = 0): number {
+  return 28 + Math.max(0, Math.floor(strongholds)) * 12 + Math.max(0, Math.floor(granaries)) * 8;
+}
+
+function createMandateRng(seed: number): () => number {
+  let state = (Math.floor(seed) >>> 0) ^ 0xa3c59ac3;
+  if (state === 0) state = 0x9e3779b9;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Deterministically assigns DISTINCT Imperial Mandates (`天命任务`) to Player, Wei (`曹魏`),
+ * and Wu (`孙吴`) so all 3 factions pursue DIFFERENT victory conditions every single match!
+ */
+export function assignDistinctMandates(
+  playerChoice: MandatePickerOption,
+  seed: number
+): { player: FactionMandateId; wei: FactionMandateId; wu: FactionMandateId } {
+  const rng = createMandateRng(seed);
+  const pool: FactionMandateId[] = [...ALL_MANDATE_IDS];
+  // Fisher-Yates shuffle
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+
+  let player: FactionMandateId;
+  if (isFactionMandateId(playerChoice)) {
+    player = playerChoice;
+  } else {
+    player = pool[0];
+  }
+
+  const remaining = pool.filter((id) => id !== player);
+  return {
+    player,
+    wei: remaining[0],
+    wu: remaining[1]
+  };
+}
 
 /**
  * Computes symmetric Territory Granary Cap info for either the Human commander or the Rival AI.
@@ -65,6 +266,37 @@ export function computeAiGranaryCap(
 }
 
 /**
+ * Computes symmetric Flying Unit (`天工火鸢`) tech-tree unlock & cap info for Human or AI.
+ * Strictly requires BOTH a standing Marching Barracks (`行军兵营`) AND Iron Foundry (`铁匠工坊`),
+ * capped at `MAX_FLYING_UNITS_PER_SIDE = 3` per faction.
+ */
+export function computeFlyingCapInfo(
+  current: number,
+  hasBarracks: boolean,
+  hasFoundry: boolean,
+  grain = Number.POSITIVE_INFINITY,
+  iron = Number.POSITIVE_INFINITY,
+  maxCap = MAX_FLYING_UNITS_PER_SIDE
+): FlyingCapInfo {
+  const safeMax = Math.max(1, Math.min(MAX_FLYING_UNITS_PER_SIDE, Math.floor(maxCap)));
+  const safeCurrent = Math.max(0, Math.floor(current));
+  const requiresBarracks = !hasBarracks;
+  const requiresFoundry = !hasFoundry;
+  const unlocked = hasBarracks && hasFoundry;
+  const affordable = grain >= SKY_KITE_GRAIN && iron >= SKY_KITE_IRON;
+  return {
+    current: safeCurrent,
+    maxCap: safeMax,
+    unlocked,
+    requiresBarracks,
+    requiresFoundry,
+    grainCost: SKY_KITE_GRAIN,
+    ironCost: SKY_KITE_IRON,
+    canRecruit: unlocked && safeCurrent < safeMax && affordable
+  };
+}
+
+/**
  * Returns true whenever the Enemy Sovereign is endangered (`hpRatio < 0.78` or actively being
  * captured), requiring immediate defensive recall (`回师护驾`).
  */
@@ -95,12 +327,14 @@ function getDifficultyTempoBase(difficulty: DifficultyMode): number {
 }
 
 /**
- * Pure strategic evaluation for the Rival AI commander in v3.5.0 Grand Strategy mode:
+ * Pure strategic evaluation for the Rival AI commander in v3.5/v3.6 Grand Strategy mode:
  * - Strictly honors the symmetric Territory Granary Cap (`3 + aiCapturedTerritories`)
  * - Scales economy/construction tempo proportionally to captured territories
  * - Triggers immediate `rescue_sovereign` (`回师护驾`) recall when the Enemy Sovereign is
  *   under threat (`enemySovereignHpRatio < 0.78 || enemySovereignCapturing`)
- * - Recommends contesting neutral/player territory strongholds and deploying counter-recon hounds
+ * - Recommends contesting territory outposts, deploying counter-recon hounds, repairing broken
+ *   strategic bridges, and recruiting up to `MAX_FLYING_UNITS_PER_SIDE = 3` `enemy_sky_kite` units
+ *   once AI holds Barracks + Foundry!
  */
 export function evaluateRivalAiDirective(snap: RivalAiSnapshot): RivalAiDirective {
   const aiTerritories = Math.max(0, Math.floor(snap.aiCapturedTerritories ?? 0));
@@ -133,6 +367,31 @@ export function evaluateRivalAiDirective(snap: RivalAiSnapshot): RivalAiDirectiv
     (playerSpiesNearBase > 0 ||
       (snap.elapsedSec >= 22 && enemyHoundCount < desiredBaselineHounds));
 
+  // v3.6 Symmetric Bridge Repair & Aerial Sky War Kite evaluation
+  const destroyedBridgeCount = Math.max(0, Math.floor(snap.destroyedBridgeCount ?? 0));
+  const hasEnemyBarracks = snap.hasEnemyBarracks ?? true;
+  const hasEnemyFoundry = Boolean(snap.hasEnemyFoundry);
+  const enemySkyKiteCount = Math.max(0, Math.floor(snap.enemySkyKiteCount ?? 0));
+  const flyingCap = computeFlyingCapInfo(
+    enemySkyKiteCount,
+    hasEnemyBarracks,
+    hasEnemyFoundry,
+    snap.rivalGrain,
+    snap.rivalIron,
+    MAX_FLYING_UNITS_PER_SIDE
+  );
+  // AI repairs destroyed bridges when it can afford timber/iron and isn't pinned in immediate Sovereign rescue
+  const shouldRepairBridge =
+    !rescueSovereignActive &&
+    destroyedBridgeCount > 0 &&
+    hasEnemyBarracks &&
+    snap.rivalGrain >= BRIDGE_REPAIR_GRAIN &&
+    snap.rivalIron >= BRIDGE_REPAIR_IRON;
+  // AI recruits Sky War Kites symmetrically once Barracks + Foundry stand (cap 3)
+  const shouldRecruitSkyKite =
+    flyingCap.canRecruit &&
+    (snap.elapsedSec >= 45 || destroyedBridgeCount > 0 || rescueSovereignActive);
+
   if (rescueSovereignActive) {
     const rescueDefenderTarget = snap.enemySovereignCapturing
       ? 6
@@ -155,6 +414,9 @@ export function evaluateRivalAiDirective(snap: RivalAiSnapshot): RivalAiDirectiv
       pauseOffensivePush: true,
       shouldContestTerritory: false,
       shouldDeployGuardHound,
+      shouldRepairBridge: false,
+      shouldRecruitSkyKite,
+      skyKiteCap: MAX_FLYING_UNITS_PER_SIDE,
       alertNoteZh,
       alertNoteEn
     };
@@ -198,6 +460,9 @@ export function evaluateRivalAiDirective(snap: RivalAiSnapshot): RivalAiDirectiv
     pauseOffensivePush: false,
     shouldContestTerritory,
     shouldDeployGuardHound,
+    shouldRepairBridge,
+    shouldRecruitSkyKite,
+    skyKiteCap: MAX_FLYING_UNITS_PER_SIDE,
     alertNoteZh,
     alertNoteEn
   };
@@ -208,21 +473,29 @@ export interface RivalAiTickOutput extends RivalAiDirective {
   triggerRescueSpawn: boolean;
   /** True when the engine should emit a fresh rescue alert toast/log (cooldown-gated) */
   emitRescueAlert: boolean;
+  /** v3.6 True when AI should initiate a strategic bridge repair this tick (cooldown-gated) */
+  triggerBridgeRepair: boolean;
+  /** v3.6 True when AI should launch an enemy_sky_kite this tick (cooldown-gated) */
+  triggerSkyKiteSpawn: boolean;
 }
 
 /**
  * Stateful Grand Strategy AI advisor for `GameEngine`.
  * Wraps `evaluateRivalAiDirective` with clean cooldowns so `game.ts` can tick it every frame
- * for `回师护驾` guard reinforcements and battle alerts without spam.
+ * for `回师护驾` guard reinforcements, symmetric bridge repairs, and aerial Sky War Kite wings.
  */
 export class RivalGrandStrategyAI {
   private rescueSpawnCooldown = 0;
   private rescueAlertCooldown = 0;
+  private bridgeRepairCooldown = 0;
+  private skyKiteCooldown = 0;
   private lastStance: RivalAiStance = 'expand';
 
   reset(): void {
     this.rescueSpawnCooldown = 0;
     this.rescueAlertCooldown = 0;
+    this.bridgeRepairCooldown = 0;
+    this.skyKiteCooldown = 0;
     this.lastStance = 'expand';
   }
 
@@ -234,10 +507,14 @@ export class RivalGrandStrategyAI {
     const safeDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
     this.rescueSpawnCooldown = Math.max(0, this.rescueSpawnCooldown - safeDt);
     this.rescueAlertCooldown = Math.max(0, this.rescueAlertCooldown - safeDt);
+    this.bridgeRepairCooldown = Math.max(0, this.bridgeRepairCooldown - safeDt);
+    this.skyKiteCooldown = Math.max(0, this.skyKiteCooldown - safeDt);
 
     const directive = evaluateRivalAiDirective(snap);
     let triggerRescueSpawn = false;
     let emitRescueAlert = false;
+    let triggerBridgeRepair = false;
+    let triggerSkyKiteSpawn = false;
 
     if (directive.rescueSovereignActive) {
       if (this.rescueSpawnCooldown <= 0) {
@@ -250,11 +527,23 @@ export class RivalGrandStrategyAI {
       }
     }
 
+    if (directive.shouldRepairBridge && this.bridgeRepairCooldown <= 0) {
+      triggerBridgeRepair = true;
+      this.bridgeRepairCooldown = snap.difficulty === 'hard' ? 14.0 : 20.0;
+    }
+
+    if (directive.shouldRecruitSkyKite && this.skyKiteCooldown <= 0) {
+      triggerSkyKiteSpawn = true;
+      this.skyKiteCooldown = snap.difficulty === 'hard' ? 22.0 : 30.0;
+    }
+
     this.lastStance = directive.stance;
     return {
       ...directive,
       triggerRescueSpawn,
-      emitRescueAlert
+      emitRescueAlert,
+      triggerBridgeRepair,
+      triggerSkyKiteSpawn
     };
   }
 }

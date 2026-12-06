@@ -3934,6 +3934,10 @@ body {
 .dev-era-goal {
   font-size: 11px;
   color: #e6f5ec;
+  flex: 1 1 64px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dev-era-rival {
@@ -5282,7 +5286,9 @@ body {
 
 .dev-scout-btn,
 .dev-spy-btn,
-.dev-hound-btn {
+.dev-hound-btn,
+.dev-kite-btn,
+.dev-diplo-btn {
   padding: 3px 8px;
   border-radius: 12px;
   border: 1px solid #6b573b;
@@ -5294,6 +5300,39 @@ body {
   white-space: nowrap;
   flex-shrink: 0;
   transition: filter 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.08s ease;
+}
+
+.dev-kite-btn.ready {
+  border-color: #6ce9ff;
+  background: linear-gradient(180deg, #1b657d 0%, #0e3848 100%);
+  color: #e9fdff;
+  box-shadow: 0 0 9px rgba(108, 233, 255, 0.34);
+}
+
+.dev-kite-btn.full {
+  border-color: #827256;
+  background: linear-gradient(180deg, #322a1e 0%, #1d1811 100%);
+  color: #c9ba9d;
+}
+
+.dev-diplo-btn {
+  border-color: #e6bd64;
+  background: linear-gradient(180deg, #5a3c16 0%, #2e1d0b 100%);
+  color: #fff2cc;
+  box-shadow: 0 0 8px rgba(230, 189, 100, 0.25);
+}
+
+.dev-diplo-btn.allied {
+  border-color: #6df29c;
+  background: linear-gradient(180deg, #1d643d 0%, #0f3822 100%);
+  color: #e4ffef;
+  box-shadow: 0 0 10px rgba(109, 242, 156, 0.34);
+}
+
+.dev-diplo-btn.truce {
+  border-color: #6ce9ff;
+  background: linear-gradient(180deg, #1a5872 0%, #0d3140 100%);
+  color: #e5fbff;
 }
 
 .dev-scout-btn.ready {
@@ -5342,7 +5381,8 @@ body {
 
 .dev-scout-btn.needs-barracks,
 .dev-spy-btn.needs-barracks,
-.dev-hound-btn.needs-barracks {
+.dev-hound-btn.needs-barracks,
+.dev-kite-btn.needs-barracks {
   border-color: rgba(196, 152, 86, 0.52);
   background: linear-gradient(180deg, rgba(46, 34, 22, 0.9) 0%, rgba(24, 18, 12, 0.95) 100%);
   color: #cbb897;
@@ -5352,7 +5392,8 @@ body {
 
 .dev-scout-btn.needs-barracks:hover,
 .dev-spy-btn.needs-barracks:hover,
-.dev-hound-btn.needs-barracks:hover {
+.dev-hound-btn.needs-barracks:hover,
+.dev-kite-btn.needs-barracks:hover {
   border-color: #f3c86a;
   color: #ffe8b8;
   filter: brightness(1.12);
@@ -5360,7 +5401,9 @@ body {
 
 .dev-scout-btn:not(:disabled):hover,
 .dev-spy-btn:not(:disabled):hover,
-.dev-hound-btn:not(:disabled):hover {
+.dev-hound-btn:not(:disabled):hover,
+.dev-kite-btn:not(:disabled):hover,
+.dev-diplo-btn:hover {
   filter: brightness(1.16);
 }
 
@@ -7444,8 +7487,8 @@ body.colorblind-mode .rival-bar {
 
 .tcsp-btns {
   display: grid;
-  grid-template-columns: 1.24fr repeat(4, minmax(0, 1fr));
-  gap: 5px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .tcsp-btn {
@@ -7487,6 +7530,11 @@ body.colorblind-mode .rival-bar {
 .tcsp-btn.cav {
   background: linear-gradient(180deg, #57251d 0%, #30130f 100%);
   border-color: #d96b57;
+}
+
+.tcsp-btn.fly {
+  background: linear-gradient(180deg, #1b5064 0%, #0e2c38 100%);
+  border-color: #6ce9ff;
 }
 
 .tcsp-btn.inf {
@@ -7660,6 +7708,50 @@ body.colorblind-mode .rival-bar {
 
   .bar-track {
     width: 36px;
+  }
+  .dev-era-banner {
+    padding: 3px 8px;
+    gap: 5px;
+    overflow: hidden;
+  }
+
+  .dev-era-badge {
+    font-size: 11px;
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 0;
+  }
+
+  .dev-map-pill {
+    font-size: 10px;
+    padding: 1px 6px;
+    min-width: 78px;
+    max-width: 126px;
+    flex-shrink: 1;
+  }
+
+  .dev-era-goal {
+    font-size: 10px;
+    flex: 1 1 48px;
+    max-width: 132px;
+    min-width: 0;
+  }
+
+  .dev-intel-group {
+    gap: 3px;
+  }
+
+  .dev-era-btn,
+  .dev-reclaim-btn,
+  .dev-scout-btn,
+  .dev-spy-btn,
+  .dev-hound-btn,
+  .dev-kite-btn,
+  .dev-diplo-btn {
+    padding: 2px 5.5px;
+    font-size: 10px;
+    flex-shrink: 0;
   }
 }
 
@@ -7942,40 +8034,42 @@ body.colorblind-mode .rival-bar {
   }
 
   .dev-era-badge {
-    font-size: 11px;
+    font-size: 10px;
+    max-width: 102px;
+    overflow: hidden;
+    text-overflow: ellipsis;
     flex-shrink: 0;
   }
 
   .dev-map-pill {
     font-size: 9.5px;
     padding: 1px 5px;
-    max-width: 128px;
+    min-width: 72px;
+    max-width: 106px;
   }
 
   .dev-era-goal {
-    font-size: 10px;
-    max-width: 96px;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    display: none;
   }
 
   .dev-era-rival {
     font-size: 9.5px;
-    padding: 1px 5px;
+    padding: 1px 4px;
     flex-shrink: 0;
   }
 
   .dev-intel-group {
-    gap: 3px;
+    gap: 2.5px;
   }
 
   .dev-era-btn,
   .dev-reclaim-btn,
   .dev-scout-btn,
   .dev-spy-btn,
-  .dev-hound-btn {
-    padding: 2px 5px;
+  .dev-hound-btn,
+  .dev-kite-btn,
+  .dev-diplo-btn {
+    padding: 2px 4.5px;
     font-size: 9.5px;
     flex-shrink: 0;
   }
@@ -8199,11 +8293,20 @@ body.colorblind-mode .rival-bar {
   }
 
   .title-showcase-grid.dev-6col .sc-thumb-wrap {
-    height: 34px;
+    height: 28px;
   }
 
   .title-showcase-grid.dev-6col .sc-body {
     padding: 2px 5px;
+  }
+
+  .dev-mandate-row {
+    gap: 4px;
+  }
+
+  .mandate-pill {
+    padding: 1.5px 6px;
+    font-size: 10px;
   }
 }
 
@@ -8260,4 +8363,313 @@ html[lang="en-US"] .mc-sub {
 html[lang="en-US"] .title-topbar-right .compact {
   padding: 4px 8px;
   font-size: 11px;
+}
+
+/* ==================== v3.6.0 Mandate Picker & 3-Faction Diplomacy Modal ==================== */
+.dev-mandate-row,
+.mp-mandate-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mp-mandate-row {
+  margin-top: 6px;
+}
+
+.dev-mandate-lbl {
+  font-size: 11px;
+  font-weight: 800;
+  color: #f6d99a;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dev-mandate-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mandate-pill {
+  padding: 2px 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(188, 146, 82, 0.45);
+  background: rgba(24, 18, 12, 0.86);
+  color: #d8c8ab;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: filter 0.14s ease, border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.mandate-pill:hover {
+  border-color: #f4c868;
+  color: #fff4d8;
+}
+
+.mandate-pill.active {
+  border-color: #ffd166;
+  background: linear-gradient(180deg, #6b4816 0%, #3b2509 100%);
+  color: #fff6dc;
+  box-shadow: 0 0 8px rgba(255, 209, 102, 0.32);
+}
+
+.diplo-modal {
+  max-width: 880px;
+}
+
+.diplo-rule-banner {
+  padding: 7px 11px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(236, 192, 92, 0.48);
+  background: linear-gradient(90deg, rgba(64, 42, 16, 0.72) 0%, rgba(28, 20, 12, 0.88) 100%);
+  color: #ffeec2;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.diplo-factions-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.diplo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(168, 130, 74, 0.45);
+  background: linear-gradient(180deg, rgba(34, 24, 16, 0.92) 0%, rgba(18, 13, 9, 0.96) 100%);
+}
+
+.diplo-card.rel-allied {
+  border-color: #6df29c;
+  box-shadow: 0 0 12px rgba(109, 242, 156, 0.22);
+}
+
+.diplo-card.rel-truce {
+  border-color: #6ce9ff;
+}
+
+.diplo-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.diplo-faction-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #fff2d4;
+}
+
+.diplo-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.diplo-rel-badge {
+  padding: 2px 7px;
+  border-radius: 10px;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.diplo-rel-badge.rel-player {
+  background: rgba(112, 78, 22, 0.72);
+  border: 1px solid #ffd166;
+  color: #fff4d2;
+}
+
+.diplo-rel-badge.rel-war {
+  background: rgba(138, 28, 28, 0.78);
+  border: 1px solid #f87171;
+  color: #ffe2e2;
+}
+
+.diplo-rel-badge.rel-neutral {
+  background: rgba(68, 60, 48, 0.78);
+  border: 1px solid #b5a58d;
+  color: #ede2ce;
+}
+
+.diplo-rel-badge.rel-truce {
+  background: rgba(20, 82, 104, 0.82);
+  border: 1px solid #6ce9ff;
+  color: #e4fcff;
+}
+
+.diplo-rel-badge.rel-allied {
+  background: rgba(22, 92, 52, 0.85);
+  border: 1px solid #6df29c;
+  color: #e2ffed;
+}
+
+.diplo-mandate-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.36);
+  border: 1px solid rgba(154, 120, 72, 0.28);
+}
+
+.diplo-mandate-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.diplo-m-val {
+  color: #fff3d6;
+  font-variant-numeric: tabular-nums;
+}
+
+.diplo-prog-track,
+.diplo-gw-track {
+  height: 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.diplo-prog-fill {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.2s ease;
+}
+
+.diplo-gw-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #e5a93c 0%, #6df29c 100%);
+  transition: width 0.2s ease;
+}
+
+.diplo-m-desc {
+  font-size: 10.5px;
+  color: #cabaa0;
+  line-height: 1.38;
+}
+
+.diplo-stats-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 11px;
+  color: #dccbb0;
+  font-variant-numeric: tabular-nums;
+}
+
+.diplo-goodwill-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.diplo-gw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: #e8d8ba;
+}
+
+.diplo-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: auto;
+}
+
+.diplo-act-btn {
+  padding: 5px 6px;
+  border-radius: 7px;
+  border: 1px solid #7c5c32;
+  background: linear-gradient(180deg, #3c2b1a 0%, #22170d 100%);
+  color: #fff4d8;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: filter 0.14s ease, border-color 0.14s ease;
+}
+
+.diplo-act-btn:hover:not(:disabled) {
+  filter: brightness(1.16);
+  border-color: #ffd166;
+}
+
+.diplo-act-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.diplo-act-btn.gift {
+  border-color: #e5b85c;
+  background: linear-gradient(180deg, #5e4216 0%, #34230a 100%);
+}
+
+.diplo-act-btn.truce {
+  border-color: #6ce9ff;
+  background: linear-gradient(180deg, #1b5972 0%, #0e3242 100%);
+}
+
+.diplo-act-btn.ally {
+  border-color: #6df29c;
+  background: linear-gradient(180deg, #1d693e 0%, #0f3a22 100%);
+}
+
+.diplo-act-btn.war {
+  border-color: #f87171;
+  background: linear-gradient(180deg, #7a1d1d 0%, #441010 100%);
+}
+
+.diplo-self-note {
+  margin-top: auto;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: rgba(24, 52, 34, 0.42);
+  border: 1px solid rgba(109, 242, 156, 0.34);
+  color: #c9f7dc;
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.diplo-coalition-note {
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: rgba(20, 15, 10, 0.7);
+  border: 1px solid rgba(176, 138, 78, 0.35);
+  color: #dfd0b4;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+@media (max-width: 860px) {
+  .diplo-factions-grid {
+    grid-template-columns: 1fr;
+  }
 }

@@ -8,14 +8,23 @@ import {
   ROWS
 } from '../engine/game';
 import { getLocale } from '../i18n';
-import { BuildingId, DevGeneratedMap, MapTheme, SovereignUnit, TroopClassId, VoidTerrainKind } from '../types';
+import {
+  BridgeInstance,
+  BridgeState,
+  BuildingId,
+  DevGeneratedMap,
+  MapTheme,
+  SovereignUnit,
+  TroopClassId,
+  VoidTerrainKind
+} from '../types';
 import { AssetKey, assets } from './assets';
 
 type MiniBuildingFaction = 'player' | 'enemy' | 'ghost';
 
 /**
- * 仿真写实三国地形实景舆图控制器 (v3.4).
- * 动态适配 5×15 经典沙盘与 12×20 浩瀚沧海真2D随机角点大陆沙盘，采用真实航拍拼接底图与微缩地貌海图纹理。
+ * 仿真写实三国地形实景舆图控制器 (v3.6).
+ * 动态适配 5×15 经典沙盘与 16×28 浩瀚沧海真2D随机角点大陆沙盘，采用真实航拍拼接底图与微缩地貌海图纹理。
  *
  * 交互方式：
  * - 左键点击/拖拽：2D 视角自由漫游 (`game.centerCameraOnWorldPos(worldX, worldY, true)`)
@@ -504,30 +513,7 @@ export class MinimapController {
       octx.restore();
     }
 
-    // 2. 古渡石拱桥 / 木浮桥微缩标记
-    for (const br of devMap.bridges) {
-      const bx = (GRID_X + br.col * CELL_W) * sx;
-      const by = (GRID_Y + (br.row + 0.5) * CELL_H) * sy;
-      const bw = Math.max(4.5, cellPxW + 1.2);
-      const bh = Math.max(3.2, Math.min(5.2, cellPxH * 0.34));
-      octx.save();
-      // 桥墩河面暗影
-      octx.fillStyle = 'rgba(10, 16, 20, 0.65)';
-      octx.fillRect(bx - 0.5, by - bh * 0.5 + 1.1, bw, bh);
-      // 棕金桥面木板
-      octx.fillStyle = '#c48a42';
-      octx.fillRect(bx - 0.5, by - bh * 0.5, bw, bh);
-      // 上下双栏杆金线
-      octx.strokeStyle = colorblind ? '#ffffff' : '#ffe39c';
-      octx.lineWidth = 0.85;
-      octx.beginPath();
-      octx.moveTo(bx - 0.6, by - bh * 0.5);
-      octx.lineTo(bx + bw - 0.4, by - bh * 0.5);
-      octx.moveTo(bx - 0.6, by + bh * 0.5);
-      octx.lineTo(bx + bw - 0.4, by + bh * 0.5);
-      octx.stroke();
-      octx.restore();
-    }
+    // 2. 古渡桥梁交由 render() 按实时毁坏/修复状态动态绘制，此处不再烘培静态整桥，避免断桥残留残影
 
     // 3. 雕琢非矩形天然险阻地形（浩瀚沧海 / 绝壁 / 深水大江湾 / 密林深涧）
     // 计算 8 邻域距旱岸距离场，驱动古海图多阶水深色带（近岸碧青浅滩 -> 中海普鲁士蓝 -> 远海深靛沧渊）
@@ -1496,6 +1482,185 @@ export class MinimapController {
     ctx.restore();
   }
 
+  /**
+   * Draws a live destructible/repairable bridge indicator on the minimap:
+   * - intact / damaged: crisp orientation-aware gold-wood bars
+   * - destroyed: pulsing crimson X
+   * - repairing: emerald pulse + live progress bar
+   */
+  private drawMiniBridge(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    orientation: 'h' | 'v',
+    state: BridgeState,
+    repairProgress: number,
+    repairingSide: 'player' | 'enemy' | null,
+    cellPxW: number,
+    cellPxH: number,
+    timeSec: number,
+    cb: boolean,
+    dimmed: boolean,
+    isSelected: boolean
+  ): void {
+    ctx.save();
+    if (dimmed) ctx.globalAlpha = 0.56;
+    const isVert = orientation === 'v';
+    const span = isVert ? Math.max(5.4, cellPxH + 1.4) : Math.max(5.8, cellPxW + 1.4);
+    const thick = isVert
+      ? Math.max(3.2, Math.min(4.8, cellPxW * 0.44))
+      : Math.max(3.0, Math.min(4.6, cellPxH * 0.44));
+
+    if (state === 'destroyed') {
+      const pulse = 0.55 + 0.45 * Math.sin(timeSec * 7.2);
+      const r = 3.2;
+      // Breathing red warning halo
+      ctx.strokeStyle = cb
+        ? `rgba(255, 146, 43, ${0.42 + 0.48 * pulse})`
+        : `rgba(255, 66, 78, ${0.42 + 0.48 * pulse})`;
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4.6 + pulse * 1.9, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Dark backing + crisp pulsing crimson X
+      ctx.strokeStyle = 'rgba(18, 6, 8, 0.92)';
+      ctx.lineWidth = 3.0;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - r, cy - r);
+      ctx.lineTo(cx + r, cy + r);
+      ctx.moveTo(cx + r, cy - r);
+      ctx.lineTo(cx - r, cy + r);
+      ctx.stroke();
+
+      ctx.strokeStyle = cb ? '#ff922b' : '#ff3b4a';
+      ctx.lineWidth = 1.65;
+      ctx.beginPath();
+      ctx.moveTo(cx - r, cy - r);
+      ctx.lineTo(cx + r, cy + r);
+      ctx.moveTo(cx + r, cy - r);
+      ctx.lineTo(cx - r, cy + r);
+      ctx.stroke();
+    } else if (state === 'repairing') {
+      const pulse = 0.55 + 0.45 * Math.sin(timeSec * 8.0);
+      const isEnemy = repairingSide === 'enemy';
+      const col = isEnemy
+        ? cb
+          ? '#ff922b'
+          : '#ff5e6c'
+        : cb
+        ? '#38bdf8'
+        : '#4ee89e';
+
+      // Expanding emerald pulse ring
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = (dimmed ? 0.56 : 1) * (0.4 + 0.55 * pulse);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4.2 + pulse * 2.6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = dimmed ? 0.56 : 1;
+
+      const bw = isVert ? thick : span;
+      const bh = isVert ? span : thick;
+      ctx.fillStyle = 'rgba(10, 22, 18, 0.85)';
+      ctx.fillRect(cx - bw * 0.5, cy - bh * 0.5, bw, bh);
+      ctx.fillStyle = col;
+      const prog = Math.max(0.18, Math.min(1, repairProgress));
+      if (isVert) {
+        ctx.fillRect(cx - bw * 0.5, cy - bh * 0.5, bw, bh * prog);
+      } else {
+        ctx.fillRect(cx - bw * 0.5, cy - bh * 0.5, bw * prog, bh);
+      }
+      ctx.strokeStyle = '#e8fff2';
+      ctx.lineWidth = 0.75;
+      ctx.strokeRect(cx - bw * 0.5, cy - bh * 0.5, bw, bh);
+    } else {
+      const bw = isVert ? thick : span;
+      const bh = isVert ? span : thick;
+      const isDamaged = state === 'damaged';
+
+      // Pier shadow
+      ctx.fillStyle = 'rgba(8, 14, 18, 0.72)';
+      ctx.fillRect(cx - bw * 0.5, cy - bh * 0.5 + 1.0, bw, bh);
+      // Crisp gold-wood bridge deck bar
+      ctx.fillStyle = isDamaged ? '#e68634' : '#d29642';
+      ctx.fillRect(cx - bw * 0.5, cy - bh * 0.5, bw, bh);
+      // Twin golden balustrade rail edges
+      ctx.strokeStyle = isDamaged ? '#ffd28e' : cb ? '#ffffff' : '#ffe8a3';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      if (isVert) {
+        ctx.moveTo(cx - bw * 0.5, cy - bh * 0.5);
+        ctx.lineTo(cx - bw * 0.5, cy + bh * 0.5);
+        ctx.moveTo(cx + bw * 0.5, cy - bh * 0.5);
+        ctx.lineTo(cx + bw * 0.5, cy + bh * 0.5);
+      } else {
+        ctx.moveTo(cx - bw * 0.5, cy - bh * 0.5);
+        ctx.lineTo(cx + bw * 0.5, cy - bh * 0.5);
+        ctx.moveTo(cx - bw * 0.5, cy + bh * 0.5);
+        ctx.lineTo(cx + bw * 0.5, cy + bh * 0.5);
+      }
+      ctx.stroke();
+    }
+
+    if (isSelected) {
+      ctx.strokeStyle = '#fff5b8';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 5.8, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Draws a crisp soaring chevron aerial marker for `sky_kite` (`#5ce8ff`) & `enemy_sky_kite` (`#ff7b54`).
+   */
+  private drawMiniSkyKiteChevron(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    side: 'player' | 'enemy',
+    facing: 1 | -1,
+    isSelected: boolean,
+    timeSec: number,
+    cb: boolean
+  ): void {
+    const isPlayer = side === 'player';
+    ctx.save();
+    if (isSelected) {
+      ctx.strokeStyle = cb ? '#ffffff' : '#ffe066';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(x, y, 5.2, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (!isPlayer) {
+      const pulse = 0.45 + 0.45 * Math.sin(timeSec * 8.5);
+      ctx.strokeStyle = `rgba(255, 123, 84, ${0.35 + 0.45 * pulse})`;
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(x, y, 4.2 + pulse * 1.4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.translate(x, y);
+    ctx.scale(facing, 1);
+    ctx.fillStyle = isPlayer ? '#5ce8ff' : '#ff7b54';
+    ctx.strokeStyle = isPlayer ? '#06202e' : '#290905';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(4.2, 0);
+    ctx.lineTo(-2.8, -3.5);
+    ctx.lineTo(-1.0, 0);
+    ctx.lineTo(-2.8, 3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   render(timeSec: number): void {
     const { w, h } = this.ensureSize();
     const ctx = this.ctx;
@@ -1904,6 +2069,56 @@ export class MinimapController {
       }
     }
 
+    // 5c. 动态可摧毁/可修复古渡桥梁（完整=金木桥栏 / 断桥=脉冲红✕ / 抢修=翡翠脉冲进度）
+    const bridgeView = this.game as unknown as { bridges?: BridgeInstance[] };
+    const liveBridges = Array.isArray(bridgeView.bridges) ? bridgeView.bridges : [];
+    const miniCellW = CELL_W * sx;
+    const miniCellH = CELL_H * sy;
+    if (liveBridges.length > 0) {
+      const inspectedBridgeId = this.game.inspect?.kind === 'bridge' ? this.game.inspect.id : null;
+      for (const br of liveBridges) {
+        const bFog = fogActive ? this.game.getFogAtCell(br.row, br.col) : 2;
+        const dimmed = fogActive && bFog === 0 && br.state === 'intact';
+        const showEnemyRepair = br.state === 'repairing' && br.repairingSide === 'enemy' && fogActive && bFog < 2;
+        this.drawMiniBridge(
+          ctx,
+          br.x * sx,
+          br.y * sy,
+          br.orientation,
+          showEnemyRepair ? 'destroyed' : br.state,
+          br.repairProgress,
+          br.repairingSide,
+          miniCellW,
+          miniCellH,
+          timeSec,
+          cb,
+          dimmed,
+          inspectedBridgeId === br.id
+        );
+      }
+    } else if (devMap?.bridges?.length) {
+      for (const br of devMap.bridges) {
+        const bx = (GRID_X + (br.col + 0.5) * CELL_W) * sx;
+        const by = (GRID_Y + (br.row + 0.5) * CELL_H) * sy;
+        const bFog = fogActive ? this.game.getFogAtCell(br.row, br.col) : 2;
+        this.drawMiniBridge(
+          ctx,
+          bx,
+          by,
+          br.orientation ?? 'h',
+          'intact',
+          0,
+          null,
+          miniCellW,
+          miniCellH,
+          timeSec,
+          cb,
+          fogActive && bFog === 0,
+          false
+        );
+      }
+    }
+
     // 6. 中场战略领地据点（烽火台 + 领地归属旗标 + 实时争夺进度环 + +1粮仓金点）
     for (const op of this.game.outposts) {
       const ox = op.x * sx;
@@ -2149,11 +2364,25 @@ export class MinimapController {
       ctx.fillRect(ax - 1.2, ay - 1.2, 2.4, 2.4);
     }
 
-    // 11. 己方兵团（步卒翠绿 / 铁骑紫金；选中单位亮金描边光环）
+    // 11. 己方兵团（步卒翠绿 / 铁骑紫金；空中天工火鸢留待顶层独立绘飞翼尖标）
+    const flyingAllies: Array<{ x: number; y: number; facing: 1 | -1; isSelected: boolean }> = [];
     for (const a of this.game.allies) {
       const ax = a.x * sx;
       const ay = a.y * sy;
       const isSelected = this.game.selectedAllyUids.has(a.uid);
+      if (a.isFlying || a.kind === 'sky_kite') {
+        const expFacing = (a as { facing?: 1 | -1 }).facing;
+        const aFacing: 1 | -1 =
+          expFacing === 1 || expFacing === -1
+            ? expFacing
+            : typeof a.cmdTargetX === 'number' && Math.abs(a.cmdTargetX - a.x) > 4
+            ? a.cmdTargetX >= a.x
+              ? 1
+              : -1
+            : 1;
+        flyingAllies.push({ x: ax, y: ay, facing: aFacing, isSelected });
+        continue;
+      }
       if (isSelected) {
         ctx.strokeStyle = cb ? '#ffffff' : '#ffe066';
         ctx.lineWidth = 1.05;
@@ -2209,12 +2438,26 @@ export class MinimapController {
       ctx.stroke();
     }
 
-    // 13. 敌军与 Boss（严守战争迷雾，绝不泄露迷雾内敌军；色盲模式琥珀橙+白边）
+    // 13. 敌军与 Boss（严守战争迷雾，绝不泄露迷雾内敌军；空中火鸢留待顶层独立绘飞翼尖标）
+    const flyingEnemies: Array<{ x: number; y: number; facing: 1 | -1 }> = [];
     for (const e of this.game.enemies) {
       if (e.hp <= 0) continue;
       if (fogActive && this.game.getFogAtWorld(e.x, e.y) < 2) continue;
       const ex = e.x * sx;
       const ey = e.y * sy;
+      if (e.isFlying || e.kind === 'enemy_sky_kite') {
+        const expFacing = (e as { facing?: 1 | -1 }).facing;
+        const eFacing: 1 | -1 =
+          expFacing === 1 || expFacing === -1
+            ? expFacing
+            : typeof e.patrolTargetX === 'number' && Math.abs(e.patrolTargetX - e.x) > 4
+            ? e.patrolTargetX >= e.x
+              ? 1
+              : -1
+            : -1;
+        flyingEnemies.push({ x: ex, y: ey, facing: eFacing });
+        continue;
+      }
       if (e.isBoss) {
         const pulse = 4.2 + 1.9 * Math.sin(timeSec * 10);
         ctx.strokeStyle = cb ? 'rgba(255, 146, 43, 0.92)' : 'rgba(255, 92, 92, 0.85)';
@@ -2245,6 +2488,14 @@ export class MinimapController {
           ctx.stroke();
         }
       }
+    }
+
+    // 13b. 空中天工火鸢飞翼尖标（我方 `#5ce8ff` / 敌方 `#ff7b54`，凌驾陆军与建筑之上）
+    for (const fa of flyingAllies) {
+      this.drawMiniSkyKiteChevron(ctx, fa.x, fa.y, 'player', fa.facing, fa.isSelected, timeSec, cb);
+    }
+    for (const fe of flyingEnemies) {
+      this.drawMiniSkyKiteChevron(ctx, fe.x, fe.y, 'enemy', fe.facing, false, timeSec, cb);
     }
 
     // 14. 巡逻军犬（琥珀/赤红猎犬标 + 极淡嗅探环；敌犬受战争迷雾遮蔽）

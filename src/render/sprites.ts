@@ -2,6 +2,7 @@ import { HERO_DEFS } from '../data/heroes';
 import { getLocale } from '../i18n';
 import {
   AllyUnit,
+  BridgeInstance,
   BuildingInstance,
   CavalryOrder,
   EnemyInstance,
@@ -33,6 +34,7 @@ import {
   drawArticulatedHumanoid,
   drawHeroAttackWeaponOverlay,
   drawTrebuchetMechanicalOverlay,
+  getAssetNativeFacing,
   LegArmorPalette
 } from './animatedUnits';
 import { AssetKey, assets } from './assets';
@@ -1537,7 +1539,8 @@ function drawHeroGearForegroundAura(
   footY: number,
   uid: number,
   time: number,
-  gear: HeroGearVisual
+  gear: HeroGearVisual,
+  facing: 1 | -1 = 1
 ): void {
   if (gear.count <= 0) return;
 
@@ -1545,9 +1548,9 @@ function drawHeroGearForegroundAura(
   ctx.globalCompositeOperation = 'lighter';
 
   if (gear.rarity === 'rare') {
-    // Subtle crisp sapphire-steel sparkle near weapon/shoulder
+    // Subtle crisp sapphire-steel sparkle near weapon/shoulder (aligned with hero `facing`)
     const p = (time * 1.4 + uid * 0.27) % 1;
-    const sx = x + 16 + Math.sin(time * 2.5 + uid) * 6;
+    const sx = x + facing * (16 + Math.sin(time * 2.5 + uid) * 6);
     const sy = footY - 46 - p * 18;
     const a = Math.sin(p * Math.PI) * 0.65;
     ctx.fillStyle = `rgba(176, 228, 255, ${a})`;
@@ -1566,11 +1569,11 @@ function drawHeroGearForegroundAura(
       ctx.arc(wx, wy, 2.0, 0, Math.PI * 2);
       ctx.fill();
     }
-    // Periodic diagonal weapon sheen glint
+    // Periodic diagonal weapon sheen glint aligned with hero `facing`
     const sheenPhase = (time * 0.9 + uid * 0.31) % 1;
     if (sheenPhase < 0.32) {
       const u = sheenPhase / 0.32;
-      const gx = x + 12 + u * 16;
+      const gx = x + facing * (12 + u * 16);
       const gy = footY - 58 + u * 14;
       const a = Math.sin(u * Math.PI) * 0.72;
       const g = ctx.createRadialGradient(gx, gy, 0.8, gx, gy, 10);
@@ -2024,6 +2027,7 @@ export function drawHeroSprite(
 
     const spriteKey = `hero_${h.defId}` as AssetKey;
     const img = assets.get(spriteKey);
+    const heroScaleSign = heroFacing * getAssetNativeFacing(spriteKey);
 
     if (img) {
       // Zhao Yun Silver-Dragon dash phantom afterimages during 七进七出 (mirrored accurately by `heroFacing`!)
@@ -2039,7 +2043,7 @@ export function drawHeroSprite(
             footY - 2,
             88,
             96,
-            heroFacing * 1.05,
+            heroScaleSign * 1.05,
             0.96,
             heroFacing * 0.08
           );
@@ -2056,7 +2060,7 @@ export function drawHeroSprite(
         ctx.restore();
       }
 
-      // All 12 hero PNGs natively face RIGHT (+1); multiply `scaleX` by `heroFacing` so heroes face West when moving/fighting West!
+      // Mirror cleanly via `heroFacing * getAssetNativeFacing(spriteKey)` so every hero faces exact attack/march direction!
       drawBottomAnchoredSprite(
         ctx,
         img,
@@ -2064,7 +2068,7 @@ export function drawHeroSprite(
         footY - marchBounce - (!isCalmIdle && h.stance === 'assault' ? Math.abs(breath) * 1.4 : 0),
         heroId === 'lubu' ? 96 : 88,
         heroId === 'lubu' ? 104 : 96,
-        heroFacing * scaleX,
+        heroScaleSign * scaleX,
         scaleY,
         tilt
       );
@@ -2118,9 +2122,9 @@ export function drawHeroSprite(
   // Warm top-left golden-hour rim light caressing hero armor & weapon contour
   drawHeroSunRimAccent(ctx, h.x, footY, isMountedHero, time, h.uid);
 
-  // Foreground divine equipment sheen & ember motes over the hero sprite
+  // Foreground divine equipment sheen & ember motes over the hero sprite (weapon glints follow `heroFacing`!)
   if (gearVisual && gearVisual.count > 0) {
-    drawHeroGearForegroundAura(ctx, h.x, footY, h.uid, time, gearVisual);
+    drawHeroGearForegroundAura(ctx, h.x, footY, h.uid, time, gearVisual, heroFacing);
   }
 
   // Foreground Medical Rejuvenation VFX: rising luminous emerald `✚` cross particles & soft green bloom!
@@ -3282,6 +3286,13 @@ export function drawAllySprite(
   time: number,
   options?: AllyRenderOptions
 ): void {
+  if (a.kind === 'sky_kite') {
+    drawSkyKiteSprite(ctx, a, 'player', time, {
+      isSelected: Boolean(options?.isSelected),
+      facing: options?.facing
+    });
+    return;
+  }
   const footY = a.y + 18;
   const rawTier = (a as { tier?: number }).tier ?? (a.kind === 'cavalry' ? 3 : a.kind === 'elite' ? 2 : 1);
   const tier = Math.max(1, Math.min(4, Math.round(rawTier))) as 1 | 2 | 3 | 4;
@@ -3601,6 +3612,10 @@ export function drawAllySprite(
 }
 
 export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance, time: number): void {
+  if (e.kind === 'enemy_sky_kite') {
+    drawSkyKiteSprite(ctx, e, 'enemy', time);
+    return;
+  }
   const isLandVariant = Boolean((e as { isLandVariant?: boolean }).isLandVariant);
   const anchoredAtShore = Boolean((e as { anchoredAtShore?: boolean }).anchoredAtShore);
   const isCaocaoLandBoss = e.kind === 'boss_caocao_ship' && isLandVariant;
@@ -7155,7 +7170,8 @@ export function drawRivalHeroSprite(
   const def = HERO_DEFS[h.defId];
   const heroName = h.name ?? def?.name ?? h.defId;
   const seed = h.uid ?? h.row * 37 + h.col * 19;
-  const img = assets.get(`hero_${h.defId}` as AssetKey);
+  const rivalAssetKey = `hero_${h.defId}` as AssetKey;
+  const img = assets.get(rivalAssetKey);
   const rivalFacing = resolveUnitFacing(
     seed + 2600000,
     h.x,
@@ -7164,6 +7180,7 @@ export function drawRivalHeroSprite(
     undefined,
     -1
   );
+  const rivalScaleSign = rivalFacing * getAssetNativeFacing(rivalAssetKey);
 
   if (isGhost) {
     // Fog-of-War Memory (`fog === 1`): cyan-slate scouted hero intel silhouette
@@ -7180,7 +7197,7 @@ export function drawRivalHeroSprite(
 
     if (img) {
       ctx.globalAlpha = 0.38;
-      drawBottomAnchoredSprite(ctx, img, h.x, footY, 88, 94, rivalFacing, 1, 0);
+      drawBottomAnchoredSprite(ctx, img, h.x, footY, 88, 94, rivalScaleSign, 1, 0);
       ctx.globalAlpha = 1;
     }
 
@@ -7237,7 +7254,7 @@ export function drawRivalHeroSprite(
       footY,
       88,
       96,
-      rivalFacing * (1 - breath * 0.01),
+      rivalScaleSign * (1 - breath * 0.01),
       1 + breath * 0.018,
       attackAnim > 0 ? rivalFacing * 0.09 : 0
     );
@@ -8439,8 +8456,10 @@ export function drawSovereignSprite(
   ctx.restore();
   ctx.restore();
 
-  // 6. Photorealistic Royal Sovereign Figure (`hero_liubei` / `hero_caocao`) honoring `facing`
-  const img = assets.get((isPlayer ? 'hero_liubei' : 'hero_caocao') as AssetKey);
+  // 6. Photorealistic Royal Sovereign Figure (`hero_liubei` / `hero_caocao`) honoring `facing` & `getAssetNativeFacing`
+  const sovAssetKey: AssetKey = isPlayer ? 'hero_liubei' : 'hero_caocao';
+  const img = assets.get(sovAssetKey);
+  const sovScaleSign = facing * getAssetNativeFacing(sovAssetKey);
   const breath = Math.sin(time * 2.8 + sovereign.uid);
   const atkPulse =
     sovereign.attackTimer > 0 && sovereign.attackTimer < 0.25
@@ -8456,7 +8475,7 @@ export function drawSovereignSprite(
       footY,
       102,
       110,
-      facing * (1 - breath * 0.01),
+      sovScaleSign * (1 - breath * 0.01),
       1 + breath * 0.016,
       facing * atkPulse * 0.07
     );
@@ -8785,6 +8804,1446 @@ export function drawRivalDecoySprite(
   ctx.fillStyle = '#ffe6aa';
   ctx.fillText(tag, decoy.x, ty + 0.4);
   ctx.textBaseline = 'alphabetic';
+
+  ctx.restore();
+}
+
+// ==================== v3.6.0 Destructible/Repairable Bridges & Ancient Chinese Flying War Kites ====================
+
+export interface BridgeRenderOptions {
+  isSelected?: boolean;
+  colorblindMode?: boolean;
+  locale?: 'zh' | 'en';
+}
+
+export interface SkyKiteRenderOptions {
+  isSelected?: boolean;
+  facing?: 1 | -1;
+  colorblindMode?: boolean;
+  drawShadow?: boolean;
+  drawBody?: boolean;
+}
+
+function hashBridgeSeed(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h % 997);
+}
+
+/**
+ * Renders a 2.5D destructible & engineer-repairable Three Kingdoms tactical river bridge
+ * in both `'h'` (west-east crossing) and `'v'` (north-south crossing) orientations across
+ * all 4 lifecycle states: `'intact'`, `'damaged'`, `'destroyed'`, and `'repairing'`.
+ */
+export function drawBridgeSprite(
+  ctx: CanvasRenderingContext2D,
+  bridge: BridgeInstance,
+  time: number,
+  options?: BridgeRenderOptions
+): void {
+  const cb = options?.colorblindMode ?? activeColorblindMode;
+  const isEn = (options?.locale ?? (getLocale() === 'en-US' ? 'en' : 'zh')) === 'en';
+  const isSelected = Boolean(options?.isSelected);
+  const seed = hashBridgeSeed(bridge.id) + bridge.row * 31 + bridge.col * 17;
+  const isVert = bridge.orientation === 'v';
+  const cx = bridge.x;
+  const cy = bridge.y;
+  const hpRatio = Math.max(0, Math.min(1, bridge.hp / Math.max(1, bridge.maxHp)));
+  const repairPct = Math.max(0, Math.min(1, bridge.repairProgress));
+  const hitFlash = Math.max(0, Math.min(1, bridge.hitFlash || 0));
+  const collapseFx = Math.max(0, bridge.collapseFxTimer || 0);
+
+  // Dimensions anchored cleanly to the 104x88 tile cell while bridging both banks seamlessly
+  const halfSpan = isVert ? 50 : 58;
+  const deckHalf = isVert ? 24 : 21;
+  const wave = Math.sin(time * 2.9 + seed);
+
+  ctx.save();
+
+  // 0. Selected Inspection Perimeter Ring (when `game.inspect?.kind === 'bridge'`)
+  if (isSelected) {
+    const selPulse = 0.68 + 0.32 * Math.sin(time * 6.5);
+    const padX = isVert ? deckHalf + 11 : halfSpan + 6;
+    const padY = isVert ? halfSpan + 6 : deckHalf + 11;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const sg = ctx.createRadialGradient(cx, cy, 8, cx, cy, Math.max(padX, padY) + 10);
+    sg.addColorStop(0, cb ? `rgba(56, 189, 248, ${0.14 * selPulse})` : `rgba(255, 224, 118, ${0.15 * selPulse})`);
+    sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, padX + 8, padY + 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = cb
+      ? `rgba(125, 211, 252, ${0.72 + 0.25 * selPulse})`
+      : `rgba(255, 226, 128, ${0.74 + 0.24 * selPulse})`;
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([7, 4]);
+    ctx.lineDashOffset = -time * 18;
+    ctx.beginPath();
+    ctx.roundRect(cx - padX, cy - padY, padX * 2, padY * 2, 10);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 4 sculpted golden survey corner brackets
+    const cornerLen = 10;
+    ctx.strokeStyle = cb ? '#ffffff' : '#fff0b2';
+    ctx.lineWidth = 2.2;
+    const corners: Array<[number, number, number, number]> = [
+      [cx - padX, cy - padY, 1, 1],
+      [cx + padX, cy - padY, -1, 1],
+      [cx - padX, cy + padY, 1, -1],
+      [cx + padX, cy + padY, -1, -1]
+    ];
+    for (const [bx, by, dx, dy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(bx + dx * cornerLen, by);
+      ctx.lineTo(bx, by);
+      ctx.lineTo(bx, by + dy * cornerLen);
+      ctx.stroke();
+    }
+  }
+
+  // Helper: Draw stone bridgehead abutments (intact or jagged shattered variant)
+  const drawAbutment = (sideSign: -1 | 1, shattered: boolean): void => {
+    ctx.save();
+    if (!isVert) {
+      const ax = sideSign < 0 ? cx - halfSpan - 4 : cx + halfSpan - 9;
+      const aw = 13;
+      const ay = cy - deckHalf - 4;
+      const ah = deckHalf * 2 + 8;
+      const abGrad = ctx.createLinearGradient(ax, ay, ax + aw, ay + ah);
+      abGrad.addColorStop(0, shattered ? '#7a7063' : '#9c907c');
+      abGrad.addColorStop(0.55, shattered ? '#544b41' : '#706657');
+      abGrad.addColorStop(1, '#3b342c');
+      ctx.fillStyle = abGrad;
+      ctx.beginPath();
+      if (shattered) {
+        const innerX = sideSign < 0 ? ax + aw : ax;
+        const outerX = sideSign < 0 ? ax : ax + aw;
+        ctx.moveTo(outerX, ay);
+        ctx.lineTo(innerX - sideSign * 2, ay + 4);
+        ctx.lineTo(innerX + sideSign * 3.5, ay + ah * 0.28);
+        ctx.lineTo(innerX - sideSign * 3.0, ay + ah * 0.52);
+        ctx.lineTo(innerX + sideSign * 2.5, ay + ah * 0.76);
+        ctx.lineTo(innerX - sideSign * 1.5, ay + ah - 3);
+        ctx.lineTo(outerX, ay + ah);
+        ctx.closePath();
+      } else {
+        ctx.roundRect(ax, ay, aw, ah, 3);
+      }
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(26, 20, 14, 0.78)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Masonry course joints
+      ctx.strokeStyle = 'rgba(34, 28, 22, 0.48)';
+      ctx.lineWidth = 0.85;
+      for (let m = 1; m <= 3; m++) {
+        const my = ay + (ah * m) / 4;
+        ctx.beginPath();
+        ctx.moveTo(ax + 1.5, my);
+        ctx.lineTo(ax + aw - 1.5, my);
+        ctx.stroke();
+      }
+
+      // Shattered protruding timber deck stubs jutting over water gap
+      if (shattered) {
+        const innerEdge = sideSign < 0 ? ax + aw - 1 : ax + 1;
+        const stubDir = -sideSign;
+        for (let s = -2; s <= 2; s++) {
+          const sy = cy + s * 7.5;
+          const stubLen = 6 + ((Math.abs(seed + s * 17) % 10) * 1.15);
+          ctx.fillStyle = s % 2 === 0 ? '#5c3b1e' : '#3e2714';
+          ctx.beginPath();
+          ctx.moveTo(innerEdge, sy - 2.4);
+          ctx.lineTo(innerEdge + stubDir * stubLen, sy - 1.2 + (s % 2) * 1.6);
+          ctx.lineTo(innerEdge + stubDir * (stubLen - 3), sy + 2.4);
+          ctx.lineTo(innerEdge, sy + 2.5);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    } else {
+      const ay = sideSign < 0 ? cy - halfSpan - 4 : cy + halfSpan - 9;
+      const ah = 13;
+      const ax = cx - deckHalf - 4;
+      const aw = deckHalf * 2 + 8;
+      const abGrad = ctx.createLinearGradient(ax, ay, ax + aw, ay + ah);
+      abGrad.addColorStop(0, shattered ? '#7a7063' : '#9c907c');
+      abGrad.addColorStop(0.55, shattered ? '#544b41' : '#706657');
+      abGrad.addColorStop(1, '#3b342c');
+      ctx.fillStyle = abGrad;
+      ctx.beginPath();
+      if (shattered) {
+        const innerY = sideSign < 0 ? ay + ah : ay;
+        const outerY = sideSign < 0 ? ay : ay + ah;
+        ctx.moveTo(ax, outerY);
+        ctx.lineTo(ax + 4, innerY - sideSign * 2);
+        ctx.lineTo(ax + aw * 0.28, innerY + sideSign * 3.5);
+        ctx.lineTo(ax + aw * 0.52, innerY - sideSign * 3.0);
+        ctx.lineTo(ax + aw * 0.76, innerY + sideSign * 2.5);
+        ctx.lineTo(ax + aw - 3, innerY - sideSign * 1.5);
+        ctx.lineTo(ax + aw, outerY);
+        ctx.closePath();
+      } else {
+        ctx.roundRect(ax, ay, aw, ah, 3);
+      }
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(26, 20, 14, 0.78)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      if (shattered) {
+        const innerEdge = sideSign < 0 ? ay + ah - 1 : ay + 1;
+        const stubDir = -sideSign;
+        for (let s = -2; s <= 2; s++) {
+          const sx = cx + s * 8.2;
+          const stubLen = 6 + ((Math.abs(seed + s * 23) % 9) * 1.1);
+          ctx.fillStyle = s % 2 === 0 ? '#5c3b1e' : '#3e2714';
+          ctx.beginPath();
+          ctx.moveTo(sx - 2.6, innerEdge);
+          ctx.lineTo(sx - 1.2 + (s % 2) * 1.5, innerEdge + stubDir * stubLen);
+          ctx.lineTo(sx + 2.5, innerEdge + stubDir * (stubLen - 3));
+          ctx.lineTo(sx + 2.6, innerEdge);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  };
+
+  // ==================== STATE A: DESTROYED OR REPAIRING ====================
+  if (bridge.state === 'destroyed' || bridge.state === 'repairing') {
+    const isRepairing = bridge.state === 'repairing';
+
+    // 1. Churning foaming river gap in the center proving ground passage is severed!
+    ctx.save();
+    const gapRx = isVert ? deckHalf + 4 : halfSpan - 12;
+    const gapRy = isVert ? halfSpan - 12 : deckHalf + 4;
+    const eddyGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(gapRx, gapRy));
+    eddyGrad.addColorStop(0, 'rgba(14, 52, 74, 0.56)');
+    eddyGrad.addColorStop(0.62, 'rgba(22, 78, 102, 0.34)');
+    eddyGrad.addColorStop(1, 'rgba(18, 62, 84, 0)');
+    ctx.fillStyle = eddyGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, gapRx, gapRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Swirling white-cyan river eddies & whitecap foam arcs
+    for (let e = 0; e < 3; e++) {
+      const ang = time * (2.2 + e * 0.45) * (e % 2 === 0 ? 1 : -1) + seed + e * 2.1;
+      const ex = cx + Math.cos(e * 2.2 + seed) * (isVert ? 8 : 16);
+      const ey = cy + Math.sin(e * 2.2 + seed) * (isVert ? 15 : 7);
+      const er = 8 + e * 4.5 + Math.sin(time * 3.6 + e) * 1.5;
+      ctx.strokeStyle = `rgba(218, 248, 255, ${0.46 - e * 0.09})`;
+      ctx.lineWidth = 1.6 - e * 0.25;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(ex, ey, er, ang, ang + Math.PI * 1.15);
+      ctx.stroke();
+    }
+
+    // Bobbing sunken stone rubble + drifting splintered planks in the gap
+    for (let d = 0; d < 3; d++) {
+      const bob = Math.sin(time * 3.1 + d * 2.1 + seed) * 2.6;
+      const dx = cx + (d - 1) * (isVert ? 9 : 14);
+      const dy = cy + (d % 2 === 0 ? -5 : 6) + bob;
+      ctx.save();
+      ctx.translate(dx, dy);
+      ctx.rotate(0.28 * (d - 1) + Math.sin(time * 1.9 + d) * 0.14);
+      ctx.fillStyle = d === 1 ? 'rgba(98, 90, 80, 0.72)' : 'rgba(116, 78, 42, 0.78)';
+      ctx.fillRect(-6.5, -2.1, 13, 4.2);
+      ctx.strokeStyle = 'rgba(224, 248, 255, 0.5)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.arc(0, 2.8, 6.2, 0.15, Math.PI - 0.15);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // 2. Broken stone river-bank abutments on both banks
+    drawAbutment(-1, true);
+    drawAbutment(1, true);
+
+    // 3. Collapse shockwave splash & flying splinters when `collapseFxTimer > 0`
+    if (collapseFx > 0) {
+      const tNorm = Math.max(0, Math.min(1, 1 - collapseFx / 1.6));
+      const splashA = (1 - tNorm) * 0.85;
+      ctx.save();
+      for (let ring = 0; ring < 2; ring++) {
+        const rr = 14 + tNorm * (48 + ring * 18);
+        ctx.strokeStyle = `rgba(232, 252, 255, ${splashA * (1 - ring * 0.35)})`;
+        ctx.lineWidth = 2.8 - ring * 0.9;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rr, rr * 0.62, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      for (let p = 0; p < 8; p++) {
+        const ang = (p / 8) * Math.PI * 2 + seed * 0.1;
+        const dist = 10 + tNorm * 46;
+        const px = cx + Math.cos(ang) * dist;
+        const py = cy + Math.sin(ang) * dist * 0.65 - Math.sin(tNorm * Math.PI) * 26;
+        ctx.fillStyle = p % 2 === 0 ? `rgba(148, 98, 52, ${splashA})` : `rgba(228, 246, 255, ${splashA})`;
+        ctx.fillRect(px - 2.5, py - 1.5, 5, 3);
+      }
+      ctx.restore();
+    }
+
+    // 4. Active Repairing Scaffolding + Progressive Timber Deck + Hammering Sparks
+    if (isRepairing) {
+      const isEnemyRepair = bridge.repairingSide === 'enemy';
+      const accentColor = isEnemyRepair
+        ? cb
+          ? '#ff922b'
+          : '#ff5e6c'
+        : cb
+        ? '#38bdf8'
+        : '#4ee89e';
+
+      ctx.save();
+      // Parallel lashed bamboo-timber scaffolding girders spanning the gap
+      ctx.strokeStyle = '#c89b52';
+      ctx.lineWidth = 3.0;
+      if (!isVert) {
+        const x0 = cx - halfSpan + 6;
+        const x1 = cx + halfSpan - 6;
+        for (const dy of [-deckHalf + 3, deckHalf - 3]) {
+          ctx.beginPath();
+          ctx.moveTo(x0, cy + dy);
+          ctx.lineTo(x1, cy + dy);
+          ctx.stroke();
+        }
+        // Diagonal bamboo cross-bracing
+        ctx.strokeStyle = 'rgba(218, 178, 102, 0.78)';
+        ctx.lineWidth = 1.6;
+        for (let b = 0; b < 5; b++) {
+          const sx0 = x0 + (b / 5) * (x1 - x0);
+          const sx1 = x0 + ((b + 1) / 5) * (x1 - x0);
+          ctx.beginPath();
+          ctx.moveTo(sx0, cy - deckHalf + 3);
+          ctx.lineTo(sx1, cy + deckHalf - 3);
+          ctx.moveTo(sx1, cy - deckHalf + 3);
+          ctx.lineTo(sx0, cy + deckHalf - 3);
+          ctx.stroke();
+        }
+        // Fresh golden timber planks progressively laid across span by `repairProgress`
+        const laidW = Math.max(6, (x1 - x0) * repairPct);
+        const plankGrad = ctx.createLinearGradient(x0, cy - deckHalf, x0, cy + deckHalf);
+        plankGrad.addColorStop(0, '#d8aa66');
+        plankGrad.addColorStop(0.5, '#ba8842');
+        plankGrad.addColorStop(1, '#855b26');
+        ctx.fillStyle = plankGrad;
+        ctx.fillRect(x0, cy - deckHalf + 2, laidW, deckHalf * 2 - 4);
+        ctx.strokeStyle = 'rgba(62, 38, 16, 0.55)';
+        ctx.lineWidth = 1.0;
+        const laidPlanks = Math.max(1, Math.floor(repairPct * 11));
+        for (let p = 1; p <= laidPlanks; p++) {
+          const px = x0 + (p / 11) * (x1 - x0);
+          if (px <= x0 + laidW) {
+            ctx.beginPath();
+            ctx.moveTo(px, cy - deckHalf + 2);
+            ctx.lineTo(px, cy + deckHalf - 2);
+            ctx.stroke();
+          }
+        }
+        // Bright hammering sparks at the live leading timber plank edge!
+        const sparkX = x0 + laidW;
+        ctx.globalCompositeOperation = 'lighter';
+        for (let k = 0; k < 5; k++) {
+          const sp = (time * 4.2 + k * 0.21 + seed) % 1;
+          const ang = -Math.PI * 0.85 + k * 0.42 + Math.sin(time * 9 + k) * 0.15;
+          const sx = sparkX + Math.cos(ang) * sp * 16;
+          const sy = cy + (k % 2 === 0 ? -6 : 5) + Math.sin(ang) * sp * 14 - sp * 5;
+          ctx.fillStyle = k % 2 === 0 ? `rgba(255, 244, 166, ${1 - sp})` : `rgba(255, 162, 54, ${1 - sp})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2.2 * (1 - sp * 0.5), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        const y0 = cy - halfSpan + 6;
+        const y1 = cy + halfSpan - 6;
+        for (const dx of [-deckHalf + 3, deckHalf - 3]) {
+          ctx.beginPath();
+          ctx.moveTo(cx + dx, y0);
+          ctx.lineTo(cx + dx, y1);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(218, 178, 102, 0.78)';
+        ctx.lineWidth = 1.6;
+        for (let b = 0; b < 4; b++) {
+          const sy0 = y0 + (b / 4) * (y1 - y0);
+          const sy1 = y0 + ((b + 1) / 4) * (y1 - y0);
+          ctx.beginPath();
+          ctx.moveTo(cx - deckHalf + 3, sy0);
+          ctx.lineTo(cx + deckHalf - 3, sy1);
+          ctx.moveTo(cx + deckHalf - 3, sy0);
+          ctx.lineTo(cx - deckHalf + 3, sy1);
+          ctx.stroke();
+        }
+        const laidH = Math.max(6, (y1 - y0) * repairPct);
+        const plankGrad = ctx.createLinearGradient(cx - deckHalf, y0, cx + deckHalf, y0);
+        plankGrad.addColorStop(0, '#d8aa66');
+        plankGrad.addColorStop(0.5, '#ba8842');
+        plankGrad.addColorStop(1, '#855b26');
+        ctx.fillStyle = plankGrad;
+        ctx.fillRect(cx - deckHalf + 2, y0, deckHalf * 2 - 4, laidH);
+        const sparkY = y0 + laidH;
+        ctx.globalCompositeOperation = 'lighter';
+        for (let k = 0; k < 5; k++) {
+          const sp = (time * 4.2 + k * 0.21 + seed) % 1;
+          const ang = -Math.PI * 0.8 + k * 0.4;
+          const sx = cx + Math.cos(ang) * sp * 16;
+          const sy = sparkY + Math.sin(ang) * sp * 12;
+          ctx.fillStyle = k % 2 === 0 ? `rgba(255, 244, 166, ${1 - sp})` : `rgba(255, 162, 54, ${1 - sp})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2.2 * (1 - sp * 0.5), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+
+      // Live emerald (or enemy) radial progress arc + `🔨 修桥 XX%` pill
+      const pctNum = Math.round(repairPct * 100);
+      const badgeY = cy - (isVert ? 2 : 6);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(10, 16, 14, 0.78)';
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.arc(cx, badgeY, 17, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx, badgeY, 17, -Math.PI * 0.5, -Math.PI * 0.5 + repairPct * Math.PI * 2);
+      ctx.stroke();
+
+      const label = isEnemyRepair
+        ? isEn
+          ? `🔨 Enemy ${pctNum}%`
+          : `🔨 敌修桥 ${pctNum}%`
+        : isEn
+        ? `🔨 Repair ${pctNum}%`
+        : `🔨 修桥 ${pctNum}%`;
+      ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(label).width + 12;
+      const pillY = cy + (isVert ? 22 : 19);
+      ctx.fillStyle = 'rgba(10, 22, 18, 0.9)';
+      ctx.beginPath();
+      ctx.roundRect(cx - tw * 0.5, pillY - 8.5, tw, 17, 5);
+      ctx.fill();
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.fillStyle = isEnemyRepair ? '#ffd6d9' : '#d2ffea';
+      ctx.fillText(label, cx, pillY + 0.5);
+      ctx.textBaseline = 'alphabetic';
+      ctx.restore();
+    } else {
+      // Clear pulsing `💥 断桥` tactical badge on destroyed bridge
+      const pulse = 0.72 + 0.28 * Math.sin(time * 5.8 + seed);
+      const badgeLabel = isEn ? '💥 Broken' : '💥 断桥';
+      ctx.save();
+      ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(badgeLabel).width + 14;
+      ctx.fillStyle = 'rgba(34, 10, 12, 0.9)';
+      ctx.beginPath();
+      ctx.roundRect(cx - tw * 0.5, cy - 9, tw, 18, 5.5);
+      ctx.fill();
+      ctx.strokeStyle = cb
+        ? `rgba(255, 146, 43, ${0.72 + 0.28 * pulse})`
+        : `rgba(255, 86, 96, ${0.72 + 0.28 * pulse})`;
+      ctx.lineWidth = 1.45;
+      ctx.stroke();
+      ctx.fillStyle = cb ? '#ffe5b8' : '#ffd8d8';
+      ctx.fillText(badgeLabel, cx, cy + 0.5);
+
+      // Subtle bridge name sub-label beneath badge
+      const subName = isEn ? bridge.nameEn : bridge.nameZh;
+      ctx.font = 'bold 8.5px "Microsoft YaHei", sans-serif';
+      ctx.strokeStyle = 'rgba(10, 8, 6, 0.88)';
+      ctx.lineWidth = 2.4;
+      ctx.strokeText(subName, cx, cy + 17);
+      ctx.fillStyle = 'rgba(246, 214, 164, 0.85)';
+      ctx.fillText(subName, cx, cy + 17);
+      ctx.textBaseline = 'alphabetic';
+      ctx.restore();
+    }
+
+    ctx.restore();
+    return;
+  }
+
+  // ==================== STATE B: INTACT OR DAMAGED ====================
+  const isDamaged = bridge.state === 'damaged' || hpRatio < 0.65;
+
+  if (!isVert) {
+    // --- HORIZONTAL BRIDGE ('h': West-East crossing) ---
+    const bx0 = cx - halfSpan;
+    const bx1 = cx + halfSpan;
+    const bw = bx1 - bx0;
+    const topY = cy - deckHalf;
+    const botY = cy + deckHalf;
+
+    // 1. River drop shadow & carved stone piers dipping into swirling water
+    ctx.fillStyle = 'rgba(6, 20, 28, 0.44)';
+    ctx.beginPath();
+    ctx.ellipse(cx, botY + 11 + wave * 0.5, bw * 0.45, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (const px of [bx0 + 22, cx, bx1 - 22]) {
+      const pierGrad = ctx.createLinearGradient(px - 6, botY - 2, px + 6, botY + 14);
+      pierGrad.addColorStop(0, '#6e6559');
+      pierGrad.addColorStop(0.65, '#4b443b');
+      pierGrad.addColorStop(1, '#223642');
+      ctx.fillStyle = pierGrad;
+      ctx.fillRect(px - 6, botY - 2, 12, 13);
+      ctx.fillStyle = 'rgba(14, 34, 44, 0.55)';
+      ctx.fillRect(px - 5, botY + 9, 10, 5.5);
+      // Cracked pier fissure when damaged
+      if (isDamaged) {
+        ctx.strokeStyle = 'rgba(22, 14, 10, 0.85)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(px - 2, botY);
+        ctx.lineTo(px + 1.5, botY + 5);
+        ctx.lineTo(px - 1, botY + 9);
+        ctx.stroke();
+      }
+      // White water ripple collar around stone pier base
+      ctx.strokeStyle = 'rgba(210, 246, 255, 0.52)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(px, botY + 10, 9.5 + wave * 0.4, 3.2, 0, 0, Math.PI);
+      ctx.stroke();
+    }
+
+    // 2. Sculpted stone bridgehead abutments anchored into West & East banks
+    drawAbutment(-1, false);
+    drawAbutment(1, false);
+
+    // 3. Arched timber plank deck
+    const deckGrad = ctx.createLinearGradient(bx0, topY, bx0, botY);
+    if (isDamaged) {
+      deckGrad.addColorStop(0, '#85603c');
+      deckGrad.addColorStop(0.48, '#664526');
+      deckGrad.addColorStop(1, '#412814');
+    } else {
+      deckGrad.addColorStop(0, '#b2824e');
+      deckGrad.addColorStop(0.48, '#93663a');
+      deckGrad.addColorStop(1, '#634121');
+    }
+    ctx.fillStyle = deckGrad;
+    ctx.beginPath();
+    ctx.moveTo(bx0, topY + 2);
+    ctx.quadraticCurveTo(cx, topY - 4.5, bx1, topY + 2);
+    ctx.lineTo(bx1, botY + 2);
+    ctx.quadraticCurveTo(cx, botY - 4.5, bx0, botY + 2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Individual cedar planks + iron nails + charred/splintered breach cutouts when damaged
+    const planks = 11;
+    for (let i = 1; i < planks; i++) {
+      const frac = i / planks;
+      const px = bx0 + bw * frac;
+      const archLift = Math.sin(frac * Math.PI) * 3.8;
+      if (isDamaged && (i === 4 || i === 7)) {
+        // Splintered broken plank gap showing dark river water underneath!
+        ctx.fillStyle = 'rgba(12, 42, 58, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(px - 3.5, topY + 5 - archLift);
+        ctx.lineTo(px + 4.5, topY + 7 - archLift);
+        ctx.lineTo(px + 2.5, botY - 6 - archLift);
+        ctx.lineTo(px - 4.0, botY - 9 - archLift);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#24140a';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = 'rgba(36, 22, 10, 0.56)';
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        ctx.moveTo(px, topY + 2 - archLift);
+        ctx.lineTo(px, botY + 2 - archLift);
+        ctx.stroke();
+      }
+    }
+
+    // Charred blast scorches on damaged bridge deck
+    if (isDamaged) {
+      const scorchG = ctx.createRadialGradient(cx - 8, cy - 2, 2, cx - 8, cy - 2, 24);
+      scorchG.addColorStop(0, 'rgba(18, 12, 10, 0.72)');
+      scorchG.addColorStop(0.55, 'rgba(42, 24, 14, 0.42)');
+      scorchG.addColorStop(1, 'rgba(20, 12, 8, 0)');
+      ctx.fillStyle = scorchG;
+      ctx.beginPath();
+      ctx.ellipse(cx - 8, cy - 2, 24, 13, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Worn chariot wheel tracks on intact timber deck
+      ctx.strokeStyle = 'rgba(232, 202, 152, 0.24)';
+      ctx.lineWidth = 2.2;
+      for (const dy of [-6.5, 6.5]) {
+        ctx.beginPath();
+        ctx.moveTo(bx0 + 5, cy + dy);
+        ctx.quadraticCurveTo(cx, cy + dy - 3.8, bx1 - 5, cy + dy);
+        ctx.stroke();
+      }
+    }
+
+    // 4. Red-lacquer & gilded bronze balustrades on North & South deck edges
+    for (const isTop of [true, false]) {
+      const baseY = isTop ? topY : botY;
+      for (let i = 0; i <= 4; i++) {
+        if (isDamaged && isTop && i === 2) continue; // Missing broken center post
+        const frac = i / 4;
+        const px = bx0 + 7 + (bw - 14) * frac;
+        const lift = Math.sin(frac * Math.PI) * 3.8;
+        ctx.fillStyle = '#7c1e1e';
+        ctx.fillRect(px - 1.8, baseY - 7.5 - lift, 3.6, 9);
+        ctx.fillStyle = '#f2c96c';
+        ctx.beginPath();
+        ctx.arc(px, baseY - 8 - lift, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Red-lacquer top rail + gold trim (snapped mid-span when damaged)
+      const drawRail = (xA: number, xB: number, liftA: number, liftB: number) => {
+        ctx.strokeStyle = '#681616';
+        ctx.lineWidth = 3.6;
+        ctx.beginPath();
+        ctx.moveTo(xA, baseY - 5.5 - liftA);
+        ctx.lineTo(xB, baseY - 5.5 - liftB);
+        ctx.stroke();
+        ctx.strokeStyle = '#e5bc64';
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.moveTo(xA, baseY - 6.8 - liftA);
+        ctx.lineTo(xB, baseY - 6.8 - liftB);
+        ctx.stroke();
+      };
+      if (isDamaged && isTop) {
+        drawRail(bx0 + 6, cx - 15, 0.2, 3.4);
+        drawRail(cx + 15, bx1 - 6, 3.4, 0.2);
+      } else {
+        ctx.strokeStyle = '#681616';
+        ctx.lineWidth = 3.6;
+        ctx.beginPath();
+        ctx.moveTo(bx0 + 6, baseY - 5.5);
+        ctx.quadraticCurveTo(cx, baseY - 11.2, bx1 - 6, baseY - 5.5);
+        ctx.stroke();
+        ctx.strokeStyle = '#e5bc64';
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.moveTo(bx0 + 6, baseY - 6.8);
+        ctx.quadraticCurveTo(cx, baseY - 12.5, bx1 - 6, baseY - 6.8);
+        ctx.stroke();
+      }
+    }
+
+    // 5. Small fluttering Three Kingdoms crossing pennants on bridgehead posts
+    if (!isDamaged) {
+      for (const side of [-1, 1] as const) {
+        const poleX = side < 0 ? bx0 + 8 : bx1 - 8;
+        const poleBaseY = topY - 4;
+        ctx.fillStyle = '#472c16';
+        ctx.fillRect(poleX - 1.0, poleBaseY - 18, 2.0, 18);
+        ctx.fillStyle = '#ffe082';
+        ctx.beginPath();
+        ctx.arc(poleX, poleBaseY - 18.5, 1.7, 0, Math.PI * 2);
+        ctx.fill();
+        drawFlutteringPennant(
+          ctx,
+          poleX + 0.8,
+          poleBaseY - 17,
+          13,
+          6.5,
+          1,
+          time,
+          seed + side * 3.1,
+          cb ? '#1e6aa8' : '#b82428',
+          cb ? '#38bdf8' : '#df4b32',
+          '#ffe082'
+        );
+      }
+    }
+
+    // 6. Four warm red-lacquer corner bridgehead lanterns
+    const lanternPulse = 0.72 + 0.28 * Math.sin(time * 7.2 + seed);
+    const lanternPts = [
+      { lx: bx0 + 6, ly: topY - 9, lit: true },
+      { lx: bx1 - 6, ly: topY - 9, lit: !isDamaged },
+      { lx: bx0 + 6, ly: botY - 9, lit: !isDamaged },
+      { lx: bx1 - 6, ly: botY - 9, lit: true }
+    ];
+    for (const pt of lanternPts) {
+      if (pt.lit) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const lg = ctx.createRadialGradient(pt.lx, pt.ly, 1, pt.lx, pt.ly, 9.5);
+        lg.addColorStop(0, `rgba(255, 214, 118, ${0.58 * lanternPulse})`);
+        lg.addColorStop(1, 'rgba(255, 128, 36, 0)');
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.arc(pt.lx, pt.ly, 9.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = pt.lit ? (cb ? '#ffd43b' : '#d62e2e') : '#3b3330';
+      ctx.strokeStyle = '#f5d27a';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(pt.lx, pt.ly, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else {
+    // --- VERTICAL BRIDGE ('v': North-South crossing across E-W tributary) ---
+    const by0 = cy - halfSpan;
+    const by1 = cy + halfSpan;
+    const bh = by1 - by0;
+    const leftX = cx - deckHalf;
+    const rightX = cx + deckHalf;
+
+    // 1. River shadow & flanking stone piers with water wakes
+    ctx.fillStyle = 'rgba(6, 20, 28, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(cx + 4, cy + 4, deckHalf + 8, bh * 0.44, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (const py of [by0 + 24, cy, by1 - 24]) {
+      for (const side of [-1, 1] as const) {
+        const px = side < 0 ? leftX - 5 : rightX - 1;
+        ctx.fillStyle = '#5a5248';
+        ctx.fillRect(px, py - 5, 6, 10);
+        ctx.strokeStyle = 'rgba(210, 246, 255, 0.5)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.ellipse(side < 0 ? leftX - 4 : rightX + 4, py + 3, 5.5 + wave * 0.3, 2.6, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // 2. Sculpted stone bridgehead abutments at North & South riverbanks
+    drawAbutment(-1, false);
+    drawAbutment(1, false);
+
+    // 3. Weathered timber plank deck running North-South
+    const deckGrad = ctx.createLinearGradient(leftX, by0, rightX, by0);
+    if (isDamaged) {
+      deckGrad.addColorStop(0, '#5a3b20');
+      deckGrad.addColorStop(0.5, '#7e5936');
+      deckGrad.addColorStop(1, '#492e17');
+    } else {
+      deckGrad.addColorStop(0, '#78512c');
+      deckGrad.addColorStop(0.45, '#ae7e4b');
+      deckGrad.addColorStop(1, '#684523');
+    }
+    ctx.fillStyle = deckGrad;
+    ctx.fillRect(leftX, by0 + 2, deckHalf * 2, bh - 4);
+
+    // Horizontal cedar planks across vertical span
+    const planks = 10;
+    for (let i = 1; i < planks; i++) {
+      const frac = i / planks;
+      const py = by0 + 2 + (bh - 4) * frac;
+      if (isDamaged && (i === 4 || i === 6)) {
+        ctx.fillStyle = 'rgba(12, 42, 58, 0.85)';
+        ctx.beginPath();
+        ctx.moveTo(leftX + 5, py - 3.5);
+        ctx.lineTo(rightX - 6, py - 2.0);
+        ctx.lineTo(rightX - 9, py + 4.2);
+        ctx.lineTo(leftX + 7, py + 3.0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#24140a';
+        ctx.lineWidth = 1.0;
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = 'rgba(36, 22, 10, 0.56)';
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        ctx.moveTo(leftX, py);
+        ctx.lineTo(rightX, py);
+        ctx.stroke();
+      }
+    }
+
+    if (isDamaged) {
+      const scorchG = ctx.createRadialGradient(cx + 2, cy - 4, 2, cx + 2, cy - 4, 22);
+      scorchG.addColorStop(0, 'rgba(18, 12, 10, 0.72)');
+      scorchG.addColorStop(0.6, 'rgba(42, 24, 14, 0.42)');
+      scorchG.addColorStop(1, 'rgba(20, 12, 8, 0)');
+      ctx.fillStyle = scorchG;
+      ctx.beginPath();
+      ctx.ellipse(cx + 2, cy - 4, 15, 22, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = 'rgba(232, 202, 152, 0.24)';
+      ctx.lineWidth = 2.2;
+      for (const dx of [-7, 7]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + dx, by0 + 5);
+        ctx.lineTo(cx + dx, by1 - 5);
+        ctx.stroke();
+      }
+    }
+
+    // 4. Left & Right red-lacquer + gold-capped timber balustrades
+    for (const isLeft of [true, false]) {
+      const rx = isLeft ? leftX : rightX;
+      for (let i = 0; i <= 4; i++) {
+        if (isDamaged && !isLeft && i === 2) continue;
+        const py = by0 + 7 + (bh - 14) * (i / 4);
+        ctx.fillStyle = '#7c1e1e';
+        ctx.fillRect(rx - 2.0, py - 6.5, 4.0, 8.5);
+        ctx.fillStyle = '#f2c96c';
+        ctx.beginPath();
+        ctx.arc(rx, py - 7, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#681616';
+      ctx.lineWidth = 3.4;
+      ctx.beginPath();
+      if (isDamaged && !isLeft) {
+        ctx.moveTo(rx, by0 + 6);
+        ctx.lineTo(rx, cy - 12);
+        ctx.moveTo(rx, cy + 12);
+        ctx.lineTo(rx, by1 - 6);
+      } else {
+        ctx.moveTo(rx, by0 + 6);
+        ctx.lineTo(rx, by1 - 6);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = '#e5bc64';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      if (isDamaged && !isLeft) {
+        ctx.moveTo(rx - 0.8, by0 + 6);
+        ctx.lineTo(rx - 0.8, cy - 12);
+        ctx.moveTo(rx - 0.8, cy + 12);
+        ctx.lineTo(rx - 0.8, by1 - 6);
+      } else {
+        ctx.moveTo(rx - 0.8, by0 + 6);
+        ctx.lineTo(rx - 0.8, by1 - 6);
+      }
+      ctx.stroke();
+    }
+
+    // 5. Small crossing pennants at North abutment
+    if (!isDamaged) {
+      for (const side of [-1, 1] as const) {
+        const poleX = side < 0 ? leftX + 2 : rightX - 2;
+        const poleBaseY = by0 + 6;
+        ctx.fillStyle = '#472c16';
+        ctx.fillRect(poleX - 1.0, poleBaseY - 18, 2.0, 18);
+        ctx.fillStyle = '#ffe082';
+        ctx.beginPath();
+        ctx.arc(poleX, poleBaseY - 18.5, 1.7, 0, Math.PI * 2);
+        ctx.fill();
+        drawFlutteringPennant(
+          ctx,
+          poleX + 0.8,
+          poleBaseY - 17,
+          12,
+          6,
+          1,
+          time,
+          seed + side * 2.7,
+          cb ? '#1e6aa8' : '#b82428',
+          cb ? '#38bdf8' : '#df4b32',
+          '#ffe082'
+        );
+      }
+    }
+
+    // 6. Corner bridgehead lanterns
+    const lanternPulse = 0.72 + 0.28 * Math.sin(time * 7.2 + seed);
+    const lanternPts = [
+      { lx: leftX, ly: by0 + 3, lit: true },
+      { lx: rightX, ly: by0 + 3, lit: !isDamaged },
+      { lx: leftX, ly: by1 - 3, lit: !isDamaged },
+      { lx: rightX, ly: by1 - 3, lit: true }
+    ];
+    for (const pt of lanternPts) {
+      if (pt.lit) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const lg = ctx.createRadialGradient(pt.lx, pt.ly, 1, pt.lx, pt.ly, 9);
+        lg.addColorStop(0, `rgba(255, 214, 118, ${0.56 * lanternPulse})`);
+        lg.addColorStop(1, 'rgba(255, 128, 36, 0)');
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.arc(pt.lx, pt.ly, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = pt.lit ? (cb ? '#ffd43b' : '#d62e2e') : '#3b3330';
+      ctx.strokeStyle = '#f5d27a';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(pt.lx, pt.ly, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // Rising dark smoke wisps + drifting embers when damaged!
+  if (isDamaged) {
+    ctx.save();
+    for (let s = 0; s < 3; s++) {
+      const sp = (time * 0.55 + s * 0.33 + seed * 0.01) % 1;
+      const sx = cx + Math.sin(time * 2.1 + s * 2.4 + seed) * 14 + (s - 1) * 12;
+      const sy = cy - 4 - sp * 34;
+      const sr = 5.5 + sp * 9.5;
+      const sa = Math.sin(sp * Math.PI) * 0.48;
+      const sg = ctx.createRadialGradient(sx, sy, 1, sx, sy, sr);
+      sg.addColorStop(0, `rgba(34, 30, 28, ${sa})`);
+      sg.addColorStop(0.6, `rgba(58, 50, 46, ${sa * 0.52})`);
+      sg.addColorStop(1, 'rgba(40, 36, 34, 0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'lighter';
+    for (let em = 0; em < 2; em++) {
+      const ep = (time * 1.15 + em * 0.47 + seed * 0.03) % 1;
+      const ex = cx + Math.cos(time * 4.5 + em * 3.1) * 15;
+      const ey = cy - 2 - ep * 28;
+      ctx.fillStyle = `rgba(255, 162, 54, ${Math.sin(ep * Math.PI) * 0.85})`;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Structural impact flash overlay when taking damage
+  if (hitFlash > 0.02) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = `rgba(255, 224, 152, ${hitFlash * 0.42})`;
+    const fw = isVert ? deckHalf * 2 + 4 : halfSpan * 2;
+    const fh = isVert ? halfSpan * 2 : deckHalf * 2 + 4;
+    ctx.beginPath();
+    ctx.roundRect(cx - fw * 0.5, cy - fh * 0.5, fw, fh, 5);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Live HP Bar (shown whenever damaged or selected)
+  if (hpRatio < 0.995 || isSelected) {
+    const barW = 54;
+    const barH = 5.5;
+    const barX = cx - barW * 0.5;
+    const barY = cy - (isVert ? halfSpan + 11 : deckHalf + 18);
+    ctx.fillStyle = 'rgba(10, 8, 6, 0.86)';
+    ctx.beginPath();
+    ctx.roundRect(barX - 1, barY - 1, barW + 2, barH + 2, 2.5);
+    ctx.fill();
+    ctx.fillStyle =
+      hpRatio > 0.65
+        ? cb
+          ? '#38bdf8'
+          : '#56e38f'
+        : hpRatio > 0.32
+        ? '#f6b73c'
+        : cb
+        ? '#ff922b'
+        : '#ff4b55';
+    ctx.fillRect(barX, barY, barW * hpRatio, barH);
+    ctx.strokeStyle = 'rgba(246, 212, 134, 0.62)';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(barX - 0.5, barY - 0.5, barW + 1, barH + 1);
+  }
+
+  // Subtle historical bridge nameplate plaque
+  const bridgeLabel = isEn ? bridge.nameEn : bridge.nameZh;
+  const tagY = cy + (isVert ? halfSpan + 11 : deckHalf + 16);
+  ctx.save();
+  ctx.font = 'bold 9px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(bridgeLabel).width + 10;
+  ctx.fillStyle = isDamaged ? 'rgba(42, 16, 12, 0.84)' : 'rgba(16, 12, 9, 0.72)';
+  ctx.beginPath();
+  ctx.roundRect(cx - tw * 0.5, tagY - 6.5, tw, 13, 4);
+  ctx.fill();
+  ctx.strokeStyle = isDamaged ? 'rgba(255, 148, 72, 0.72)' : 'rgba(240, 206, 132, 0.44)';
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+  ctx.fillStyle = isDamaged ? '#ffd7a6' : '#f6e4ba';
+  ctx.fillText(bridgeLabel, cx, tagY + 0.4);
+  ctx.textBaseline = 'alphabetic';
+  ctx.restore();
+
+  ctx.restore();
+}
+
+/**
+ * Renders an articulated Ancient Chinese Flying War Kite (`天工火鸢` player / `敌营火鸢` enemy):
+ * - Grounded elevated altitude shadow `altitude` px (`52px` default) beneath the soaring airframe
+ * - Articulated flapping bamboo-and-silk war wings (depth-layered far & near wings)
+ * - Swinging glowing Kongming fire-lantern (`孔明火灯`) + slung incendiary fire-bombs + trailing sparks
+ * - Cleanly mirrored left (`facing = -1`) & right (`facing = +1`) with selection tether & HP bar
+ */
+export function drawSkyKiteSprite(
+  ctx: CanvasRenderingContext2D,
+  unit: AllyUnit | EnemyInstance,
+  side: 'player' | 'enemy',
+  time: number,
+  options?: SkyKiteRenderOptions
+): void {
+  const isPlayer = side === 'player';
+  const cb = options?.colorblindMode ?? activeColorblindMode;
+  const drawShadow = options?.drawShadow !== false;
+  const drawBody = options?.drawBody !== false;
+  const isSelected = Boolean(options?.isSelected);
+
+  const altitude = typeof unit.altitude === 'number' && unit.altitude > 0 ? unit.altitude : 52;
+  const footY = unit.y + 18;
+  const cmdTargetX = isPlayer ? (unit as AllyUnit).cmdTargetX : (unit as EnemyInstance).patrolTargetX;
+  const explicitFacing = options?.facing ?? (unit as { facing?: 1 | -1 }).facing;
+  const facing = resolveUnitFacing(
+    unit.uid + (isPlayer ? 920000 : 1840000),
+    unit.x,
+    time,
+    explicitFacing,
+    cmdTargetX,
+    isPlayer ? 1 : -1
+  );
+
+  // Smooth soaring thermal hover & articulated wing-beat phase
+  const flapSpeed = 5.4 + ((unit.uid % 5) * 0.22);
+  const flapPhase = time * flapSpeed + unit.uid * 1.37;
+  const wingBeat = Math.sin(flapPhase);
+  const hoverBob = Math.sin(time * 2.8 + unit.uid * 0.91) * 3.8 - wingBeat * 1.4;
+  const airY = footY - altitude + hoverBob;
+
+  // Bomb-drop recoil pitch when attacking (`attackAnim > 0`)
+  const atkAnim = Math.max(0, Math.min(1, unit.attackAnim ?? 0));
+  const dropFlare = atkAnim > 0.05 ? Math.sin(atkAnim * Math.PI) : 0;
+  const pitchRad = (wingBeat * 0.06 - dropFlare * 0.14);
+
+  // ==================== 1. GROUNDED ELEVATED ALTITUDE SHADOW & SELECTION RING ====================
+  if (drawShadow) {
+    ctx.save();
+    const shadowScale = 1.0 - (hoverBob / 56) * 0.14;
+    const sRx = (24 + wingBeat * 2.5) * shadowScale;
+    const sRy = 7.8 * shadowScale;
+
+    // Soft translucent hawk-kite wing shadow projected onto ground/water `altitude` px below
+    ctx.save();
+    ctx.translate(unit.x, footY);
+    ctx.scale(facing, 1);
+    const shGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, sRx * 1.15);
+    shGrad.addColorStop(0, 'rgba(6, 12, 16, 0.34)');
+    shGrad.addColorStop(0.65, 'rgba(6, 12, 16, 0.18)');
+    shGrad.addColorStop(1, 'rgba(6, 12, 16, 0)');
+    ctx.fillStyle = shGrad;
+    ctx.beginPath();
+    ctx.moveTo(sRx * 0.85, 0);
+    ctx.quadraticCurveTo(sRx * 0.15, -sRy * 1.45, -sRx * 0.72, -sRy * 0.45);
+    ctx.lineTo(-sRx * 0.95, 0);
+    ctx.lineTo(-sRx * 0.72, sRy * 0.45);
+    ctx.quadraticCurveTo(sRx * 0.15, sRy * 1.45, sRx * 0.85, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Ground RTS selection ring + subtle vertical altitude sightline when selected
+    if (isSelected) {
+      drawUnifiedSelectionRing(ctx, unit.x, footY, 27, 9.8, time, unit.uid);
+      if (isPlayer) {
+        drawUnitOrderMicroCue(ctx, unit.x, footY, (unit as AllyUnit).cmdMode, time, unit.uid, false);
+      }
+      ctx.save();
+      ctx.strokeStyle = cb ? 'rgba(56, 189, 248, 0.42)' : 'rgba(92, 232, 255, 0.42)';
+      ctx.lineWidth = 1.15;
+      ctx.setLineDash([3.5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(unit.x, footY - 4);
+      ctx.lineTo(unit.x, airY + 14);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  if (!drawBody) return;
+
+  // ==================== 2. ELEVATED SOARING WAR KITE AIRFRAME ====================
+  // Palette tokens
+  const wingBase = isPlayer
+    ? cb
+      ? '#165a8a'
+      : '#166b52'
+    : cb
+    ? '#4a2614'
+    : '#2a131b';
+  const wingMid = isPlayer
+    ? cb
+      ? '#2b95d6'
+      : '#28a97e'
+    : cb
+    ? '#b85016'
+    : '#7c1724';
+  const wingHighlight = isPlayer
+    ? cb
+      ? '#7dd3fc'
+      : '#8cf0c8'
+    : cb
+    ? '#ff922b'
+    : '#d62c3a';
+  const ribGold = isPlayer ? '#f2cc6c' : cb ? '#ffb86c' : '#8e8494';
+  const sparDark = isPlayer ? '#5c3c1b' : '#261e26';
+  const lanternCore = isPlayer ? '#fff6c8' : cb ? '#ffe599' : '#ffd2b8';
+  const lanternOuter = isPlayer ? '#ffae38' : cb ? '#ff7b24' : '#ff2e3b';
+
+  ctx.save();
+  ctx.translate(unit.x, airY);
+
+  // Subtle trailing slipstream sparks & smoke wisps in world-aligned tail wake
+  ctx.save();
+  for (let i = 0; i < 4; i++) {
+    const sp = (time * 2.2 + i * 0.25 + unit.uid * 0.19) % 1;
+    const sx = -facing * (16 + sp * 36);
+    const sy = 5 + Math.sin(time * 8 + i * 2.1 + unit.uid) * 4.5 + sp * 5;
+    const sa = Math.sin(sp * Math.PI) * (isPlayer ? 0.82 : 0.78);
+    if (!isPlayer && i % 2 === 1) {
+      ctx.fillStyle = `rgba(38, 28, 32, ${sa * 0.45})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3.2 + sp * 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = isPlayer
+        ? `rgba(255, 206, 98, ${sa})`
+        : cb
+        ? `rgba(255, 148, 48, ${sa})`
+        : `rgba(255, 82, 68, ${sa})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.0 * (1 - sp * 0.45), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
+  ctx.restore();
+
+  // Mirror entire kite airframe cleanly by `facing` (`+X` = forward nose, `-X` = tail!)
+  ctx.save();
+  ctx.scale(facing, 1);
+  ctx.rotate(pitchRad);
+
+  // 2a. FAR ARTICULATED SILK WAR WING (depth-layered behind fuselage, slightly shaded)
+  const farTipY = -20 - wingBeat * 9.5;
+  const farTipX = -3 - wingBeat * 3.5;
+  ctx.save();
+  const farGrad = ctx.createLinearGradient(12, -2, farTipX - 10, farTipY);
+  farGrad.addColorStop(0, wingBase);
+  farGrad.addColorStop(0.65, wingMid);
+  farGrad.addColorStop(1, wingHighlight);
+  ctx.fillStyle = farGrad;
+  ctx.globalAlpha = 0.88;
+  ctx.beginPath();
+  ctx.moveTo(14, -2);
+  ctx.quadraticCurveTo(8, farTipY * 0.55 - 3, farTipX + 2, farTipY);
+  ctx.lineTo(farTipX - 14, farTipY + 5);
+  ctx.quadraticCurveTo(-8, farTipY * 0.45 + 4, -12, -1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Far wing bamboo structural spars
+  ctx.strokeStyle = sparDark;
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(10, -2);
+  ctx.lineTo(farTipX + 1, farTipY);
+  ctx.moveTo(2, -1.5);
+  ctx.lineTo(farTipX - 6, farTipY + 2.5);
+  ctx.moveTo(-6, -1);
+  ctx.lineTo(farTipX - 13, farTipY + 5);
+  ctx.stroke();
+  ctx.restore();
+
+  // 2b. TWIN FLUTTERING SILK TAIL STREAMERS (`锦缎尾带`)
+  for (const sIdx of [0, 1]) {
+    const syBase = sIdx === 0 ? -2.2 : 2.2;
+    const wave1 = Math.sin(time * 11 + unit.uid + sIdx * 1.8) * 3.8;
+    const wave2 = Math.sin(time * 11 + unit.uid + sIdx * 1.8 - 1.3) * 5.6;
+    ctx.strokeStyle = sIdx === 0 ? wingHighlight : ribGold;
+    ctx.lineWidth = sIdx === 0 ? 2.1 : 1.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-17, syBase);
+    ctx.quadraticCurveTo(-27, syBase + wave1, -38, syBase + wave2);
+    ctx.stroke();
+  }
+
+  // 2c. SWINGING KONGMING FIRE-LANTERN (`孔明火灯`) SUSPENDED ON BRONZE CHAINS
+  const lanternSwing = Math.sin(time * 4.4 + unit.uid) * 2.2 - 2.5;
+  const lx = -1 + lanternSwing * 0.45;
+  const ly = 13.5;
+
+  // Additive warm/crimson lantern bloom halo (zero ctx.filter!)
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const glowR = 16 + Math.sin(time * 13 + unit.uid) * 2.2 + dropFlare * 7;
+  const lg = ctx.createRadialGradient(lx, ly, 1.5, lx, ly, glowR);
+  lg.addColorStop(0, isPlayer ? 'rgba(255, 248, 198, 0.85)' : 'rgba(255, 212, 168, 0.82)');
+  lg.addColorStop(0.45, isPlayer ? 'rgba(255, 168, 52, 0.48)' : 'rgba(255, 58, 52, 0.54)');
+  lg.addColorStop(1, 'rgba(255, 60, 20, 0)');
+  ctx.fillStyle = lg;
+  ctx.beginPath();
+  ctx.arc(lx, ly, glowR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Twin bronze suspension chains
+  ctx.strokeStyle = ribGold;
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(-4, 3);
+  ctx.lineTo(lx - 2.5, ly - 4.5);
+  ctx.moveTo(4, 3);
+  ctx.lineTo(lx + 2.5, ly - 4.5);
+  ctx.stroke();
+
+  // Sculpted paper-and-bronze Kongming lantern cylinder
+  const lBodyGrad = ctx.createRadialGradient(lx, ly, 1, lx, ly, 6.5);
+  lBodyGrad.addColorStop(0, lanternCore);
+  lBodyGrad.addColorStop(0.65, lanternOuter);
+  lBodyGrad.addColorStop(1, isPlayer ? '#b84c14' : '#7a0a16');
+  ctx.fillStyle = lBodyGrad;
+  ctx.beginPath();
+  ctx.roundRect(lx - 4.4, ly - 5.2, 8.8, 10.4, 3.2);
+  ctx.fill();
+  ctx.strokeStyle = ribGold;
+  ctx.lineWidth = 1.0;
+  ctx.stroke();
+  // Top & bottom lantern rim caps
+  ctx.fillStyle = sparDark;
+  ctx.fillRect(lx - 3.6, ly - 6.0, 7.2, 1.5);
+  ctx.fillRect(lx - 3.2, ly + 4.7, 6.4, 1.5);
+
+  // 2d. SLUNG INCENDIARY FIRE-BOMBS (`火药霹雳弹`) UNDER FUSELAGE
+  for (const bx of [-9.5, 7.5]) {
+    const by = 6.2 + (dropFlare > 0.2 ? dropFlare * 2.5 : 0);
+    // Rope sling
+    ctx.strokeStyle = '#c89b52';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(bx, 1.5);
+    ctx.lineTo(bx, by - 3.0);
+    ctx.stroke();
+    // Cast-iron fire-bomb sphere
+    ctx.fillStyle = '#242024';
+    ctx.beginPath();
+    ctx.arc(bx, by, 3.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = isPlayer ? '#e8bc58' : '#c93838';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+    // Sizzling fuse spark
+    const fuseGlow = 0.65 + 0.35 * Math.sin(time * 22 + bx + unit.uid);
+    ctx.fillStyle = `rgba(255, 224, 102, ${fuseGlow})`;
+    ctx.beginPath();
+    ctx.arc(bx - 2.6, by - 2.6, 1.6 + dropFlare * 1.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 2e. LACQUERED BAMBOO / IRON HAWK FUSELAGE & SWALLOWTAIL RUDDER
+  // Swept swallowtail rudder feathers
+  ctx.fillStyle = wingBase;
+  ctx.beginPath();
+  ctx.moveTo(-12, 0);
+  ctx.lineTo(-24, -6.5);
+  ctx.lineTo(-19, 0);
+  ctx.lineTo(-24, 6.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = ribGold;
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+
+  // Main wooden-ribbed war kite fuselage body
+  const hullGrad = ctx.createLinearGradient(-15, -4, 21, 4);
+  hullGrad.addColorStop(0, sparDark);
+  hullGrad.addColorStop(0.55, isPlayer ? '#8a5d2c' : '#3a242c');
+  hullGrad.addColorStop(1, ribGold);
+  ctx.fillStyle = hullGrad;
+  ctx.beginPath();
+  ctx.moveTo(22, -0.5); // Carved hawk-beak gilded prow
+  ctx.quadraticCurveTo(14, -5.2, -13, -3.6);
+  ctx.lineTo(-17, 0);
+  ctx.lineTo(-13, 3.8);
+  ctx.quadraticCurveTo(14, 5.0, 22, -0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#18100c';
+  ctx.lineWidth = 1.05;
+  ctx.stroke();
+
+  // Fierce painted hawk eye / bronze emblem on prow
+  ctx.fillStyle = isPlayer ? '#fff2a8' : '#ff464e';
+  ctx.beginPath();
+  ctx.arc(14.5, -1.2, 1.75, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 2f. NEAR ARTICULATED SILK WAR WING (foreground hero wing with full bamboo-ribbed feather scallops!)
+  const nearTipY = 17 + wingBeat * 11.5;
+  const nearTipX = -5 - wingBeat * 3.2;
+  const nearGrad = ctx.createLinearGradient(14, -1, nearTipX - 10, nearTipY);
+  nearGrad.addColorStop(0, wingHighlight);
+  nearGrad.addColorStop(0.45, wingMid);
+  nearGrad.addColorStop(1, wingBase);
+  ctx.fillStyle = nearGrad;
+  ctx.beginPath();
+  ctx.moveTo(15, 0.5);
+  ctx.quadraticCurveTo(10, nearTipY * 0.5 + 3, nearTipX + 4, nearTipY);
+  // Scalloped serrated hawk-wing trailing edge
+  ctx.lineTo(nearTipX - 4, nearTipY - 2.2);
+  ctx.lineTo(nearTipX - 10, nearTipY + 1.5);
+  ctx.lineTo(nearTipX - 16, nearTipY - 3.8);
+  ctx.quadraticCurveTo(-8, nearTipY * 0.4, -12, 1.5);
+  ctx.closePath();
+  ctx.fill();
+
+  // Gilded / iron leading-edge spar & radiating bamboo wing ribs
+  ctx.strokeStyle = ribGold;
+  ctx.lineWidth = 1.65;
+  ctx.beginPath();
+  ctx.moveTo(15, 0.5);
+  ctx.quadraticCurveTo(10, nearTipY * 0.5 + 3, nearTipX + 4, nearTipY);
+  ctx.stroke();
+
+  ctx.strokeStyle = sparDark;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(8, 1);
+  ctx.lineTo(nearTipX - 3, nearTipY - 2);
+  ctx.moveTo(1, 1);
+  ctx.lineTo(nearTipX - 10, nearTipY + 0.8);
+  ctx.moveTo(-6, 1.2);
+  ctx.lineTo(nearTipX - 15, nearTipY - 3.5);
+  ctx.stroke();
+
+  // Decorative silk medallion / war crest painted on near wing
+  ctx.strokeStyle = isPlayer ? 'rgba(255, 240, 178, 0.72)' : 'rgba(255, 114, 96, 0.68)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.arc(0, nearTipY * 0.42, 3.6, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Hit flash silhouette pulse
+  if (unit.hitFlash > 0.02) {
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = `rgba(255, 248, 224, ${Math.min(0.75, unit.hitFlash * 0.85)})`;
+    ctx.beginPath();
+    ctx.ellipse(2, 0, 22, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore(); // end facing + pitch transform
+
+  // Crisp elevated tactical corner ticks when selected
+  if (isSelected) {
+    ctx.save();
+    ctx.strokeStyle = cb ? '#7dd3fc' : '#8ef6ff';
+    ctx.lineWidth = 1.5;
+    const rx = 26;
+    const ry = 18;
+    for (const [sx, sy] of [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1]
+    ] as const) {
+      ctx.beginPath();
+      ctx.moveTo(sx * (rx - 6), sy * ry);
+      ctx.lineTo(sx * rx, sy * ry);
+      ctx.lineTo(sx * rx, sy * (ry - 5));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Crisp HP Bar floating cleanly above the soaring kite
+  if (unit.hp < unit.maxHp) {
+    const barW = 36;
+    const barH = 4.5;
+    const barX = -barW * 0.5;
+    const barY = -30;
+    const ratio = Math.max(0, Math.min(1, unit.hp / Math.max(1, unit.maxHp)));
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.84)';
+    ctx.fillRect(barX - 0.5, barY - 0.5, barW + 1, barH + 1);
+    ctx.fillStyle = isPlayer
+      ? cb
+        ? '#38bdf8'
+        : '#5ce8ff'
+      : cb
+      ? '#ff922b'
+      : '#ff525e';
+    ctx.fillRect(barX, barY, barW * ratio, barH);
+  }
+
+  // Subtle aerial role badge (`🦅`) on healthy full-HP player kites when selected or enemy kites for instant clarity
+  if (isSelected || !isPlayer) {
+    const tagY = unit.hp < unit.maxHp ? -38 : -30;
+    ctx.font = 'bold 9px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const badgeText = isPlayer ? '🦅 火鸢' : '🦅 敌鸢';
+    const bw = ctx.measureText(badgeText).width + 8;
+    ctx.fillStyle = isPlayer ? 'rgba(8, 34, 42, 0.82)' : 'rgba(42, 10, 14, 0.84)';
+    ctx.beginPath();
+    ctx.roundRect(-bw * 0.5, tagY - 6, bw, 12, 4);
+    ctx.fill();
+    ctx.strokeStyle = isPlayer ? (cb ? '#38bdf8' : '#5ce8ff') : cb ? '#ff922b' : '#ff6b6b';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+    ctx.fillStyle = isPlayer ? '#d2f8ff' : '#ffd8d6';
+    ctx.fillText(badgeText, 0, tagY + 0.4);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  // Enemy status pips (fire/water/lightning/armorBreak) cleanly above enemy sky-kite
+  if (!isPlayer) {
+    const e = unit as EnemyInstance;
+    const activeStatuses: Array<{ color: string }> = [];
+    if (e.statuses?.fire > 0) activeStatuses.push({ color: '#ff7b29' });
+    if (e.statuses?.water > 0) activeStatuses.push({ color: '#45c8ff' });
+    if (e.statuses?.lightning > 0) activeStatuses.push({ color: '#b87dff' });
+    if (e.statuses?.armorBreak > 0) activeStatuses.push({ color: '#ffd166' });
+    if (activeStatuses.length > 0) {
+      const startX = -((activeStatuses.length - 1) * 7) * 0.5;
+      activeStatuses.forEach((st, idx) => {
+        ctx.fillStyle = st.color;
+        ctx.strokeStyle = '#140c08';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.arc(startX + idx * 7, -23, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+    }
+  }
 
   ctx.restore();
 }

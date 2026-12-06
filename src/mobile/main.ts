@@ -15,10 +15,28 @@ import { MobileHudManager } from './hud';
 
 assets.preloadAll();
 
-// Register offline PWA Service Worker safely in production
+// Register offline PWA Service Worker safely in production with automatic v3.6.0 stale-cache upgrade
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  const SW_RELOAD_TAG = 'v3.6.0';
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return;
+    try {
+      if (sessionStorage.getItem('sanguo_sw_reloaded') !== SW_RELOAD_TAG) {
+        sessionStorage.setItem('sanguo_sw_reloaded', SW_RELOAD_TAG);
+        window.location.reload();
+      }
+    } catch {
+      // Ignore restricted storage contexts
+    }
+  });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => undefined);
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => {
+        reg.update().catch(() => undefined);
+      })
+      .catch(() => undefined);
   });
 }
 
@@ -362,7 +380,7 @@ window.addEventListener('pointercancel', () => {
   elDragGhost.classList.remove('void-blocked');
 });
 
-// ==================== Battlefield 2D Touch Pan + Two-Finger Pinch Zoom (0.22x..4.00x) + Swipe-to-Sweep ====================
+// ==================== Battlefield 2D Touch Pan + Two-Finger Pinch Zoom (82%~145% / 100%~145%) + Swipe-to-Sweep ====================
 const activeCanvasPointers = new Map<number, { clientX: number; clientY: number }>();
 
 let pinchState: {
@@ -774,11 +792,12 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
   if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
-    const classByDigit: Record<string, 'cavalry' | 'infantry' | 'ranged' | 'heroes'> = {
+    const classByDigit: Record<string, 'cavalry' | 'infantry' | 'ranged' | 'heroes' | 'flying'> = {
       Digit1: 'cavalry',
       Digit2: 'infantry',
       Digit3: 'ranged',
-      Digit4: 'heroes'
+      Digit4: 'heroes',
+      Digit5: 'flying'
     };
     const cls = classByDigit[ev.code];
     if (cls) {

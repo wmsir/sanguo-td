@@ -1,5 +1,5 @@
 import { AssetKey, assets } from './assets';
-import { drawMountedAttackOverlay } from './animatedUnits';
+import { drawMountedAttackOverlay, getAssetNativeFacing } from './animatedUnits';
 
 export type CavalryTheme =
   | 'ally_cavalry'
@@ -1719,8 +1719,11 @@ function drawCompositeRider(
   const riderScaleY = 1 - Math.sin(cycle) * 0.018 * amp;
   ctx.scale(riderScaleX, riderScaleY);
 
+  // Flip any native-LEFT rider PNG horizontally inside horse-local `+X = forward` space using canonical `ASSET_NATIVE_FACING`
+  const riderNativeFacing = getAssetNativeFacing(assetKey);
+
   if (theme === 'ally_cavalry' || theme === 'royal_cavalry') {
-    // ally_cavalry.png natively faces RIGHT (+1), matching horse-local +x
+    if (riderNativeFacing === -1) ctx.scale(-1, 1);
     const drawW = theme === 'royal_cavalry' ? 108 : 104;
     const drawH = (drawW * cutout.height) / cutout.width; // ~69.5
     const anchorX = drawW * 0.475;
@@ -1745,10 +1748,8 @@ function drawCompositeRider(
       ctx.restore();
     }
   } else if (theme === 'enemy_cavalry') {
-    // enemy_cavalry.png natively faces LEFT (-1).
-    // Since the caller already scaled by `facing` (-1 for enemy), horse-local +x points LEFT!
-    // Flipping X by -1 inside here restores native left-facing image orientation so rider looks forward!
-    ctx.scale(-1, 1);
+    // enemy_cavalry.png natively faces LEFT (-1): `riderNativeFacing === -1` flips into horse-local +X forward!
+    if (riderNativeFacing === -1) ctx.scale(-1, 1);
     const drawW = 98;
     const drawH = (drawW * cutout.height) / cutout.width; // ~79.7
     const anchorX = drawW * 0.58;
@@ -1756,6 +1757,7 @@ function drawCompositeRider(
     ctx.drawImage(cutout, -anchorX, -anchorY, drawW, drawH);
   } else if (theme === 'chitu_mount') {
     // chitu_mount: hero_lubu.png (276x280) natively faces RIGHT (+1)
+    if (riderNativeFacing === -1) ctx.scale(-1, 1);
     const drawW = 86;
     const drawH = (drawW * cutout.height) / cutout.width; // ~87.2
     const anchorX = drawW * 0.48;
@@ -1779,7 +1781,8 @@ function drawCompositeRider(
     ctx.restore();
   } else {
     // zhaoyun_mount: hero_zhaoyun.png natively faces RIGHT (+1)
-    // If Zhao Yun ever retreats left (facing === -1), horse-local +x already points left, so native draw faces travel dir!
+    // When Zhao Yun attacks or charges left (`facing === -1`), outer `ctx.scale(facing * scale, scale)` mirrors horse + rider + spear LEFT!
+    if (riderNativeFacing === -1) ctx.scale(-1, 1);
     const drawW = 84;
     const drawH = (drawW * cutout.height) / cutout.width; // ~72.3
     const anchorX = drawW * 0.445;

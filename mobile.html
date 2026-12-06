@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v3.5 — 擒王拓土双基地争霸、全模式鼠键触控指路、实景山海古战场与24首每关专属魂斗罗风燃曲。"
+      content="烽火三国：阵防奇谋 手游触控版 v3.6 — 16×28史诗山海大桥攻防、天工火鸢空战、非对称天命任务与三国外交合纵连横。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -152,6 +152,9 @@
               </div>
               <span id="dev-era-goal" class="dev-era-goal">已开垦 0/3 · 主营 T1/T2</span>
             </div>
+            <button id="btn-open-diplomacy" class="dev-diplomacy-btn hidden" type="button" title="查看三方天命进度与外交互动（赠粮/停战/结盟）">
+              📜天命·外交
+            </button>
             <button id="btn-dev-reclaim" class="dev-reclaim-btn hidden" type="button">
               🌱 开荒
             </button>
@@ -159,7 +162,7 @@
               ⬆ 晋升
             </button>
           </div>
-          <div id="dev-espionage-row" class="dev-espionage-row hidden" role="group" aria-label="三国双侦察与军犬防谍">
+          <div id="dev-espionage-row" class="dev-espionage-row hidden" role="group" aria-label="三国双侦察、军犬反侦察与天工火鸢">
             <button id="btn-dev-scout-cav" class="dev-esp-btn cav" type="button" title="轻骑斥候：高速大视野绕开军犬，易受疑兵假营欺骗">
               🐎斥候
             </button>
@@ -168,6 +171,9 @@
             </button>
             <button id="btn-dev-hound" class="dev-esp-btn hound" type="button" title="营哨军犬：嗅探并擒获潜入我营的敌方细作（上限3只，需先建行军兵营）">
               🐕军犬
+            </button>
+            <button id="btn-recruit-sky-kite" class="dev-esp-btn sky-kite" type="button" title="天工火鸢：飞越深水断桥绝壁轰炸建筑桥梁（上限3架，需行军兵营+铁匠工坊）">
+              🔒火鸢
             </button>
           </div>
         </div>
@@ -426,7 +432,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Achievements + Armory + Codex + Settings + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v3.5</span>
+              <span class="mobile-badge">📱 手游 v3.6</span>
               <h1 class="title-logo" data-i18n="app.title">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -490,13 +496,17 @@
           </div>
 
           <div id="lobby-panel-maps" class="lobby-panel hidden">
-            <!-- v3.1 Development Mode Procedural Non-Rectangular Historical War Map Selector -->
+            <!-- v3.1 Development Mode Procedural Non-Rectangular Historical War Map + v3.6 Mandate Selector -->
             <div id="dev-map-picker" class="dev-map-picker hidden">
               <div class="dev-map-picker-head">
                 <span class="dmp-label">🗺 <span data-i18n="lobby.devMapLabel">历史作战地形</span></span>
                 <span class="dmp-hint" data-i18n="lobby.devMapRandom">每局随机地形</span>
               </div>
               <div id="dev-map-chips" class="dev-map-chips" role="radiogroup" aria-label="发展模式历史古战场"></div>
+              <div id="dev-mandate-picker" class="dev-mandate-picker">
+                <span id="dev-mandate-label" class="dmp-mandate-label">📜天命</span>
+                <div id="dev-mandate-chips" class="dev-mandate-chips" role="radiogroup" aria-label="本局天命任务偏好"></div>
+              </div>
             </div>
             <div id="title-map-strip" class="map-theme-strip visual-maps" role="radiogroup" aria-label="河山地图主题"></div>
             <div id="title-terrain-tip" class="terrain-counter-tip">
@@ -846,7 +856,7 @@
               <div id="settings-about-card" class="settings-about-card">
                 <div class="about-top">
                   <strong data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</strong>
-                  <span class="about-ver-pill">v3.5.0 · Gold Master</span>
+                  <span class="about-ver-pill">v3.6.0 · Gold Master</span>
                 </div>
                 <div class="about-meta" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</div>
                 <div class="about-meta" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</div>
@@ -991,6 +1001,24 @@
           <div class="troop-cfg-foot">
             <button id="btn-troop-reset" class="btn-secondary troop-foot-btn" type="button">↺ 恢复默认</button>
             <button id="btn-troop-done" class="btn-gold troop-foot-btn" type="button">✅ 完成</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- v3.6 Asymmetric Mandates & 3-Faction Diplomacy Modal (#modal-diplomacy) -->
+      <div id="modal-diplomacy" class="modal hidden" role="dialog" aria-modal="true" aria-label="天命密诏与三国外交结盟">
+        <div class="modal-card dip-modal-card">
+          <div class="modal-head dip-modal-head">
+            <h2 id="dip-modal-title">📜 天命密诏 · 三国外交结盟</h2>
+            <button id="close-diplomacy" class="btn-close-modal" type="button" aria-label="关闭外交面板">✕</button>
+          </div>
+          <div id="dip-rule-banner" class="dip-rule-banner">
+            🤝 三方天命各不相同！达成自身天命或与盟友共达天命即获【盟约共赢】；若敌对诸侯先达天命则败北！
+          </div>
+          <div id="diplomacy-factions-grid" class="dip-factions-grid"></div>
+          <div class="dip-modal-foot">
+            <span id="dip-treasury-line" class="dip-treasury-line">🌾 0 粮 · 💰 0 钱</span>
+            <button id="btn-diplomacy-done" class="btn-gold dip-foot-btn" type="button">✅ 关闭</button>
           </div>
         </div>
       </div>

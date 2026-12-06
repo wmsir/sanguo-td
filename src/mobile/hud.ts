@@ -53,6 +53,12 @@ import {
   RAID_LIST
 } from '../engine/pvpProtocol';
 import {
+  BRIDGE_REPAIR_GRAIN,
+  BRIDGE_REPAIR_IRON,
+  DIPLOMACY_CONFIG,
+  MANDATE_DEFS
+} from '../engine/rivalAi';
+import {
   BattleLootSummary,
   exportSaveJsonFileContent,
   importSaveJsonFileContent,
@@ -69,6 +75,7 @@ import {
   ComboId,
   DevMapArchetypeId,
   HeroId,
+  MandatePickerOption,
   TerrainType,
   TroopClassId,
   TroopOrder,
@@ -227,6 +234,8 @@ export class MobileHudManager {
   private elBtnDevScoutCav = document.getElementById('btn-dev-scout-cav') as HTMLButtonElement;
   private elBtnDevSpy = document.getElementById('btn-dev-spy') as HTMLButtonElement;
   private elBtnDevHound = document.getElementById('btn-dev-hound') as HTMLButtonElement;
+  private elBtnRecruitSkyKite = document.getElementById('btn-recruit-sky-kite') as HTMLButtonElement;
+  private elBtnOpenDiplomacy = document.getElementById('btn-open-diplomacy') as HTMLButtonElement;
   private elBtnDevAdvance = document.getElementById('btn-dev-advance') as HTMLButtonElement;
 
   // Historical Siege Compact Top-Center HUD (#siege-bar)
@@ -404,6 +413,9 @@ export class MobileHudManager {
   private elBtnSiegeLaunch = document.getElementById('btn-siege-launch') as HTMLButtonElement;
   private elDevMapPicker = document.getElementById('dev-map-picker')!;
   private elDevMapChips = document.getElementById('dev-map-chips')!;
+  private elDevMandateLabel = document.getElementById('dev-mandate-label')!;
+  private elDevMandateChips = document.getElementById('dev-mandate-chips')!;
+  private selectedMandateOption: MandatePickerOption = 'random';
   private elTitleMapStrip = document.getElementById('title-map-strip')!;
   private elTitleTerrainTip = document.getElementById('title-terrain-tip')!;
   private elBtnTitleDev = document.getElementById('btn-title-dev') as HTMLButtonElement;
@@ -517,6 +529,13 @@ export class MobileHudManager {
   private elTroopClassRows = document.getElementById('troop-class-rows')!;
   private elBtnTroopReset = document.getElementById('btn-troop-reset') as HTMLButtonElement;
   private elBtnTroopDone = document.getElementById('btn-troop-done') as HTMLButtonElement;
+  private elModalDiplomacy = document.getElementById('modal-diplomacy')!;
+  private elBtnCloseDiplomacy = document.getElementById('close-diplomacy') as HTMLButtonElement;
+  private elBtnDiplomacyDone = document.getElementById('btn-diplomacy-done') as HTMLButtonElement;
+  private elDipModalTitle = document.getElementById('dip-modal-title')!;
+  private elDipRuleBanner = document.getElementById('dip-rule-banner')!;
+  private elDipFactionsGrid = document.getElementById('diplomacy-factions-grid')!;
+  private elDipTreasuryLine = document.getElementById('dip-treasury-line')!;
   private elModalResult = document.getElementById('modal-result')!;
   private elResultRecordBadge = document.getElementById('result-record-badge')!;
   private elResultStars = document.getElementById('result-stars')!;
@@ -543,6 +562,7 @@ export class MobileHudManager {
     this.buildDifficultyStrips();
     this.buildMapThemeStrips();
     this.buildDevMapPicker();
+    this.buildDevMandatePicker();
     this.buildSiegeScenarioCards();
     this.buildRivalEmotes();
     this.buildCodex();
@@ -567,6 +587,7 @@ export class MobileHudManager {
       this.updateTitleRecord();
       this.syncAchievementsBadge();
       this.buildDevMapPicker();
+      this.buildDevMandatePicker();
       this.lastDevEraKey = '';
       this.lastReconStatusKey = '__dirty__';
       this.lastMobileArmyKey = '__dirty__';
@@ -577,6 +598,9 @@ export class MobileHudManager {
       }
       if (!this.elModalTroopConfig.classList.contains('hidden')) {
         this.renderTroopConfigModal();
+      }
+      if (!this.elModalDiplomacy.classList.contains('hidden')) {
+        this.renderDiplomacyModal();
       }
     });
 
@@ -819,6 +843,84 @@ export class MobileHudManager {
       this.elTitleTerrainTip.textContent = isEn
         ? `${meta.icon} ${meta.nameEn}: ${meta.descEn}`
         : `${meta.icon} ${meta.nameZh}：${meta.descZh}`;
+    }
+  }
+
+  private buildDevMandatePicker(): void {
+    const isEn = getLocale() === 'en-US';
+    this.elDevMandateLabel.textContent = isEn ? '📜Mandate' : '📜天命';
+    const opts: Array<{ id: MandatePickerOption; icon: string; zh: string; en: string; tipZh: string; tipEn: string }> = [
+      {
+        id: 'random',
+        icon: '🎲',
+        zh: '随机',
+        en: 'Random',
+        tipZh: '随机分配非对称天命（三方必不相同）',
+        tipEn: 'Assign a random distinct Mandate (all 3 factions differ)'
+      },
+      {
+        id: 'peacekeeper',
+        icon: '🕊',
+        zh: '止戈',
+        en: 'Peace',
+        tipZh: MANDATE_DEFS.peacekeeper.descZh,
+        tipEn: MANDATE_DEFS.peacekeeper.descEn
+      },
+      {
+        id: 'conqueror',
+        icon: '⚔',
+        zh: '占城',
+        en: 'Conquer',
+        tipZh: MANDATE_DEFS.conqueror.descZh,
+        tipEn: MANDATE_DEFS.conqueror.descEn
+      },
+      {
+        id: 'prosperity',
+        icon: '🏘',
+        zh: '人口',
+        en: 'Prosper',
+        tipZh: MANDATE_DEFS.prosperity.descZh,
+        tipEn: MANDATE_DEFS.prosperity.descEn
+      },
+      {
+        id: 'sovereign_hunt',
+        icon: '👑',
+        zh: '擒王',
+        en: 'King',
+        tipZh: MANDATE_DEFS.sovereign_hunt.descZh,
+        tipEn: MANDATE_DEFS.sovereign_hunt.descEn
+      }
+    ];
+    this.elDevMandateChips.innerHTML = '';
+    for (const opt of opts) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = opt.id === this.selectedMandateOption;
+      btn.className = `dev-mandate-chip${active ? ' active' : ''}`;
+      btn.dataset.mandate = opt.id;
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(active));
+      btn.title = isEn ? opt.tipEn : opt.tipZh;
+      btn.textContent = `${opt.icon}${isEn ? opt.en : opt.zh}`;
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        this.selectedMandateOption = opt.id;
+        this.game.setPreferredMandate(opt.id);
+        this.syncDevMandateSelectionUi();
+        sound.sfxUiClick();
+      });
+      this.elDevMandateChips.appendChild(btn);
+    }
+    this.syncDevMandateSelectionUi();
+  }
+
+  private syncDevMandateSelectionUi(): void {
+    const chips = this.elDevMandateChips.querySelectorAll<HTMLButtonElement>('.dev-mandate-chip');
+    for (let i = 0; i < chips.length; i++) {
+      const btn = chips[i];
+      const active = btn.dataset.mandate === this.selectedMandateOption;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', String(active));
     }
   }
 
@@ -1073,6 +1175,7 @@ export class MobileHudManager {
       !this.elModalArmory.classList.contains('hidden') ||
       !this.elModalAccount.classList.contains('hidden') ||
       !this.elModalTroopConfig.classList.contains('hidden') ||
+      !this.elModalDiplomacy.classList.contains('hidden') ||
       !this.elModalAch.classList.contains('hidden');
     this.game.systemPaused = anyBlockingModal;
   }
@@ -1086,6 +1189,7 @@ export class MobileHudManager {
     this.elModalArmory.classList.add('hidden');
     this.elModalAccount.classList.add('hidden');
     this.elModalTroopConfig.classList.add('hidden');
+    this.elModalDiplomacy.classList.add('hidden');
     this.elModalAch.classList.add('hidden');
     this.elModalResult.classList.add('hidden');
   }
@@ -2060,6 +2164,23 @@ export class MobileHudManager {
       sound.unlock();
       if (this.game.deployPlayerHound()) {
         this.lastDevEraKey = '';
+      }
+    });
+    this.elBtnRecruitSkyKite.addEventListener('click', () => {
+      sound.unlock();
+      if (this.game.recruitSkyKite()) {
+        this.lastDevEraKey = '';
+      }
+    });
+    this.elBtnOpenDiplomacy.addEventListener('click', () => {
+      sound.unlock();
+      this.openDiplomacyModal();
+    });
+    this.elBtnCloseDiplomacy.addEventListener('click', () => this.closeDiplomacyModal());
+    this.elBtnDiplomacyDone.addEventListener('click', () => this.closeDiplomacyModal());
+    this.elModalDiplomacy.addEventListener('click', (ev) => {
+      if (ev.target === this.elModalDiplomacy) {
+        this.closeDiplomacyModal();
       }
     });
     this.elBtnDevAdvance.addEventListener('click', () => {
@@ -3458,7 +3579,9 @@ export class MobileHudManager {
           <li><b>🌊 真实水域与沧海天险</b>：楼船与东吴火船仅限水域航行，无水陆地自动切换陆战统帅/烈焰火轮；环海古战大陆四周为不可逾越的【🌊 沧海天险】，沿不规则海岸半岛展开攻防！</li>
           <li><b>⛺ 行军兵营与工程士兵/侦察体系</b>：2D 发展争霸需先建造【行军兵营】，方可解锁首位【工程士兵】升阶建筑以及招募轻骑斥候、密探与营哨军犬！</li>
           <li><b>👑 擒王决胜与领地粮仓上限</b>：2D 发展争霸最终目标为<b>生擒敌方主公</b>（击破敌城或压低主公血量后围拢生擒）；本土粮仓上限为 3 座，每占领 1 处野外/敌方领地据点 +1 上限！</li>
-          <li><b>🎯 全模式统一指路与 24 首燃曲</b>：守塔/攻城/试炼/发展全模式均支持【⚔全军】与【⚙布阵】五系分类点选行军集火，每一关均配专属魂斗罗风高燃战曲！</li>
+          <li><b>🌉 16×28 史诗大桥攻防与天工火鸢</b>：每张古战场设有 3~4 座可摧毁战略桥梁（集火/火鸢可炸桥断敌，工程士兵可修桥复通）；建齐【行军兵营+铁匠工坊】可打造【🦅 天工火鸢】（每方上限 3 架，飞越深水断桥绝壁，畏惧箭塔与远程名将对空齐射）！</li>
+          <li><b>📜 非对称天命与三国外交合纵</b>：三方各领不同天命（止戈和平 / 拓土占城 / 人口鼎盛 / 擒贼擒王），可随时点顶部【📜天命·外交】赠粮、停战、缔结同盟实现【🤝 盟约共赢】！</li>
+          <li><b>🎯 全模式统一指路与 24 首燃曲</b>：守塔/攻城/试炼/发展全模式均支持【⚔全军】与【⚙布阵】六系分类点选行军集火，每一关均配专属魂斗罗风高燃战曲！</li>
         </ul>
       </div>
       <div class="codex-sec">
@@ -4401,6 +4524,14 @@ export class MobileHudManager {
         label: isEn ? 'Hero' : '名将',
         count: classCounts.heroes,
         hotkey: 'Alt+4'
+      },
+      {
+        key: 'flying',
+        id: 'btn-troop-sel-flying',
+        icon: '🦅',
+        label: isEn ? 'Kite' : '飞鸢',
+        count: classCounts.flying,
+        hotkey: 'Alt+5'
       }
     ];
 
@@ -4442,10 +4573,10 @@ export class MobileHudManager {
     }
 
     this.elTroopControlCheat.innerHTML = isEn
-      ? `<div class="tcc-cheat-row"><b>👆 Touch:</b> Tap soldier for squad · Pick class above → tap map to march / foe to focus · Double-tap hero (skill) or building (upgrade)</div>
-         <div class="tcc-cheat-row"><b>⌨ Keys:</b> Ctrl+A All · Alt+1 Cav · Alt+2 Inf · Alt+3 Ranged · Alt+4 Heroes · Build Barracks first to unlock Engineer Soldiers</div>`
-      : `<div class="tcc-cheat-row"><b>👆 触控：</b>点士兵选小队 · 点上方兵种/全军 → 点地图行军或点敌集火 · 双击名将放大招 · 双击建筑升阶</div>
-         <div class="tcc-cheat-row"><b>⌨ 键鼠：</b>Ctrl+A 全军 · Alt+1 骑兵 · Alt+2 步兵 · Alt+3 远程 · Alt+4 名将 · 先建【行军兵营】解锁工程士兵升阶</div>`;
+      ? `<div class="tcc-cheat-row"><b>👆 Touch:</b> Tap soldier for squad · Pick class above → tap map to march / foe or bridge to attack · Double-tap hero (skill) or building (upgrade)</div>
+         <div class="tcc-cheat-row"><b>⌨ Keys:</b> Ctrl+A All · Alt+1 Cav · Alt+2 Inf · Alt+3 Rng · Alt+4 Hero · Alt+5 Kites · Barracks+Foundry unlocks Sky-Kites (3/3)</div>`
+      : `<div class="tcc-cheat-row"><b>👆 触控：</b>点士兵选小队 · 点上方兵种/全军 → 点地图行军或点敌/桥梁集火 · 双击名将放大招 · 双击建筑升阶</div>
+         <div class="tcc-cheat-row"><b>⌨ 键鼠：</b>Ctrl+A 全军 · Alt+1 骑 · Alt+2 步 · Alt+3 远 · Alt+4 将 · Alt+5 飞鸢 · 兵营+工坊解锁天工火鸢(3架)</div>`;
 
     // Formation Section: 4 Formation Preset Chips
     this.elTroopFormationGrid.innerHTML = '';
@@ -4609,6 +4740,168 @@ export class MobileHudManager {
     }
   }
 
+  private openDiplomacyModal(): void {
+    this.renderDiplomacyModal();
+    this.elModalDiplomacy.classList.remove('hidden');
+    this.syncSystemPause();
+    sound.sfxUiClick();
+  }
+
+  private closeDiplomacyModal(silent = false): void {
+    this.elModalDiplomacy.classList.add('hidden');
+    this.syncSystemPause();
+    if (!silent) {
+      sound.sfxUiClick();
+    }
+  }
+
+  private renderDiplomacyModal(): void {
+    const isEn = getLocale() === 'en-US';
+    this.elDipModalTitle.textContent = isEn
+      ? '📜 Imperial Mandates · Three Kingdoms Diplomacy'
+      : '📜 天命密诏 · 三国外交结盟';
+    this.elDipRuleBanner.textContent = isEn
+      ? '🤝 All 3 factions receive distinct Mandates! Complete yours or help an Ally finish theirs for Coalition Victory; an un-allied rival finishing first wins the match!'
+      : '🤝 三方天命各不相同！达成自身天命或与盟友共达天命即获【盟约共赢】；若敌对诸侯先达天命则败北！';
+
+    const grainNow = Math.floor(this.game.grain);
+    const coinsNow = Math.floor(this.game.getAvailableCoins());
+    this.elDipTreasuryLine.textContent = isEn
+      ? `🌾 ${grainNow} Grain · 💰 ${coinsNow} Coins`
+      : `🌾 ${grainNow} 粮 · 💰 ${coinsNow} 钱`;
+
+    const mandates = this.game.getFactionMandates();
+    this.elDipFactionsGrid.innerHTML = '';
+    for (const fm of mandates) {
+      const def = MANDATE_DEFS[fm.mandate];
+      const pct = Math.max(0, Math.min(100, Math.round(fm.progress * 100)));
+      const isPlayer = fm.factionId === 'player';
+      const relMeta: Record<typeof fm.relation, { zh: string; en: string; cls: string }> = {
+        war: { zh: '⚔交战', en: '⚔War', cls: 'rel-war' },
+        neutral: { zh: '⚖中立', en: '⚖Neutral', cls: 'rel-neutral' },
+        truce: {
+          zh: `🕊停战${Math.ceil(fm.truceTimer)}s`,
+          en: `🕊Truce ${Math.ceil(fm.truceTimer)}s`,
+          cls: 'rel-truce'
+        },
+        allied: { zh: '🤝同盟', en: '🤝Allied', cls: 'rel-allied' }
+      };
+      const rm = relMeta[fm.relation];
+
+      const card = document.createElement('div');
+      card.className = `dip-faction-card faction-${fm.factionId}${fm.relation === 'allied' ? ' allied' : ''}`;
+      card.innerHTML = `
+        <div class="dfc-head">
+          <span class="dfc-name" style="color:${fm.color}">${isEn ? fm.nameEn : fm.nameZh}</span>
+          <span class="dfc-rel ${isPlayer ? 'rel-self' : rm.cls}">${isPlayer ? (isEn ? '★You' : '★我方') : isEn ? rm.en : rm.zh}</span>
+        </div>
+        <div class="dfc-mandate">
+          <span class="dfc-m-title">${def.icon} ${isEn ? def.nameEn : def.nameZh}</span>
+          <span class="dfc-m-val">${Math.floor(fm.currentValue)}/${fm.targetValue}${isEn ? '' : def.unitZh.slice(0, 1)}</span>
+        </div>
+        <div class="dfc-track"><div class="dfc-fill" style="width:${pct}%;background:${def.color}"></div></div>
+        <div class="dfc-stats">
+          <span>🏘${fm.population}/${fm.popCap}</span>
+          <span>🏯${fm.strongholds}</span>
+          <span>🕊${Math.floor(fm.peaceSeconds)}s</span>
+        </div>
+      `;
+
+      if (isPlayer) {
+        const tip = document.createElement('div');
+        tip.className = 'dfc-self-tip';
+        tip.textContent = isEn ? def.descEn : def.descZh;
+        card.appendChild(tip);
+      } else {
+        const fid = fm.factionId as 'wei' | 'wu';
+        const gwRow = document.createElement('div');
+        gwRow.className = 'dfc-goodwill';
+        const gwPct = Math.max(0, Math.min(100, Math.round(fm.goodwill)));
+        gwRow.innerHTML = `
+          <span class="dfc-gw-lbl">${isEn ? 'Goodwill' : '好感'} ${gwPct}</span>
+          <div class="dfc-gw-track"><div class="dfc-gw-fill" style="width:${gwPct}%"></div></div>
+        `;
+        card.appendChild(gwRow);
+
+        const acts = document.createElement('div');
+        acts.className = 'dfc-actions';
+
+        const mkBtn = (
+          idSuffix: string,
+          cls: string,
+          label: string,
+          disabled: boolean,
+          onTap: () => void
+        ): HTMLButtonElement => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.id = `btn-dip-${fid}-${idSuffix}`;
+          b.className = `dfc-btn ${cls}`;
+          b.disabled = disabled;
+          b.textContent = label;
+          b.addEventListener('click', () => {
+            sound.unlock();
+            onTap();
+            this.lastDevEraKey = '';
+            this.renderDiplomacyModal();
+            sound.sfxUiClick();
+          });
+          return b;
+        };
+
+        acts.appendChild(
+          mkBtn(
+            'gift',
+            'gift',
+            isEn ? `🎁Gift(${DIPLOMACY_CONFIG.giftGrain})` : `🎁赠粮(${DIPLOMACY_CONFIG.giftGrain})`,
+            false,
+            () => {
+              this.game.sendDiplomaticGift(fid);
+            }
+          )
+        );
+        acts.appendChild(
+          mkBtn(
+            'truce',
+            'truce',
+            isEn ? `🕊Truce(${DIPLOMACY_CONFIG.truceCoins})` : `🕊停战(${DIPLOMACY_CONFIG.truceCoins}钱)`,
+            fm.relation === 'allied',
+            () => {
+              this.game.proposeTruce(fid);
+            }
+          )
+        );
+        acts.appendChild(
+          mkBtn(
+            'ally',
+            'ally',
+            isEn
+              ? `🤝Ally(≥${DIPLOMACY_CONFIG.allianceMinGoodwill})`
+              : `🤝结盟(≥${DIPLOMACY_CONFIG.allianceMinGoodwill})`,
+            fm.relation === 'allied',
+            () => {
+              this.game.proposeAlliance(fid);
+            }
+          )
+        );
+        acts.appendChild(
+          mkBtn(
+            'war',
+            'war',
+            isEn ? '⚔War' : '⚔宣战',
+            fm.relation === 'war',
+            () => {
+              this.game.declareWarOnFaction(fid);
+            }
+          )
+        );
+        card.appendChild(acts);
+      }
+
+      this.elDipFactionsGrid.appendChild(card);
+    }
+  }
+
   private updateDevelopmentEraHud(): void {
     const show = !this.isTitleVisible() && this.game.gameMode === 'development';
     if (!show) {
@@ -4632,6 +4925,8 @@ export class MobileHudManager {
     const cavChk = dualBase ? this.game.canDeployScout('scout_cavalry') : null;
     const spyChk = dualBase ? this.game.canDeployScout('scout_infantry') : null;
     const houndChk = dualBase ? this.game.canDeployPlayerHound() : null;
+    const flyInfo = dualBase && this.game.isRts2DMap() ? this.game.getFlyingCapInfo() : null;
+    const playerMandate = this.game.isRts2DMap() ? this.game.getPlayerMandate() : null;
     const cavCd = Math.max(0, Math.ceil(this.game.scoutCavCooldown));
     const spyCd = Math.max(0, Math.ceil(this.game.spyCooldown));
     const houndCd = Math.max(0, Math.ceil(this.game.houndCooldown));
@@ -4659,7 +4954,11 @@ export class MobileHudManager {
       houndChk?.requiresBarracks ? 1 : 0,
       houndChk?.activeCount ?? 0,
       houndChk?.maxCount ?? 0,
-      houndCd
+      houndCd,
+      flyInfo ? `${flyInfo.current}/${flyInfo.maxCap}:${flyInfo.unlocked ? 1 : 0}:${flyInfo.canRecruit ? 1 : 0}` : '',
+      playerMandate
+        ? `${playerMandate.mandate}:${Math.floor(playerMandate.currentValue)}/${playerMandate.targetValue}`
+        : ''
     ].join('|');
     if (key === this.lastDevEraKey) return;
     this.lastDevEraKey = key;
@@ -4704,6 +5003,15 @@ export class MobileHudManager {
       this.elMinimapDevHeader.textContent = '';
     }
     this.elDevEraGoal.textContent = info.goalText;
+    this.elBtnOpenDiplomacy.classList.toggle('hidden', !playerMandate);
+    if (playerMandate) {
+      const mDef = MANDATE_DEFS[playerMandate.mandate];
+      const curVal = Math.floor(playerMandate.currentValue);
+      this.elBtnOpenDiplomacy.innerHTML = `<span class="dip-btn-full">${mDef.icon}${curVal}/${playerMandate.targetValue}·${isEn ? 'Dip' : '外交'}</span><span class="dip-btn-compact">${mDef.icon}${curVal}/${playerMandate.targetValue}</span>`;
+      this.elBtnOpenDiplomacy.title = isEn
+        ? `Mandate: ${mDef.nameEn} (${curVal}/${playerMandate.targetValue}) — Tap for Diplomacy`
+        : `天命【${mDef.nameZh}】${curVal}/${playerMandate.targetValue}（点按查看三方天命与外交互动）`;
+    }
     this.elBtnDevReclaim.classList.toggle('hidden', remWaste <= 0);
     if (remWaste > 0) {
       this.elBtnDevReclaim.textContent = `🌱开荒(${remWaste})`;
@@ -4791,6 +5099,41 @@ export class MobileHudManager {
         this.elBtnDevHound.title = houndChk.ok
           ? `部署营哨军犬防敌细作窃粮 (${houndChk.grainCost}粮/${houndChk.ironCost}铁)`
           : houndChk.reason ?? '资源不足';
+      }
+      // 4. Ancient Flying War Kite (🦅火鸢 — unlocked by Barracks + Foundry, strict cap 3/3, always tappable for ⛺ toast!)
+      if (flyInfo) {
+        this.elBtnRecruitSkyKite.classList.remove('hidden');
+        const flyLocked = !flyInfo.unlocked;
+        const flyCapped = flyInfo.current >= flyInfo.maxCap;
+        this.elBtnRecruitSkyKite.classList.toggle('needs-barracks', flyLocked);
+        if (flyLocked) {
+          this.elBtnRecruitSkyKite.disabled = false;
+          this.elBtnRecruitSkyKite.setAttribute('aria-disabled', 'true');
+          this.elBtnRecruitSkyKite.innerHTML = isEn
+            ? `<span class="ek-full">🔒🦅Kite</span><span class="ek-compact">🔒Kite</span>`
+            : `<span class="ek-full">🔒🦅火鸢</span><span class="ek-compact">🔒火鸢</span>`;
+          this.elBtnRecruitSkyKite.title = isEn
+            ? 'Requires Marching Barracks + Iron Foundry to build Sky-Kites (Max 3)'
+            : '需先建造【行军兵营】与【铁匠工坊】解锁天工火鸢（上限3架）';
+        } else if (flyCapped) {
+          this.elBtnRecruitSkyKite.removeAttribute('aria-disabled');
+          this.elBtnRecruitSkyKite.disabled = false;
+          this.elBtnRecruitSkyKite.innerHTML = `🦅${flyInfo.current}/${flyInfo.maxCap}`;
+          this.elBtnRecruitSkyKite.title = isEn
+            ? `Sky-Kite cap reached (${flyInfo.current}/${flyInfo.maxCap})`
+            : `天工火鸢已达数量上限 (${flyInfo.current}/${flyInfo.maxCap})`;
+        } else {
+          this.elBtnRecruitSkyKite.removeAttribute('aria-disabled');
+          this.elBtnRecruitSkyKite.disabled = !flyInfo.canRecruit;
+          this.elBtnRecruitSkyKite.innerHTML = isEn
+            ? `<span class="ek-full">🦅Kite ${flyInfo.current}/${flyInfo.maxCap}</span><span class="ek-compact">🦅${flyInfo.current}/${flyInfo.maxCap}</span>`
+            : `<span class="ek-full">🦅火鸢${flyInfo.current}/${flyInfo.maxCap}</span><span class="ek-compact">🦅${flyInfo.current}/${flyInfo.maxCap}</span>`;
+          this.elBtnRecruitSkyKite.title = isEn
+            ? `Recruit Sky War Kite (${flyInfo.grainCost} Grain / ${flyInfo.ironCost} Iron, flies over rivers/cliffs, 1.6× bridge/building dmg)`
+            : `打造天工火鸢 (${flyInfo.grainCost}粮/${flyInfo.ironCost}铁)：飞越深水断桥绝壁，对桥梁建筑 1.6 倍火攻！`;
+        }
+      } else {
+        this.elBtnRecruitSkyKite.classList.add('hidden');
       }
     }
     this.elBtnDevAdvance.classList.toggle('hidden', !info.canAdvance);
@@ -5399,6 +5742,148 @@ export class MobileHudManager {
 
     const base = import.meta.env.BASE_URL || './';
 
+    // v3.6 Destructible & Engineer-Repairable Bridge Inspector
+    if (this.game.inspect.kind === 'bridge') {
+      const bridgeId = this.game.inspect.id;
+      const br = this.game.bridges.find((x) => x.id === bridgeId);
+      if (!br) {
+        this.game.inspect = null;
+        this.elInspector.classList.add('hidden');
+        this.lastInspKey = '';
+        return;
+      }
+      const isEnBr = getLocale() === 'en-US';
+      const repPct = Math.max(0, Math.min(100, Math.round(br.repairProgress * 100)));
+      const hpPct = Math.max(0, Math.min(100, (br.hp / Math.max(1, br.maxHp)) * 100));
+
+      this.elInspector.classList.remove('hidden');
+      this.elInspector.classList.add('building-mode', 'bridge-mode');
+      this.elInspHealthTag.classList.add('hidden');
+      this.elInspTitle.textContent = `🌉 ${isEnBr ? br.nameEn : br.nameZh}`;
+      this.elInspBadge.textContent =
+        br.state === 'destroyed'
+          ? isEnBr
+            ? '💥Broken'
+            : '💥断桥'
+          : br.state === 'repairing'
+            ? isEnBr
+              ? `🔨${repPct}%`
+              : `🔨修桥${repPct}%`
+            : br.state === 'damaged'
+              ? isEnBr
+                ? '🔥Damaged'
+                : '🔥受损'
+              : isEnBr
+                ? 'Intact'
+                : '完好';
+      this.elInspHpFill.style.width = `${br.state === 'repairing' ? repPct : hpPct}%`;
+      this.elInspHpTxt.textContent =
+        br.state === 'repairing' ? `${repPct}%` : `${Math.round(br.hp)}/${br.maxHp}`;
+      this.elInspRageWrap.classList.add('hidden');
+      this.elInspAutoBtn.classList.add('hidden');
+      this.elInspTierBox.classList.remove('hidden');
+
+      const brStateKey = [
+        'br',
+        br.id,
+        br.state,
+        br.repairingSide ?? '',
+        Math.round(br.hp / 25),
+        repPct,
+        this.game.hasPlayerBarracks() ? 1 : 0,
+        this.game.getIdleArtisanCount(),
+        Math.floor(this.game.grain) >= BRIDGE_REPAIR_GRAIN ? 1 : 0,
+        Math.floor(this.game.iron) >= BRIDGE_REPAIR_IRON ? 1 : 0,
+        isEnBr ? 'en' : 'zh'
+      ].join('|');
+
+      if (brStateKey !== this.lastInspKey) {
+        this.lastInspKey = brStateKey;
+
+        if (br.state === 'repairing') {
+          this.elInspTierBox.innerHTML = `
+            <div class="ctx-craft-head">
+              <span>🔨 ${
+                br.repairingSide === 'enemy'
+                  ? isEnBr
+                    ? 'Enemy repairing bridge!'
+                    : '敌方正在抢修桥梁！'
+                  : isEnBr
+                    ? 'Engineer repairing bridge'
+                    : '工程士兵抢修桥梁中'
+              }</span>
+              <span class="ctx-craft-pct">${repPct}%</span>
+            </div>
+            <div class="ctx-craft-track"><div class="ctx-craft-fill" style="width:${repPct}%"></div></div>
+          `;
+        } else if (br.state === 'destroyed') {
+          this.elInspTierBox.innerHTML = `
+            <div class="ctx-tier-detail">${
+              isEnBr
+                ? 'River crossing severed for ground troops (Sky-Kites fly over). Dispatch an Engineer Soldier to rebuild!'
+                : '河道断绝！陆军不可通行（天工火鸢可飞越），派遣工程士兵即可修复通车！'
+            }</div>
+          `;
+        } else {
+          this.elInspTierBox.innerHTML = `
+            <div class="ctx-tier-detail">${
+              isEnBr
+                ? 'Strategic river bridge. Focus-fire or bomb with Sky-Kites to sever enemy routes!'
+                : '战略跨河大桥：可集火或派天工火鸢炸桥断敌通道，受损后可派工程兵抢修！'
+            }</div>
+          `;
+        }
+
+        this.elInspActions.innerHTML = '';
+
+        if (br.state === 'destroyed' || br.state === 'damaged') {
+          const repairBtn = document.createElement('button');
+          repairBtn.type = 'button';
+          repairBtn.id = 'btn-insp-repair-bridge';
+          repairBtn.className = 'ctx-btn gold';
+          repairBtn.innerHTML = isEnBr
+            ? `<span>🔨Repair</span><small>${BRIDGE_REPAIR_GRAIN}G/${BRIDGE_REPAIR_IRON}I</small>`
+            : `<span>🔨修桥</span><small>${BRIDGE_REPAIR_GRAIN}粮${BRIDGE_REPAIR_IRON}铁</small>`;
+          repairBtn.addEventListener('click', () => {
+            sound.unlock();
+            this.game.orderRepairBridge(br.id);
+            this.lastInspKey = '';
+            sound.sfxUiClick();
+          });
+          this.elInspActions.appendChild(repairBtn);
+        }
+
+        if (
+          br.state === 'intact' ||
+          br.state === 'damaged' ||
+          (br.state === 'repairing' && br.repairingSide === 'enemy')
+        ) {
+          const atkBtn = document.createElement('button');
+          atkBtn.type = 'button';
+          atkBtn.id = 'btn-insp-attack-bridge';
+          atkBtn.className = 'ctx-btn danger';
+          atkBtn.innerHTML =
+            br.state === 'repairing'
+              ? isEnBr
+                ? `<span>🔥Disrupt</span><small>Stop Repair</small>`
+                : `<span>🔥打断修桥</span><small>集火阻断</small>`
+              : isEnBr
+                ? `<span>🔥Destroy</span><small>Focus Fire</small>`
+                : `<span>🔥炸桥</span><small>集火断路</small>`;
+          atkBtn.addEventListener('click', () => {
+            sound.unlock();
+            this.game.commandSelectedArmyAttackBridge(br.id);
+            this.lastInspKey = '';
+            sound.sfxUiClick();
+          });
+          this.elInspActions.appendChild(atkBtn);
+        }
+      }
+
+      this.positionContextualPill(br.x, br.y);
+      return;
+    }
+
     if (this.game.inspect.kind === 'building') {
       const b = this.game.buildings.find((x) => x.uid === this.game.inspect!.uid);
       if (!b) {
@@ -5413,7 +5898,7 @@ export class MobileHudManager {
       const nextSpec = upInfo?.nextSpec;
       const upCost = upInfo?.cost;
 
-      this.elInspector.classList.remove('hidden');
+      this.elInspector.classList.remove('hidden', 'bridge-mode');
       this.elInspector.classList.add('building-mode');
       this.elInspHealthTag.classList.add('hidden');
       this.elInspAvatar.src = `${base}assets/portraits/bld_${b.defId}.png`;
@@ -5622,7 +6107,7 @@ export class MobileHudManager {
     const def = HERO_DEFS[h.defId];
     const healInfo = this.game.getHeroHealInfo(h.uid);
 
-    this.elInspector.classList.remove('hidden');
+    this.elInspector.classList.remove('hidden', 'bridge-mode');
     this.elInspector.classList.add('building-mode');
     this.elInspTierBox.classList.add('hidden');
     this.elInspAvatar.src = `${base}assets/portraits/${h.defId}.png`;

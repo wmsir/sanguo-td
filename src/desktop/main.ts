@@ -15,10 +15,28 @@ import { HudManager } from './hud';
 
 assets.preloadAll();
 
-// Register offline PWA Service Worker safely in production
+// Register offline PWA Service Worker safely in production with automatic stale-cache upgrade
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let swReloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || swReloading) return;
+    try {
+      if (sessionStorage.getItem('sanguo_sw_reloaded') === 'v3.6.0') return;
+      sessionStorage.setItem('sanguo_sw_reloaded', 'v3.6.0');
+    } catch {
+      // Ignore restricted storage environments
+    }
+    swReloading = true;
+    window.location.reload();
+  });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => undefined);
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        reg.update().catch(() => {});
+      })
+      .catch(() => undefined);
   });
 }
 
@@ -372,9 +390,9 @@ function handleCanvasDoubleActivate(worldX: number, worldY: number): boolean {
     game.upgradeBuilding(ent.building.uid);
     return true;
   }
-  const ally = game.getAllyAtWorld(worldX, worldY);
+  const ally = game.getAllyAtWorld(worldX, worldY) ?? game.getAllyAtWorld(worldX, worldY + 52);
   if (ally) {
-    const cls = ally.kind === 'cavalry' ? 'cavalry' : 'infantry';
+    const cls = ally.kind === 'sky_kite' ? 'flying' : ally.kind === 'cavalry' ? 'cavalry' : 'infantry';
     const cnt = game.selectArmyByClass(cls);
     if (cnt > 0) {
       return true;
@@ -824,6 +842,12 @@ window.addEventListener('keydown', (ev) => {
       syncCanvasCursor();
       return;
     }
+    if (ev.code === 'Digit5' || ev.key === '5') {
+      ev.preventDefault();
+      game.selectArmyByClass('flying');
+      syncCanvasCursor();
+      return;
+    }
   }
   if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.code === 'KeyA') {
     ev.preventDefault();
@@ -1045,7 +1069,7 @@ function loop(ts: number): void {
   }
 
   try {
-    // Smooth 2D keyboard camera panning (works even while paused, adapts to comfortable 0.72x..1.45x / 0.80x..1.45x zoom!)
+    // Smooth 2D keyboard camera panning (works even while paused, adapts to full-cover 0.82x..1.45x / 1.00x..1.45x zoom!)
     if (!hud.isTitleVisible()) {
       const panSpeed = 820 / Math.max(0.28, game.cameraZoom);
       const panLeft = heldPanKeys.has('ArrowLeft') || heldPanKeys.has('KeyA');

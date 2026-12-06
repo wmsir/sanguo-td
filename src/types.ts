@@ -59,6 +59,7 @@ export type EnemyKind =
   | 'archer'
   | 'cavalry'
   | 'ram'
+  | 'enemy_sky_kite'
   | 'boss_huaxiong'
   | 'boss_xiahoudun'
   | 'boss_caoren'
@@ -319,8 +320,12 @@ export interface ArtisanWorker {
 
 export interface AllyUnit {
   uid: number;
-  kind: 'footman' | 'elite' | 'cavalry';
+  kind: 'footman' | 'elite' | 'cavalry' | 'sky_kite';
   tier?: BuildingTier;
+  /** v3.6 Aerial unit flag (ignores rivers, cliffs, sea & destroyed bridges; targeted by anti-air) */
+  isFlying?: boolean;
+  /** v3.6 Visual cruise elevation in pixels above ground shadow */
+  altitude?: number;
   row: number;
   x: number;
   y: number;
@@ -381,6 +386,9 @@ export interface EnemyInstance {
   aiRole?: EnemyAiRole;
   patrolTargetX?: number;
   patrolTargetY?: number;
+  /** v3.6 Aerial unit flag & elevation for enemy_sky_kite */
+  isFlying?: boolean;
+  altitude?: number;
 }
 
 export type FogLevel = 0 | 1 | 2; // 0 = unexplored, 1 = scouted snapshot, 2 = live visible
@@ -778,11 +786,14 @@ export type PlacementSelection =
 export type InspectSelection =
   | { kind: 'building'; uid: number }
   | { kind: 'hero'; uid: number }
+  | { kind: 'bridge'; id: string; uid?: number }
   | null;
+
+export type InspectTarget = InspectSelection;
 
 // ==================== v2.9 Per-Class Quick Commands, Custom Hotkeys & Battle Formations ====================
 export type TroopClassId = 'cavalry' | 'infantry' | 'ranged';
-export type ArmySelectClassId = TroopClassId | 'heroes';
+export type ArmySelectClassId = TroopClassId | 'heroes' | 'flying';
 export type CavalryOrder = 'rally' | 'flank' | 'charge' | 'retreat';
 export type InfantryOrder = 'hold' | 'rally' | 'advance' | 'retreat';
 export type RangedOrder = 'snipe_boss' | 'volley' | 'protect_flank';
@@ -893,6 +904,41 @@ export interface MapRoadSegment {
   isPrimary: boolean;
 }
 
+export type BridgeState = 'intact' | 'damaged' | 'destroyed' | 'repairing';
+
+export interface BridgeBlueprint {
+  id: string;
+  nameZh: string;
+  nameEn: string;
+  row: number;
+  col: number;
+  orientation: 'h' | 'v';
+  maxHp: number;
+}
+
+export interface BridgeInstance extends BridgeBlueprint {
+  x: number;
+  y: number;
+  hp: number;
+  state: BridgeState;
+  repairProgress: number; // 0..1 while an Engineer Soldier repairs a damaged/destroyed bridge
+  repairingArtisanUid: number | null;
+  repairingSide: 'player' | 'enemy' | null;
+  hitFlash: number;
+  collapseFxTimer: number;
+}
+
+export interface FlyingCapInfo {
+  current: number;
+  maxCap: number;
+  unlocked: boolean;
+  requiresBarracks: boolean;
+  requiresFoundry: boolean;
+  grainCost: number;
+  ironCost: number;
+  canRecruit: boolean;
+}
+
 export interface DevGeneratedMap {
   seed: number;
   seedCode: string; // e.g. 'A7F3'
@@ -902,19 +948,19 @@ export interface DevGeneratedMap {
   subtitleZh: string;
   subtitleEn: string;
   mapTheme: MapTheme;
-  gridRows: number; // 12 in v3.4 2D RTS sea-bound continent mode
-  gridCols: number; // 20 in v3.4 2D RTS sea-bound continent mode
+  gridRows: number; // 16 in v3.6 epic 2D RTS sea-bound continent mode
+  gridCols: number; // 28 in v3.6 epic 2D RTS sea-bound continent mode
   playerSpawn: DevBaseAnchor; // randomly rolled unknown starting corner/quadrant
   rivalSpawn: DevBaseAnchor; // opposite/distant quadrant hidden in fog at start
-  neutralCrates: Array<{ row: number; col: number; kind: 'resources' | 'combo' }>; // 3..5 exploration supply caches
-  playableMask: boolean[][]; // [gridRows][gridCols] — false carves irregular sea-bound coastlines/massifs/bays
+  neutralCrates: Array<{ row: number; col: number; kind: 'resources' | 'combo' }>; // 4..6 exploration supply caches
+  playableMask: boolean[][]; // [gridRows][gridCols] — false carves irregular sea-bound coastlines/rivers/massifs
   voidKinds: (VoidTerrainKind | null)[][]; // [gridRows][gridCols]
   terrains: TerrainType[][]; // [gridRows][gridCols]
-  roads: MapRoadSegment[]; // winding military roads connecting playerSpawn -> outposts -> rivalSpawn
-  bridges: Array<{ row: number; col: number }>; // stone/pontoon bridges where road crosses water
+  roads: MapRoadSegment[]; // winding military roads connecting playerSpawn -> bridges/outposts -> rivalSpawn
+  bridges: BridgeBlueprint[]; // 3..4 named destructible/repairable bridges spanning impassable deep_water rivers
   landmarks: MapLandmark[]; // 3..5 classical Chinese historical cartographic landmarks
   wastelandPlots: Array<{ row: number; col: number }>; // 6..8 guaranteed playable plots near playerSpawn
-  outpostCells: Array<{ row: number; col: number; label: string }>; // 3..5 guaranteed playable territory strongholds
+  outpostCells: Array<{ row: number; col: number; label: string }>; // 5..6 guaranteed playable territory strongholds
   playerCampRows: number[]; // passable camp anchor rows near playerSpawn
   rivalCampRows: number[]; // passable camp anchor rows near rivalSpawn
 }
@@ -1000,6 +1046,11 @@ export interface RivalAiSnapshot {
   enemyHoundCount?: number;
   playerSpiesNearBase?: number;
   totalTerritories?: number;
+  /** v3.6 Symmetric bridge-repair & Sky War Kite awareness */
+  enemySkyKiteCount?: number;
+  destroyedBridgeCount?: number;
+  hasEnemyFoundry?: boolean;
+  hasEnemyBarracks?: boolean;
 }
 
 export interface RivalAiDirective {
@@ -1019,8 +1070,44 @@ export interface RivalAiDirective {
   shouldContestTerritory: boolean;
   /** True when AI should deploy a symmetric counter-recon Guard Hound around its camp */
   shouldDeployGuardHound: boolean;
+  /** v3.6 True when AI should dispatch an engineer to repair a destroyed strategic bridge */
+  shouldRepairBridge: boolean;
+  /** v3.6 True when AI should recruit an enemy_sky_kite (requires Barracks + Foundry, cap 3) */
+  shouldRecruitSkyKite: boolean;
+  /** v3.6 Symmetric max aerial unit cap (3) */
+  skyKiteCap: number;
   alertNoteZh: string;
   alertNoteEn: string;
+}
+
+// ==================== v3.6 Asymmetric Mandates (天命任务) & 3-Faction Diplomacy (合纵连横) ====================
+export type FactionMandateId = 'peacekeeper' | 'conqueror' | 'prosperity' | 'sovereign_hunt';
+
+export type MandatePickerOption = 'random' | FactionMandateId;
+
+export type DiplomacyRelation = 'war' | 'neutral' | 'truce' | 'allied';
+
+export type DiplomaticFactionId = 'player' | 'wei' | 'wu';
+
+export type DiplomacyActionKind = 'gift' | 'truce' | 'ally' | 'war';
+
+export interface FactionMandateState {
+  factionId: DiplomaticFactionId;
+  nameZh: string;
+  nameEn: string;
+  color: string;
+  mandate: FactionMandateId;
+  currentValue: number;
+  targetValue: number;
+  progress: number;
+  completed: boolean;
+  population: number;
+  popCap: number;
+  strongholds: number;
+  peaceSeconds: number;
+  relation: DiplomacyRelation;
+  goodwill: number;
+  truceTimer: number;
 }
 
 // Re-export Steam Gold Master v3.0 types for unified engine/UI imports
