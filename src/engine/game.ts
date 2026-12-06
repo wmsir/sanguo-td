@@ -15,6 +15,7 @@ import {
 import {
   ALL_HERO_IDS,
   CAMPAIGNS,
+  MAIN_STORY_CAMPAIGN_IDS,
   MAP_THEME_DEFS,
   TRIAL_CAMPAIGN
 } from '../data/campaigns';
@@ -49,6 +50,8 @@ import {
   BuildingInstance,
   BuildingTier,
   CampaignDef,
+  CampaignId,
+  CampaignStarBreakdown,
   CavalryOrder,
   ComboDef,
   ComboId,
@@ -610,6 +613,15 @@ export class GameEngine {
   totalKills = 0;
   totalReactions = 0;
   totalCombosUsed = 0;
+
+  // v3.8.0 Stage Boss-Gate, Star Breakdown & First-Hour Deployment Freeze Gate
+  stageBossSpawned = false;
+  stageBossSlain = false;
+  tacticalSiegeWin = false;
+  stageCombosTriggered = 0;
+  stageElementalReactions = 0;
+  deploymentHoldActive = false;
+  private bossGateLockToastShown = false;
 
   buildings: BuildingInstance[] = [];
   heroes: HeroInstance[] = [];
@@ -1811,7 +1823,116 @@ export class GameEngine {
   skipTutorial(): void {
     this.tutorialStep = null;
     saveStore.markTutorialDone();
+    if (this.deploymentHoldActive) {
+      this.releaseDeploymentHold();
+    }
     sound.playClick();
+  }
+
+  private resetStageProgressLoopState(): void {
+    this.stageBossSpawned = false;
+    this.stageBossSlain = false;
+    this.tacticalSiegeWin = false;
+    this.stageCombosTriggered = 0;
+    this.stageElementalReactions = 0;
+    this.deploymentHoldActive = false;
+    this.bossGateLockToastShown = false;
+  }
+
+  isEnemyFortressBossLocked(): boolean {
+    if (this.pvpMode !== 'campaign') return false;
+    if (this.gameMode !== 'defense' && this.gameMode !== 'trial') return false;
+    const floorRatio = this.campaign.bossGateFortressFloorRatio ?? 0;
+    return floorRatio > 0 && !this.stageBossSlain;
+  }
+
+  getEnemyFortressBossLockName(): string {
+    if (getLocale() === 'en-US') {
+      return this.campaign.stageBossNameEn ?? 'Stage Boss';
+    }
+    return this.campaign.stageBossNameZh ?? '本关主将';
+  }
+
+  getStarBreakdown(): CampaignStarBreakdown {
+    const citadelHpRatio = Math.max(0, Math.min(1, this.ownHp / Math.max(1, this.ownMaxHp)));
+    const citadelOk80 = citadelHpRatio >= 0.8;
+    const stageBossNameZh = this.campaign.stageBossNameZh ?? '';
+    const stageBossNameEn = this.campaign.stageBossNameEn ?? '';
+    const hasStageBoss =
+      this.pvpMode === 'campaign' &&
+      (this.gameMode === 'defense' || this.gameMode === 'trial') &&
+      Boolean(stageBossNameZh) &&
+      this.campaign.victoryRule !== 'sandbox' &&
+      this.campaign.victoryRule !== 'endless';
+
+    let stars: 1 | 2 | 3;
+    let capReasonZh: string | undefined;
+    let capReasonEn: string | undefined;
+
+    if (hasStageBoss) {
+      if (this.tacticalSiegeWin) {
+        stars = citadelHpRatio >= 0.45 ? 2 : 1;
+        capReasonZh = `⚡ 速推敌营战术大捷（未斩杀【${stageBossNameZh}】，最高评定 ★★）`;
+        capReasonEn = `⚡ Tactical Camp Rush Victory (Boss [${stageBossNameEn || stageBossNameZh}] unslain — capped at ★★)`;
+      } else if (citadelOk80 && this.stageBossSlain) {
+        stars = 3;
+      } else if (citadelHpRatio >= 0.45) {
+        stars = 2;
+        if (citadelOk80 && !this.stageBossSlain) {
+          capReasonZh = `未正面斩杀本关主将【${stageBossNameZh}】，暂评 ★★（斩将可补 ★★★）`;
+          capReasonEn = `Stage Boss [${stageBossNameEn || stageBossNameZh}] not slain — capped at ★★ (slay Boss for ★★★)`;
+        }
+      } else {
+        stars = 1;
+      }
+    } else {
+      stars = citadelOk80 ? 3 : citadelHpRatio >= 0.45 ? 2 : 1;
+    }
+
+    return {
+      stars,
+      citadelHpRatio,
+      citadelOk80,
+      hasStageBoss,
+      stageBossNameZh,
+      stageBossNameEn,
+      stageBossSlain: this.stageBossSlain,
+      tacticalSiegeWin: this.tacticalSiegeWin,
+      combosTriggered: this.stageCombosTriggered,
+      elementalReactions: this.stageElementalReactions,
+      capReasonZh,
+      capReasonEn
+    };
+  }
+
+  releaseDeploymentHold(): boolean {
+    if (!this.deploymentHoldActive) return false;
+    this.deploymentHoldActive = false;
+    if (this.pendingSpawns.length > 0) {
+      const firstTrigger = this.pendingSpawns[0].triggerTime;
+      const targetFirst = this.waveElapsed + 1.1;
+      if (firstTrigger > targetFirst) {
+        const shift = firstTrigger - targetFirst;
+        for (const sp of this.pendingSpawns) {
+          sp.triggerTime = Math.max(this.waveElapsed + 0.1, sp.triggerTime - shift);
+        }
+      }
+    }
+    sound.playFormationHorn();
+    const msg = t('deployHold.started');
+    this.showToast(msg, 2.8);
+    this.logEvent('info', msg);
+    this.onModalStateChange?.();
+    return true;
+  }
+
+  getNextMainStoryCampaignId(): CampaignId | null {
+    if (this.gameMode !== 'defense' || isPvpMode(this.pvpMode)) return null;
+    const idx = MAIN_STORY_CAMPAIGN_IDS.indexOf(this.campaign.id as CampaignId);
+    if (idx < 0 || idx + 1 >= MAIN_STORY_CAMPAIGN_IDS.length) {
+      return null;
+    }
+    return MAIN_STORY_CAMPAIGN_IDS[idx + 1];
   }
 
   getTutorialHint(): TutorialHint | null {
@@ -8141,8 +8262,15 @@ export class GameEngine {
     }
   }
 
-  startCampaign(camp: CampaignDef, playIntroSound = true): void {
+  startCampaign(campOrId: CampaignDef | CampaignId, playIntroSound = true): void {
+    const camp: CampaignDef =
+      typeof campOrId === 'string'
+        ? campOrId === 'trial'
+          ? TRIAL_CAMPAIGN
+          : (CAMPAIGNS.find((c) => c.id === campOrId) ?? CAMPAIGNS[0])
+        : campOrId;
     this.gameMode = 'defense';
+    this.resetStageProgressLoopState();
     this.selectedMapTheme = camp.mapTheme;
     this.activeDevMap = null;
     this.developmentEra = 1;
@@ -8190,8 +8318,9 @@ export class GameEngine {
     this.enemyFortressMaxHp = camp.enemyFortressHp;
     this.enemyFortressHp = camp.enemyFortressHp;
     this.initArtisans(diffCfg.startArtisans);
-    this.tutorialStep =
-      this.difficulty === 'easy' && !saveStore.isTutorialDone() && camp.id === 'hulao' ? 0 : null;
+    const freshFirstBattle = camp.id === 'hulao' && !saveStore.isTutorialDone();
+    this.tutorialStep = freshFirstBattle ? 0 : null;
+    this.deploymentHoldActive = freshFirstBattle;
 
     this.comboEnergy = camp.unlockAllTech ? 65 : 20;
     this.outcome = 'playing';
@@ -8286,6 +8415,7 @@ export class GameEngine {
 
   exitToTitle(): void {
     this.flushPlayTime(true);
+    this.resetStageProgressLoopState();
     this.hitStopTimer = 0;
     this.onDisconnectMultiplayer?.();
     this.outcome = 'playing';
@@ -9184,6 +9314,7 @@ export class GameEngine {
     const themeDef = MAP_THEME_DEFS[theme] ?? MAP_THEME_DEFS.frontier_bastion;
     const arenaBase = CAMPAIGNS.find((c) => c.id === 'sandbox') ?? CAMPAIGNS[CAMPAIGNS.length - 1];
     this.gameMode = opts?.isDevelopment ? 'development' : 'pvp';
+    this.resetStageProgressLoopState();
     if (!opts?.isDevelopment) {
       this.activeDevMap = null;
     }
@@ -10104,7 +10235,12 @@ export class GameEngine {
   }
 
   canCallWaveEarly(): EarlyWaveStatus {
-    if (isPvpMode(this.pvpMode) || this.outcome !== 'playing' || this.awaitingStratagem) {
+    if (
+      isPvpMode(this.pvpMode) ||
+      this.outcome !== 'playing' ||
+      this.awaitingStratagem ||
+      this.deploymentHoldActive
+    ) {
       return { ok: false, remainingSec: 0, bonusGrain: 0, bonusCoins: 0, mode: 'none' };
     }
     // Case 1: Wave preparation window before first enemy spawns
@@ -10665,6 +10801,9 @@ export class GameEngine {
         this.selection = null;
       }
       this.advanceTutorial('build');
+      if (this.deploymentHoldActive) {
+        this.releaseDeploymentHold();
+      }
       if (def.id === 'barracks') {
         this.advanceTutorial('barracks');
         if (this.isBarracksRequiredForEngineers()) {
@@ -11920,6 +12059,7 @@ export class GameEngine {
 
     this.comboEnergy = 0;
     this.totalCombosUsed++;
+    this.stageCombosTriggered++;
     this.triggerHitStop(0.075);
     this.unlockAchievementId('combo_debut');
     if (saveStore.data.totals.combos + this.totalCombosUsed >= 10) {
@@ -12307,6 +12447,7 @@ export class GameEngine {
         this.damageEnemy(e, dmg, ignoreArmor, label, color),
       onGainComboEnergy: (amt) => {
         this.totalReactions++;
+        this.stageElementalReactions++;
         const cumReactions = saveStore.data.totals.reactions + this.totalReactions;
         if (this.totalReactions >= 10 || cumReactions >= 10) {
           this.unlockAchievementId('elemental_spark');
@@ -12451,8 +12592,11 @@ export class GameEngine {
       this.focusEnemyUid = null;
       this.focusTimer = 0;
     }
+    let wasBossLocked = false;
     if (enemy.isBoss) {
+      wasBossLocked = this.isEnemyFortressBossLocked();
       this.bossesKilled++;
+      this.stageBossSlain = true;
       this.triggerHitStop(0.085);
     }
     if (sourceHeroUid !== undefined) {
@@ -12476,6 +12620,19 @@ export class GameEngine {
       );
       this.logEvent('boss', `🏆 击破强敌【${enemy.name}】！获得 +${coinDrop} 钱财并掉落军需宝箱！`);
       this.spawnSupplyCrate(enemy.x, enemy.y);
+      if (wasBossLocked) {
+        const bossName = this.getEnemyFortressBossLockName();
+        const unlockedMsg = t('campaign.bossGateBroken', { boss: bossName });
+        this.showToast(unlockedMsg, 3.2);
+        this.vfx.showBanner(
+          `💥 主将【${bossName}】已伏诛！`,
+          '敌营 20% 铁壁锁血瓦解，全军乘胜破营！',
+          '#ffd166',
+          2.6
+        );
+        this.logEvent('boss', `💥 主将【${bossName}】已伏诛！敌营 20% 铁壁锁血瓦解！`);
+        this.vfx.triggerFlash('#ffd166', 0.22);
+      }
 
       // Endless Mode Every-3-Wave Boss Milestone Treasure Chest!
       if (this.campaign.isEndless) {
@@ -12525,33 +12682,57 @@ export class GameEngine {
   private damageEnemyFortress(rawDmg: number, sourceHeroUid?: number): void {
     if (this.outcome !== 'playing') return;
     const shielded = this.isEnemyFortressShielded();
+    const bossLocked = this.isEnemyFortressBossLocked();
+    const floorRatio = bossLocked ? (this.campaign.bossGateFortressFloorRatio ?? 0.2) : 0;
+    const floorHp = bossLocked ? Math.ceil(this.enemyFortressMaxHp * floorRatio) : 0;
     const dmg = Math.max(1, Math.round(rawDmg * (shielded ? 0.2 : 1)));
+    const prevHp = this.enemyFortressHp;
+    this.enemyFortressHp = Math.max(floorHp, this.enemyFortressHp - dmg);
+    const actualDmg = Math.max(0, prevHp - this.enemyFortressHp);
     const effectiveHeroUid = sourceHeroUid ?? this.activeHeroSourceUid;
-    if (effectiveHeroUid !== undefined) {
+    if (effectiveHeroUid !== undefined && actualDmg > 0) {
       const srcHero = this.heroes.find((x) => x.uid === effectiveHeroUid);
-      if (srcHero) this.recordHeroDamage(srcHero, dmg);
+      if (srcHero) this.recordHeroDamage(srcHero, actualDmg);
     }
-    this.enemyFortressHp = Math.max(0, this.enemyFortressHp - dmg);
     if (this.isRts2DMap()) {
       this.rivalBaseUnderAttackTimer = 10.0;
     }
     const fxX = this.isRts2DMap() ? this.enemyCitadelPos.x : this.enemyFortressX + 26;
     const fxY = this.isRts2DMap() ? this.enemyCitadelPos.y : STAGE_H / 2;
-    this.vfx.addText(
-      fxX + (Math.random() - 0.5) * 20,
-      fxY - 40 + (Math.random() - 0.5) * 40,
-      shielded ? `🛡 护盾 -${dmg}` : `-${dmg}`,
-      shielded ? '#90d5ff' : '#ff944d',
-      14
-    );
-    this.vfx.burst(
-      fxX,
-      fxY + (Math.random() - 0.5) * 60,
-      shielded ? '#6bd6ff' : '#ff8833',
-      6,
-      80,
-      3.5
-    );
+    const clampedAtBossFloor = bossLocked && this.enemyFortressHp <= floorHp;
+    if (clampedAtBossFloor && prevHp <= floorHp) {
+      this.vfx.addText(
+        fxX + (Math.random() - 0.5) * 20,
+        fxY - 40 + (Math.random() - 0.5) * 40,
+        '🛡 锁血20%',
+        '#ffd166',
+        14
+      );
+      this.vfx.burst(fxX, fxY + (Math.random() - 0.5) * 60, '#ffd166', 5, 70, 3.2);
+    } else {
+      this.vfx.addText(
+        fxX + (Math.random() - 0.5) * 20,
+        fxY - 40 + (Math.random() - 0.5) * 40,
+        shielded ? `🛡 护盾 -${dmg}` : `-${dmg}`,
+        shielded ? '#90d5ff' : '#ff944d',
+        14
+      );
+      this.vfx.burst(
+        fxX,
+        fxY + (Math.random() - 0.5) * 60,
+        shielded ? '#6bd6ff' : '#ff8833',
+        6,
+        80,
+        3.5
+      );
+    }
+    if (clampedAtBossFloor && !this.bossGateLockToastShown) {
+      this.bossGateLockToastShown = true;
+      const bossName = this.getEnemyFortressBossLockName();
+      const lockMsg = t('campaign.bossGateLock', { boss: bossName });
+      this.showToast(lockMsg, 3.4);
+      this.logEvent('boss', lockMsg);
+    }
     if (isPvpMode(this.pvpMode) && !shielded) {
       this.pvpFortressShockAccum += dmg * PVP_ARENA_CONFIG.fortressHitShockwaveRatio;
       if (this.pvpFortressShockAccum >= 22) {
@@ -12573,6 +12754,13 @@ export class GameEngine {
         this.vfx.showBanner('攻陷敌军前哨！', '缴获军资 +350粮/+150铁、主城+250，敌军增援新大营！', '#ffd166', 2.2);
       } else if (this.isRts2DMap() && this.enemySovereign && this.enemySovereign.status !== 'captured') {
         this.exposeEnemySovereignOnCitadelBreach();
+      } else if (
+        this.pvpMode === 'campaign' &&
+        this.campaign.victoryRule === 'slay_boss_or_siege' &&
+        !this.stageBossSlain
+      ) {
+        this.tacticalSiegeWin = true;
+        this.winGame('⚔ 速推敌营 · 战术险胜！最高两星，斩将可补三星');
       } else {
         this.winGame(isPvpMode(this.pvpMode) ? '率先攻破敌方大营，赢得 1v1 胜利！' : '敌方大营已被攻破！');
       }
@@ -14003,8 +14191,8 @@ export class GameEngine {
     this.flushPlayTime(true);
 
     const beforeAchIds = new Set(Object.keys(saveStore.data.achievements));
-    const hpRatio = this.ownHp / Math.max(1, this.ownMaxHp);
-    const stars: 1 | 2 | 3 = hpRatio >= 0.8 ? 3 : hpRatio >= 0.45 ? 2 : 1;
+    const starBreakdown = this.getStarBreakdown();
+    const stars: 1 | 2 | 3 = starBreakdown.stars;
     this.lastStars = stars;
     this.settleBattleLoot(true);
     if (this.gameMode === 'trial') {
@@ -14470,6 +14658,9 @@ export class GameEngine {
       facing: initEnemyFacing
     };
     this.enemies.push(spawnedEnemy);
+    if (spawnedEnemy.isBoss) {
+      this.stageBossSpawned = true;
+    }
   }
 
   update(rawDt: number): void {
@@ -14552,7 +14743,9 @@ export class GameEngine {
 
     const dt = rawDt * (onlineLive ? 1 : this.timeScale);
     this.elapsedTotal += dt;
-    this.waveElapsed += dt;
+    if (!this.deploymentHoldActive) {
+      this.waveElapsed += dt;
+    }
     if (this.gameMode === 'trial') {
       this.trialElapsedSec += dt;
     }
@@ -14773,10 +14966,12 @@ export class GameEngine {
       }
     }
 
-    // Wave spawning
-    while (this.pendingSpawns.length > 0 && this.waveElapsed >= this.pendingSpawns[0].triggerTime) {
-      const sp = this.pendingSpawns.shift()!;
-      this.spawnEnemy(sp.kind, sp.row, undefined, undefined, sp.aiRole);
+    // Wave spawning (paused cleanly while pre-battle deployment freeze gate is active)
+    if (!this.deploymentHoldActive) {
+      while (this.pendingSpawns.length > 0 && this.waveElapsed >= this.pendingSpawns[0].triggerTime) {
+        const sp = this.pendingSpawns.shift()!;
+        this.spawnEnemy(sp.kind, sp.row, undefined, undefined, sp.aiRole);
+      }
     }
 
     this.updateTiles(dt);
@@ -14823,6 +15018,7 @@ export class GameEngine {
     // Check campaign / endless wave completion (PvP continues until Citadel or Fortress falls)
     if (
       !isPvpMode(this.pvpMode) &&
+      !this.deploymentHoldActive &&
       this.pendingSpawns.length === 0 &&
       this.enemies.length === 0 &&
       this.outcome === 'playing'

@@ -15,9 +15,9 @@ import { MobileHudManager } from './hud';
 
 assets.preloadAll();
 
-// Register offline PWA Service Worker safely in production with automatic v3.7.0 stale-cache upgrade
+// Register offline PWA Service Worker safely in production with automatic v3.8.0 stale-cache upgrade
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  const SW_RELOAD_TAG = 'v3.7.0';
+  const SW_RELOAD_TAG = 'v3.8.0';
   const hadController = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) return;

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Sanguo Frontline TD v3.7.0 — Studio Automated Regression Test Suite
+ * Sanguo Frontline TD v3.8.0 — Studio Automated Regression Test Suite
  *
  * Zero external dependencies beyond Node built-ins + Vite's installed esbuild.
  * Runs headless verification of Save v1->v2 migration, 24 Steam achievements & VDF parity,
@@ -12,8 +12,9 @@
  * unified Hero+Soldier RTS army controls across ALL modes, PC 0.82/1.00 full-cover zoom floor,
  * Territory Granary Cap, Capture-the-Sovereign, asymmetric 3-faction Mandates & Diplomacy,
  * 24-track per-stage arcade action BGM, Custom Player Sovereign Lord Name persistence/P2P sync,
- * and v3.7.0 Opening Victory Charter, >=10:00 Victory Gate, Inter-Faction Dependencies,
- * Total Elimination Defeat & 5 Dynamic Three Kingdoms World Events.
+ * v3.7.0 Opening Victory Charter, >=10:00 Victory Gate, Inter-Faction Dependencies, Elimination Defeat,
+ * Dynamic World Events, and v3.8.0 Boss-Gate 20% Lock, Star-Boss Alignment, Soft-Lock Funnel,
+ * Smart Continue Recommendation, Post-Chibi Reco & First-Hour Deployment Freeze.
  */
 
 import assert from 'node:assert/strict';
@@ -345,7 +346,7 @@ async function main() {
     }
   }
 
-  console.log('\n=== Sanguo Frontline TD v3.7.0 — Studio Automated Regression Suite ===\n');
+  console.log('\n=== Sanguo Frontline TD v3.8.0 — Studio Automated Regression Suite ===\n');
 
   try {
     const mod = await import(pathToFileURL(tmpBundle).href);
@@ -3651,6 +3652,253 @@ async function main() {
         eng.setPreferredMandate('random');
 
         return 'Opening Charter (3 phases/3 deps/3 defeat rules), >=600s Victory Gate (hold + early breach bounty + post-600s win), inter-faction dependencies (+25% grain, +pop, -15% dmg, alliance/trade gates), <600s Total Annihilation Defeat & 5x2 World Events verified';
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // 17. v3.8.0 Boss-Gate 20% Lock, Star-Boss Alignment, Soft-Lock Funnel,
+    //     Smart Continue, Post-Chibi Reco & Deployment Freeze
+    // ------------------------------------------------------------------
+    await runCheck(
+      '17. v3.8.0 Boss-Gate 20% Lock, Star-Boss Alignment, Soft-Lock Funnel, Smart Continue, Post-Chibi Reco & Deployment Freeze',
+      () => {
+        const eng = new mod.GameEngine();
+        mod.setLocale('zh-CN');
+        mod.saveStore.resetAll();
+        mod.saveStore.markTutorialDone();
+
+        // 17a. Boss-Gate 20% Fortress Lock (Hulao 330 HP & Bowang 490 HP) + Slay Boss unlocks cleanly
+        eng.startCampaign('hulao', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        assert.equal(eng.isEnemyFortressBossLocked(), true, '17a: Hulao must start Boss-gated at 20%');
+        assert.equal(eng.getEnemyFortressBossLockName(), '华雄');
+        assert.equal(eng.getNextMainStoryCampaignId(), 'bowang');
+        assert.equal(eng.enemyFortressMaxHp, 1650);
+
+        eng.damageEnemyFortress(9999);
+        assert.equal(eng.enemyFortressHp, 330, '17a: Hulao enemy fortress must clamp strictly at 20% (330 HP) before Boss dies');
+        assert.equal(eng.outcome, 'playing');
+        eng.damageEnemyFortress(9999);
+        assert.equal(eng.enemyFortressHp, 330, '17a: Repeated fortress hits while Boss alive must stay locked at 330 HP');
+
+        eng.spawnEnemy('boss_huaxiong', 2);
+        assert.equal(eng.stageBossSpawned, true);
+        const hulaoBoss = eng.enemies.find((e) => e.isBoss);
+        assert.ok(hulaoBoss, '17a: Hua Xiong boss instance must spawn');
+        eng.damageEnemy(hulaoBoss, 999999, true, '斩杀', '#ffd166');
+        assert.equal(eng.stageBossSlain, true, '17a: Slaying Hua Xiong must set stageBossSlain = true');
+        assert.equal(eng.isEnemyFortressBossLocked(), false, '17a: Slaying Hua Xiong must break 20% lock');
+
+        eng.damageEnemyFortress(9999);
+        assert.equal(eng.enemyFortressHp, 0);
+        assert.equal(eng.outcome, 'won');
+        const hulaoBd = eng.getStarBreakdown();
+        assert.equal(hulaoBd.stars, 3, '17a: Hulao >=80% HP + Boss slain must award 3★');
+        assert.equal(hulaoBd.tacticalSiegeWin, false);
+
+        // Bowang 20% lock (2450 * 0.20 = 490 HP)
+        eng.startCampaign('bowang', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        assert.equal(eng.isEnemyFortressBossLocked(), true, '17a: Bowang must start Boss-gated at 20%');
+        assert.equal(eng.getEnemyFortressBossLockName(), '夏侯惇');
+        assert.equal(eng.getNextMainStoryCampaignId(), 'changban');
+        assert.equal(eng.enemyFortressMaxHp, 2450);
+
+        eng.damageEnemyFortress(9999);
+        assert.equal(eng.enemyFortressHp, 490, '17a: Bowang enemy fortress must clamp strictly at 20% (490 HP)');
+        assert.equal(eng.outcome, 'playing');
+
+        eng.spawnEnemy('boss_xiahoudun', 2);
+        const bowangBoss = eng.enemies.find((e) => e.isBoss);
+        assert.ok(bowangBoss);
+        eng.damageEnemy(bowangBoss, 999999, true, '斩杀', '#ffd166');
+        assert.equal(eng.stageBossSlain, true);
+        assert.equal(eng.isEnemyFortressBossLocked(), false);
+
+        eng.damageEnemyFortress(9999);
+        assert.equal(eng.enemyFortressHp, 0);
+        assert.equal(eng.outcome, 'won');
+        assert.equal(eng.getStarBreakdown().stars, 3);
+
+        // 17b. Changban & Chibi allow tactical early fortress rush (capped strictly at 2★ even at 100% HP);
+        //      slaying Boss + >=80% HP awards 3★!
+        eng.startCampaign('changban', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        assert.equal(eng.isEnemyFortressBossLocked(), false, '17b: Changban allows early tactical fortress siege');
+        assert.equal(eng.getNextMainStoryCampaignId(), 'chibi');
+        eng.ownHp = eng.ownMaxHp;
+        eng.damageEnemyFortress(9999);
+        assert.equal(eng.outcome, 'won');
+        assert.equal(eng.tacticalSiegeWin, true, '17b: Early Changban rush without Boss kill must mark tacticalSiegeWin');
+        assert.equal(eng.stageBossSlain, false);
+        const changbanRushBd = eng.getStarBreakdown();
+        assert.equal(changbanRushBd.citadelOk80, true);
+        assert.equal(changbanRushBd.hasStageBoss, true);
+        assert.equal(changbanRushBd.stars, 2, '17b: Changban tactical siege rush at 100% HP must cap strictly at 2★');
+        assert.ok(changbanRushBd.capReasonZh && changbanRushBd.capReasonEn);
+        assert.equal(eng.lastStars, 2);
+
+        // Chibi tactical rush -> capped at 2★
+        eng.startCampaign('chibi', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        assert.equal(eng.isEnemyFortressBossLocked(), false);
+        assert.equal(eng.getNextMainStoryCampaignId(), null);
+        eng.ownHp = eng.ownMaxHp;
+        eng.damageEnemyFortress(9999);
+        assert.equal(eng.outcome, 'won');
+        assert.equal(eng.tacticalSiegeWin, true);
+        assert.equal(eng.getStarBreakdown().stars, 2, '17b: Chibi tactical siege rush at 100% HP must cap strictly at 2★');
+        assert.equal(eng.lastStars, 2);
+
+        // Chibi Boss slain + >=80% HP -> full 3★!
+        eng.startCampaign('chibi', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.ownHp = eng.ownMaxHp;
+        eng.spawnEnemy('boss_caocao_ship', 2);
+        const chibiBoss = eng.enemies.find((e) => e.isBoss);
+        assert.ok(chibiBoss);
+        eng.damageEnemy(chibiBoss, 999999, true, '斩杀', '#ffd166');
+        assert.equal(eng.stageBossSlain, true);
+        eng.damageEnemyFortress(9999);
+        assert.equal(eng.outcome, 'won');
+        assert.equal(eng.tacticalSiegeWin, false);
+        assert.equal(eng.getStarBreakdown().stars, 3, '17b: Chibi Boss slain + 100% HP must earn full 3★');
+        assert.equal(eng.lastStars, 3);
+
+        // 17c. Legacy-Compatible Soft-Lock Unlocks, Smart Continue Priority Chain & 1-Time Post-Chibi Reco
+        mod.saveStore.resetAll();
+        assert.equal(mod.isCampaignUnlocked('hulao'), true);
+        assert.equal(mod.isCampaignUnlocked('sandbox'), true);
+        assert.equal(mod.isCampaignUnlocked('bowang'), false);
+        assert.equal(mod.isCampaignUnlocked('changban'), false);
+        assert.equal(mod.isCampaignUnlocked('chibi'), false);
+        assert.equal(mod.isCampaignUnlocked('endless'), false);
+        assert.equal(mod.isTrialUnlocked(), false);
+        assert.equal(mod.shouldShowPostCampaignReco(), false);
+
+        const reco0 = mod.getRecommendedContinueTarget();
+        assert.equal(reco0.reason, 'next_main');
+        assert.equal(reco0.campaignId, 'hulao');
+
+        // Clear Hulao 2★ -> unlocks Bowang, Endless, Trial; recommends Bowang + replayLast='hulao'
+        mod.saveStore.setLastCampaign('hulao');
+        mod.saveStore.recordCampaignVictory('hulao', 2, 115, 45, 7, 2);
+        assert.equal(mod.isCampaignUnlocked('bowang'), true);
+        assert.equal(mod.isCampaignUnlocked('changban'), false);
+        assert.equal(mod.isCampaignUnlocked('chibi'), false);
+        assert.equal(mod.isCampaignUnlocked('endless'), true);
+        assert.equal(mod.isTrialUnlocked(), true);
+        assert.equal(mod.saveStore.data.recommendedCampaignId, 'bowang');
+        const reco1 = mod.getRecommendedContinueTarget();
+        assert.equal(reco1.reason, 'next_main');
+        assert.equal(reco1.campaignId, 'bowang');
+        assert.equal(reco1.replayLastCampaignId, 'hulao');
+
+        // Clear Bowang 3★, Changban 3★, Chibi 3★ -> 1-time Post-Chibi Reco + fill_stars on Hulao
+        mod.saveStore.recordCampaignVictory('bowang', 3, 140, 62, 9, 3);
+        mod.saveStore.recordCampaignVictory('changban', 3, 175, 88, 12, 4);
+        mod.saveStore.recordCampaignVictory('chibi', 3, 210, 120, 15, 5);
+        assert.equal(mod.shouldShowPostCampaignReco(), true, '17c: Post-Chibi recommendation must fire once');
+        mod.markPostCampaignRecoShown();
+        assert.equal(mod.shouldShowPostCampaignReco(), false, '17c: Post-Chibi recommendation must not repeat after mark');
+
+        const recoFill = mod.getRecommendedContinueTarget();
+        assert.equal(recoFill.reason, 'fill_stars');
+        assert.equal(recoFill.campaignId, 'hulao');
+
+        // Upgrade Hulao to 3★ (12/12★) -> record_endless; Wave >= 10 -> record_trial
+        mod.saveStore.recordCampaignVictory('hulao', 3, 95, 52, 10, 3);
+        const recoEnd = mod.getRecommendedContinueTarget();
+        assert.equal(recoEnd.reason, 'record_endless');
+        assert.equal(recoEnd.mode, 'endless');
+
+        mod.saveStore.recordEndlessWave(10);
+        const recoTrial = mod.getRecommendedContinueTarget();
+        assert.equal(recoTrial.reason, 'record_trial');
+        assert.equal(recoTrial.mode, 'trial');
+
+        // Legacy save safety: player with ONLY Chibi/Endless/Trial records stays unlocked
+        mod.saveStore.resetAll();
+        mod.saveStore.data.records.chibi = { stars: 1, bestTimeSec: 190, bestReactions: 6, clears: 1 };
+        mod.saveStore.data.bestEndlessWave = 4;
+        mod.saveStore.data.bestTrialTimeSec = 160;
+        assert.equal(mod.isCampaignUnlocked('bowang'), true);
+        assert.equal(mod.isCampaignUnlocked('changban'), true);
+        assert.equal(mod.isCampaignUnlocked('chibi'), true);
+        assert.equal(mod.isCampaignUnlocked('endless'), true);
+        assert.equal(mod.isTrialUnlocked(), true);
+
+        // 17d. First-Battle Hulao Deployment Freeze & Difficulty-Decoupled Tutorial across ALL 3 Difficulties
+        for (const diff of ['easy', 'normal', 'hard']) {
+          mod.saveStore.resetAll();
+          mod.saveStore.setDifficulty(diff);
+          eng.setDifficulty(diff);
+          eng.startCampaign('hulao', false);
+          eng.systemPaused = false;
+          eng.paused = false;
+
+          assert.equal(eng.deploymentHoldActive, true, `17d (${diff}): fresh Hulao must activate deploymentHoldActive`);
+          assert.equal(eng.tutorialStep, 0, `17d (${diff}): tutorial must start at step 0 on ALL difficulties`);
+          assert.equal(eng.canCallWaveEarly().ok, false, `17d (${diff}): wave early call must be blocked while frozen`);
+
+          // Advance 4.0s (past wave 1 first spawn delay of 2.0s) -> 0 enemies spawned!
+          for (let step = 0; step < 40; step++) {
+            eng.update(0.1);
+          }
+          assert.equal(eng.enemies.length, 0, `17d (${diff}): zero enemies may spawn while deploymentHoldActive`);
+          assert.equal(eng.waveElapsed, 0, `17d (${diff}): waveElapsed must remain 0 while frozen`);
+
+          if (diff === 'hard') {
+            assert.equal(eng.releaseDeploymentHold(), true, '17d (hard): releaseDeploymentHold must release freeze');
+            assert.equal(eng.releaseDeploymentHold(), false, '17d (hard): second release call must be idempotent false');
+            assert.equal(eng.deploymentHoldActive, false);
+          } else {
+            // Placing first building releases deployment hold automatically!
+            eng.grain = 500;
+            eng.selection = { kind: 'building', id: 'granary' };
+            let placed = false;
+            for (let r = 0; r < eng.gridRows && !placed; r++) {
+              for (let c = 0; c < 4 && !placed; c++) {
+                if (eng.tiles[r][c].terrain === 'plain' && eng.tiles[r][c].occupantKind === 'none') {
+                  placed = eng.placeOnTile(r, c);
+                }
+              }
+            }
+            assert.equal(placed, true, `17d (${diff}): must place opening granary`);
+            assert.equal(eng.deploymentHoldActive, false, `17d (${diff}): placing first building must release freeze`);
+          }
+
+          // After release, wave spawns promptly (trimmed <= 1.2s)
+          for (let step = 0; step < 18; step++) {
+            eng.update(0.1);
+          }
+          assert.ok(eng.enemies.length >= 1, `17d (${diff}): enemies must spawn promptly after hold release`);
+        }
+
+        // Same-loadout next stage preserves Armory gear & difficulty cleanly
+        mod.saveStore.resetAll();
+        mod.saveStore.markTutorialDone();
+        mod.saveStore.autoEquipAll(['liubei']);
+        const equippedBefore = JSON.stringify(mod.saveStore.data.equippedGear);
+        eng.setDifficulty('hard');
+        eng.startCampaign('hulao', false);
+        const nextStage = eng.getNextMainStoryCampaignId();
+        assert.equal(nextStage, 'bowang');
+        eng.startCampaign(nextStage, false);
+        assert.equal(eng.campaign.id, 'bowang');
+        assert.equal(eng.difficulty, 'hard');
+        assert.equal(JSON.stringify(mod.saveStore.data.equippedGear), equippedBefore);
+
+        // Clean up global save/locale state
+        mod.saveStore.resetAll();
+        mod.setLocale('zh-CN');
+
+        return 'Hulao/Bowang 20% Boss-Gate lock (330/490 HP), Changban/Chibi 2★ rush cap vs 3★ Boss-slay, legacy-safe unlocks + smart Continue + 1-time post-Chibi reco & 3-difficulty Deployment Freeze verified';
       }
     );
   } finally {

@@ -4306,6 +4306,147 @@ function drawFortressOverlays(
   ctx.font = 'bold 11px sans-serif';
   ctx.fillText(`${Math.round(game.enemyFortressHp)} / ${game.enemyFortressMaxHp}`, rpX + rpW / 2, rpY + 49);
 
+  // v3.8.0 Classic Campaign Boss-Gate 20% Fortress Lock Barrier & Emblem (`🛡 敌营锁血 20% · 须先斩【Boss】`)
+  const bossLockView = game as unknown as {
+    isEnemyFortressBossLocked?: () => boolean;
+    getEnemyFortressBossLockName?: () => string;
+  };
+  const bossGateLocked =
+    typeof bossLockView.isEnemyFortressBossLocked === 'function' &&
+    Boolean(bossLockView.isEnemyFortressBossLocked());
+
+  if (bossGateLocked) {
+    // Crisp golden 20% floor-lock notch directly on the Enemy Fortress HP bar
+    const notchX = rpX + 10 + (rpW - 20) * 0.2;
+    ctx.strokeStyle = '#ffd978';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(notchX, rpY + 25);
+    ctx.lineTo(notchX, rpY + 38);
+    ctx.stroke();
+
+    // Bronze-crimson protective barrier shimmer & imperial seal emblem across Eastern Fortress gate
+    if (!game.isEnemyFortressShielded()) {
+      ctx.save();
+      const isEn = getLocale() === 'en-US';
+      const rawBossName =
+        typeof bossLockView.getEnemyFortressBossLockName === 'function'
+          ? (bossLockView.getEnemyFortressBossLockName() || '').trim()
+          : '';
+      const bossName = rawBossName || (isEn ? 'Stage Boss' : '守关主将');
+      const lockPulse = 0.62 + 0.38 * Math.sin(time * 4.6);
+
+      // 1. Luminous bronze-crimson vertical gate curtain shimmer (zero ctx.filter)
+      const gateTop = GRID_Y;
+      const gateH = ROWS * CELL_H;
+      const gateGrad = ctx.createLinearGradient(enemyFortressX - 20, 0, enemyFortressX + 26, 0);
+      gateGrad.addColorStop(0, 'rgba(184, 42, 34, 0)');
+      gateGrad.addColorStop(
+        0.46,
+        colorblindMode
+          ? `rgba(245, 148, 38, ${0.32 * lockPulse})`
+          : `rgba(218, 58, 46, ${0.34 * lockPulse})`
+      );
+      gateGrad.addColorStop(0.76, `rgba(242, 186, 84, ${0.26 * lockPulse})`);
+      gateGrad.addColorStop(1, 'rgba(160, 42, 24, 0.06)');
+      ctx.fillStyle = gateGrad;
+      ctx.fillRect(enemyFortressX - 20, gateTop, 46, gateH);
+
+      // 2. Animated marching bronze-gold seal line & 5 lane barrier studs
+      ctx.strokeStyle = colorblindMode
+        ? `rgba(255, 198, 92, ${0.58 + 0.34 * lockPulse})`
+        : `rgba(246, 186, 92, ${0.56 + 0.34 * lockPulse})`;
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([10, 6]);
+      ctx.lineDashOffset = -time * 22;
+      ctx.beginPath();
+      ctx.moveTo(enemyFortressX - 4, gateTop + 6);
+      ctx.lineTo(enemyFortressX - 4, gateTop + gateH - 6);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      for (let r = 0; r < ROWS; r++) {
+        const sy = GRID_Y + (r + 0.5) * CELL_H;
+        ctx.fillStyle = colorblindMode ? '#ffd43b' : '#f4c56a';
+        ctx.strokeStyle = '#5a1612';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(enemyFortressX - 4, sy - 4.5);
+        ctx.lineTo(enemyFortressX + 0.5, sy);
+        ctx.lineTo(enemyFortressX - 4, sy + 4.5);
+        ctx.lineTo(enemyFortressX - 8.5, sy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // 3. Sculpted Bronze-Crimson Imperial Gate Seal Medallion at fortress center
+      const sealX = enemyFortressX + 12;
+      const sealY = gateTop + gateH * 0.5;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const mg = ctx.createRadialGradient(sealX, sealY, 4, sealX, sealY, 28);
+      mg.addColorStop(0, `rgba(255, 222, 128, ${0.42 * lockPulse})`);
+      mg.addColorStop(0.55, `rgba(218, 68, 44, ${0.26 * lockPulse})`);
+      mg.addColorStop(1, 'rgba(180, 32, 24, 0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(sealX, sealY, 28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.fillStyle = 'rgba(46, 14, 12, 0.92)';
+      ctx.strokeStyle = '#f2c66d';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.arc(sealX, sealY, 15.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = colorblindMode ? '#ff922b' : '#d63e3e';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.arc(sealX, sealY, 12, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.font = 'bold 13px "Segoe UI Emoji", "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffe8a8';
+      ctx.fillText('🛡', sealX, sealY + 0.8);
+
+      // 4. Crisp Bronze-Crimson Boss-Gate Lock Plaque right above Eastern Fortress gate
+      const lockText = isEn
+        ? `🛡 Locked 20% · Slay [${bossName}]`
+        : `🛡 敌营锁血 20% · 须先斩【${bossName}】`;
+      ctx.font = 'bold 11.5px "Microsoft YaHei", sans-serif';
+      const measuredW = ctx.measureText(lockText).width;
+      const boxW = Math.max(168, Math.min(266, measuredW + 22));
+      const boxH = 28;
+      const boxX = Math.max(enemyFortressX - 96, Math.min(enemyFortressX + 8, worldW - boxW - 10));
+      const boxY = 64;
+
+      const bgGrad = ctx.createLinearGradient(boxX, boxY, boxX, boxY + boxH);
+      bgGrad.addColorStop(0, 'rgba(56, 16, 14, 0.94)');
+      bgGrad.addColorStop(1, 'rgba(28, 10, 9, 0.94)');
+      ctx.fillStyle = bgGrad;
+      ctx.beginPath();
+      ctx.roundRect(boxX, boxY, boxW, boxH, 7);
+      ctx.fill();
+      ctx.strokeStyle = colorblindMode
+        ? `rgba(255, 168, 54, ${0.76 + 0.22 * lockPulse})`
+        : `rgba(244, 186, 92, ${0.74 + 0.24 * lockPulse})`;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffebb8';
+      ctx.fillText(lockText, boxX + boxW * 0.5, boxY + boxH * 0.5 + 0.4, boxW - 12);
+      ctx.textBaseline = 'alphabetic';
+      ctx.restore();
+    }
+  }
+
   // Development Mode Era 1-2 Enemy Fortress Iron Shield Visual
   if (game.isEnemyFortressShielded()) {
     ctx.save();

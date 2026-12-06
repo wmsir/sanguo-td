@@ -22,8 +22,8 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || swReloading) return;
     try {
-      if (sessionStorage.getItem('sanguo_sw_reloaded') === 'v3.7.0') return;
-      sessionStorage.setItem('sanguo_sw_reloaded', 'v3.7.0');
+      if (sessionStorage.getItem('sanguo_sw_reloaded') === 'v3.8.0') return;
+      sessionStorage.setItem('sanguo_sw_reloaded', 'v3.8.0');
     } catch {
       // Ignore restricted storage environments
     }

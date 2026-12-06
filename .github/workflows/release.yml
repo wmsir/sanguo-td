@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.7.0)'
+        description: 'Release tag (e.g. v3.8.0)'
         required: false
-        default: 'v3.7.0'
+        default: 'v3.8.0'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -168,7 +168,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -303,7 +303,7 @@ jobs:
           exit 1
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -345,7 +345,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -371,6 +371,16 @@ jobs:
           - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### 🏆 v3.8.0 主线四关递进漏斗 × 斩将锁血与星级对齐 × 战前冻结部署 × 试炼战前简报
+
+          - **🛡 主线四关明确胜负规则（虎牢 → 博望 → 长坂 → 赤壁）与 20% 斩将锁血**：
+            - 大厅战役陈列完整呈现四大主线名战，每关卡片清晰标注胜负规则（前两关 **🛡 守到斩将**：斩杀华雄/夏侯惇前敌营锁血 20% 铁壁护罩；后两关 **⚔ 斩将或速推**：可速推敌营战术险胜，最高两星）与 **`★★★` 三星条件**，并支持旧档无损兼容的逐关平滑解锁！
+          - **⭐ 结算星级拆解 × 同构筑再开下一关 × 智能续战入口**：
+            - 战后结算清晰拆解 **我城 ≥ 80% / 斩杀本关主将 / 速推上限提示 / 合体技与元素反应**，支持保留神兵配装与难度的 **⚔ 同构筑再开下一关**、**🔄 重打补三星** 与通关赤壁后一次性进阶推荐卡；
+            - 大厅 **▶ 继续征程** 智能推荐下一主线关 → 补三星关 → 无尽/试炼冲榜，并配紧凑 **🔄 重打上关**；无双试炼新增 **🔥 战前简报弹窗**！
+          - **⏸ 全难度战前冻结部署（首小时平滑上手）**：
+            - 首局虎牢关全难度（休闲/铁血/霸主）均开启新手引导与 **战前部署冻结栏**：放置首座建筑或点击 **⚔ 立即开战** 即刻鸣角迎敌，彻底消除手忙脚乱！
 
           ### 📜 v3.7.0 开局胜利诏书 × 10分钟霸业大限 × 三方依存关系 × 灭亡败北红线 × 九州风云动态事件
 

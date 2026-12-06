@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v3.7 — 开局霸业天命诏书、10分钟大限依存博弈、九州风云奇遇事件与灭国红线。"
+      content="烽火三国：阵防奇谋 手游触控版 v3.8 — 斩将破营三星评定、主线软锁进阶引导、神兵试炼战前速报与首战布阵冻结。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -207,6 +207,12 @@
           </div>
         </div>
 
+        <!-- v3.8 First-Battle Pre-Battle Deployment Freeze Bar (Top-Center clear corridor, 0px overlap!) -->
+        <div id="deploy-hold-bar" class="deploy-hold-bar hidden" role="status" aria-live="polite">
+          <span id="deploy-hold-text" class="dhb-text">⏸ 战前布阵冻结 · 先建首座设施或立即开战</span>
+          <button id="btn-release-deploy-hold" class="dhb-btn" type="button">⚔ 立即开战</button>
+        </div>
+
         <!-- Stage Top-Left Stack: Stage Enemy Strategy Badge, Early Wave Call + Brief, Streak & Stratagems -->
         <div id="stage-top-left" class="stage-top-left">
           <button id="strategy-pill" class="strategy-pill hidden" type="button" aria-label="当前关卡敌军兵法">
@@ -274,7 +280,7 @@
           <div id="quick-skills" class="quick-skills-list"></div>
         </div>
 
-        <!-- Non-Blocking 4-Step Beginner Military Guidance Bar (Easy Mode) -->
+        <!-- Non-Blocking 4-Step Beginner Military Guidance Bar (All Difficulties, First Battle) -->
         <div id="tutorial-bar" class="tutorial-bar hidden" role="status">
           <div class="tut-head">
             <span id="tut-step-badge" class="tut-badge">💡 新手军务</span>
@@ -442,7 +448,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Achievements + Armory + Codex + Settings + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v3.7</span>
+              <span class="mobile-badge">📱 手游 v3.8</span>
               <h1 class="title-logo" data-i18n="app.title">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -498,7 +504,11 @@
           <div id="lobby-panel-defense" class="lobby-panel">
             <div id="title-campaign-cards" class="lobby-camp-grid"></div>
             <div class="lobby-defense-foot">
-              <button id="btn-title-start" class="btn-title-primary lobby-cta" type="button">⚔ 继续征战</button>
+              <button id="btn-title-start" class="btn-title-primary lobby-cta lobby-cta-continue" type="button">
+                <span id="title-start-label">▶ 继续征程</span>
+                <small id="title-start-sub" class="lobby-cta-sub"></small>
+              </button>
+              <button id="btn-title-replay-last" class="btn-title-sub lobby-cta hidden" type="button">🔄 重打上关</button>
               <button id="btn-title-endless" class="btn-title-endless lobby-cta" type="button">♾ 无尽守关</button>
               <button id="btn-title-sandbox" class="btn-title-gold lobby-cta" type="button">🎯 演武场(12将)</button>
               <button id="btn-title-campaigns" class="btn-title-sub lobby-cta" type="button">🗺 全部战役</button>
@@ -895,7 +905,7 @@
               <div id="settings-about-card" class="settings-about-card">
                 <div class="about-top">
                   <strong data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</strong>
-                  <span class="about-ver-pill">v3.7.0 · Gold Master</span>
+                  <span class="about-ver-pill">v3.8.0 · Gold Master</span>
                 </div>
                 <div class="about-meta" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</div>
                 <div class="about-meta" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</div>
@@ -1130,6 +1140,49 @@
         </div>
       </div>
 
+      <!-- v3.8 Warlord Trial Pre-Battle Briefing Modal (#modal-trial-briefing) -->
+      <div id="modal-trial-briefing" class="modal hidden" role="dialog" aria-modal="true" aria-label="神兵无双试炼战前简报">
+        <div class="modal-card trial-brief-card">
+          <div class="modal-head trial-brief-head">
+            <h2 id="trial-brief-title">🔥 神兵无双试炼 · 战前速报</h2>
+            <button id="close-trial-briefing" class="btn-close-modal" type="button" aria-label="返回">✕</button>
+          </div>
+          <div class="trial-brief-chain">
+            <div id="trial-brief-chain-label" class="tbc-label">⚔ 四大名将 Boss 连战链</div>
+            <div id="trial-brief-bosses" class="tbc-bosses">
+              <span class="tbc-boss">1. 华雄</span>
+              <span class="tbc-arrow">→</span>
+              <span class="tbc-boss">2. 夏侯惇</span>
+              <span class="tbc-arrow">→</span>
+              <span class="tbc-boss">3. 曹仁</span>
+              <span class="tbc-arrow">→</span>
+              <span class="tbc-boss final">4. 曹操</span>
+            </div>
+          </div>
+          <div class="trial-brief-perks">
+            <div class="tbp-item">
+              <span class="tbp-icon">💎</span>
+              <div class="tbp-copy">
+                <strong id="trial-brief-drop-title">双倍神兵掉宝</strong>
+                <span id="trial-brief-rule1">全 12 名将满阶解锁，连战华雄、夏侯惇、曹仁、曹操四重 Boss</span>
+              </div>
+            </div>
+            <div class="tbp-item best">
+              <span class="tbp-icon">⏱</span>
+              <div class="tbp-copy">
+                <strong id="trial-brief-best-label">最快通关纪录</strong>
+                <span id="trial-brief-best">--:--</span>
+              </div>
+            </div>
+          </div>
+          <div id="trial-brief-rule2" class="trial-brief-sub">神兵掉率翻倍 · 刷新最快通关时间与最高试炼战绩</div>
+          <div class="trial-brief-foot">
+            <button id="btn-trial-brief-back" class="btn-secondary" type="button">返回</button>
+            <button id="btn-trial-brief-launch" class="btn-title-trial trial-launch-btn" type="button">⚔ 立即出征试炼</button>
+          </div>
+        </div>
+      </div>
+
       <!-- End Result & Auto-Loot Settlement Modal -->
       <div id="modal-result" class="modal hidden">
         <div class="modal-card result-card">
@@ -1137,17 +1190,22 @@
           <div id="result-stars" class="result-stars"></div>
           <h2 id="result-title" data-i18n="result.victory">大获全胜</h2>
           <p id="result-desc"></p>
+          <div id="result-star-breakdown" class="result-star-breakdown hidden"></div>
           <div id="result-mvp" class="result-mvp hidden"></div>
           <div id="result-stats" class="result-stats"></div>
           <div id="result-loot" class="result-loot hidden"></div>
+          <div id="result-post-chibi-reco" class="result-post-chibi-reco hidden"></div>
           <div class="result-btns">
-            <button id="btn-next-campaign" class="btn-gold" type="button">➡ <span data-i18n="result.nextStage">挥师下一关</span></button>
-            <button id="btn-retry" class="btn-primary" type="button">🔄 <span data-i18n="result.retry">再战一回</span></button>
-            <button id="btn-result-armory" class="btn-gold" type="button">⚔ <span data-i18n="lobby.armory">前往军库</span></button>
-            <button id="btn-result-title" class="btn-secondary" type="button">🏠 <span data-i18n="result.backLobby">返回军营</span></button>
+            <button id="btn-next-campaign" class="btn-gold" type="button">⚔ 同构筑下一关</button>
+            <button id="btn-retry" class="btn-primary" type="button">🔄 重打本关</button>
+            <button id="btn-result-armory" class="btn-gold" type="button">⚒ 前往军库</button>
+            <button id="btn-result-title" class="btn-secondary" type="button">🏠 返回大厅</button>
           </div>
         </div>
       </div>
+
+      <!-- Non-Blocking Top-Level Lobby / Unlock Hint Toast (visible over Title Screen & Modals) -->
+      <div id="lobby-toast" class="lobby-toast hidden" role="status" aria-live="polite"></div>
 
       <!-- Non-Blocking Gilded Achievement Unlock Toast (v3.0, pointer-events: none) -->
       <div id="achievement-toast" class="achievement-toast hidden" role="status" aria-live="polite">

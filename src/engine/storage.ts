@@ -22,7 +22,7 @@ import {
 } from '../data/equipment';
 import type { SiegeRole } from '../data/siegeScenarios';
 import { steamBridge } from '../platform/steamBridge';
-import type { HeroId } from '../types';
+import type { CampaignId, ContinueRecommendation, HeroId } from '../types';
 
 export interface SiegeScenarioRecord {
   defenderBestStars: number;
@@ -117,6 +117,10 @@ export interface SaveData {
   siegeRecords: Record<string, SiegeScenarioRecord>;
   /** v3.6.1 Custom player Sovereign / Lord display name (<=12 code points; '' = fallback to default/account nickname) */
   playerLordName: string;
+  /** v3.8.0 Next recommended campaign ID for smart Continue CTA */
+  recommendedCampaignId: CampaignId | null;
+  /** v3.8.0 True after one-time post-campaign (Chibi / 12★) next-mode recommendation card was shown */
+  postCampaignRecoShown: boolean;
   updatedAtMs?: number;
 }
 
@@ -180,8 +184,31 @@ const STORAGE_KEY = 'sanguo_frontline_td_save_v1';
 const BACKUP_CODE_PREFIX = 'SGTD1:';
 const BACKUP_CODE_PREFIX_V2 = 'SGTD2:';
 const SAVE_FILE_FORMAT = 'sanguo-frontline-td-save';
-const MAIN_CAMPAIGN_IDS: readonly string[] = ['hulao', 'bowang', 'changban', 'chibi'];
+const MAIN_CAMPAIGN_IDS: readonly CampaignId[] = ['hulao', 'bowang', 'changban', 'chibi'];
+const ALL_VALID_CAMPAIGN_IDS: readonly CampaignId[] = [
+  'hulao',
+  'bowang',
+  'changban',
+  'chibi',
+  'sandbox',
+  'endless',
+  'trial'
+];
 const ALL_SLOTS: readonly GearSlot[] = ['weapon', 'armor', 'relic'];
+
+function isValidCampaignId(val: unknown): val is CampaignId {
+  return typeof val === 'string' && (ALL_VALID_CAMPAIGN_IDS as readonly string[]).includes(val);
+}
+
+const CAMPAIGN_STAGE_TITLES: Record<CampaignId, { zh: string; en: string }> = {
+  hulao: { zh: '第一关 · 虎牢关前哨', en: 'Stage 1 · Hulao Pass' },
+  bowang: { zh: '第二关 · 博望坡火攻', en: 'Stage 2 · Bowang Slope' },
+  changban: { zh: '第三关 · 长坂坡突围', en: 'Stage 3 · Changban Bridge' },
+  chibi: { zh: '第四关 · 赤壁总攻', en: 'Stage 4 · Chibi Finale' },
+  sandbox: { zh: '演武场 · 群雄会战', en: 'Skirmish Drill' },
+  endless: { zh: '无尽烽火 · 极限守关', en: 'Endless Survival' },
+  trial: { zh: '神兵无双试炼', en: 'Warlord Trial' }
+};
 
 export const DEFAULT_PLAYER_LORD_NAME_ZH = '无双主公';
 export const DEFAULT_PLAYER_LORD_NAME_EN = 'Warlord';
@@ -315,6 +342,8 @@ function createDefaultSave(): SaveData {
     trialBestScore: 0,
     siegeRecords: {},
     playerLordName: '',
+    recommendedCampaignId: null,
+    postCampaignRecoShown: false,
     updatedAtMs: Date.now()
   };
 }
@@ -548,6 +577,10 @@ function parseSaveObject(rawObj: unknown): SaveData | null {
       typeof parsed.playerLordName === 'string'
         ? sanitizePlayerLordName(parsed.playerLordName)
         : '',
+    recommendedCampaignId: isValidCampaignId(parsed.recommendedCampaignId)
+      ? parsed.recommendedCampaignId
+      : null,
+    postCampaignRecoShown: Boolean(parsed.postCampaignRecoShown),
     updatedAtMs
   };
 }
@@ -721,6 +754,8 @@ function mergeSaveData(target: SaveData, incoming: SaveData): SaveData {
     trialBestScore: Math.max(target.trialBestScore, incoming.trialBestScore),
     siegeRecords: mergedSiegeRecords,
     playerLordName: target.playerLordName || incoming.playerLordName || '',
+    recommendedCampaignId: target.recommendedCampaignId ?? incoming.recommendedCampaignId ?? null,
+    postCampaignRecoShown: Boolean(target.postCampaignRecoShown || incoming.postCampaignRecoShown),
     updatedAtMs: Math.max(target.updatedAtMs ?? 0, incoming.updatedAtMs ?? 0, Date.now())
   };
 }
@@ -1017,8 +1052,210 @@ class SaveStore {
     if (this.data.difficulty === 'hard') {
       this.data.career.hardWins += 1;
     }
+    const nextReco = this.getRecommendedContinueTarget();
+    this.data.recommendedCampaignId = nextReco.campaignId ?? null;
     this.save();
     this.evaluateSaveAchievements();
+  }
+
+  /** v3.8.0 Alias for `recordVictory` keeping campaign progression & recommendation synced. */
+  recordCampaignVictory(
+    campaignId: string,
+    stars: 1 | 2 | 3,
+    clearTimeSec: number,
+    kills: number,
+    reactions: number,
+    combos: number
+  ): void {
+    this.recordVictory(campaignId, stars, clearTimeSec, kills, reactions, combos);
+  }
+
+  // === v3.8.0 Legacy-Safe Soft-Lock Progression Funnel & Smart Continue Recommendation ===
+
+  private hasLegacyStageProgress(id: string): boolean {
+    const rec = this.data.records[id];
+    return Boolean(rec && (rec.stars >= 1 || rec.clears >= 1));
+  }
+
+  isCampaignUnlocked(id: CampaignId): boolean {
+    if (id === 'hulao' || id === 'sandbox') return true;
+    if (id === 'bowang') {
+      return (
+        this.hasLegacyStageProgress('hulao') ||
+        this.hasLegacyStageProgress('bowang') ||
+        this.hasLegacyStageProgress('changban') ||
+        this.hasLegacyStageProgress('chibi')
+      );
+    }
+    if (id === 'changban') {
+      return (
+        this.hasLegacyStageProgress('bowang') ||
+        this.hasLegacyStageProgress('changban') ||
+        this.hasLegacyStageProgress('chibi')
+      );
+    }
+    if (id === 'chibi') {
+      return this.hasLegacyStageProgress('changban') || this.hasLegacyStageProgress('chibi');
+    }
+    if (id === 'endless') {
+      return (
+        this.hasLegacyStageProgress('hulao') ||
+        this.data.bestEndlessWave > 0 ||
+        this.hasLegacyStageProgress('endless')
+      );
+    }
+    if (id === 'trial') {
+      return this.isTrialUnlocked();
+    }
+    return true;
+  }
+
+  isTrialUnlocked(): boolean {
+    return (
+      this.hasLegacyStageProgress('hulao') ||
+      (this.data.bestTrialTimeSec !== null && this.data.bestTrialTimeSec > 0) ||
+      this.data.trialBestScore > 0 ||
+      this.hasLegacyStageProgress('trial')
+    );
+  }
+
+  getCampaignUnlockHint(id: CampaignId): { zh: string; en: string } {
+    switch (id) {
+      case 'hulao':
+        return { zh: '已解锁 · 第一关主线启程', en: 'Unlocked · Stage 1 Opening' };
+      case 'sandbox':
+        return { zh: '已解锁 · 自由演武试阵', en: 'Unlocked · Free Skirmish Drill' };
+      case 'bowang':
+        return {
+          zh: '通关【第一关 · 虎牢关】任意星级解锁',
+          en: 'Clear Stage 1 (Hulao Pass) with 1★+ to unlock'
+        };
+      case 'changban':
+        return {
+          zh: '通关【第二关 · 博望坡】任意星级解锁',
+          en: 'Clear Stage 2 (Bowang Slope) with 1★+ to unlock'
+        };
+      case 'chibi':
+        return {
+          zh: '通关【第三关 · 长坂坡】任意星级解锁',
+          en: 'Clear Stage 3 (Changban) with 1★+ to unlock'
+        };
+      case 'endless':
+        return {
+          zh: '通关【第一关 · 虎牢关】后解锁无尽烽火',
+          en: 'Clear Stage 1 (Hulao Pass) to unlock Endless Survival'
+        };
+      case 'trial':
+        return {
+          zh: '通关【第一关 · 虎牢关】后解锁神兵试炼',
+          en: 'Clear Stage 1 (Hulao Pass) to unlock Warlord Trial'
+        };
+    }
+  }
+
+  getRecommendedContinueTarget(): ContinueRecommendation {
+    const lastId = isValidCampaignId(this.data.lastCampaignId)
+      ? this.data.lastCampaignId
+      : undefined;
+    const resolveReplayLast = (targetId: CampaignId): CampaignId | undefined => {
+      if (!lastId || lastId === targetId) return undefined;
+      return this.isCampaignUnlocked(lastId) ? lastId : undefined;
+    };
+
+    // 1. First unbeaten main story stage (hulao -> bowang -> changban -> chibi)
+    for (const id of MAIN_CAMPAIGN_IDS) {
+      if (!this.hasLegacyStageProgress(id)) {
+        const title = CAMPAIGN_STAGE_TITLES[id];
+        const replayLast = resolveReplayLast(id);
+        return {
+          mode: 'campaign',
+          campaignId: id,
+          reason: 'next_main',
+          labelZh: id === 'hulao' ? `启程首战 · ${title.zh}` : `推进主线 · ${title.zh}`,
+          labelEn: id === 'hulao' ? `Begin · ${title.en}` : `Next Story · ${title.en}`,
+          subZh:
+            id === 'hulao'
+              ? '斩杀华雄初试锋芒，通关解锁博望坡、无尽与试炼'
+              : '推进三国主线剧情，正面斩将赢取三星荣誉',
+          subEn:
+            id === 'hulao'
+              ? 'Slay Hua Xiong to unlock Stage 2, Endless & Warlord Trial'
+              : 'Advance the main story and slay the stage Boss for 3★ honors',
+          ...(replayLast ? { replayLastCampaignId: replayLast } : {})
+        };
+      }
+    }
+
+    // 2. First main story stage below 3 stars (fill stars!)
+    for (const id of MAIN_CAMPAIGN_IDS) {
+      const stars = this.getRecord(id).stars;
+      if (stars < 3) {
+        const title = CAMPAIGN_STAGE_TITLES[id];
+        const replayLast = resolveReplayLast(id);
+        return {
+          mode: 'campaign',
+          campaignId: id,
+          reason: 'fill_stars',
+          labelZh: `冲击三星 · ${title.zh}`,
+          labelEn: `3★ Mastery · ${title.en}`,
+          subZh: `当前 ${stars}★ · 我城≥80% 且正面斩杀本关主将达成三星`,
+          subEn: `Currently ${stars}★ · Hold ≥80% Citadel & slay Stage Boss for 3★`,
+          ...(replayLast ? { replayLastCampaignId: replayLast } : {})
+        };
+      }
+    }
+
+    // 3. All 4 main stages 3★ -> Record challenges (Endless -> Trial once Endless >= Wave 10)
+    if (this.data.bestEndlessWave >= 10) {
+      const bestSec = this.data.bestTrialTimeSec;
+      const replayLast = resolveReplayLast('trial');
+      return {
+        mode: 'trial',
+        campaignId: 'trial',
+        reason: 'record_trial',
+        labelZh: '神兵试炼 · 刷新速通纪录',
+        labelEn: 'Warlord Trial · Speedrun Record',
+        subZh:
+          bestSec !== null
+            ? `最快通关 ${bestSec}s · 挑战更快斩杀四大 Boss，双倍神兵掉率`
+            : '全 12 名将满阶连战四大 Boss · 双倍神兵掉率',
+        subEn:
+          bestSec !== null
+            ? `Fastest clear ${bestSec}s · Push a new 4-Boss speedrun record`
+            : 'All 12 Heroes unlocked vs 4 Bosses · 2x Divine Relic drops',
+        ...(replayLast ? { replayLastCampaignId: replayLast } : {})
+      };
+    }
+
+    const replayLast = resolveReplayLast('endless');
+    return {
+      mode: 'endless',
+      campaignId: 'endless',
+      reason: 'record_endless',
+      labelZh: '无尽烽火 · 冲击波次纪录',
+      labelEn: 'Endless Survival · Wave Record',
+      subZh: `主线 12★ 达成！当前最高第 ${this.data.bestEndlessWave} 波，冲击第 10 波以上`,
+      subEn: `12★ Campaign complete! Best Wave ${this.data.bestEndlessWave} — push past Wave 10`,
+      ...(replayLast ? { replayLastCampaignId: replayLast } : {})
+    };
+  }
+
+  shouldShowPostCampaignReco(): boolean {
+    if (this.data.postCampaignRecoShown) return false;
+    const chibiStars = this.getRecord('chibi').stars;
+    const totalMainStars = MAIN_CAMPAIGN_IDS.reduce(
+      (sum, id) => sum + this.getRecord(id).stars,
+      0
+    );
+    return chibiStars >= 1 || totalMainStars >= 12;
+  }
+
+  markPostCampaignRecoShown(): void {
+    if (!this.data.postCampaignRecoShown) {
+      this.data.postCampaignRecoShown = true;
+      this.save();
+      this.notifyListeners();
+    }
   }
 
   recordDefeatStats(kills: number, reactions: number, combos: number): void {
@@ -1752,6 +1989,30 @@ export function getPlayerLordName(): string {
 
 export function setPlayerLordName(raw: string): string {
   return saveStore.setPlayerLordName(raw);
+}
+
+export function isCampaignUnlocked(id: CampaignId): boolean {
+  return saveStore.isCampaignUnlocked(id);
+}
+
+export function isTrialUnlocked(): boolean {
+  return saveStore.isTrialUnlocked();
+}
+
+export function getCampaignUnlockHint(id: CampaignId): { zh: string; en: string } {
+  return saveStore.getCampaignUnlockHint(id);
+}
+
+export function getRecommendedContinueTarget(): ContinueRecommendation {
+  return saveStore.getRecommendedContinueTarget();
+}
+
+export function shouldShowPostCampaignReco(): boolean {
+  return saveStore.shouldShowPostCampaignReco();
+}
+
+export function markPostCampaignRecoShown(): void {
+  saveStore.markPostCampaignRecoShown();
 }
 
 export { GEAR_DEFS };

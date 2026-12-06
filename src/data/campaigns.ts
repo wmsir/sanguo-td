@@ -1,4 +1,11 @@
-import { CampaignDef, MapTheme, TerrainType } from '../types';
+import { CampaignDef, CampaignId, MapTheme, TerrainType } from '../types';
+
+export const MAIN_STORY_CAMPAIGN_IDS: readonly CampaignId[] = [
+  'hulao',
+  'bowang',
+  'changban',
+  'chibi'
+] as const;
 
 function makeGrid(overrides: Array<[number, number, TerrainType]>): TerrainType[][] {
   const grid: TerrainType[][] = Array.from({ length: 5 }, () =>
@@ -30,6 +37,14 @@ export const CAMPAIGNS: CampaignDef[] = [
     strategyName: '🐎 西凉铁骑奔袭',
     strategyDesc: '敌军斥候每 13s 侦测我方防守最薄弱战线，前线骑兵自动切线包抄并获得冲锋加速！',
     counterTip: '对策：每路至少设拒马或名将守口，用张飞/关羽固守断骑兵冲锋。',
+    victoryRule: 'slay_boss',
+    bossGateFortressFloorRatio: 0.2,
+    stageBossNameZh: '华雄',
+    stageBossNameEn: 'Hua Xiong',
+    victoryRuleLabelZh: '🛡 守到斩将：斩杀【华雄】并击退全部来敌',
+    victoryRuleLabelEn: '🛡 Hold & Slay: Defeat Hua Xiong and repel all waves',
+    threeStarHintZh: '★★★ 条件：我城≥80% 且 斩杀华雄',
+    threeStarHintEn: '★★★ Rule: Citadel ≥80% HP & Slay Hua Xiong',
     availableHeroes: ['liubei', 'guanyu', 'zhangfei', 'sunshangxiang'],
     terrainPreset: makeGrid([
       [1, 2, 'highland'],
@@ -95,6 +110,14 @@ export const CAMPAIGNS: CampaignDef[] = [
     strategyName: '🛡 盾箭火雨压制',
     strategyDesc: '曹军每 14s 结成「铁壁盾阵」(减免35%物理伤) 并齐射火箭灼烧我方前排建筑！',
     counterTip: '对策：诸葛亮【风】+ 周瑜【火】引爆密林火海，元素伤害无视铁壁物理减伤！',
+    victoryRule: 'slay_boss',
+    bossGateFortressFloorRatio: 0.2,
+    stageBossNameZh: '夏侯惇',
+    stageBossNameEn: 'Xiahou Dun',
+    victoryRuleLabelZh: '🛡 守到斩将：斩杀【夏侯惇】并守住阵线',
+    victoryRuleLabelEn: '🛡 Hold & Slay: Defeat Xiahou Dun and hold the line',
+    threeStarHintZh: '★★★ 条件：我城≥80% 且 斩杀夏侯惇',
+    threeStarHintEn: '★★★ Rule: Citadel ≥80% HP & Slay Xiahou Dun',
     availableHeroes: ['liubei', 'guanyu', 'zhangfei', 'sunshangxiang', 'zhugeliang', 'zhouyu', 'huangzhong'],
     terrainPreset: makeGrid([
       [1, 1, 'highland'],
@@ -186,6 +209,14 @@ export const CAMPAIGNS: CampaignDef[] = [
     strategyName: '⛓ 八门金锁·双翼钳击',
     strategyDesc: '每 15s 激活「八门金锁」(重装减伤45%)，同时在 1/5 路奇袭虎豹精骑直插我方后排！',
     counterTip: '对策：利用水雷感电与关羽/赵云破甲击碎金锁，高台远程与机动名将联防两翼！',
+    victoryRule: 'slay_boss_or_siege',
+    bossGateFortressFloorRatio: 0,
+    stageBossNameZh: '曹仁',
+    stageBossNameEn: 'Cao Ren',
+    victoryRuleLabelZh: '⚔ 斩将或速推敌营（速推最高★★）',
+    victoryRuleLabelEn: '⚔ Slay Boss or Rush Enemy Camp (Rush capped at ★★)',
+    threeStarHintZh: '★★★ 条件：我城≥80% 且 斩杀曹仁（速推敌营最高★★）',
+    threeStarHintEn: '★★★ Rule: Citadel ≥80% HP & Slay Cao Ren (Camp Rush max ★★)',
     availableHeroes: [
       'liubei',
       'guanyu',
@@ -283,6 +314,14 @@ export const CAMPAIGNS: CampaignDef[] = [
     strategyName: '⚓ 连环水师·舰炮齐射',
     strategyDesc: '每 14s 启动「铁索连舟」(水域免控护盾) 并齐射 3 发舰炮轰击我方建筑与前排！',
     counterTip: '对策：周瑜+诸葛亮【赤壁火船】与水雷感电对连环水师造成 +50% 破链爆发！',
+    victoryRule: 'slay_boss_or_siege',
+    bossGateFortressFloorRatio: 0,
+    stageBossNameZh: '曹操',
+    stageBossNameEn: 'Cao Cao',
+    victoryRuleLabelZh: '⚔ 斩将或速推敌营（速推最高★★）',
+    victoryRuleLabelEn: '⚔ Slay Boss or Rush Enemy Camp (Rush capped at ★★)',
+    threeStarHintZh: '★★★ 条件：我城≥80% 且 击破曹操（速推敌营最高★★）',
+    threeStarHintEn: '★★★ Rule: Citadel ≥80% HP & Defeat Cao Cao (Camp Rush max ★★)',
     availableHeroes: [
       'liubei',
       'guanyu',
@@ -399,6 +438,14 @@ export const CAMPAIGNS: CampaignDef[] = [
     strategyName: '🧠 智将动态反制',
     strategyDesc: '敌军每 15s 分析我方阵型：远程多则出重盾冲车，近战多则齐射连弩与绕后轻骑！',
     counterTip: '对策：均衡搭配前排盾将、远程输出与元素反应，勿单一兵种堆砌。',
+    victoryRule: 'sandbox',
+    bossGateFortressFloorRatio: 0,
+    stageBossNameZh: '夏侯惇 / 曹仁',
+    stageBossNameEn: 'Xiahou Dun & Cao Ren',
+    victoryRuleLabelZh: '🧠 演武试阵：自由配将并击溃双雄压阵',
+    victoryRuleLabelEn: '🧠 Skirmish Drill: Test builds and defeat the twin bosses',
+    threeStarHintZh: '★★★ 条件：我城≥80% 且 击破演武双雄',
+    threeStarHintEn: '★★★ Rule: Citadel ≥80% HP & Defeat Twin Bosses',
     availableHeroes: [
       'liubei',
       'guanyu',
@@ -486,6 +533,12 @@ export const CAMPAIGNS: CampaignDef[] = [
     strategyName: '🔥 兵法轮转·越战越勇',
     strategyDesc: '每 3 波轮换西凉奔袭→盾箭火雨→八门金锁→连环舰炮→智将反制，且敌军呈指数成长！',
     counterTip: '对策：尽早升4阶建筑叠加光环，灵活利用合体技与军医保持全员满状态。',
+    victoryRule: 'endless',
+    bossGateFortressFloorRatio: 0,
+    victoryRuleLabelZh: '🔥 无尽守关：坚守最高波次刷新个人纪录',
+    victoryRuleLabelEn: '🔥 Endless Survival: Push your highest wave record',
+    threeStarHintZh: '每 3 波轮换兵法并降临强化 Boss，突破最高波次！',
+    threeStarHintEn: 'Tactics rotate every 3 waves with empowered Bosses!',
     isEndless: true,
     availableHeroes: [
       'liubei',
@@ -832,6 +885,14 @@ export const TRIAL_CAMPAIGN: CampaignDef = {
   strategyName: '⚔ 群雄破阵连击',
   strategyDesc: '四大名将 Boss 轮番开启狂暴破阵与重甲护盾，需高频集火与连携爆发速通！',
   counterTip: '对策：点击敌方 Boss 锁定全军集火，攒满合体技一波斩杀！',
+  victoryRule: 'slay_boss',
+  bossGateFortressFloorRatio: 0.2,
+  stageBossNameZh: '楼船曹操',
+  stageBossNameEn: 'Battleship Cao Cao',
+  victoryRuleLabelZh: '🔥 四连斩将：全军满阶速斩四大名将 Boss',
+  victoryRuleLabelEn: '🔥 Boss Gauntlet: Slay all 4 empowered Warlord Bosses',
+  threeStarHintZh: '速通四大 Boss 刷新最快通关时间，神兵掉率翻倍！',
+  threeStarHintEn: 'Speedrun all 4 Bosses for fastest clear time & 2x relic drop!',
   unlockAllTech: true,
   availableHeroes: ALL_HERO_IDS,
   terrainPreset: makeGrid([

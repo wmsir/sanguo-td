@@ -169,6 +169,21 @@ export interface ActiveStrategyInfo {
   stagePowerMult: number;
 }
 
+export type CampaignId =
+  | 'hulao'
+  | 'bowang'
+  | 'changban'
+  | 'chibi'
+  | 'sandbox'
+  | 'endless'
+  | 'trial';
+
+export type CampaignVictoryRule =
+  | 'slay_boss'
+  | 'slay_boss_or_siege'
+  | 'endless'
+  | 'sandbox';
+
 export interface CampaignDef {
   id: string;
   index: number;
@@ -189,8 +204,43 @@ export interface CampaignDef {
   strategyName?: string;
   strategyDesc?: string;
   counterTip?: string;
+  /** v3.8.0 Explicit stage victory rule, Boss-gate fortress floor & 3-star breakdown hints */
+  victoryRule: CampaignVictoryRule;
+  bossGateFortressFloorRatio?: number;
+  stageBossNameZh?: string;
+  stageBossNameEn?: string;
+  victoryRuleLabelZh?: string;
+  victoryRuleLabelEn?: string;
+  threeStarHintZh?: string;
+  threeStarHintEn?: string;
   terrainPreset: TerrainType[][];
   waves: WaveDef[];
+}
+
+export interface CampaignStarBreakdown {
+  stars: 1 | 2 | 3;
+  citadelHpRatio: number;
+  citadelOk80: boolean;
+  hasStageBoss: boolean;
+  stageBossNameZh: string;
+  stageBossNameEn: string;
+  stageBossSlain: boolean;
+  tacticalSiegeWin: boolean;
+  combosTriggered: number;
+  elementalReactions: number;
+  capReasonZh?: string;
+  capReasonEn?: string;
+}
+
+export interface ContinueRecommendation {
+  mode: 'campaign' | 'endless' | 'trial';
+  campaignId?: CampaignId;
+  reason: 'next_main' | 'fill_stars' | 'record_endless' | 'record_trial';
+  labelZh: string;
+  labelEn: string;
+  subZh: string;
+  subEn: string;
+  replayLastCampaignId?: CampaignId;
 }
 
 export interface TileState {

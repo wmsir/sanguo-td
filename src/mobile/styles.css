@@ -8877,3 +8877,580 @@ body.colorblind-mode .dev-esp-btn.needs-barracks {
     font-size: 7.5px;
   }
 }
+
+/* ==================== v3.8.0 Mobile Core Loop, Soft-Lock Funnel, Trial Briefing, Star Breakdown & Deploy Freeze ==================== */
+
+/* Campaign Card Rule + 3-Star Condition + Soft-Lock States */
+.lcc-rule {
+  font-size: 8.5px;
+  font-weight: 700;
+  color: #f3e0b5;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lcc-star-hint {
+  font-size: 8px;
+  font-weight: 700;
+  color: #ffd97d;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lcc-lock-hint {
+  font-size: 7.8px;
+  font-weight: 800;
+  color: #ffb899;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lcc-stars.locked,
+.camp-stars.locked {
+  color: #ffb899;
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.lobby-camp-card.locked-stage,
+.camp-card.locked-stage {
+  border-color: rgba(168, 128, 86, 0.55);
+  filter: saturate(0.55);
+  opacity: 0.9;
+}
+
+.mode-btn.locked-stage,
+.lobby-cta.locked-stage {
+  border-color: rgba(168, 132, 92, 0.65);
+  filter: saturate(0.6);
+  opacity: 0.88;
+}
+
+.camp-rule-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 1px;
+}
+
+.camp-rule-pill,
+.camp-star-pill {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 5px;
+  line-height: 1.25;
+}
+
+.camp-rule-pill {
+  background: rgba(58, 36, 18, 0.86);
+  border: 1px solid rgba(212, 166, 74, 0.5);
+  color: #f6e2b3;
+}
+
+.camp-star-pill {
+  background: rgba(74, 48, 12, 0.88);
+  border: 1px solid rgba(255, 209, 102, 0.55);
+  color: #ffe28a;
+}
+
+.camp-lock-hint {
+  font-size: 10px;
+  font-weight: 800;
+  color: #ffb899;
+  background: rgba(88, 28, 18, 0.55);
+  border: 1px solid rgba(255, 148, 102, 0.48);
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+
+/* Smart Continue CTA + Replay Last Button */
+.lobby-cta-continue {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  max-width: min(268px, 44vw);
+  line-height: 1.15;
+}
+
+.lobby-cta-continue > span {
+  font-size: 11.5px;
+  font-weight: 900;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.lobby-cta-sub {
+  font-size: 8.5px;
+  font-weight: 600;
+  color: #ffeab3;
+  opacity: 0.92;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Top-Level Non-Blocking Lobby / Unlock Hint Toast */
+.lobby-toast {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(440px, 90vw);
+  padding: 7px 14px;
+  border-radius: 18px;
+  border: 1.5px solid #ffd166;
+  background: linear-gradient(180deg, rgba(48, 25, 13, 0.96) 0%, rgba(22, 12, 7, 0.98) 100%);
+  color: #fff3d2;
+  font-size: 11.5px;
+  font-weight: 800;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.85), 0 0 14px rgba(255, 209, 102, 0.3);
+  pointer-events: none;
+  z-index: 140;
+}
+
+/* Warlord Trial Pre-Battle Briefing Modal (#modal-trial-briefing) */
+.trial-brief-card {
+  width: min(500px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.trial-brief-head h2 {
+  font-size: 15px;
+  color: #ffd97d;
+}
+
+.trial-brief-chain {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(18, 10, 6, 0.72);
+  border: 1px solid rgba(232, 152, 62, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tbc-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #ffcf70;
+}
+
+.tbc-bosses {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tbc-boss {
+  flex: 1 1 auto;
+  text-align: center;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #4a2315 0%, #2a120a 100%);
+  border: 1px solid #b86c36;
+  color: #ffeed2;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.tbc-boss.final {
+  background: linear-gradient(180deg, #8b1e16 0%, #4d0d08 100%);
+  border-color: #ffd166;
+  color: #fff6d6;
+  box-shadow: 0 0 10px rgba(255, 110, 64, 0.35);
+}
+
+.tbc-arrow {
+  color: #f4ba55;
+  font-weight: 900;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.trial-brief-perks {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 7px;
+}
+
+.tbp-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(34, 21, 12, 0.85);
+  border: 1px solid rgba(176, 128, 62, 0.55);
+}
+
+.tbp-item.best {
+  border-color: rgba(255, 209, 102, 0.72);
+  background: linear-gradient(180deg, rgba(66, 42, 16, 0.78) 0%, rgba(30, 18, 8, 0.9) 100%);
+}
+
+.tbp-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.tbp-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tbp-copy strong {
+  font-size: 11px;
+  color: #ffe28a;
+}
+
+.tbp-copy span {
+  font-size: 10px;
+  color: #e6d3b4;
+  line-height: 1.25;
+}
+
+.tbp-item.best .tbp-copy span {
+  font-size: 13px;
+  font-weight: 900;
+  color: #fff6cf;
+  font-variant-numeric: tabular-nums;
+}
+
+.trial-brief-sub {
+  font-size: 10px;
+  color: #d6c3a5;
+  text-align: center;
+}
+
+.trial-brief-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.trial-launch-btn {
+  min-height: 38px;
+  padding: 6px 16px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+/* Result Modal Star Breakdown (#result-star-breakdown) */
+.result-star-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: rgba(18, 12, 7, 0.76);
+  border: 1px solid rgba(212, 166, 74, 0.55);
+  text-align: left;
+}
+
+.rsb-checks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px 10px;
+}
+
+.rsb-check {
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.rsb-check.ok {
+  color: #82f4a8;
+}
+
+.rsb-check.miss {
+  color: #ff9c8a;
+}
+
+.rsb-cap-note {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(128, 52, 16, 0.65);
+  border: 1px solid #ffb347;
+  color: #ffe8ad;
+  font-size: 10.5px;
+  text-align: center;
+  line-height: 1.3;
+}
+
+.rsb-perfect {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #ffe078;
+  text-align: center;
+}
+
+.rsb-tags {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rsb-tag {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(48, 32, 18, 0.85);
+  border: 1px solid rgba(184, 140, 72, 0.55);
+  font-size: 10px;
+  color: #e8d5b3;
+}
+
+.rsb-tag b {
+  color: #ffd97d;
+}
+
+/* Result Modal One-Time Post-Chibi Single-Card Recommendation (#result-post-chibi-reco) */
+.result-post-chibi-reco {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(64, 40, 14, 0.88) 0%, rgba(28, 17, 8, 0.94) 100%);
+  border: 1.5px solid #ffd166;
+  box-shadow: 0 0 14px rgba(255, 209, 102, 0.24);
+  text-align: left;
+}
+
+.pcr-eyebrow {
+  font-size: 10px;
+  font-weight: 900;
+  color: #ffe28a;
+}
+
+.pcr-main-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pcr-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pcr-title {
+  font-size: 12.5px;
+  color: #fff6d4;
+}
+
+.pcr-contrast {
+  font-size: 10px;
+  color: #ebd7b2;
+  line-height: 1.3;
+}
+
+.pcr-cta-btn {
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.pcr-alt-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pcr-siege-link {
+  background: transparent;
+  border: none;
+  color: #ffd996;
+  font-size: 10px;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 1px 2px;
+}
+
+/* Pre-Battle Deployment Freeze Bar (#deploy-hold-bar) — Top-Center clear corridor, 0.0px overlap! */
+.deploy-hold-bar {
+  position: absolute;
+  top: 6px;
+  left: 44%;
+  transform: translateX(-50%);
+  max-width: min(350px, calc(100% - 420px));
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 18px;
+  border: 1.5px solid #ffd166;
+  background: linear-gradient(180deg, rgba(46, 28, 12, 0.95) 0%, rgba(20, 12, 6, 0.97) 100%);
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.82), 0 0 12px rgba(255, 209, 102, 0.3);
+  z-index: 24;
+  pointer-events: auto;
+}
+
+#stage-wrap.radar-expanded .deploy-hold-bar {
+  left: 162px;
+  transform: none;
+  max-width: calc(100% - 472px);
+}
+
+#stage-wrap.deploy-hold-active .voice-subtitle {
+  top: 52px;
+}
+
+.dhb-text {
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff2cf;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.dhb-btn {
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 14px;
+  border: 1.5px solid #ffe58a;
+  background: linear-gradient(180deg, #d87e18 0%, #8f4708 100%);
+  color: #fff9e3;
+  font-size: 10.5px;
+  font-weight: 900;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  animation: pulse-gold 1.15s infinite;
+}
+
+.dhb-btn:active {
+  transform: scale(0.95);
+}
+
+@media (max-height: 440px) {
+  .lobby-cta-continue {
+    min-height: 36px;
+    padding: 3px 10px;
+  }
+  .trial-brief-card {
+    padding: 8px 11px;
+    gap: 5px;
+  }
+  .trial-brief-chain {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+  .tbp-item {
+    padding: 5px 7px;
+  }
+  .result-card {
+    padding: 9px 12px;
+  }
+  .result-stars {
+    font-size: 20px;
+  }
+  .result-card h2 {
+    font-size: 17px;
+    margin: 2px 0 4px;
+  }
+  .result-card p {
+    font-size: 11px;
+    margin-bottom: 6px;
+  }
+  .result-star-breakdown {
+    padding: 5px 7px;
+    margin-bottom: 6px;
+    gap: 3px;
+  }
+  .result-post-chibi-reco {
+    padding: 6px 8px;
+    margin-bottom: 7px;
+    gap: 4px;
+  }
+}
+
+@media (max-width: 760px) {
+  .lobby-cta-continue {
+    max-width: min(210px, 48vw);
+  }
+  .lobby-cta-continue > span {
+    font-size: 10.5px;
+  }
+  .lobby-cta-sub {
+    font-size: 8px;
+  }
+  .deploy-hold-bar {
+    top: 5px;
+    left: 44%;
+    transform: translateX(-50%);
+    max-width: min(295px, calc(100% - 350px));
+    padding: 3px 5px 3px 8px;
+    gap: 5px;
+  }
+  #stage-wrap.radar-expanded .deploy-hold-bar {
+    left: 120px;
+    transform: none;
+    max-width: calc(100% - 388px);
+  }
+  #stage-wrap.deploy-hold-active .voice-subtitle {
+    top: 46px;
+  }
+  .dhb-text {
+    font-size: 9px;
+  }
+  .dhb-btn {
+    min-height: 24px;
+    padding: 2px 8px;
+    font-size: 9.5px;
+  }
+  .trial-brief-perks {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  .tbc-boss {
+    font-size: 10px;
+    padding: 3px 5px;
+  }
+  .pcr-main-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pcr-cta-btn {
+    width: 100%;
+    text-align: center;
+  }
+}

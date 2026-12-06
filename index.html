@@ -161,6 +161,12 @@
               <div id="world-event-choices" class="we-choices"></div>
             </div>
 
+            <!-- v3.8.0 First-Battle Pre-Wave Deployment Freeze Bar (in-flow inside #stage-top-bar -> 0.0px overlap!) -->
+            <div id="deploy-hold-bar" class="deploy-hold-bar hidden" role="region" aria-live="polite" aria-label="战前部署冻结提示">
+              <span id="deploy-hold-txt" class="dh-txt">🛡 战前部署已冻结 · 放置首座建筑即开战，或点击右侧按钮立即鸣角开波！</span>
+              <button id="btn-release-deploy-hold" type="button" class="dh-start-btn">⚔ 立即开战</button>
+            </div>
+
             <!-- Historical Siege Mode Banner -->
             <div id="siege-banner" class="siege-banner hidden">
               <span id="siege-city-badge" class="siege-city-badge">🏯 合肥 · 守城</span>
@@ -535,7 +541,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Achievements, Armory, Codex, Settings & Audio -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.7</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.8</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill" data-diff="easy">🌿 <span data-i18n="diff.easy">休闲</span></button>
                 <button class="diff-pill active" data-diff="normal">⚔ <span data-i18n="diff.normal">铁血</span> <small>★</small></button>
@@ -566,9 +572,12 @@
           <div class="title-hero-banner">
             <div class="title-hero-head">
               <h1 class="title-logo" data-i18n="app.title">烽火三国：阵防奇谋</h1>
-              <button id="btn-title-resume" class="btn-title-resume hidden" title="一键续战上次游玩模式或战役">
-                ▶ <span data-i18n="lobby.quickResume">继续征程</span> <small id="title-resume-sub"></small>
-              </button>
+              <div class="title-continue-group">
+                <button id="btn-title-resume" class="btn-title-resume hidden" title="智能续战推荐下一主线关、补三星关或冲榜模式">
+                  ▶ <span id="title-resume-label" data-i18n="lobby.quickResume">继续征程</span> <small id="title-resume-sub"></small>
+                </button>
+                <button id="btn-title-replay-last" class="btn-title-replay hidden" title="一键重打上一局游玩战役">🔄 重打上关</button>
+              </div>
             </div>
             <p id="title-diff-desc" class="diff-bar-desc">
               标准三国战场平衡，战利品收益 +25%，体验完整攻防博弈。
@@ -682,6 +691,7 @@
           </div>
 
           <div id="title-record" class="title-record"></div>
+          <div id="title-lock-toast" class="title-lock-toast hidden" role="status" aria-live="polite"></div>
         </div>
       </section>
 
@@ -1115,7 +1125,7 @@
                 <div>· <code>F11 / Alt+Enter</code> 全屏 · <code>N</code> 提前迎战 · <code>U</code> 快捷升阶 · <code>H/J</code> 我营/前线 · <code>E/R</code> 炮火/急援 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
               </div>
               <div class="setting-footer">
-                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.7.0 版本信息</button>
+                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.8.0 版本信息</button>
               </div>
             </div>
           </div>
@@ -1153,13 +1163,13 @@
       <div id="modal-credits" class="modal hidden">
         <div class="modal-card credits-card">
           <div class="modal-head">
-            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.7.0</h2>
+            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.8.0</h2>
             <button id="close-credits" class="btn-close-modal">✕</button>
           </div>
           <div class="credits-body">
             <div class="credits-badge-row">
               <span class="credits-edition-pill" data-i18n="app.edition">Steam 商业典藏版</span>
-              <span class="credits-ver-pill">v3.7.0 Gold Master</span>
+              <span class="credits-ver-pill">v3.8.0 Gold Master</span>
             </div>
             <p class="credits-studio" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</p>
             <p class="credits-tech" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</p>
@@ -1307,6 +1317,42 @@
         </div>
       </div>
 
+      <!-- v3.8.0 Trial Pre-Battle Briefing Modal (#modal-trial-briefing) -->
+      <div id="modal-trial-briefing" class="modal hidden" role="dialog" aria-modal="true" aria-label="神兵无双试炼战前简报">
+        <div class="modal-card trial-brief-card">
+          <div class="modal-head">
+            <h2>🔥 <span id="trial-brief-title">神兵无双试炼 · 战前简报</span></h2>
+            <button id="close-trial-briefing" class="btn-close-modal">✕</button>
+          </div>
+          <div class="trial-brief-body">
+            <div class="trial-chain-box">
+              <div class="trial-chain-lbl">⚔ 四大名将 Boss 车轮连战</div>
+              <div class="trial-chain-flow">
+                <span class="tcf-node">⚔ 猛将华雄</span>
+                <span class="tcf-arrow">➔</span>
+                <span class="tcf-node">🐎 独眼夏侯惇</span>
+                <span class="tcf-arrow">➔</span>
+                <span class="tcf-node">🛡 铁壁曹仁</span>
+                <span class="tcf-arrow">➔</span>
+                <span class="tcf-node boss">👑 楼船曹操</span>
+              </div>
+            </div>
+            <div class="trial-brief-pills">
+              <span class="tb-pill gold">✨ 双倍传世神兵掉率</span>
+              <span class="tb-pill jade">🎖 全 12 名将上阵</span>
+              <span id="trial-brief-best" class="tb-pill cyan">⏱ 历史最快：--:--</span>
+            </div>
+            <p id="trial-brief-desc" class="trial-brief-desc">
+              斩杀全部四位三国名将 Boss 即刻完赛定榜！每波间隔紧凑，善用元素反应与【⚔ 神兵宝库】配装冲击最快通关纪录！
+            </p>
+          </div>
+          <div class="trial-brief-actions">
+            <button id="btn-trial-brief-cancel" type="button" class="btn-secondary">返回</button>
+            <button id="btn-trial-brief-start" type="button" class="btn-title-primary">⚔ 立即出征试炼</button>
+          </div>
+        </div>
+      </div>
+
       <!-- End Result Modal -->
       <div id="modal-result" class="modal hidden">
         <div class="modal-card result-card">
@@ -1314,15 +1360,17 @@
           <div id="result-record-badge" class="result-record-badge hidden">🏆 打破历史纪录！</div>
           <h2 id="result-title" data-i18n="result.victory">大获全胜</h2>
           <p id="result-desc"></p>
+          <div id="result-star-breakdown" class="result-star-breakdown hidden"></div>
           <div id="result-stats" class="result-stats"></div>
           <div id="result-mvp" class="result-mvp hidden"></div>
           <div id="result-loot" class="result-loot hidden"></div>
+          <div id="result-post-chibi-reco" class="result-post-chibi-reco hidden"></div>
           <div class="result-btns">
-            <button id="btn-next-campaign" class="btn-gold">➡ <span data-i18n="result.nextStage">挥师下一关</span></button>
-            <button id="btn-retry" class="btn-primary">🔄 <span data-i18n="result.retry">再战一回</span></button>
+            <button id="btn-next-campaign" class="btn-gold">⚔ 同构筑再开下一关</button>
+            <button id="btn-retry" class="btn-primary">🔄 重打本关</button>
             <button id="btn-result-reroll-map" class="btn-gold hidden">🎲 <span data-i18n="lobby.devMapReroll">重开随机新地形</span></button>
             <button id="btn-result-armory" class="btn-title-armory btn-sm">⚔ <span data-i18n="lobby.armory">神兵宝库</span></button>
-            <button id="btn-result-title" class="btn-secondary">🏠 <span data-i18n="result.backLobby">返回军营</span></button>
+            <button id="btn-result-title" class="btn-secondary">🏠 <span data-i18n="result.backLobby">返回大厅</span></button>
             <button id="btn-open-campaigns" class="btn-secondary">🗺 切换战役</button>
           </div>
         </div>

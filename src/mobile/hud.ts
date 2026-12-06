@@ -11,7 +11,13 @@ import {
   DifficultyMode,
   getDifficultyConfig
 } from '../data/buildings';
-import { CAMPAIGNS, MAP_THEME_DEFS, MAP_THEME_LIST, TERRAIN_META } from '../data/campaigns';
+import {
+  CAMPAIGNS,
+  MAIN_STORY_CAMPAIGN_IDS,
+  MAP_THEME_DEFS,
+  MAP_THEME_LIST,
+  TERRAIN_META
+} from '../data/campaigns';
 import { COMBO_DEFS } from '../data/combos';
 import { DEV_MAP_ARCHETYPE_MAP, DEV_MAP_ARCHETYPES } from '../data/devMapGenerator';
 import {
@@ -72,6 +78,7 @@ import { assets } from '../render/assets';
 import {
   ArmySelectClassId,
   BuildingId,
+  CampaignId,
   ComboId,
   DevMapArchetypeId,
   HeroId,
@@ -183,7 +190,11 @@ export class MobileHudManager {
   private lastMobileArmyKey = '__dirty__';
   private lastReconStatusKey = '__dirty__';
   private lastWorldEventKey = '__dirty__';
+  private lastDeployHoldKey = '__dirty__';
   private charterManuallyOpened = false;
+  private resultModalSettled = false;
+  private postChibiRecoVisibleForResult = false;
+  private lobbyToastTimer: number | null = null;
   private spyIntelDismissedAt = -1;
   private lastAutoSiegeKey = '';
   private lastTutorialKey = '';
@@ -367,6 +378,9 @@ export class MobileHudManager {
   private elBtnSpyViewBase = document.getElementById('btn-spy-view-base') as HTMLButtonElement;
   private elBtnSpyRaidWeak = document.getElementById('btn-spy-raid-weak') as HTMLButtonElement;
   private elTutorialBar = document.getElementById('tutorial-bar')!;
+  private elDeployHoldBar = document.getElementById('deploy-hold-bar')!;
+  private elDeployHoldText = document.getElementById('deploy-hold-text')!;
+  private elBtnReleaseDeployHold = document.getElementById('btn-release-deploy-hold') as HTMLButtonElement;
   private elPlacementHintBar = document.getElementById('placement-hint-bar')!;
   private elPlacementHintText = document.getElementById('placement-hint-text')!;
   private elBtnPlacementCancel = document.getElementById('btn-placement-cancel') as HTMLButtonElement;
@@ -398,6 +412,7 @@ export class MobileHudManager {
   private elVsLine = document.getElementById('vs-line')!;
   private elBtnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement;
   private elToast = document.getElementById('stage-toast')!;
+  private elLobbyToast = document.getElementById('lobby-toast')!;
 
   // Floating Contextual Action Pill (near tapped unit)
   private elInspector = document.getElementById('inspector')!;
@@ -457,6 +472,10 @@ export class MobileHudManager {
   private elBtnTitleDev = document.getElementById('btn-title-dev') as HTMLButtonElement;
   private elBtnTitlePvp = document.getElementById('btn-title-pvp') as HTMLButtonElement;
   private elBtnTitleTrial = document.getElementById('btn-title-trial') as HTMLButtonElement;
+  private elBtnTitleStart = document.getElementById('btn-title-start') as HTMLButtonElement;
+  private elTitleStartLabel = document.getElementById('title-start-label')!;
+  private elTitleStartSub = document.getElementById('title-start-sub')!;
+  private elBtnTitleReplayLast = document.getElementById('btn-title-replay-last') as HTMLButtonElement;
   private elBtnTitleEndless = document.getElementById('btn-title-endless') as HTMLButtonElement;
   private elTitleArmoryBadge = document.getElementById('title-armory-badge')!;
   private elTitleLoadWrap = document.getElementById('title-load-wrap')!;
@@ -586,15 +605,31 @@ export class MobileHudManager {
   private elCharterDefeatTitle = document.getElementById('charter-defeat-title')!;
   private elCharterDefeatList = document.getElementById('charter-defeat-list')!;
   private elCharterLockNote = document.getElementById('charter-lock-note')!;
+  private elModalTrialBrief = document.getElementById('modal-trial-briefing')!;
+  private elTrialBriefTitle = document.getElementById('trial-brief-title')!;
+  private elTrialBriefChainLabel = document.getElementById('trial-brief-chain-label')!;
+  private elTrialBriefBosses = document.getElementById('trial-brief-bosses')!;
+  private elTrialBriefDropTitle = document.getElementById('trial-brief-drop-title')!;
+  private elTrialBriefRule1 = document.getElementById('trial-brief-rule1')!;
+  private elTrialBriefBestLabel = document.getElementById('trial-brief-best-label')!;
+  private elTrialBriefBest = document.getElementById('trial-brief-best')!;
+  private elTrialBriefRule2 = document.getElementById('trial-brief-rule2')!;
+  private elBtnTrialBriefBack = document.getElementById('btn-trial-brief-back') as HTMLButtonElement;
+  private elBtnTrialBriefLaunch = document.getElementById('btn-trial-brief-launch') as HTMLButtonElement;
   private elModalResult = document.getElementById('modal-result')!;
   private elResultRecordBadge = document.getElementById('result-record-badge')!;
   private elResultStars = document.getElementById('result-stars')!;
   private elResultTitle = document.getElementById('result-title')!;
   private elResultDesc = document.getElementById('result-desc')!;
+  private elResultStarBreakdown = document.getElementById('result-star-breakdown')!;
   private elResultMvp = document.getElementById('result-mvp')!;
   private elResultStats = document.getElementById('result-stats')!;
   private elResultLoot = document.getElementById('result-loot')!;
+  private elResultPostChibiReco = document.getElementById('result-post-chibi-reco')!;
   private elBtnNextCamp = document.getElementById('btn-next-campaign') as HTMLButtonElement;
+  private elBtnRetry = document.getElementById('btn-retry') as HTMLButtonElement;
+  private elBtnResultArmory = document.getElementById('btn-result-armory') as HTMLButtonElement;
+  private elBtnResultTitle = document.getElementById('btn-result-title') as HTMLButtonElement;
 
   onStartCardDrag?: (ev: PointerEvent, kind: 'building' | 'hero', id: BuildingId | HeroId) => void;
   onAutoFollowToggle?: (enabled: boolean) => void;
@@ -635,6 +670,8 @@ export class MobileHudManager {
 
     onLocaleChange(() => {
       this.syncSettingsUi();
+      this.buildTitleCampaignCards();
+      this.buildCampaignList();
       this.updateTitleRecord();
       this.syncAchievementsBadge();
       this.buildDevMapPicker();
@@ -645,6 +682,7 @@ export class MobileHudManager {
       this.lastMobileArmyKey = '__dirty__';
       this.lastInspKey = '';
       this.lastDeckKey = '';
+      this.lastDeployHoldKey = '__dirty__';
       if (!this.elModalAch.classList.contains('hidden')) {
         this.renderAchievementsModal();
       }
@@ -656,6 +694,12 @@ export class MobileHudManager {
       }
       if (!this.elModalCharter.classList.contains('hidden')) {
         this.renderCharterModal();
+      }
+      if (!this.elModalTrialBrief.classList.contains('hidden')) {
+        this.renderTrialBriefingModal();
+      }
+      if (!this.elModalResult.classList.contains('hidden')) {
+        this.syncModals();
       }
       this.lastWorldEventKey = '__dirty__';
     });
@@ -684,8 +728,10 @@ export class MobileHudManager {
         'radar-expanded',
         'troop-bar-active',
         'army-bar-active',
-        'placement-active'
+        'placement-active',
+        'deploy-hold-active'
       );
+      this.elDeployHoldBar.classList.add('hidden');
       this.elTroopCmdBar.classList.add('hidden');
       this.elMobileArmyBar.classList.add('hidden');
       this.elReconSovRow.classList.add('hidden');
@@ -707,11 +753,15 @@ export class MobileHudManager {
       this.lastMobileArmyKey = '__dirty__';
       this.lastReconStatusKey = '__dirty__';
       this.lastWorldEventKey = '__dirty__';
+      this.lastDeployHoldKey = '__dirty__';
       this.charterManuallyOpened = false;
+      this.resultModalSettled = false;
+      this.postChibiRecoVisibleForResult = false;
       this.lastZoomUiKey = '';
       this.spyIntelDismissedAt = -1;
       this.elQuickSkills.innerHTML = '';
       this.elTitleScreen.classList.remove('hidden');
+      this.buildCampaignList();
       this.buildTitleCampaignCards();
       this.buildSiegeScenarioCards();
       this.updateTitleRecord();
@@ -1073,34 +1123,105 @@ export class MobileHudManager {
     }
   }
 
+  private showLobbyToast(text: string, durationMs = 2800): void {
+    this.elLobbyToast.textContent = text;
+    this.elLobbyToast.classList.remove('hidden');
+    if (this.lobbyToastTimer !== null) {
+      window.clearTimeout(this.lobbyToastTimer);
+    }
+    this.lobbyToastTimer = window.setTimeout(() => {
+      this.elLobbyToast.classList.add('hidden');
+      this.lobbyToastTimer = null;
+    }, durationMs);
+    if (!this.isTitleVisible()) {
+      this.game.showToast(text, durationMs / 1000);
+    }
+  }
+
+  private renderTrialBriefingModal(): void {
+    const isEn = getLocale() === 'en-US';
+    const bestSec = saveStore.getBestTrialTimeSec();
+    this.elTrialBriefTitle.textContent = t('trialBrief.title');
+    this.elTrialBriefChainLabel.textContent = isEn
+      ? '⚔ 4-Warlord Boss Gauntlet Chain'
+      : '⚔ 四大名将 Boss 连战链';
+    this.elTrialBriefBosses.innerHTML = isEn
+      ? `<span class="tbc-boss">1. Hua Xiong</span><span class="tbc-arrow">→</span><span class="tbc-boss">2. Xiahou Dun</span><span class="tbc-arrow">→</span><span class="tbc-boss">3. Cao Ren</span><span class="tbc-arrow">→</span><span class="tbc-boss final">4. Cao Cao</span>`
+      : `<span class="tbc-boss">1. 华雄</span><span class="tbc-arrow">→</span><span class="tbc-boss">2. 夏侯惇</span><span class="tbc-arrow">→</span><span class="tbc-boss">3. 曹仁</span><span class="tbc-arrow">→</span><span class="tbc-boss final">4. 曹操</span>`;
+    this.elTrialBriefDropTitle.textContent = isEn ? '2× Divine Forge Drops' : '双倍神兵掉宝';
+    this.elTrialBriefRule1.textContent = t('trialBrief.rule1');
+    this.elTrialBriefRule2.textContent = t('trialBrief.rule2');
+    this.elTrialBriefBestLabel.textContent = isEn ? 'Fastest Clear Time' : '最快通关纪录';
+    this.elTrialBriefBest.textContent =
+      bestSec !== null ? formatClock(bestSec) : isEn ? 'No clear yet (--:--)' : '尚未通关 (--:--)';
+    this.elBtnTrialBriefBack.textContent = isEn ? 'Back' : '返回';
+    this.elBtnTrialBriefLaunch.textContent = isEn ? '⚔ Launch Trial' : '⚔ 立即出征试炼';
+  }
+
+  private openTrialBriefingModal(): void {
+    const isEn = getLocale() === 'en-US';
+    if (!saveStore.isTrialUnlocked()) {
+      const hint = saveStore.getCampaignUnlockHint('trial');
+      this.showLobbyToast(`🔒 ${isEn ? hint.en : hint.zh}`);
+      sound.sfxUiClick();
+      return;
+    }
+    this.renderTrialBriefingModal();
+    this.elModalTrialBrief.classList.remove('hidden');
+    this.syncSystemPause();
+  }
+
+  private closeTrialBriefingModal(): void {
+    this.elModalTrialBrief.classList.add('hidden');
+    this.syncSystemPause();
+  }
+
   private buildTitleCampaignCards(): void {
     const base = import.meta.env.BASE_URL || './';
-    const storyCamps = CAMPAIGNS.filter((c) => !c.isEndless && c.id !== 'sandbox').slice(0, 4);
+    const isEn = getLocale() === 'en-US';
+    const storyCamps = MAIN_STORY_CAMPAIGN_IDS.map((id) => CAMPAIGNS.find((c) => c.id === id)).filter(
+      (c): c is NonNullable<typeof c> => Boolean(c)
+    );
     this.elTitleCampCards.innerHTML = '';
 
     for (const c of storyCamps) {
+      const campId = c.id as CampaignId;
       const rec = saveStore.getRecord(c.id);
+      const unlocked = saveStore.isCampaignUnlocked(campId);
+      const hint = saveStore.getCampaignUnlockHint(campId);
+      const hintText = isEn ? hint.en : hint.zh;
+      const ruleText = isEn ? (c.victoryRuleLabelEn || '') : (c.victoryRuleLabelZh || '');
+      const starHintText = isEn ? (c.threeStarHintEn || '') : (c.threeStarHintZh || '');
       const theme: MapTheme = c.mapTheme ?? 'loess_pass';
-      const mapDef = MAP_THEME_DEFS[theme] ?? MAP_THEME_DEFS.loess_pass;
       const bgUrl = `${base}${MAP_THUMB_FILES[theme]}`;
-      const stageBgm = resolveStageBgmTheme({ mode: 'defense', campaignId: c.id, mapTheme: theme });
-      const bgmLabel = BGM_THEME_LABELS[stageBgm] ?? BGM_THEME_LABELS.loess_pass;
-      const stars = '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars);
+      const stars = unlocked
+        ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars)
+        : t('unlock.lockedBadge');
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `lobby-camp-card${saveStore.data.lastCampaignId === c.id ? ' current' : ''}`;
-      btn.style.backgroundImage = `linear-gradient(180deg, rgba(16, 11, 7, 0.35) 0%, rgba(12, 8, 5, 0.88) 100%), url('${bgUrl}')`;
+      btn.dataset.campaignId = c.id;
+      btn.setAttribute('aria-disabled', String(!unlocked));
+      btn.title = unlocked ? `${ruleText} · ${starHintText}` : hintText;
+      btn.className = `lobby-camp-card${unlocked && saveStore.data.lastCampaignId === c.id ? ' current' : ''}${unlocked ? '' : ' locked-stage'}`;
+      btn.style.backgroundImage = unlocked
+        ? `linear-gradient(180deg, rgba(16, 11, 7, 0.38) 0%, rgba(12, 8, 5, 0.9) 100%), url('${bgUrl}')`
+        : `linear-gradient(180deg, rgba(14, 12, 11, 0.72) 0%, rgba(10, 8, 7, 0.94) 100%), url('${bgUrl}')`;
       btn.innerHTML = `
         <div class="lcc-top">
           <span class="lcc-name">${c.name.replace(/^第.关 · /, '')}</span>
-          <span class="lcc-stars">${stars}</span>
+          <span class="lcc-stars${unlocked ? '' : ' locked'}">${stars}</span>
         </div>
-        <span class="lcc-bgm">🎵 ${bgmLabel}</span>
-        <span class="lcc-tag">${mapDef.icon} ${mapDef.shortName} · ${c.difficulty}</span>
+        <span class="lcc-rule">${ruleText}</span>
+        <span class="lcc-star-hint">${starHintText}</span>
+        ${unlocked ? '' : `<span class="lcc-lock-hint">🔓 ${hintText}</span>`}
       `;
       btn.addEventListener('click', () => {
         sound.unlock();
         sound.sfxUiClick();
+        if (!saveStore.isCampaignUnlocked(campId)) {
+          this.showLobbyToast(`🔒 ${hintText}`);
+          return;
+        }
         this.enterBattle(c.id);
       });
       this.elTitleCampCards.appendChild(btn);
@@ -1236,6 +1357,7 @@ export class MobileHudManager {
       !this.elModalTroopConfig.classList.contains('hidden') ||
       !this.elModalDiplomacy.classList.contains('hidden') ||
       !this.elModalCharter.classList.contains('hidden') ||
+      !this.elModalTrialBrief.classList.contains('hidden') ||
       !this.elModalAch.classList.contains('hidden');
     this.game.systemPaused = anyBlockingModal;
   }
@@ -1251,6 +1373,7 @@ export class MobileHudManager {
     this.elModalTroopConfig.classList.add('hidden');
     this.elModalDiplomacy.classList.add('hidden');
     this.elModalCharter.classList.add('hidden');
+    this.elModalTrialBrief.classList.add('hidden');
     this.charterManuallyOpened = false;
     this.elModalAch.classList.add('hidden');
     this.elModalResult.classList.add('hidden');
@@ -1552,6 +1675,12 @@ export class MobileHudManager {
       this.openAccountModal();
       return;
     }
+    if (campaignId && !saveStore.isCampaignUnlocked(campaignId as CampaignId)) {
+      const isEn = getLocale() === 'en-US';
+      const hint = saveStore.getCampaignUnlockHint(campaignId as CampaignId);
+      this.showLobbyToast(`🔒 ${isEn ? hint.en : hint.zh}`);
+      return;
+    }
     sound.unlock();
     sound.startBgm();
     if (this.mp.status !== 'idle') {
@@ -1559,6 +1688,8 @@ export class MobileHudManager {
       this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
     }
     this.hideAllModals();
+    this.resultModalSettled = false;
+    this.postChibiRecoVisibleForResult = false;
     if (campaignId) {
       const baseCamp = CAMPAIGNS.find((c) => c.id === campaignId);
       if (baseCamp) {
@@ -1579,11 +1710,18 @@ export class MobileHudManager {
     this.syncPvpChrome(true);
     this.syncSystemPause();
     this.lastTutorialKey = '';
+    this.lastDeployHoldKey = '__dirty__';
   }
 
   private enterTrialBattle(): void {
     if (this.isMandatoryAuthBlocked()) {
       this.openAccountModal();
+      return;
+    }
+    if (!saveStore.isTrialUnlocked()) {
+      const isEn = getLocale() === 'en-US';
+      const hint = saveStore.getCampaignUnlockHint('trial');
+      this.showLobbyToast(`🔒 ${isEn ? hint.en : hint.zh}`);
       return;
     }
     sound.unlock();
@@ -1593,11 +1731,14 @@ export class MobileHudManager {
       this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
     }
     this.hideAllModals();
+    this.resultModalSettled = false;
+    this.postChibiRecoVisibleForResult = false;
     this.game.setMapTheme(this.selectedMapTheme);
     this.game.startTrialMode(this.selectedMapTheme);
     this.syncPvpChrome(true);
     this.syncSystemPause();
     this.lastTutorialKey = '';
+    this.lastDeployHoldKey = '__dirty__';
   }
 
   private enterDevelopmentBattle(
@@ -1966,6 +2107,7 @@ export class MobileHudManager {
       this.elDevEraBar,
       this.elWorldEventBar,
       this.elSiegeBar,
+      this.elDeployHoldBar,
       this.elTutorialBar,
       this.elPlacementHintBar,
       this.elMobileArmyBar,
@@ -1998,8 +2140,15 @@ export class MobileHudManager {
     });
     this.elLobbyModeTrial.addEventListener('click', () => {
       sound.unlock();
-      this.switchLobbyMode('trial');
       sound.sfxUiClick();
+      if (!saveStore.isTrialUnlocked()) {
+        const isEn = getLocale() === 'en-US';
+        const hint = saveStore.getCampaignUnlockHint('trial');
+        this.showLobbyToast(`🔒 ${isEn ? hint.en : hint.zh}`);
+        return;
+      }
+      this.switchLobbyMode('trial');
+      this.openTrialBriefingModal();
     });
     this.elLobbyModeSiege.addEventListener('click', () => {
       sound.unlock();
@@ -2078,10 +2227,39 @@ export class MobileHudManager {
       sound.sfxUiClick();
     });
 
-    // Lobby Mode Launchers
-    document.getElementById('btn-title-start')!.addEventListener('click', () => {
-      const campId = saveStore.data.lastCampaignId || 'hulao';
-      this.enterBattle(campId);
+    // Lobby Mode Launchers (v3.8 Smart Continue + Replay Last + Soft-Lock Checks)
+    this.elBtnTitleStart.addEventListener('click', () => {
+      sound.unlock();
+      sound.sfxUiClick();
+      const reco = saveStore.getRecommendedContinueTarget();
+      if (reco.mode === 'trial') {
+        this.openTrialBriefingModal();
+      } else if (reco.mode === 'endless') {
+        if (!saveStore.isCampaignUnlocked('endless')) {
+          const isEn = getLocale() === 'en-US';
+          const hint = saveStore.getCampaignUnlockHint('endless');
+          this.showLobbyToast(`🔒 ${isEn ? hint.en : hint.zh}`);
+          return;
+        }
+        this.enterBattle('endless');
+      } else {
+        this.enterBattle(reco.campaignId || 'hulao');
+      }
+    });
+    this.elBtnTitleReplayLast.addEventListener('click', () => {
+      sound.unlock();
+      sound.sfxUiClick();
+      const target = saveStore.getRecommendedContinueTarget().replayLastCampaignId;
+      if (!target) return;
+      if (target === 'trial') {
+        this.openTrialBriefingModal();
+      } else if (saveStore.isCampaignUnlocked(target)) {
+        this.enterBattle(target);
+      } else {
+        const isEn = getLocale() === 'en-US';
+        const hint = saveStore.getCampaignUnlockHint(target);
+        this.showLobbyToast(`🔒 ${isEn ? hint.en : hint.zh}`);
+      }
     });
     this.elBtnTitleDev.addEventListener('click', () => {
       this.openMultiplayerModal({ variant: 'development', tab: 'ai' });
@@ -2090,7 +2268,35 @@ export class MobileHudManager {
       this.openMultiplayerModal({ variant: 'skirmish', tab: 'ai' });
     });
     this.elBtnTitleTrial.addEventListener('click', () => {
+      sound.unlock();
+      sound.sfxUiClick();
+      this.openTrialBriefingModal();
+    });
+
+    // v3.8 Warlord Trial Pre-Battle Briefing Modal Controls
+    document.getElementById('close-trial-briefing')!.addEventListener('click', () => {
+      sound.unlock();
+      sound.sfxUiClick();
+      this.closeTrialBriefingModal();
+    });
+    this.elBtnTrialBriefBack.addEventListener('click', () => {
+      sound.unlock();
+      sound.sfxUiClick();
+      this.closeTrialBriefingModal();
+    });
+    this.elBtnTrialBriefLaunch.addEventListener('click', () => {
+      sound.unlock();
+      sound.sfxUiClick();
+      this.closeTrialBriefingModal();
       this.enterTrialBattle();
+    });
+
+    // v3.8 Pre-Battle Deployment Freeze Release Button
+    this.elBtnReleaseDeployHold.addEventListener('click', () => {
+      sound.unlock();
+      if (this.game.releaseDeploymentHold()) {
+        this.lastDeployHoldKey = '__dirty__';
+      }
     });
 
     // Lobby Secondary Actions
@@ -2110,6 +2316,14 @@ export class MobileHudManager {
       this.enterBattle('sandbox');
     });
     document.getElementById('btn-title-endless')!.addEventListener('click', () => {
+      sound.unlock();
+      sound.sfxUiClick();
+      if (!saveStore.isCampaignUnlocked('endless')) {
+        const isEn = getLocale() === 'en-US';
+        const hint = saveStore.getCampaignUnlockHint('endless');
+        this.showLobbyToast(`🔒 ${isEn ? hint.en : hint.zh}`);
+        return;
+      }
       this.enterBattle('endless');
     });
     document.getElementById('btn-title-campaigns')!.addEventListener('click', () => {
@@ -3057,20 +3271,28 @@ export class MobileHudManager {
       }
       this.game.restartCurrentMatch();
       this.elModalResult.classList.add('hidden');
+      this.resultModalSettled = false;
+      this.postChibiRecoVisibleForResult = false;
       this.syncPvpChrome(true);
       this.syncSystemPause();
       this.lastTutorialKey = '';
+      this.lastDeployHoldKey = '__dirty__';
     });
 
     this.elBtnNextCamp.addEventListener('click', () => {
-      const next = CAMPAIGNS.find((c) => c.index === this.game.campaign.index + 1);
-      if (next) {
-        this.game.startCampaign(next, true);
+      sound.unlock();
+      sound.sfxUiClick();
+      const nextId = this.game.getNextMainStoryCampaignId();
+      if (nextId) {
+        this.game.startCampaign(nextId, true);
       }
       this.elModalResult.classList.add('hidden');
+      this.resultModalSettled = false;
+      this.postChibiRecoVisibleForResult = false;
       this.syncPvpChrome(true);
       this.syncSystemPause();
       this.lastTutorialKey = '';
+      this.lastDeployHoldKey = '__dirty__';
     });
   }
 
@@ -3563,11 +3785,12 @@ export class MobileHudManager {
         mapTheme: this.selectedMapTheme
       });
     } else if (mode === 'trial') {
-      this.enterTrialBattle();
+      this.openTrialBriefingModal();
     } else if (mode === 'siege') {
       this.enterSiegeBattle('ai', this.selectedSiegeId, this.selectedSiegeRole);
     } else {
-      this.enterBattle(saveStore.data.lastCampaignId || 'hulao');
+      const lastId = (saveStore.data.lastCampaignId || 'hulao') as CampaignId;
+      this.enterBattle(saveStore.isCampaignUnlocked(lastId) ? lastId : 'hulao');
     }
   }
 
@@ -3630,8 +3853,9 @@ export class MobileHudManager {
   }
 
   private updateTitleRecord(): void {
+    const isEn = getLocale() === 'en-US';
     const totals = saveStore.data.totals;
-    const starCampaigns = CAMPAIGNS.filter((c) => !c.isEndless);
+    const starCampaigns = CAMPAIGNS.filter((c) => MAIN_STORY_CAMPAIGN_IDS.includes(c.id as CampaignId));
     const totalStars = starCampaigns.reduce((acc, c) => acc + saveStore.getRecord(c.id).stars, 0);
     const maxStars = starCampaigns.length * 3;
     const bestEndless = saveStore.getBestEndlessWave();
@@ -3648,12 +3872,78 @@ export class MobileHudManager {
 
     this.elBtnTitleResume.classList.toggle('hidden', !hasHistory);
 
-    this.elBtnTitleEndless.textContent =
-      bestEndless > 0 ? `♾ 无尽(第${bestEndless}波)` : '♾ 无尽守关';
+    // v3.8 Smart Continue CTA + Compact Replay-Last Button
+    const reco = saveStore.getRecommendedContinueTarget();
+    const recoLabel = isEn ? reco.labelEn : reco.labelZh;
+    const recoSub = isEn ? reco.subEn : reco.subZh;
+    this.elTitleStartLabel.textContent = `▶ ${recoLabel}`;
+    this.elTitleStartSub.textContent = recoSub;
+    this.elBtnTitleStart.title = `${recoLabel} — ${recoSub}`;
+    this.elBtnTitleStart.dataset.recoMode = reco.mode;
+    this.elBtnTitleStart.dataset.recoCampaignId = reco.campaignId ?? '';
+
+    if (reco.replayLastCampaignId) {
+      const replayDef = CAMPAIGNS.find((c) => c.id === reco.replayLastCampaignId);
+      const replayName = replayDef
+        ? replayDef.name.replace(/^第.关 · /, '')
+        : reco.replayLastCampaignId === 'trial'
+        ? isEn
+          ? 'Trial'
+          : '无双试炼'
+        : reco.replayLastCampaignId;
+      this.elBtnTitleReplayLast.classList.remove('hidden');
+      this.elBtnTitleReplayLast.textContent = isEn ? `🔄 Replay: ${replayName}` : `🔄 重打上关`;
+      this.elBtnTitleReplayLast.title = t('reco.replayLast', { name: replayName });
+    } else {
+      this.elBtnTitleReplayLast.classList.add('hidden');
+    }
+
+    // v3.8 Soft-Lock Badges for Endless & Warlord Trial
+    const endlessUnlocked = saveStore.isCampaignUnlocked('endless');
+    const endlessHint = saveStore.getCampaignUnlockHint('endless');
+    this.elBtnTitleEndless.classList.toggle('locked-stage', !endlessUnlocked);
+    this.elBtnTitleEndless.setAttribute('aria-disabled', String(!endlessUnlocked));
+    this.elBtnTitleEndless.title = isEn ? endlessHint.en : endlessHint.zh;
+    this.elBtnTitleEndless.textContent = !endlessUnlocked
+      ? isEn
+        ? '🔒 Endless'
+        : '🔒 无尽守关'
+      : bestEndless > 0
+      ? isEn
+        ? `♾ Endless (W${bestEndless})`
+        : `♾ 无尽(第${bestEndless}波)`
+      : isEn
+      ? '♾ Endless'
+      : '♾ 无尽守关';
+
+    const trialUnlocked = saveStore.isTrialUnlocked();
+    const trialHint = saveStore.getCampaignUnlockHint('trial');
+    this.elLobbyModeTrial.classList.toggle('locked-stage', !trialUnlocked);
+    this.elLobbyModeTrial.setAttribute('aria-disabled', String(!trialUnlocked));
+    this.elLobbyModeTrial.title = isEn ? trialHint.en : trialHint.zh;
+    this.elBtnTitleTrial.classList.toggle('locked-stage', !trialUnlocked);
+    this.elBtnTitleTrial.setAttribute('aria-disabled', String(!trialUnlocked));
+    this.elBtnTitleTrial.title = isEn ? trialHint.en : trialHint.zh;
+    this.elBtnTitleTrial.textContent = trialUnlocked
+      ? isEn
+        ? '🔥 Warlord Trial Brief'
+        : '🔥 开启神兵无双试炼'
+      : isEn
+      ? '🔒 Trial (Clear Stage 1)'
+      : '🔒 无双试炼（过虎牢关解锁）';
     const trialSmall = this.elLobbyModeTrial.querySelector('small');
     if (trialSmall) {
-      trialSmall.textContent =
-        bestTrial !== null ? `🏆 最快 ${formatClock(bestTrial)} · 爆神兵` : '全12将连斩Boss爆神兵';
+      trialSmall.textContent = !trialUnlocked
+        ? isEn
+          ? '🔒 Clear Stage 1'
+          : '🔒 过虎牢关解锁'
+        : bestTrial !== null
+        ? isEn
+          ? `🏆 Best ${formatClock(bestTrial)} · 2x`
+          : `🏆 最快 ${formatClock(bestTrial)} · 爆神兵`
+        : isEn
+        ? '4-Boss Gauntlet · 2x'
+        : '四连斩Boss·双倍神兵';
     }
 
     if (
@@ -3663,10 +3953,9 @@ export class MobileHudManager {
       devWins === 0 &&
       bestTrial === null
     ) {
-      this.elTitleRecord.textContent =
-        getLocale() === 'en-US'
-          ? 'First Campaign · 3 Difficulties · 26-Tile Dual-Base Conquest · 24 Achievements · 200 Starter Coins!'
-          : '首次出征 · 三阶难度自由切换 · 26格诸侯双营排兵布阵 · 24项功勋成就 · 国库赠200铜钱！';
+      this.elTitleRecord.textContent = isEn
+        ? 'First Campaign · 3 Difficulties · 16×28 Dual-Base Conquest · 24 Achievements · 200 Starter Coins!'
+        : '首次出征 · 三阶难度自由切换 · 16×28诸侯双营排兵布阵 · 24项功勋成就 · 国库赠200铜钱！';
     } else {
       const devTag = devWins > 0 ? ` · <span>发展胜 ${devWins}</span>` : '';
       const endlessTag = bestEndless > 0 ? ` · <span>无尽 第${bestEndless}波</span>` : '';
@@ -3676,14 +3965,23 @@ export class MobileHudManager {
   }
 
   private buildCampaignList(): void {
+    const isEn = getLocale() === 'en-US';
     this.elCampList.innerHTML = '';
     for (const c of CAMPAIGNS) {
+      const campId = c.id as CampaignId;
       const rec = saveStore.getRecord(c.id);
+      const unlocked = saveStore.isCampaignUnlocked(campId);
+      const hint = saveStore.getCampaignUnlockHint(campId);
+      const hintText = isEn ? hint.en : hint.zh;
+      const ruleText = isEn ? (c.victoryRuleLabelEn || '') : (c.victoryRuleLabelZh || '');
+      const starHintText = isEn ? (c.threeStarHintEn || '') : (c.threeStarHintZh || '');
       const theme: MapTheme = c.mapTheme ?? 'loess_pass';
       const mapDef = MAP_THEME_DEFS[theme] ?? MAP_THEME_DEFS.loess_pass;
       const stageBgm = resolveStageBgmTheme({ mode: 'defense', campaignId: c.id, mapTheme: theme });
       const bgmName = BGM_THEME_LABELS[stageBgm] ?? '';
-      const starStr = c.isEndless
+      const starStr = !unlocked
+        ? t('unlock.lockedBadge')
+        : c.isEndless
         ? `🏆 第${saveStore.data.bestEndlessWave}波`
         : '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars);
       const timeStr = rec.bestTimeSec !== null ? ` · ${rec.bestTimeSec}s` : '';
@@ -3692,20 +3990,35 @@ export class MobileHudManager {
         : `${c.difficulty} · 敌营 ${c.enemyFortressHp}${timeStr}`;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `camp-card${this.game.campaign.id === c.id ? ' current' : ''}`;
+      btn.dataset.campaignId = c.id;
+      btn.setAttribute('aria-disabled', String(!unlocked));
+      btn.className = `camp-card${unlocked && this.game.campaign.id === c.id ? ' current' : ''}${unlocked ? '' : ' locked-stage'}`;
       const stratHtml = c.strategyName
         ? `<div class="camp-strategy-tag">${c.strategyName}${c.counterTip ? ` · <span>${c.counterTip}</span>` : ''}</div>`
         : '';
+      const ruleHtml =
+        ruleText || starHintText
+          ? `<div class="camp-rule-row">${ruleText ? `<span class="camp-rule-pill">${ruleText}</span>` : ''}${starHintText ? `<span class="camp-star-pill">${starHintText}</span>` : ''}</div>`
+          : '';
+      const lockHtml = unlocked ? '' : `<div class="camp-lock-hint">🔓 ${hintText}</div>`;
       btn.innerHTML = `
         <div class="camp-head-row">
           <div class="camp-title">${c.name}</div>
-          <span class="camp-stars">${starStr}</span>
+          <span class="camp-stars${unlocked ? '' : ' locked'}">${starStr}</span>
         </div>
         <span class="camp-badge"><span class="camp-map-tag">${mapDef.icon} ${mapDef.shortName}</span>${badgeText} · 🎵${bgmName}</span>
+        ${ruleHtml}
+        ${lockHtml}
         ${stratHtml}
         <div class="camp-sub">${c.subtitle}</div>
       `;
       btn.addEventListener('click', () => {
+        sound.unlock();
+        sound.sfxUiClick();
+        if (!saveStore.isCampaignUnlocked(campId)) {
+          this.showLobbyToast(`🔒 ${hintText}`);
+          return;
+        }
         this.enterBattle(c.id);
       });
       this.elCampList.appendChild(btn);
@@ -3819,21 +4132,35 @@ export class MobileHudManager {
     }
 
     if (this.game.outcome !== 'playing') {
+      const isEn = getLocale() === 'en-US';
       const won = this.game.outcome === 'won';
       const inPvp = isPvpMode(this.game.pvpMode);
       const isDev = this.game.gameMode === 'development';
       const isSiege = this.game.gameMode === 'siege';
       const isTrial = this.game.gameMode === 'trial';
       const isEndless = Boolean(this.game.campaign.isEndless);
+      const isSandbox = this.game.campaign.victoryRule === 'sandbox';
+      const isClassicStory = !inPvp && !isDev && !isSiege && !isEndless && !isTrial && !isSandbox;
       const siegeSc = isSiege ? getSiegeScenario(this.game.siegeScenarioId) : null;
       const bestTrial = saveStore.getBestTrialTimeSec();
       const bestEndless = saveStore.getBestEndlessWave();
+      const starBd = this.game.getStarBreakdown();
+
+      if (!this.resultModalSettled) {
+        this.resultModalSettled = true;
+        this.postChibiRecoVisibleForResult = false;
+        if (won && isClassicStory && saveStore.shouldShowPostCampaignReco()) {
+          saveStore.markPostCampaignRecoShown();
+          this.postChibiRecoVisibleForResult = true;
+        }
+      }
 
       this.elResultRecordBadge.classList.toggle('hidden', !this.game.isNewRecord);
 
-      const showStars = won && ((isSiege) || (!inPvp && !isEndless && !isTrial));
+      const showStars = won && (isSiege || (!inPvp && !isEndless && !isTrial));
+      const shownStars = isClassicStory ? starBd.stars : this.game.lastStars;
       this.elResultStars.textContent = showStars
-        ? '★'.repeat(this.game.lastStars) + '☆'.repeat(3 - this.game.lastStars)
+        ? '★'.repeat(shownStars) + '☆'.repeat(3 - shownStars)
         : '';
       this.elResultStars.classList.toggle('hidden', !showStars);
       this.elResultTitle.textContent =
@@ -3880,8 +4207,43 @@ export class MobileHudManager {
           : isEndless
           ? `成功坚守至第 ${this.game.endlessWaveNum} 波（最高纪录：第 ${bestEndless} 波）！`
           : won
-          ? `平定【${this.game.campaign.name}】，耗时 ${Math.round(this.game.getElapsedSec())} 秒，获得 ${this.game.lastStars} 星！`
+          ? `平定【${this.game.campaign.name}】，耗时 ${Math.round(this.game.getElapsedSec())} 秒，获得 ${shownStars} 星！`
           : '防线失守，善用军医医治与工匠进阶高阶设施再战！';
+
+      // v3.8 Aligned Star Breakdown (#result-star-breakdown)
+      if (isClassicStory) {
+        const citadelPct = Math.round(starBd.citadelHpRatio * 100);
+        const bossLabel = isEn
+          ? starBd.stageBossNameEn || starBd.stageBossNameZh
+          : starBd.stageBossNameZh;
+        const capReason = isEn
+          ? starBd.capReasonEn || starBd.capReasonZh
+          : starBd.capReasonZh || starBd.capReasonEn;
+        const bossCheckHtml = starBd.hasStageBoss
+          ? `<span class="rsb-check ${starBd.stageBossSlain ? 'ok' : 'miss'}">${starBd.stageBossSlain ? '[✓]' : '[✗]'} ${isEn ? `Slay Boss [${bossLabel}]` : `斩杀本关主将【${bossLabel}】`}</span>`
+          : '';
+        const capHtml =
+          won && capReason
+            ? `<div class="rsb-cap-note"><strong>${capReason}</strong></div>`
+            : won && starBd.stars === 3
+            ? `<div class="rsb-perfect">${t('stars.perfectThree')}</div>`
+            : '';
+        this.elResultStarBreakdown.innerHTML = `
+          <div class="rsb-checks">
+            <span class="rsb-check ${starBd.citadelOk80 ? 'ok' : 'miss'}">${starBd.citadelOk80 ? '[✓]' : '[✗]'} ${isEn ? `Citadel ≥80% (${citadelPct}%)` : `我城≥80%（${citadelPct}%）`}</span>
+            ${bossCheckHtml}
+          </div>
+          ${capHtml}
+          <div class="rsb-tags">
+            <span class="rsb-tag">⚡${isEn ? 'Combos' : '合体'} <b>${starBd.combosTriggered}</b></span>
+            <span class="rsb-tag">🔥${isEn ? 'Elements' : '元素'} <b>${starBd.elementalReactions}</b></span>
+          </div>
+        `;
+        this.elResultStarBreakdown.classList.remove('hidden');
+      } else {
+        this.elResultStarBreakdown.classList.add('hidden');
+        this.elResultStarBreakdown.innerHTML = '';
+      }
 
       // v2.3 Post-Battle MVP Hero Spotlight Card
       const mvp = this.game.getMvpHero();
@@ -3954,16 +4316,74 @@ export class MobileHudManager {
 
       this.renderLootSummary(this.game.lastBattleLoot);
 
-      const hasNext =
-        !inPvp &&
-        !isEndless &&
-        !isTrial &&
-        won &&
-        CAMPAIGNS.some((c) => c.index === this.game.campaign.index + 1);
-      this.elBtnNextCamp.classList.toggle('hidden', !hasNext);
+      // v3.8 One-Time Post-Chibi / 12★ Single-Card Recommendation (#result-post-chibi-reco)
+      if (this.postChibiRecoVisibleForResult) {
+        this.elResultPostChibiReco.innerHTML = `
+          <div class="pcr-eyebrow">${t('reco.postCampaignTitle')}</div>
+          <div class="pcr-main-row">
+            <div class="pcr-copy">
+              <strong class="pcr-title">👑 ${isEn ? 'Grand Conquest' : '发展争霸'}</strong>
+              <span class="pcr-contrast">${
+                isEn
+                  ? 'Unlike wave defense, build dual bases across a 16×28 map with 3-faction diplomacy & Sovereign capture.'
+                  : '不同于守塔波次，发展争霸为 16×28 大沙盘双营扩地、三方外交与天命擒王！'
+              }</span>
+            </div>
+            <button id="btn-reco-go-dev" class="btn-title-dev pcr-cta-btn" type="button">
+              👑 ${isEn ? 'Launch Conquest' : '开启发展争霸'}
+            </button>
+          </div>
+          <div class="pcr-alt-row">
+            <button id="btn-reco-go-siege" class="pcr-siege-link" type="button">
+              ${isEn ? 'Or try → ⚔ Historical Siege' : '也可体验 → ⚔ 名城攻防'}
+            </button>
+          </div>
+        `;
+        this.elResultPostChibiReco.classList.remove('hidden');
+        this.elResultPostChibiReco.querySelector('#btn-reco-go-dev')?.addEventListener('click', () => {
+          sound.unlock();
+          sound.sfxUiClick();
+          this.resultModalSettled = false;
+          this.postChibiRecoVisibleForResult = false;
+          this.enterDevelopmentBattle('ai', {
+            difficulty: this.mpDifficulty,
+            mapTheme: this.selectedMapTheme
+          });
+        });
+        this.elResultPostChibiReco.querySelector('#btn-reco-go-siege')?.addEventListener('click', () => {
+          sound.unlock();
+          sound.sfxUiClick();
+          this.resultModalSettled = false;
+          this.postChibiRecoVisibleForResult = false;
+          this.game.exitToTitle();
+          this.switchLobbyMode('siege');
+        });
+      } else {
+        this.elResultPostChibiReco.classList.add('hidden');
+        this.elResultPostChibiReco.innerHTML = '';
+      }
+
+      // v3.8 Aligned Result Action Buttons (Same-Loadout Next Stage / Fill-3★ Retry / Trial Speedrun)
+      const nextMainId =
+        isClassicStory && won ? this.game.getNextMainStoryCampaignId() : null;
+      this.elBtnNextCamp.classList.toggle('hidden', nextMainId === null);
+      this.elBtnNextCamp.textContent = isEn ? '⚔ Next Stage (Same Gear)' : '⚔ 同构筑下一关';
+
+      if (isTrial) {
+        this.elBtnRetry.textContent = isEn ? '⚡ Retry Speedrun' : '⚡ 再刷最快';
+      } else if (isClassicStory && won && starBd.stars < 3) {
+        this.elBtnRetry.textContent = isEn ? '🔄 Retry for 3★' : '🔄 重打补三星';
+      } else {
+        this.elBtnRetry.textContent = isEn ? '🔄 Replay Stage' : '🔄 重打本关';
+      }
+      this.elBtnResultArmory.textContent = isEn ? '⚒ Go to Armory' : '⚒ 前往军库';
+      this.elBtnResultTitle.textContent = isEn ? '🏠 Back to Lobby' : '🏠 返回大厅';
+
       this.elModalResult.classList.remove('hidden');
       this.lastTutorialKey = '';
     } else {
+      this.resultModalSettled = false;
+      this.postChibiRecoVisibleForResult = false;
       this.elModalResult.classList.add('hidden');
     }
   }
@@ -4077,6 +4497,7 @@ export class MobileHudManager {
     this.updateTroopCmdBar();
     this.updateMobileArmyBar();
     this.updateTutorialHud();
+    this.updateDeployHoldBar();
     this.updatePlacementHintBar();
     this.updateQuickHealPill();
     this.pumpAchievementToast();
@@ -4270,6 +4691,27 @@ export class MobileHudManager {
       const cls = idx < hint.step ? 'done' : idx === hint.step ? 'active' : '';
       return `<span class="tut-dot ${cls}"></span>`;
     }).join('');
+  }
+
+  private updateDeployHoldBar(): void {
+    const active =
+      !this.isTitleVisible() &&
+      this.game.outcome === 'playing' &&
+      this.game.deploymentHoldActive;
+    const isEn = getLocale() === 'en-US';
+    const key = active ? `1|${isEn ? 'en' : 'zh'}` : '0';
+    if (key === this.lastDeployHoldKey) return;
+    this.lastDeployHoldKey = key;
+
+    this.elDeployHoldBar.classList.toggle('hidden', !active);
+    this.stageWrap.classList.toggle('deploy-hold-active', active);
+    if (!active) return;
+
+    this.elDeployHoldText.textContent = isEn
+      ? '⏸ Pre-Battle Freeze · Place 1st bldg or Start'
+      : '⏸ 战前布阵冻结 · 建首座设施或开战';
+    this.elDeployHoldText.title = t('deployHold.banner');
+    this.elBtnReleaseDeployHold.textContent = t('deployHold.startBtn');
   }
 
   private updatePlacementHintBar(): void {

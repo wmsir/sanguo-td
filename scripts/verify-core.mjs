@@ -203,6 +203,9 @@ const desktopOnlyHooks = [
   'input-lord-name-settings',
   'modal-mandate-briefing',
   'world-event-bar',
+  'modal-trial-briefing',
+  'deploy-hold-bar',
+  'result-star-breakdown',
   'mobile.html'
 ];
 for (const hook of desktopOnlyHooks) {
@@ -322,7 +325,7 @@ assert(
   swText.includes("cache: 'no-store'") && swText.includes("mode === 'navigate'"),
   'dist/sw.js must enforce strict no-store Network-First on HTML navigations to prevent stale cache traps'
 );
-assert(swText.includes('sanguo-td-v3.7.0'), 'dist/sw.js CACHE_NAME must match v3.7.0');
+assert(swText.includes('sanguo-td-v3.8.0'), 'dist/sw.js CACHE_NAME must match v3.8.0');
 assert(fs.existsSync(path.join(ROOT, 'docs/FWPT_AUTH_SETUP.md')), 'Missing docs/FWPT_AUTH_SETUP.md');
 
 const capConf = JSON.parse(fs.readFileSync(path.join(ROOT, 'capacitor.config.json'), 'utf8'));
