@@ -1108,6 +1108,79 @@ export interface FactionMandateState {
   relation: DiplomacyRelation;
   goodwill: number;
   truceTimer: number;
+  /** v3.7 Inter-faction dependency hint & live synergy/elimination flags */
+  dependencyHintZh?: string;
+  dependencyHintEn?: string;
+  tradeBonusActive?: boolean;
+  eliminated?: boolean;
+  requiresAlliance?: boolean;
+  allianceSatisfied?: boolean;
+}
+
+// ==================== v3.7 10-Min Grand Strategy Charter, Dependencies & Dynamic World Events ====================
+export type WorldEventId =
+  | 'bumper_harvest'
+  | 'east_wind'
+  | 'supply_convoy'
+  | 'diplomatic_envoy'
+  | 'river_flood';
+
+export interface WorldEventOption {
+  id: string;
+  labelZh: string;
+  labelEn: string;
+  descZh: string;
+  descEn: string;
+}
+
+export interface ActiveWorldEvent {
+  id: WorldEventId;
+  titleZh: string;
+  titleEn: string;
+  descZh: string;
+  descEn: string;
+  icon: string;
+  remainingSec: number;
+  totalSec: number;
+  resolved: boolean;
+  chosenOptionId?: string;
+  options: WorldEventOption[];
+}
+
+export type FactionDependencyKind = 'trade_synergy' | 'coalition_buffer' | 'rival_clash';
+
+export interface FactionDependencyLink {
+  from: DiplomaticFactionId;
+  to: DiplomaticFactionId;
+  kind: FactionDependencyKind;
+  labelZh: string;
+  labelEn: string;
+  active: boolean;
+  bonusZh: string;
+  bonusEn: string;
+}
+
+export interface DevPhaseInfo {
+  phaseIndex: 1 | 2 | 3;
+  phaseNameZh: string;
+  phaseNameEn: string;
+  descZh: string;
+  descEn: string;
+  nextPhaseSec: number | null;
+}
+
+export interface DevVictoryBriefing {
+  minVictorySec: number;
+  elapsedSec: number;
+  victoryUnlocked: boolean;
+  remainingLockSec: number;
+  phaseIndex: 1 | 2 | 3;
+  phaseNameZh: string;
+  phaseNameEn: string;
+  playerMandate: FactionMandateState;
+  dependencies: FactionDependencyLink[];
+  defeatRulesZh: string[];
+  defeatRulesEn: string[];
 }
 
 // Re-export Steam Gold Master v3.0 types for unified engine/UI imports

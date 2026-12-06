@@ -149,8 +149,16 @@
                 <button id="btn-dev-hound" class="dev-hound-btn" title="部署我方营哨巡逻军犬（需先建造【行军兵营】，35粮/10铁，上限3只，快捷键 B）：自动嗅探并擒获敌方隐身密探，防止我方粮仓被窃！">🐕 军犬 0/3 [B]</button>
                 <button id="btn-recruit-sky-kite" class="dev-kite-btn" title="打造古代飞行兵种【天工火鸢】（需行军兵营+铁匠工坊，135粮/65铁，上限3架，Alt+5全选）：无视江河断桥绝壁，炸桥建筑1.6倍伤，畏箭塔与弓将防空！">🔒🦅火鸢</button>
               </div>
-              <button id="btn-open-diplomacy" class="dev-diplo-btn hidden" title="点击打开【天命密诏 · 三国外交结盟】：查看三方非对称天命进度，执行赠粮、停战、缔结同盟或宣战！">📜 天命 · 🤝外交</button>
+              <button id="btn-open-diplomacy" class="dev-diplo-btn hidden" title="点击打开【天命密诏 · 三国外交结盟】：查看三方非对称天命进度、10分钟霸业大限与三方依存关系！">📜⏳10:00·🤝</button>
               <button id="btn-dev-advance" class="dev-era-btn hidden" title="达成里程碑，点击立即晋升下一发展阶段！">⬆ 晋升阶段</button>
+            </div>
+
+            <!-- v3.7.0 Dynamic Three Kingdoms World Event Strip (in-flow inside #stage-top-bar -> 0.0px overlap!) -->
+            <div id="world-event-bar" class="world-event-bar hidden" role="region" aria-live="polite" aria-label="九州风云动态事件">
+              <span id="world-event-badge" class="we-badge">🌩 九州风云</span>
+              <span id="world-event-desc" class="we-desc"></span>
+              <span id="world-event-timer" class="we-timer">⏳ 25s</span>
+              <div id="world-event-choices" class="we-choices"></div>
             </div>
 
             <!-- Historical Siege Mode Banner -->
@@ -527,7 +535,7 @@
           <!-- Top Utility Bar: Edition, 3-Tier Difficulty Switcher, Account, Achievements, Armory, Codex, Settings & Audio -->
           <div class="title-topbar">
             <div class="title-topbar-left">
-              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.6.1</div>
+              <div class="title-edition-badge">🖥 PC 端游大屏版 v3.7</div>
               <div id="title-difficulty-bar" class="difficulty-bar inline" role="radiogroup" aria-label="选择游戏难度">
                 <button class="diff-pill" data-diff="easy">🌿 <span data-i18n="diff.easy">休闲</span></button>
                 <button class="diff-pill active" data-diff="normal">⚔ <span data-i18n="diff.normal">铁血</span> <small>★</small></button>
@@ -1107,7 +1115,7 @@
                 <div>· <code>F11 / Alt+Enter</code> 全屏 · <code>N</code> 提前迎战 · <code>U</code> 快捷升阶 · <code>H/J</code> 我营/前线 · <code>E/R</code> 炮火/急援 · <code>空格</code> 暂停 · <code>Esc</code> 取消</div>
               </div>
               <div class="setting-footer">
-                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.6.1 版本信息</button>
+                <button id="btn-open-credits" class="btn-gold">📜 <span data-i18n="settings.tabCredits">制作人员</span> &amp; v3.7.0 版本信息</button>
               </div>
             </div>
           </div>
@@ -1145,13 +1153,13 @@
       <div id="modal-credits" class="modal hidden">
         <div class="modal-card credits-card">
           <div class="modal-head">
-            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.6.1</h2>
+            <h2>📜 <span data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</span> · v3.7.0</h2>
             <button id="close-credits" class="btn-close-modal">✕</button>
           </div>
           <div class="credits-body">
             <div class="credits-badge-row">
               <span class="credits-edition-pill" data-i18n="app.edition">Steam 商业典藏版</span>
-              <span class="credits-ver-pill">v3.6.1 Gold Master</span>
+              <span class="credits-ver-pill">v3.7.0 Gold Master</span>
             </div>
             <p class="credits-studio" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</p>
             <p class="credits-tech" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</p>
@@ -1198,19 +1206,51 @@
         </div>
       </div>
 
-      <!-- v3.6.0 Asymmetric Mandates & 3-Faction Diplomacy Modal (#modal-diplomacy) -->
+      <!-- v3.6.0 / v3.7.0 Asymmetric Mandates, Dependencies & 3-Faction Diplomacy Modal (#modal-diplomacy) -->
       <div id="modal-diplomacy" class="modal hidden">
         <div class="modal-card modal-wide diplo-modal">
           <div class="modal-head">
             <h2>📜 天命密诏 · 三国外交结盟</h2>
-            <button id="close-diplomacy" class="btn-close-modal">✕</button>
+            <div class="diplo-head-actions">
+              <button id="btn-reopen-charter" type="button" class="btn-hud btn-gold-outline" title="重览本局发展争霸胜利条件、10分钟大限与三方依存关系">📜 胜利条件</button>
+              <button id="close-diplomacy" class="btn-close-modal">✕</button>
+            </div>
           </div>
           <div id="diplomacy-rule-banner" class="diplo-rule-banner">
-            ⚖ 三方各持不同天命：率先完成己方天命，或与盟友共达【🤝 盟约共赢】即刻胜出；若未结盟的敌对诸侯抢先完成其天命则争霸失利！
+            ⚖ 三方各持不同天命：须满 10:00 霸业大限方可登基胜出；若主公被俘或势力彻底覆灭随时判定败北！
           </div>
+          <div id="diplomacy-deps-strip" class="diplo-deps-strip"></div>
           <div id="diplomacy-factions-grid" class="diplo-factions-grid"></div>
           <div class="diplo-coalition-note">
-            <span>💡 <b>合纵连横策略</b>：向魏/吴<b>🎁 赠粮 (80粮)</b>提升 +24 好感；<b>🕊 停战65s (60钱)</b>暂停魏军进犯并累计止戈和平时长；好感 ≥ 60 可<b>🤝 缔结同盟</b>（江东吴盟每隔 ~38s 进贡 +55粮与援军骑兵！）。</span>
+            <span>💡 <b>合纵连横策略</b>：向魏/吴<b>🎁 赠粮 (80粮)</b>提升 +24 好感；<b>🕊 停战65s (60钱)</b>暂停魏军进犯并累计和平与商路互市；好感 ≥ 60 可<b>🤝 缔结同盟</b>（激活合纵缓冲 -15%承伤，江东吴盟每隔 ~38s 进贡 +55粮与援军骑兵！）。</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- v3.7.0 Opening Victory Charter Modal (#modal-mandate-briefing — 开局即展示胜利条件) -->
+      <div id="modal-mandate-briefing" class="modal hidden" role="dialog" aria-modal="true" aria-label="天命胜利诏书">
+        <div class="modal-card modal-wide charter-modal">
+          <div class="modal-head">
+            <h2>📜 <span id="charter-title-txt">天命诏书 · 发展争霸胜利条件</span></h2>
+            <div class="charter-head-pills">
+              <span id="charter-phase-pill" class="charter-phase-pill">Ⅰ 前期·拓荒筑营</span>
+              <span id="charter-timer-pill" class="charter-timer-pill">⏳ 霸业大限 ≥ 10:00</span>
+            </div>
+          </div>
+          <div class="charter-top-grid">
+            <div id="charter-mandate-card" class="charter-mandate-card"></div>
+            <div class="charter-defeat-card">
+              <div class="charter-sec-title defeat">💀 <span id="charter-defeat-head">灭亡与败北红线（无视10分钟大限随时触发）</span></div>
+              <ul id="charter-defeat-list" class="charter-defeat-list"></ul>
+            </div>
+          </div>
+          <div class="charter-deps-sec">
+            <div class="charter-sec-title">🔗 <span id="charter-deps-head">三方彼此依存关系（合纵互市 · 牵一发而动全身）</span></div>
+            <div id="charter-deps-grid" class="charter-deps-grid"></div>
+          </div>
+          <div class="charter-footer">
+            <span id="charter-foot-hint" class="charter-foot-hint">💡 局内可随时点击上方【🤝外交】按钮重览本诏书与三方天命进度</span>
+            <button id="btn-dismiss-charter" type="button" class="btn-title-primary charter-go-btn">⚔ 擂鼓出征</button>
           </div>
         </div>
       </div>

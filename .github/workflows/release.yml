@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.6.1)'
+        description: 'Release tag (e.g. v3.7.0)'
         required: false
-        default: 'v3.6.1'
+        default: 'v3.7.0'
 
 permissions:
   contents: write
@@ -41,7 +41,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -78,7 +78,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +129,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -168,7 +168,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -303,7 +303,7 @@ jobs:
           exit 1
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -345,7 +345,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.6.1' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.7.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -371,6 +371,17 @@ jobs:
           - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### 📜 v3.7.0 开局胜利诏书 × 10分钟霸业大限 × 三方依存关系 × 灭亡败北红线 × 九州风云动态事件
+
+          - **📜 开局即览「天命胜利诏书」 & ⏳ 严格 ≥ 10:00 霸业大限节奏**：
+            - 发展争霸开局自动展开鎏金 **天命胜利诏书**（支持局内从外交面板随时重览），一目了然展示己方主公名号、本局专属天命目标、三方彼此依存关系与灭亡败北红线！
+            - 全模式发展争霸严格锁定 **`≥ 10:00`（600秒）霸业大限**，彻底杜绝速推秒局：10 分钟前达成天命进入「霸业守成」稳固优势，提前击破敌主公御阵触发 **「🛡 破阵重赏」**（+200粮/+80铁/+150钱并永久削弱敌主公护卫减伤），满 10:00 擂鼓解封终极登基与生擒敌主公决胜！
+          - **🔗 三方彼此依存关系 × 💀 城毁营亡即刻灭亡败北**：
+            - 汉/魏/吴三方天命环环相扣：和平/同盟激活 **🚢 商路互市（+25% 粮钱产出 & 每15秒 +1 人口）**、合纵结盟触发 **🛡 合纵缓冲（全军承伤 -15%）**，『太平盛世』需同盟/停战依赖，『富国安民』需商路互市依赖！
+            - 新增 **💀 势力彻底覆灭** 即刻败北判定（无视 10 分钟大限）：主公被俘、城毁营亡且无残存建筑部队，或未结盟诸侯满大限率先称霸均判定败北！
+          - **🌩 九州风云动态事件（5大三国奇遇 × 双策抉择）**：
+            - 局内定时降临 **丰年瑞雪 / 东南东风 / 运粮车队 / 诸侯密使 / 暴雨涨江** 五大动态三国事件，伴随编钟提示与东风/瑞雪/暴雨专属战场天象，每次均可二选一触发强力战术增益或外交转机！
 
           ### 👑 v3.6.1 自定义主公名号 × 局内实时更名 × 跨端 P2P 名号互通
 

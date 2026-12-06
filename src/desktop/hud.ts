@@ -166,6 +166,7 @@ export class HudManager {
   private lastSovereignKey = '';
   private lastBgmLabelKey = '';
   private lastDiplomacyKey = '';
+  private lastWorldEventKey = '';
   private preferredMandate: MandatePickerOption = 'random';
   private lastRadarAlertKey = '';
   private lastSpyIntelKey = '';
@@ -353,7 +354,25 @@ export class HudManager {
   private elBtnLordRandSettings = document.getElementById('btn-lord-name-rand-settings') as HTMLButtonElement;
   private elModalDiplomacy = document.getElementById('modal-diplomacy')!;
   private elDiplomacyRuleBanner = document.getElementById('diplomacy-rule-banner')!;
+  private elDiplomacyDepsStrip = document.getElementById('diplomacy-deps-strip')!;
   private elDiplomacyFactionsGrid = document.getElementById('diplomacy-factions-grid')!;
+  private elBtnReopenCharter = document.getElementById('btn-reopen-charter') as HTMLButtonElement;
+  private elModalMandateBriefing = document.getElementById('modal-mandate-briefing')!;
+  private elCharterTitleTxt = document.getElementById('charter-title-txt')!;
+  private elCharterPhasePill = document.getElementById('charter-phase-pill')!;
+  private elCharterTimerPill = document.getElementById('charter-timer-pill')!;
+  private elCharterMandateCard = document.getElementById('charter-mandate-card')!;
+  private elCharterDefeatHead = document.getElementById('charter-defeat-head')!;
+  private elCharterDefeatList = document.getElementById('charter-defeat-list')!;
+  private elCharterDepsHead = document.getElementById('charter-deps-head')!;
+  private elCharterDepsGrid = document.getElementById('charter-deps-grid')!;
+  private elCharterFootHint = document.getElementById('charter-foot-hint')!;
+  private elBtnDismissCharter = document.getElementById('btn-dismiss-charter') as HTMLButtonElement;
+  private elWorldEventBar = document.getElementById('world-event-bar')!;
+  private elWorldEventBadge = document.getElementById('world-event-badge')!;
+  private elWorldEventDesc = document.getElementById('world-event-desc')!;
+  private elWorldEventTimer = document.getElementById('world-event-timer')!;
+  private elWorldEventChoices = document.getElementById('world-event-choices')!;
 
   // Dual-Base Silk-Scroll Recon Intel Dispatch & Active Stage Strategy Pill
   private elSpyIntelCard = document.getElementById('spy-intel-card')!;
@@ -760,6 +779,7 @@ export class HudManager {
       this.elModalCredits,
       this.elModalAchievements,
       this.elModalPause,
+      this.elModalMandateBriefing,
       this.elModalDiplomacy,
       this.elModalTroopConfig,
       this.elModalArmory,
@@ -771,6 +791,9 @@ export class HudManager {
     for (const m of modals) {
       if (!m.classList.contains('hidden')) {
         m.classList.add('hidden');
+        if (m === this.elModalMandateBriefing && this.game.openingCharterPending) {
+          this.game.dismissOpeningCharter();
+        }
         if (m === this.elModalArmory) {
           this.elArmoryForgeResult.classList.add('hidden');
           if (!this.isTitleVisible() && this.game.outcome !== 'playing') {
@@ -1162,6 +1185,7 @@ export class HudManager {
       !this.elModalCamp.classList.contains('hidden') ||
       !this.elModalCodex.classList.contains('hidden') ||
       !this.elModalSettings.classList.contains('hidden') ||
+      !this.elModalMandateBriefing.classList.contains('hidden') ||
       !this.elModalDiplomacy.classList.contains('hidden') ||
       !this.elModalTroopConfig.classList.contains('hidden') ||
       !this.elModalAchievements.classList.contains('hidden') ||
@@ -1180,6 +1204,7 @@ export class HudManager {
     this.elModalPause.classList.add('hidden');
     this.elModalCamp.classList.add('hidden');
     this.elModalSettings.classList.add('hidden');
+    this.elModalMandateBriefing.classList.add('hidden');
     this.elModalDiplomacy.classList.add('hidden');
     this.elModalTroopConfig.classList.add('hidden');
     this.elModalAchievements.classList.add('hidden');
@@ -1201,6 +1226,8 @@ export class HudManager {
     this.lastTroopBarKey = '';
     this.lastFormationPopKey = '';
     this.lastDiplomacyKey = '';
+    this.lastWorldEventKey = '';
+    this.elWorldEventBar.classList.add('hidden');
     this.formationPopOpen = false;
     this.dismissedSpyReportAt = -1;
     this.elSpyIntelCard.classList.add('hidden');
@@ -1273,7 +1300,9 @@ export class HudManager {
     this.lastDevEraKey = '';
     this.lastRadarMetaKey = '';
     this.lastDiplomacyKey = '';
+    this.lastWorldEventKey = '';
     this.syncPvpChrome();
+    this.syncOpeningCharterModal();
     this.syncSystemPause();
     this.syncTutorialBanner();
   }
@@ -1556,6 +1585,22 @@ export class HudManager {
       this.elModalDiplomacy.classList.add('hidden');
       this.syncSystemPause();
       sound.playClick();
+    });
+    this.elBtnReopenCharter.addEventListener('click', () => {
+      sound.unlock();
+      this.elModalDiplomacy.classList.add('hidden');
+      this.openVictoryCharterModal(false);
+      sound.playClick();
+    });
+    this.elBtnDismissCharter.addEventListener('click', () => {
+      sound.unlock();
+      this.elModalMandateBriefing.classList.add('hidden');
+      if (this.game.openingCharterPending) {
+        this.game.dismissOpeningCharter();
+      } else {
+        sound.playClick();
+      }
+      this.syncSystemPause();
     });
     const bindMandateBar = (container: HTMLElement): void => {
       container.querySelectorAll<HTMLButtonElement>('.mandate-pill').forEach((btn) => {
@@ -2338,6 +2383,7 @@ export class HudManager {
         this.lastSovereignKey = '';
         this.lastBgmLabelKey = '';
         this.lastDiplomacyKey = '';
+        this.lastWorldEventKey = '';
         this.lastRaidLaneKey = '';
         this.syncLordNameInputs();
         this.lastSquadKey = '';
@@ -4111,8 +4157,11 @@ export class HudManager {
     if (this.isTitleVisible()) {
       this.elModalStrat.classList.add('hidden');
       this.elModalResult.classList.add('hidden');
+      this.elModalMandateBriefing.classList.add('hidden');
       return;
     }
+
+    this.syncOpeningCharterModal();
 
     if (this.game.awaitingStratagem && this.game.stratagemChoices.length > 0) {
       this.elStratChoices.innerHTML = '';
@@ -4741,9 +4790,11 @@ export class HudManager {
     this.elComboFill.style.width = `${pct}%`;
 
     this.updateDevelopmentBanner();
+    this.updateWorldEventBar();
     this.updateSiegeBanner();
     this.updateBossHudBar();
     this.syncStageTopBarVisibility();
+    this.syncOpeningCharterModal();
     this.updateRadarChrome();
     this.updateSpyIntelCard();
     this.updateStrategyPill();
@@ -4799,6 +4850,9 @@ export class HudManager {
     const allMandates = dualBase ? this.game.getFactionMandates() : [];
     const hasAlliance = allMandates.some((f) => f.factionId !== 'player' && f.relation === 'allied');
     const hasTruce = allMandates.some((f) => f.factionId !== 'player' && f.relation === 'truce');
+    const briefing = dualBase ? this.game.getDevVictoryBriefing() : null;
+    const lockSecInt = briefing ? Math.max(0, Math.ceil(briefing.remainingLockSec)) : 0;
+    const victoryUnlocked = briefing ? briefing.victoryUnlocked : false;
     const devInfo = this.game.getActiveDevMapInfo();
     const en = getLocale() === 'en-US';
     const mapKey = devInfo
@@ -4808,7 +4862,7 @@ export class HudManager {
       ? `${flyInfo.current}/${flyInfo.maxCap}:${flyInfo.unlocked ? 1 : 0}:${flyInfo.canRecruit ? 1 : 0}`
       : '';
     const mandKey = playerMandate
-      ? `${playerMandate.mandate}:${Math.floor(playerMandate.currentValue)}/${playerMandate.targetValue}:${hasAlliance ? 'A' : hasTruce ? 'T' : 'W'}`
+      ? `${playerMandate.mandate}:${Math.floor(playerMandate.currentValue)}/${playerMandate.targetValue}:${lockSecInt}:${victoryUnlocked ? 1 : 0}:${hasAlliance ? 'A' : hasTruce ? 'T' : 'W'}`
       : '';
     const key = `${info.era}|${info.goalText}|${info.canAdvance}|${rivalEra}|${remWaste}|${dualBase ? 1 : 0}|${spyRevealInt}|${cavCdInt}|${cavOk ? 1 : 0}|${cavReqB ? 1 : 0}|${spyCdInt}|${spyOk ? 1 : 0}|${spyReqB ? 1 : 0}|${houndCdInt}|${houndOk ? 1 : 0}|${houndReqB ? 1 : 0}|${houndCnt}/${houndMax}|${flyKey}|${mandKey}|${mapKey}`;
     if (key === this.lastDevEraKey) return;
@@ -4969,29 +5023,168 @@ export class HudManager {
       }
     }
 
-    // Compact Mandate + Diplomacy Chip inside #dev-era-banner (0 extra floating bars!)
+    // Compact Mandate + 10:00 Chronometer + Diplomacy Chip inside #dev-era-banner (0 extra floating bars!)
     const showDiploBtn = dualBase && Boolean(playerMandate);
     this.elBtnOpenDiplomacy.classList.toggle('hidden', !showDiploBtn);
-    if (showDiploBtn && playerMandate) {
+    if (showDiploBtn && playerMandate && briefing) {
       const mDef = MANDATE_DEFS[playerMandate.mandate];
       const curVal = Math.floor(playerMandate.currentValue);
-      const compactProg =
-        playerMandate.mandate === 'peacekeeper'
-          ? `${curVal}/${playerMandate.targetValue}s`
-          : playerMandate.mandate === 'sovereign_hunt'
-          ? en
-            ? 'Hunt'
-            : '擒王'
-          : `${curVal}/${playerMandate.targetValue}`;
-      const relTag = hasAlliance ? (en ? 'Allied' : '同盟') : hasTruce ? (en ? 'Truce' : '停战') : en ? 'Diplo' : '外交';
-      this.elBtnOpenDiplomacy.textContent = `${mDef.icon}${compactProg}·🤝${relTag}`;
+      const timerTxt = victoryUnlocked
+        ? en
+          ? '✅Open'
+          : '✅决胜'
+        : `⏳${formatMinSec(lockSecInt)}`;
+      this.elBtnOpenDiplomacy.textContent = `${mDef.icon}${timerTxt}·🤝`;
       this.elBtnOpenDiplomacy.classList.toggle('allied', hasAlliance);
       this.elBtnOpenDiplomacy.classList.toggle('truce', !hasAlliance && hasTruce);
+      this.elBtnOpenDiplomacy.classList.toggle('unlocked', victoryUnlocked);
+      const phaseLbl = en ? briefing.phaseNameEn : briefing.phaseNameZh;
       this.elBtnOpenDiplomacy.title = en
-        ? `Mandate: ${mDef.nameEn} (${curVal}/${playerMandate.targetValue} ${mDef.unitEn}) — Click to open 3-Faction Diplomacy & Coalition Modal`
-        : `己方天命：【${mDef.nameZh}】（${curVal}/${playerMandate.targetValue} ${mDef.unitZh}）· 点击打开【天命密诏 · 三国外交结盟】`;
+        ? `${phaseLbl} · Mandate: ${mDef.nameEn} (${curVal}/${playerMandate.targetValue} ${mDef.unitEn}) · ${victoryUnlocked ? 'Victory Unlocked!' : `Min 10:00 Victory Lock: ${formatMinSec(lockSecInt)} left`} — Click for Diplomacy & Dependencies`
+        : `${phaseLbl} · 己方天命：【${mDef.nameZh}】（${curVal}/${playerMandate.targetValue} ${mDef.unitZh}）· ${victoryUnlocked ? '已满10:00霸业大限，决胜已解封！' : `距10:00霸业大限解封还剩 ${formatMinSec(lockSecInt)}`} · 点击打开外交与依存面板`;
     }
     this.elBtnDevAdvance.classList.toggle('hidden', !info.canAdvance);
+  }
+
+  private syncOpeningCharterModal(): void {
+    if (this.isTitleVisible() || this.game.gameMode !== 'development') return;
+    if (this.game.openingCharterPending && this.elModalMandateBriefing.classList.contains('hidden')) {
+      this.openVictoryCharterModal(true);
+    }
+  }
+
+  private openVictoryCharterModal(isOpening: boolean): void {
+    const briefing = this.game.getDevVictoryBriefing();
+    const en = getLocale() === 'en-US';
+    const pm = briefing.playerMandate;
+    const mDef = MANDATE_DEFS[pm.mandate];
+    const pct = Math.max(0, Math.min(100, Math.round(pm.progress * 100)));
+    const lockStr = briefing.victoryUnlocked
+      ? en
+        ? '✅ Victory Unlocked (≥10:00)'
+        : '✅ 已满10:00 · 决胜已解封'
+      : en
+      ? `⏳ Min 10:00 Lock · ${formatMinSec(Math.ceil(briefing.remainingLockSec))}`
+      : `⏳ 霸业大限 ≥ 10:00（余 ${formatMinSec(Math.ceil(briefing.remainingLockSec))}）`;
+
+    this.elCharterTitleTxt.textContent = en
+      ? 'Imperial Victory Charter · Grand Strategy'
+      : '天命诏书 · 发展争霸胜利条件';
+    this.elCharterPhasePill.textContent = en ? briefing.phaseNameEn : briefing.phaseNameZh;
+    this.elCharterTimerPill.textContent = lockStr;
+    this.elCharterTimerPill.classList.toggle('unlocked', briefing.victoryUnlocked);
+
+    const depHint = en ? pm.dependencyHintEn : pm.dependencyHintZh;
+    const lordName = this.game.getPlayerLordName();
+    this.elCharterMandateCard.innerHTML = `
+      <div class="charter-sec-title">👑 <span class="charter-lord-name"></span> · <span style="color:${mDef.color}">${mDef.icon} ${en ? mDef.nameEn : mDef.nameZh}</span></div>
+      <div class="charter-m-desc">${en ? mDef.descEn : mDef.descZh}</div>
+      <div class="charter-prog-row">
+        <span>${en ? 'Progress' : '当前进度'}</span>
+        <b>${Math.floor(pm.currentValue)} / ${pm.targetValue} ${en ? mDef.unitEn : mDef.unitZh} (${pct}%)</b>
+      </div>
+      <div class="diplo-prog-track"><div class="diplo-prog-fill" style="width:${pct}%;background:${mDef.color}"></div></div>
+      ${depHint ? `<div class="charter-dep-note">🔗 ${depHint}</div>` : ''}
+      <div class="charter-time-note">${
+        en
+          ? '⏳ Victory requires ≥ 10:00 match time: early mandate holds in Safeguard state, and early Enemy Sovereign breach grants +200G/+80I/+150C bounty & weakens royal guard!'
+          : '⏳ 须历经 ≥ 10:00 完整大战略博弈：10:00 前达成天命进入「霸业守成」，提前击破敌主公御阵可夺 +200粮/+80铁/+150钱【破阵重赏】并永久削弱敌御卫！'
+      }</div>
+    `;
+    const lordSpan = this.elCharterMandateCard.querySelector('.charter-lord-name');
+    if (lordSpan) lordSpan.textContent = lordName;
+
+    this.elCharterDefeatHead.textContent = en
+      ? 'Elimination & Defeat Lines (Active Immediately!)'
+      : '灭亡与败北红线（无视10分钟大限随时触发）';
+    const rules = en ? briefing.defeatRulesEn : briefing.defeatRulesZh;
+    this.elCharterDefeatList.innerHTML = rules.map((r) => `<li>${r}</li>`).join('');
+
+    this.elCharterDepsHead.textContent = en
+      ? '3-Faction Interdependence Links (Trade, Coalition & Balance)'
+      : '三方彼此依存关系（商路互市 · 合纵缓冲 · 争锋制衡）';
+    this.elCharterDepsGrid.innerHTML = briefing.dependencies
+      .map((d) => {
+        const icon = d.kind === 'trade_synergy' ? '🚢' : d.kind === 'coalition_buffer' ? '🛡' : '⚔';
+        const statusTxt = d.active
+          ? en
+            ? 'Active'
+            : '已生效'
+          : en
+          ? 'Dormant'
+          : '待激活';
+        return `
+          <div class="charter-dep-item kind-${d.kind}${d.active ? ' active' : ''}">
+            <div class="cdi-head">
+              <b>${icon} ${en ? d.labelEn : d.labelZh}</b>
+              <span class="cdi-pill${d.active ? ' active' : ''}">${statusTxt}</span>
+            </div>
+            <div class="cdi-bonus">${en ? d.bonusEn : d.bonusZh}</div>
+          </div>
+        `;
+      })
+      .join('');
+
+    this.elCharterFootHint.textContent = en
+      ? '💡 Re-open this Charter anytime from the top Diplomacy [🤝] button.'
+      : '💡 局内可随时点击上方【🤝】外交按钮重览本诏书与三方天命进度';
+    this.elBtnDismissCharter.textContent = isOpening
+      ? en
+        ? '⚔ Sound the Drums & March!'
+        : '⚔ 擂鼓出征'
+      : en
+      ? '⚔ Resume Campaign'
+      : '⚔ 继续征战';
+
+    this.elModalMandateBriefing.classList.remove('hidden');
+    this.syncSystemPause();
+  }
+
+  private updateWorldEventBar(): void {
+    const ev =
+      !this.isTitleVisible() && this.game.gameMode === 'development'
+        ? this.game.getActiveWorldEvent()
+        : null;
+    if (!ev || ev.resolved) {
+      if (this.lastWorldEventKey !== 'hidden') {
+        this.lastWorldEventKey = 'hidden';
+        this.elWorldEventBar.classList.add('hidden');
+      }
+      return;
+    }
+    const en = getLocale() === 'en-US';
+    const secInt = Math.max(0, Math.ceil(ev.remainingSec));
+    const key = `${ev.id}|${secInt}|${en ? 'en' : 'zh'}`;
+    if (key === this.lastWorldEventKey) return;
+    const prevId = this.lastWorldEventKey.split('|')[0];
+    this.lastWorldEventKey = key;
+
+    this.elWorldEventBar.classList.remove('hidden');
+    this.elWorldEventBadge.textContent = `${ev.icon} ${en ? ev.titleEn : ev.titleZh}`;
+    this.elWorldEventDesc.textContent = en ? ev.descEn : ev.descZh;
+    this.elWorldEventTimer.textContent = `⏳ ${secInt}s`;
+
+    if (prevId !== ev.id || this.elWorldEventChoices.children.length !== ev.options.length) {
+      this.elWorldEventChoices.innerHTML = '';
+      for (const opt of ev.options) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'we-opt-btn';
+        btn.textContent = en ? opt.labelEn : opt.labelZh;
+        btn.title = en ? opt.descEn : opt.descZh;
+        btn.addEventListener('click', () => {
+          sound.unlock();
+          this.game.resolveWorldEventChoice(opt.id);
+          this.lastWorldEventKey = '';
+          this.lastDiplomacyKey = '';
+          this.lastDevEraKey = '';
+          this.updateWorldEventBar();
+          this.syncStageTopBarVisibility();
+          sound.playClick();
+        });
+        this.elWorldEventChoices.appendChild(btn);
+      }
+    }
   }
 
   private syncMandatePickerUi(): void {
@@ -5013,21 +5206,40 @@ export class HudManager {
 
   private renderDiplomacyModal(force = false): void {
     const factions = this.game.getFactionMandates();
+    const deps = this.game.getFactionDependencies();
+    const briefing = this.game.getDevVictoryBriefing();
     const en = getLocale() === 'en-US';
     const g = Math.floor(this.game.grain);
     const coins = Math.floor(this.game.getAvailableCoins());
-    const sig = `${en ? 'en' : 'zh'}|${this.game.getPlayerLordName()}|${g >= DIPLOMACY_CONFIG.giftGrain ? 1 : 0}|${coins >= DIPLOMACY_CONFIG.truceCoins ? 1 : 0}|${factions
+    const lockInt = Math.max(0, Math.ceil(briefing.remainingLockSec));
+    const sig = `${en ? 'en' : 'zh'}|${this.game.getPlayerLordName()}|${briefing.victoryUnlocked ? 1 : 0}|${lockInt}|${g >= DIPLOMACY_CONFIG.giftGrain ? 1 : 0}|${coins >= DIPLOMACY_CONFIG.truceCoins ? 1 : 0}|${deps
+      .map((d) => `${d.kind}:${d.active ? 1 : 0}`)
+      .join(',')}|${factions
       .map(
         (f) =>
-          `${f.factionId}:${f.nameZh}:${f.nameEn}:${f.mandate}:${Math.floor(f.currentValue)}/${f.targetValue}:${Math.floor(f.population)}/${Math.floor(f.popCap)}:${f.strongholds}:${Math.floor(f.peaceSeconds)}:${f.relation}:${Math.round(f.goodwill)}:${Math.ceil(f.truceTimer)}:${f.completed ? 1 : 0}`
+          `${f.factionId}:${f.nameZh}:${f.nameEn}:${f.mandate}:${Math.floor(f.currentValue)}/${f.targetValue}:${Math.floor(f.population)}/${Math.floor(f.popCap)}:${f.strongholds}:${Math.floor(f.peaceSeconds)}:${f.relation}:${Math.round(f.goodwill)}:${Math.ceil(f.truceTimer)}:${f.completed ? 1 : 0}:${f.eliminated ? 1 : 0}:${f.tradeBonusActive ? 1 : 0}:${f.allianceSatisfied ? 1 : 0}`
       )
       .join('|')}`;
     if (!force && sig === this.lastDiplomacyKey) return;
     this.lastDiplomacyKey = sig;
 
+    const timeBadgeTxt = briefing.victoryUnlocked
+      ? en
+        ? '✅ Victory Unlocked (≥10:00)'
+        : '✅ 已满 10:00 霸业大限 · 决胜已解封'
+      : en
+      ? `⏳ Victory Unlock in ${formatMinSec(lockInt)} (Min 10:00)`
+      : `⏳ 距 10:00 霸业大限解封还剩 ${formatMinSec(lockInt)}`;
     this.elDiplomacyRuleBanner.textContent = en
-      ? '⚖ Distinct Mandates: Complete your Mandate first OR achieve Allied Coalition Victory with a sworn ally; if an un-allied rival completes theirs first, you lose!'
-      : '⚖ 三方各持不同天命：率先完成己方天命，或与盟友共达【🤝 盟约共赢】即刻胜出；若未结盟的敌对诸侯抢先完成其天命则争霸失利！';
+      ? `${timeBadgeTxt} · ${briefing.phaseNameEn} — Complete your Mandate + dependency OR win via Coalition; elimination loses immediately!`
+      : `${timeBadgeTxt} · ${briefing.phaseNameZh} — 满10分钟后率先达成己方天命与依存条件或【🤝盟约共赢】即胜；主公被俘或城毁营亡随时败北！`;
+
+    this.elDiplomacyDepsStrip.innerHTML = deps
+      .map((d) => {
+        const icon = d.kind === 'trade_synergy' ? '🚢' : d.kind === 'coalition_buffer' ? '🛡' : '⚔';
+        return `<span class="diplo-dep-chip kind-${d.kind}${d.active ? ' active' : ''}" title="${en ? d.bonusEn : d.bonusZh}">${icon} <b>${en ? d.labelEn : d.labelZh}</b> · ${d.active ? (en ? d.bonusEn : d.bonusZh) : en ? 'Dormant' : '待激活'}</span>`;
+      })
+      .join('');
 
     this.elDiplomacyFactionsGrid.innerHTML = '';
     for (const f of factions) {
@@ -5035,36 +5247,47 @@ export class HudManager {
       const isPlayer = f.factionId === 'player';
       const pct = Math.max(0, Math.min(100, Math.round(f.progress * 100)));
       const gwPct = Math.max(0, Math.min(100, Math.round(f.goodwill)));
-      const relLabel =
-        isPlayer
-          ? en
-            ? '👑 Player'
-            : '👑 我方主公'
-          : f.relation === 'allied'
-          ? en
-            ? '🤝 Sworn Ally'
-            : '🤝 缔结同盟'
-          : f.relation === 'truce'
-          ? en
-            ? `🕊 Truce ${Math.ceil(f.truceTimer)}s`
-            : `🕊 停战 ${Math.ceil(f.truceTimer)}s`
-          : f.relation === 'neutral'
-          ? en
-            ? '⚖ Neutral'
-            : '⚖ 观望中立'
-          : en
-          ? '⚔ At War'
-          : '⚔ 兵戎交战';
+      const relLabel = f.eliminated
+        ? en
+          ? '💀 Eliminated'
+          : '💀 已覆灭'
+        : isPlayer
+        ? en
+          ? '👑 Player'
+          : '👑 我方主公'
+        : f.relation === 'allied'
+        ? en
+          ? '🤝 Sworn Ally'
+          : '🤝 缔结同盟'
+        : f.relation === 'truce'
+        ? en
+          ? `🕊 Truce ${Math.ceil(f.truceTimer)}s`
+          : `🕊 停战 ${Math.ceil(f.truceTimer)}s`
+        : f.relation === 'neutral'
+        ? en
+          ? '⚖ Neutral'
+          : '⚖ 观望中立'
+        : en
+        ? '⚔ At War'
+        : '⚔ 兵戎交战';
+
+      const depText = en ? f.dependencyHintEn : f.dependencyHintZh;
+      const depMet =
+        (f.mandate === 'peacekeeper' && Boolean(f.allianceSatisfied)) ||
+        (f.mandate === 'prosperity' && Boolean(f.tradeBonusActive));
+      const depRowHtml = depText
+        ? `<div class="diplo-dep-hint${depMet ? ' met' : ''}">${depMet ? '✅' : '🔗'} ${depText}</div>`
+        : '';
 
       const card = document.createElement('div');
-      card.className = `diplo-card ${f.factionId} rel-${f.relation}${f.completed ? ' completed' : ''}`;
+      card.className = `diplo-card ${f.factionId} rel-${f.relation}${f.completed ? ' completed' : ''}${f.eliminated ? ' eliminated' : ''}`;
       card.innerHTML = `
         <div class="diplo-card-head">
           <div class="diplo-faction-title">
             <span class="diplo-dot" style="background:${f.color}"></span>
             <b class="diplo-faction-name"></b>
           </div>
-          <span class="diplo-rel-badge rel-${isPlayer ? 'player' : f.relation}">${relLabel}</span>
+          <span class="diplo-rel-badge rel-${f.eliminated ? 'eliminated' : isPlayer ? 'player' : f.relation}">${relLabel}</span>
         </div>
         <div class="diplo-mandate-box">
           <div class="diplo-mandate-top">
@@ -5073,6 +5296,7 @@ export class HudManager {
           </div>
           <div class="diplo-prog-track"><div class="diplo-prog-fill" style="width:${pct}%;background:${mDef.color}"></div></div>
           <div class="diplo-m-desc">${en ? mDef.descEn : mDef.descZh}</div>
+          ${depRowHtml}
         </div>
         <div class="diplo-stats-row">
           <span>🏘 ${en ? 'Pop' : '人口'} <b>${Math.floor(f.population)}/${Math.floor(f.popCap)}</b></span>
@@ -5932,6 +6156,7 @@ export class HudManager {
   private syncStageTopBarVisibility(): void {
     const anyVisible =
       !this.elDevEraBanner.classList.contains('hidden') ||
+      !this.elWorldEventBar.classList.contains('hidden') ||
       !this.elSiegeBanner.classList.contains('hidden') ||
       !this.elBossHudBar.classList.contains('hidden');
     this.elStageTopBar.classList.toggle('hidden', !anyVisible);

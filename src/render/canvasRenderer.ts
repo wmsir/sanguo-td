@@ -2,6 +2,7 @@ import { getBuildingTierSpec } from '../data/buildings';
 import { COMBO_DEFS } from '../data/combos';
 import { HERO_DEFS } from '../data/heroes';
 import { sound } from '../engine/audio';
+import { MIN_DEV_VICTORY_SEC } from '../engine/rivalAi';
 import {
   CELL_H,
   CELL_W,
@@ -261,6 +262,13 @@ interface Rts2DGameView {
   playerSovereign?: SovereignUnit | null;
   enemySovereign?: SovereignUnit | null;
   bridges?: BridgeInstance[];
+  devMatchElapsedSec?: number;
+  worldEventBuffTimers?: {
+    harvestSec: number;
+    eastWindSec: number;
+    floodSec: number;
+    allianceDiscountSec: number;
+  };
 }
 
 function rtsView(game: GameEngine): Rts2DGameView {
@@ -716,9 +724,18 @@ export function renderGame(
   }
   const eSov = rv.enemySovereign;
   if (eSov && (!fogActive || game.getFogAtWorld(eSov.x, eSov.y) >= 2)) {
+    const devElapsed = typeof rv.devMatchElapsedSec === 'number' ? rv.devMatchElapsedSec : null;
+    const sanctuaryLocked = rts2D && devElapsed !== null && devElapsed < MIN_DEV_VICTORY_SEC;
+    const remainingLockSec = sanctuaryLocked ? Math.max(0, MIN_DEV_VICTORY_SEC - devElapsed) : 0;
     items.push({
       y: eSov.y + 2.5,
-      fn: () => drawSovereignSprite(ctx, eSov, timeSec)
+      fn: () =>
+        drawSovereignSprite(
+          ctx,
+          eSov,
+          timeSec,
+          sanctuaryLocked ? { sanctuaryLocked: true, remainingLockSec } : undefined
+        )
     });
   }
   const speakingHeroId = sound.getSpeakingHeroId();
@@ -898,6 +915,11 @@ export function renderGame(
 
   // 10. Map-Specific Atmospheric Sunbeams, Biome Ambiance Particles & Vignette (scaled by RenderQuality)
   drawAtmosphere(ctx, timeSec, game.cameraX, game.cameraY, game.selectedMapTheme, lowPower, prefs.quality);
+
+  // 10a. v3.7.0 Dynamic Three Kingdoms World Event Weather/Atmosphere (East Wind / Golden Harvest / River-Flood Rain)
+  if (rv.worldEventBuffTimers) {
+    drawWorldEventAtmosphere(ctx, rv.worldEventBuffTimers, timeSec, prefs.quality);
+  }
 
   // 10b. Battlefield Scroll Edge Indicators & Offscreen Threat Arrows
   drawEdgePanHints(ctx, game, timeSec, prefs.colorblindMode);
@@ -7780,6 +7802,170 @@ function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
     ctx.strokeText(t.text, 0, 0);
     ctx.fillStyle = t.color;
     ctx.fillText(t.text, 0, 0);
+    ctx.restore();
+  }
+}
+
+interface WorldEventWeatherTimers {
+  harvestSec: number;
+  eastWindSec: number;
+  floodSec: number;
+  allianceDiscountSec?: number;
+}
+
+/**
+ * v3.7.0 Lightweight Screen-Space Dynamic World Event Weather & Atmosphere (ZERO `ctx.filter`, locked 60 FPS):
+ * - `eastWindSec > 0`: Sweeping warm golden-amber East Wind ribbons & windborne sparks
+ * - `harvestSec > 0`: Shimmering golden harvest sunlight motes & warm 4-point glints
+ * - `floodSec > 0`: Slanted silver river-flood rain streaks & crisp water-drop splash ripples
+ */
+function drawWorldEventAtmosphere(
+  ctx: CanvasRenderingContext2D,
+  buffs: WorldEventWeatherTimers,
+  time: number,
+  quality: EffectiveRenderQuality = 'ultra'
+): void {
+  const eastWindSec = Math.max(0, Number(buffs.eastWindSec) || 0);
+  const harvestSec = Math.max(0, Number(buffs.harvestSec) || 0);
+  const floodSec = Math.max(0, Number(buffs.floodSec) || 0);
+  if (eastWindSec <= 0 && harvestSec <= 0 && floodSec <= 0) return;
+
+  const qScale = quality === 'medium' ? 0.5 : quality === 'high' ? 0.78 : 1.0;
+
+  // 1. Sweeping Warm East Wind Streaks (`东南东风`)
+  if (eastWindSec > 0) {
+    const fade = Math.min(1, eastWindSec / 2.0);
+    const ribbonCount = Math.max(4, Math.round(9 * qScale));
+    const sparkCount = Math.max(6, Math.round(16 * qScale));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (let i = 0; i < ribbonCount; i++) {
+      const speed = 420 + (i % 4) * 115;
+      const span = VIEW_W + 420;
+      const headX = VIEW_W + 180 - ((time * speed + i * 263) % span);
+      const baseY = 48 + ((i * 61) % (STAGE_H - 96));
+      const len = 135 + (i % 3) * 58;
+      const arch = Math.sin(time * 3.8 + i * 1.7) * 16;
+      const alpha = (0.16 + 0.08 * Math.sin(time * 4.5 + i)) * fade;
+
+      const wg = ctx.createLinearGradient(headX, baseY, headX + len, baseY + 26);
+      wg.addColorStop(0, 'rgba(255, 226, 138, 0)');
+      wg.addColorStop(0.35, i % 3 === 0 ? `rgba(176, 246, 224, ${alpha})` : `rgba(255, 212, 118, ${alpha})`);
+      wg.addColorStop(0.75, `rgba(255, 168, 72, ${alpha * 0.65})`);
+      wg.addColorStop(1, 'rgba(255, 148, 48, 0)');
+      ctx.strokeStyle = wg;
+      ctx.lineWidth = i % 2 === 0 ? 2.4 : 1.55;
+      ctx.beginPath();
+      ctx.moveTo(headX, baseY);
+      ctx.quadraticCurveTo(headX + len * 0.5, baseY + 11 + arch, headX + len, baseY + 26);
+      ctx.stroke();
+    }
+
+    // Windborne golden-amber ember leaves streaming diagonally
+    for (let k = 0; k < sparkCount; k++) {
+      const px = VIEW_W + 24 - ((time * (260 + (k % 5) * 48) + k * 97) % (VIEW_W + 48));
+      const py = ((k * 43 - time * (32 + (k % 3) * 14)) % STAGE_H + STAGE_H) % STAGE_H;
+      const a = (0.34 + 0.24 * Math.sin(time * 7 + k * 1.9)) * fade;
+      ctx.fillStyle = k % 3 === 0 ? `rgba(255, 244, 182, ${a})` : `rgba(255, 178, 78, ${a})`;
+      ctx.beginPath();
+      ctx.ellipse(px, py, 3.2, 1.35, -0.22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 2. Shimmering Golden Harvest Motes (`丰年瑞雪 / 黄金丰收`)
+  if (harvestSec > 0) {
+    const fade = Math.min(1, harvestSec / 2.0);
+    const moteCount = Math.max(10, Math.round(24 * qScale));
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Subtle warm golden canopy sun-wash across top third
+    const topWash = ctx.createLinearGradient(0, 0, 0, STAGE_H * 0.45);
+    topWash.addColorStop(0, `rgba(255, 220, 110, ${0.095 * fade})`);
+    topWash.addColorStop(0.55, `rgba(248, 186, 72, ${0.04 * fade})`);
+    topWash.addColorStop(1, 'rgba(248, 186, 72, 0)');
+    ctx.fillStyle = topWash;
+    ctx.fillRect(0, 0, VIEW_W, STAGE_H * 0.45);
+
+    for (let i = 0; i < moteCount; i++) {
+      const x = ((i * 157 + Math.sin(time * 0.9 + i * 1.4) * 34) % VIEW_W + VIEW_W) % VIEW_W;
+      const y = (time * (22 + (i % 4) * 8) + i * 53) % STAGE_H;
+      const twinkle = 0.42 + 0.58 * Math.max(0, Math.sin(time * 4.2 + i * 2.3));
+      const a = twinkle * 0.62 * fade;
+      const r = 1.8 + (i % 3) * 0.9;
+
+      const mg = ctx.createRadialGradient(x, y, 0.5, x, y, r * 3.1);
+      mg.addColorStop(0, `rgba(255, 248, 198, ${a})`);
+      mg.addColorStop(0.5, `rgba(255, 206, 86, ${a * 0.52})`);
+      mg.addColorStop(1, 'rgba(255, 178, 48, 0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 3.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Occasional crisp 4-point golden harvest sparkle cross
+      if (i % 3 === 0 && twinkle > 0.72) {
+        ctx.strokeStyle = `rgba(255, 248, 206, ${a * 0.9})`;
+        ctx.lineWidth = 1.0;
+        const arm = 4.2 + (i % 2) * 1.8;
+        ctx.beginPath();
+        ctx.moveTo(x - arm, y);
+        ctx.lineTo(x + arm, y);
+        ctx.moveTo(x, y - arm);
+        ctx.lineTo(x, y + arm);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // 3. Slanted Silver River-Flood Rain Streaks (`暴雨涨江`)
+  if (floodSec > 0) {
+    const fade = Math.min(1, floodSec / 2.0);
+    const rainCount = Math.max(24, Math.round(54 * qScale));
+    const splashCount = Math.max(4, Math.round(10 * qScale));
+    ctx.save();
+
+    // Cool silver-slate storm wash
+    ctx.fillStyle = `rgba(18, 38, 56, ${0.14 * fade})`;
+    ctx.fillRect(0, 0, VIEW_W, STAGE_H);
+
+    // Crisp slanted silver-cyan rain streaks
+    ctx.lineCap = 'round';
+    for (let i = 0; i < rainCount; i++) {
+      const speedY = 640 + (i % 5) * 95;
+      const slantX = -0.26;
+      const len = 18 + (i % 4) * 7;
+      const rawY = (time * speedY + i * 79) % (STAGE_H + 60);
+      const y = rawY - 30;
+      const x = ((i * 131 + rawY * slantX + (i % 7) * 19) % (VIEW_W + 80) + (VIEW_W + 80)) % (VIEW_W + 80) - 40;
+      const a = (0.18 + (i % 3) * 0.09) * fade;
+      ctx.strokeStyle = i % 4 === 0 ? `rgba(218, 244, 255, ${a})` : `rgba(176, 214, 236, ${a})`;
+      ctx.lineWidth = i % 4 === 0 ? 1.35 : 0.95;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len * slantX, y + len);
+      ctx.stroke();
+    }
+
+    // Crisp ground rain-splash ripples in lower battlefield half
+    if (quality !== 'medium') {
+      for (let s = 0; s < splashCount; s++) {
+        const sp = (time * 2.4 + s * 0.17) % 1;
+        const sx = ((s * 211 + Math.floor(time * 2.4 + s * 0.17) * 97) % (VIEW_W - 80)) + 40;
+        const sy = STAGE_H * 0.42 + ((s * 83 + Math.floor(time * 2.4 + s * 0.17) * 53) % (STAGE_H * 0.52));
+        const rx = 2.5 + sp * 9.5;
+        const a = (1 - sp) * 0.36 * fade;
+        ctx.strokeStyle = `rgba(206, 240, 255, ${a})`;
+        ctx.lineWidth = 0.95;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, rx, rx * 0.38, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
     ctx.restore();
   }
 }

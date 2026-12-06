@@ -1661,6 +1661,82 @@ export class MinimapController {
     ctx.restore();
   }
 
+  /**
+   * v3.7.0 Renders a delicate animated golden dashed merchant trade-route shimmer arc
+   * from the player's Citadel along the outer sea-coast/border whenever `tradeBonusActive` holds!
+   */
+  private drawMiniTradeRouteShimmer(
+    ctx: CanvasRenderingContext2D,
+    pCx: number,
+    pCy: number,
+    w: number,
+    h: number,
+    timeSec: number,
+    cb: boolean
+  ): void {
+    // Route smoothly from Player Citadel along the nearest outer coast toward the opposite maritime trade edge
+    const goEast = pCx < w * 0.5;
+    const goSouth = pCy < h * 0.5;
+    const endX = goEast ? w - 8 : 8;
+    const endY = goSouth ? h - 8 : 8;
+    const ctrlX = goEast ? Math.min(w - 10, pCx + (endX - pCx) * 0.55) : Math.max(10, pCx + (endX - pCx) * 0.55);
+    const ctrlY = goSouth ? h - 5 : 5;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    // Soft warm amber shimmer underglow
+    const pulse = 0.65 + 0.35 * Math.sin(timeSec * 3.8);
+    ctx.strokeStyle = cb
+      ? `rgba(255, 212, 59, ${0.2 * pulse})`
+      : `rgba(255, 216, 98, ${0.22 * pulse})`;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(pCx, pCy);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+    ctx.stroke();
+
+    // Animated marching golden dashed trade line
+    ctx.strokeStyle = cb ? 'rgba(255, 232, 118, 0.88)' : 'rgba(255, 228, 128, 0.86)';
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([4.2, 3.6]);
+    ctx.lineDashOffset = -timeSec * 15;
+    ctx.beginPath();
+    ctx.moveTo(pCx, pCy);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 2 tiny gliding golden merchant-vessel shimmer pips along the Bezier route
+    for (let i = 0; i < 2; i++) {
+      const t = (timeSec * 0.22 + i * 0.5) % 1;
+      const omt = 1 - t;
+      const px = omt * omt * pCx + 2 * omt * t * ctrlX + t * t * endX;
+      const py = omt * omt * pCy + 2 * omt * t * ctrlY + t * t * endY;
+      ctx.fillStyle = '#fff5be';
+      ctx.beginPath();
+      ctx.arc(px, py, 1.85, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 194, 62, 0.78)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(px, py, 3.1, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Coastal trade port golden star pip at outer border terminus
+    ctx.fillStyle = '#ffe588';
+    ctx.beginPath();
+    ctx.moveTo(endX, endY - 3.0);
+    ctx.lineTo(endX + 2.4, endY);
+    ctx.lineTo(endX, endY + 3.0);
+    ctx.lineTo(endX - 2.4, endY);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
   render(timeSec: number): void {
     const { w, h } = this.ensureSize();
     const ctx = this.ctx;
@@ -2066,6 +2142,14 @@ export class MinimapController {
         const eCx = this.game.enemyCitadelPos.x * sx;
         const eCy = this.game.enemyCitadelPos.y * sy;
         this.drawMini2DCitadelCrest(ctx, 'enemy', eCx, eCy, foeRatio, timeSec, cb);
+      }
+
+      // v3.7.0 互市商路流金虚线光弧（当 player.tradeBonusActive 生效时沿海岸闪耀）
+      const mandateView = this.game as unknown as {
+        factionMandates?: Partial<Record<'player' | 'wei' | 'wu', { tradeBonusActive?: boolean }>>;
+      };
+      if (mandateView.factionMandates?.player?.tradeBonusActive) {
+        this.drawMiniTradeRouteShimmer(ctx, pCx, pCy, w, h, timeSec, cb);
       }
     }
 

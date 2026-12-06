@@ -2414,6 +2414,50 @@ class SoundEngine {
     this.tone(440.0, 443.0, 0.54, 'triangle', 0.085, 0.23);
   }
 
+  /** Deep ceremonial bronze war-gong + stately rising horn call for opening Victory Charter & phase transitions */
+  playImperialDecree(): void {
+    // Deep ceremonial bronze gong strike + metallic overtone bloom
+    this.noise(0.08, 1250, 0.11, 0);
+    this.tone(130.81, 129.4, 0.85, 'sine', 0.19, 0);
+    this.tone(196.0, 194.2, 0.72, 'triangle', 0.11, 0.01);
+    this.tone(311.13, 308.0, 0.54, 'sine', 0.065, 0.015);
+    // Stately rising imperial horn call (D3 -> A3 -> D4 -> A4) + ceremonial taiko punctuation
+    this.tone(146.83, 220.0, 0.26, 'sawtooth', 0.062, 0.14);
+    this.tone(220.0, 293.66, 0.34, 'sawtooth', 0.068, 0.3);
+    this.tone(293.66, 440.0, 0.48, 'triangle', 0.105, 0.34);
+    this.tone(116, 46, 0.34, 'sine', 0.17, 0.32);
+  }
+
+  /** Bright ancient pentatonic chime-bell (编钟) arpeggio signaling a dynamic Three Kingdoms world event */
+  playWorldEventChime(): void {
+    const bells = [587.33, 659.25, 880.0, 987.77, 1174.66];
+    bells.forEach((f, idx) => {
+      const delay = idx * 0.068;
+      const isCrown = idx === bells.length - 1;
+      this.tone(f, f * 0.997, isCrown ? 0.62 : 0.36, 'sine', isCrown ? 0.092 : 0.074, delay);
+      this.tone(f * 2, f * 1.994, isCrown ? 0.32 : 0.2, 'triangle', isCrown ? 0.044 : 0.032, delay + 0.008);
+      if (idx === 0 || isCrown) {
+        this.noise(0.025, 3200, 0.045, delay);
+      }
+    });
+  }
+
+  /** Dramatic low descending war-horn + muffled funeral drum rumble on total faction elimination */
+  playEliminationHorn(): void {
+    // Low descending three-step brass horn (D3 -> C3 -> A2 -> F2) + hollow fifth body
+    this.tone(146.83, 138.59, 0.3, 'sawtooth', 0.088, 0);
+    this.tone(220.0, 207.65, 0.28, 'triangle', 0.068, 0.01);
+    this.tone(130.81, 116.54, 0.34, 'sawtooth', 0.092, 0.26);
+    this.tone(174.61, 164.81, 0.32, 'triangle', 0.066, 0.27);
+    this.tone(110.0, 82.41, 0.56, 'sawtooth', 0.105, 0.52);
+    this.tone(146.83, 123.47, 0.52, 'triangle', 0.072, 0.53);
+    // Muffled war-drum pulses + low ominous rumble sweep
+    this.tone(96, 34, 0.32, 'sine', 0.21, 0.04);
+    this.tone(88, 32, 0.34, 'sine', 0.19, 0.32);
+    this.tone(80, 28, 0.48, 'sine', 0.23, 0.56);
+    this.sfxSweepNoise(0.68, 220, 75, 0.13, 0.18, 'pink');
+  }
+
   sfxFocusLock(): void {
     this.playFocusLock();
   }

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Sanguo Frontline TD v3.6.1 — Studio Automated Regression Test Suite
+ * Sanguo Frontline TD v3.7.0 — Studio Automated Regression Test Suite
  *
  * Zero external dependencies beyond Node built-ins + Vite's installed esbuild.
  * Runs headless verification of Save v1->v2 migration, 24 Steam achievements & VDF parity,
@@ -11,7 +11,9 @@
  * limited flying Sky War Kites & anti-air counterplay, 12/12 hero right-to-left facing,
  * unified Hero+Soldier RTS army controls across ALL modes, PC 0.82/1.00 full-cover zoom floor,
  * Territory Granary Cap, Capture-the-Sovereign, asymmetric 3-faction Mandates & Diplomacy,
- * 24-track per-stage arcade action BGM, and Custom Player Sovereign Lord Name persistence/P2P sync.
+ * 24-track per-stage arcade action BGM, Custom Player Sovereign Lord Name persistence/P2P sync,
+ * and v3.7.0 Opening Victory Charter, >=10:00 Victory Gate, Inter-Faction Dependencies,
+ * Total Elimination Defeat & 5 Dynamic Three Kingdoms World Events.
  */
 
 import assert from 'node:assert/strict';
@@ -343,7 +345,7 @@ async function main() {
     }
   }
 
-  console.log('\n=== Sanguo Frontline TD v3.6.1 — Studio Automated Regression Suite ===\n');
+  console.log('\n=== Sanguo Frontline TD v3.7.0 — Studio Automated Regression Suite ===\n');
 
   try {
     const mod = await import(pathToFileURL(tmpBundle).href);
@@ -2491,7 +2493,8 @@ async function main() {
         assert.equal(engine.outcome, 'playing', 'Citadel 0 HP must NOT prematurely end match before Sovereign capture');
         assert.equal(engine.enemySovereign.status, 'vulnerable', 'Enemy Sovereign must become vulnerable when Citadel HP === 0');
 
-        // Place 2 player heroes within capture radius of Enemy Sovereign -> captureProgress 0 -> 1 -> Victory!
+        // Place 2 player heroes within capture radius of Enemy Sovereign:
+        // v3.7.0 Pre-600s breach awards Early Breach Bounty (`破阵重赏`) & retreats Sovereign to 45% HP!
         engine.enemies = [];
         engine.rivalHeroes = [];
         engine.rivalBuildings = [];
@@ -2500,8 +2503,12 @@ async function main() {
         assert.equal(engine.placeOnTile(sovHeroSpots[0].r, sovHeroSpots[0].c), true);
         engine.selection = { kind: 'hero', id: 'guanyu' };
         assert.equal(engine.placeOnTile(sovHeroSpots[1].r, sovHeroSpots[1].c), true);
+        const preBreachGrain = engine.grain;
+        const preBreachIron = engine.iron;
+        const preBreachCoins = engine.coins;
         let sawCapturing = false;
-        for (let step = 0; step < 65 && engine.outcome === 'playing'; step++) {
+        let sawEarlyBreach = false;
+        for (let step = 0; step < 65 && !sawEarlyBreach; step++) {
           for (const h of engine.heroes) {
             h.x = engine.enemySovereign.x + 28;
             h.y = engine.enemySovereign.y;
@@ -2512,22 +2519,64 @@ async function main() {
           if (engine.enemySovereign.status === 'capturing' && engine.enemySovereign.captureProgress > 0) {
             sawCapturing = true;
           }
+          if (sawCapturing && engine.enemySovereign.status === 'guarded' && engine.enemySovereign.captureProgress === 0) {
+            sawEarlyBreach = true;
+          }
         }
         assert.equal(sawCapturing, true, 'Enemy Sovereign must transition through capturing status');
-        assert.equal(engine.enemySovereign.status, 'captured', 'Enemy Sovereign must reach captured');
-        assert.equal(engine.outcome, 'won', 'Capturing Enemy Sovereign must immediately trigger Victory');
+        assert.equal(sawEarlyBreach, true, 'Pre-600s Enemy Sovereign capture must trigger Early Breach Bounty retreat');
+        assert.equal(engine.outcome, 'playing', 'Pre-600s breach must NOT prematurely win match');
+        assert.equal(engine.enemySovereign.hp, Math.round(engine.enemySovereign.maxHp * 0.45));
+        assert.ok(engine.grain >= preBreachGrain + 200, 'Pre-600s breach must grant +200 Grain bounty');
+        assert.ok(engine.iron >= preBreachIron + 80, 'Pre-600s breach must grant +80 Iron bounty');
+        assert.ok(engine.coins >= preBreachCoins + 150, 'Pre-600s breach must grant +150 Coins bounty');
 
-        // Symmetric Player Sovereign capture -> immediate Defeat!
+        // Post-600s (`devMatchElapsedSec >= 600`): capturing Enemy Sovereign triggers immediate Victory!
+        // Keep 1 distant enemy unit alive so Total Enemy Elimination does not preempt the Sovereign capture loop.
+        engine.spawnEnemy('infantry', engine.playerCitadelPos.row, engine.playerCitadelPos.x, engine.playerCitadelPos.y, 'guard');
+        engine.enemies[engine.enemies.length - 1].hp = 9999;
+        engine.enemies[engine.enemies.length - 1].maxHp = 9999;
+        engine.devMatchElapsedSec = mod.MIN_DEV_VICTORY_SEC + 5;
+        engine.enemyFortressHp = 0;
+        engine.update(0.05);
+        assert.ok(
+          engine.enemySovereign.status === 'vulnerable' || engine.enemySovereign.status === 'capturing',
+          `Post-600s Enemy Sovereign must reopen to vulnerable/capturing (got ${engine.enemySovereign.status})`
+        );
+        for (let step = 0; step < 65 && engine.outcome === 'playing'; step++) {
+          for (const h of engine.heroes) {
+            h.x = engine.enemySovereign.x + 28;
+            h.y = engine.enemySovereign.y;
+            h.hp = h.maxHp;
+            h.cmdMode = 'hold';
+          }
+          if (engine.enemies[0]) {
+            engine.enemies[0].x = engine.playerCitadelPos.x;
+            engine.enemies[0].y = engine.playerCitadelPos.y;
+            engine.enemies[0].hp = 9999;
+          }
+          engine.update(0.1);
+        }
+        assert.equal(engine.enemySovereign.status, 'captured', 'Post-600s Enemy Sovereign must reach captured');
+        assert.equal(engine.outcome, 'won', 'Post-600s capturing Enemy Sovereign must immediately trigger Victory');
+
+        // Symmetric Player Sovereign capture -> immediate Defeat (with 1 surviving building so not Total Annihilation)!
         engine.startDevelopmentMode('ai', 'normal', { devMapArchetype: 'jiange_gorge', devMapSeed: 0x3506 });
         engine.systemPaused = false;
         engine.paused = false;
+        engine.grain = 2000;
+        engine.iron = 1000;
         engine.heroes = [];
         engine.allies = [];
         engine.buildings = [];
         engine.enemies = [];
+        const survSlot = findOpenBuildPlainCells(1)[0];
+        assert.ok(survSlot, 'Need open plain cell for surviving building during Sovereign capture test');
+        engine.selection = { kind: 'building', id: 'granary' };
+        assert.equal(engine.placeOnTile(survSlot.r, survSlot.c), true);
         engine.ownHp = 0;
         engine.update(0.05);
-        assert.equal(engine.outcome, 'playing', 'Player Citadel 0 HP must expose Player Sovereign without premature defeat');
+        assert.equal(engine.outcome, 'playing', 'Player Citadel 0 HP with surviving camp must expose Player Sovereign without premature defeat');
         assert.equal(engine.playerSovereign.status, 'vulnerable');
 
         engine.spawnEnemy('infantry', engine.playerCitadelPos.row);
@@ -3039,13 +3088,15 @@ async function main() {
         assert.equal(engine.proposeAlliance('wu'), true, 'proposeAlliance(wu) must succeed at goodwill >= 60');
         assert.equal(engine.factionMandates.wu.relation, 'allied');
 
-        // Completing Player Mandate triggers immediate Victory
-        engine.factionMandates.player.peaceSeconds = 150;
+        // Completing Player Mandate after 10:00 (v3.7.0 targets: 600s peace, 5 strongholds, 100 pop) triggers Victory
+        assert.equal(mod.MANDATE_DEFS.conqueror.targetValue, 5, 'v3.7.0 Conqueror target must be 5 strongholds');
+        engine.factionMandates.player.peaceSeconds = 600;
+        engine.devMatchElapsedSec = mod.MIN_DEV_VICTORY_SEC + 5;
         engine.update(0.05);
         assert.equal(engine.factionMandates.player.completed, true);
-        assert.equal(engine.outcome, 'won', 'Completing Player Mandate must trigger Victory');
+        assert.equal(engine.outcome, 'won', 'Completing Player Mandate after 10:00 must trigger Victory');
 
-        // Allied Coalition Victory (Allied Wu completes mandate -> Player wins!)
+        // Allied Coalition Victory (Allied Wu completes mandate after 10:00 -> Player wins!)
         engine.setPreferredMandate('sovereign_hunt');
         engine.startDevelopmentMode('ai', 'normal', {
           devMapArchetype: 'qishan_ridge',
@@ -3057,12 +3108,13 @@ async function main() {
         engine.factionMandates.wu.goodwill = 70;
         assert.equal(engine.proposeAlliance('wu'), true);
         engine.factionMandates.wu.mandate = 'prosperity';
-        engine.factionMandates.wu.population = 60;
+        engine.factionMandates.wu.population = 100;
+        engine.devMatchElapsedSec = mod.MIN_DEV_VICTORY_SEC + 5;
         engine.update(0.05);
         assert.equal(engine.factionMandates.wu.completed, true);
-        assert.equal(engine.outcome, 'won', 'Allied Wu completing its Mandate must trigger Allied Coalition Victory');
+        assert.equal(engine.outcome, 'won', 'Allied Wu completing its Mandate after 10:00 must trigger Allied Coalition Victory');
 
-        // Un-Allied Rival Mandate completion -> Defeat!
+        // Un-Allied Rival Mandate completion after 10:00 -> Defeat!
         engine.setPreferredMandate('sovereign_hunt');
         engine.startDevelopmentMode('ai', 'normal', {
           devMapArchetype: 'qishan_ridge',
@@ -3072,10 +3124,11 @@ async function main() {
         engine.paused = false;
         assert.notEqual(engine.factionMandates.wu.relation, 'allied');
         engine.factionMandates.wu.mandate = 'prosperity';
-        engine.factionMandates.wu.population = 60;
+        engine.factionMandates.wu.population = 100;
+        engine.devMatchElapsedSec = mod.MIN_DEV_VICTORY_SEC + 5;
         engine.update(0.05);
         assert.equal(engine.factionMandates.wu.completed, true);
-        assert.equal(engine.outcome, 'lost', 'Un-allied rival completing its Mandate first must trigger Defeat');
+        assert.equal(engine.outcome, 'lost', 'Un-allied rival completing its Mandate first after 10:00 must trigger Defeat');
 
         // Restore default mandate preference
         engine.setPreferredMandate('random');
@@ -3245,6 +3298,359 @@ async function main() {
         mod.saveStore.setPlayerLordName('');
 
         return 'default neutral name (无双主公/Warlord != 刘备), account fallback, HTML sanitization, 12-char clamp, saveStore JSON round-trip & P2P enemySovereign sync verified';
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // 16. v3.7.0 Opening Charter, 10-Min Victory Gate, Inter-Faction
+    //     Dependencies, Elimination Defeat & 5 Dynamic World Events
+    // ------------------------------------------------------------------
+    await runCheck(
+      '16. v3.7.0 Opening Charter, 10-Min Victory Gate, Inter-Faction Dependencies, Elimination Defeat & World Events',
+      () => {
+        const eng = new mod.GameEngine();
+
+        // 16a. Opening Victory Charter & 3-Phase Progression
+        eng.setPreferredMandate('peacekeeper');
+        eng.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'hanzhong_basin',
+          devMapSeed: 0x3701
+        });
+        eng.systemPaused = false;
+        eng.paused = false;
+        assert.equal(eng.openingCharterPending, true, '16a: openingCharterPending must be true on Dev launch');
+        assert.equal(eng.devMatchElapsedSec, 0);
+        assert.equal(eng.devPhaseIndex, 1);
+        assert.equal(eng.devVictoryUnlockedAnnounced, false);
+
+        const briefing = eng.getDevVictoryBriefing();
+        assert.equal(briefing.minVictorySec, 600);
+        assert.equal(briefing.victoryUnlocked, false);
+        assert.equal(briefing.remainingLockSec, 600);
+        assert.equal(briefing.phaseIndex, 1);
+        assert.equal(briefing.phaseNameZh, '前期·拓荒筑营');
+        assert.equal(briefing.dependencies.length, 3, '16a: expected 3 live inter-faction dependency links');
+        assert.ok(briefing.defeatRulesZh.length >= 3, '16a: defeatRulesZh must list >= 3 rules');
+        assert.ok(briefing.defeatRulesEn.length >= 3, '16a: defeatRulesEn must list >= 3 rules');
+        assert.equal(briefing.playerMandate.mandate, 'peacekeeper');
+        assert.equal(briefing.playerMandate.requiresAlliance, true);
+
+        eng.dismissOpeningCharter();
+        assert.equal(eng.openingCharterPending, false, '16a: dismissOpeningCharter must clear pending flag');
+
+        // Phase transitions (210s -> Phase 2, 420s -> Phase 3, 600s -> Unlocked)
+        eng.devMatchElapsedSec = 211;
+        eng.update(0.05);
+        assert.equal(eng.devPhaseIndex, 2);
+        eng.devMatchElapsedSec = 421;
+        eng.update(0.05);
+        assert.equal(eng.devPhaseIndex, 3);
+        eng.devMatchElapsedSec = 601;
+        eng.update(0.05);
+        assert.equal(eng.devVictoryUnlockedAnnounced, true);
+        assert.equal(eng.getDevVictoryBriefing().victoryUnlocked, true);
+        assert.equal(eng.getDevVictoryBriefing().remainingLockSec, 0);
+
+        // 16b. Strict >= 600s Victory Gate (Mandate 100% holds before 600s, finalizes at >= 600s)
+        eng.setPreferredMandate('conqueror');
+        eng.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'guandu_bend',
+          devMapSeed: 0x3702
+        });
+        eng.dismissOpeningCharter();
+        eng.systemPaused = false;
+        eng.paused = false;
+        assert.equal(eng.factionMandates.player.targetValue, 5);
+        assert.ok(eng.outposts.length >= 5, '16b: 16x28 map must have >= 5 strongholds for Conqueror mandate');
+        for (let i = 0; i < 5; i++) {
+          eng.outposts[i].owner = 'player';
+          eng.outposts[i].progress = 100;
+        }
+        eng.devMatchElapsedSec = 180;
+        eng.update(0.05);
+        assert.equal(eng.factionMandates.player.completed, true, '16b: 5 strongholds must satisfy Mandate metric');
+        assert.equal(eng.outcome, 'playing', '16b: Mandate 100% BEFORE 600s must hold without premature Victory');
+
+        eng.devMatchElapsedSec = 602;
+        eng.update(0.05);
+        assert.equal(eng.outcome, 'won', '16b: Holding Mandate 100% past 600s must immediately finalize Victory');
+
+        // Early Sovereign Breach before 600s awards +200g/+80i/+150c & retreats to 45% HP
+        eng.setPreferredMandate('sovereign_hunt');
+        eng.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'chibi_shoals',
+          devMapSeed: 0x3703
+        });
+        eng.dismissOpeningCharter();
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.grain = 2000;
+        eng.iron = 1000;
+        eng.coins = 300;
+        eng.techLevel = 3;
+        eng.enemies = [];
+        eng.rivalHeroes = [];
+        eng.rivalBuildings = [];
+        eng.enemyFortressHp = 0;
+        eng.devMatchElapsedSec = 240;
+        eng.update(0.05);
+        assert.equal(eng.enemySovereign.status, 'vulnerable');
+        let placedHeroes = 0;
+        for (let r = 0; r < eng.gridRows && placedHeroes < 2; r++) {
+          for (let c = 0; c < eng.gridCols && placedHeroes < 2; c++) {
+            if (r === eng.playerCitadelPos.row && c === eng.playerCitadelPos.col) continue;
+            const tile = eng.tiles[r][c];
+            if (
+              tile &&
+              tile.playable !== false &&
+              tile.terrain === 'plain' &&
+              tile.occupantKind === 'none' &&
+              eng.isInPlayerBuildZone(r, c)
+            ) {
+              eng.selection = { kind: 'hero', id: placedHeroes === 0 ? 'zhaoyun' : 'guanyu' };
+              if (eng.placeOnTile(r, c)) placedHeroes++;
+            }
+          }
+        }
+        assert.equal(placedHeroes, 2, '16b: failed to place 2 heroes for Sovereign breach test');
+        const g0 = eng.grain;
+        const i0 = eng.iron;
+        const c0 = eng.coins;
+        for (let step = 0; step < 65 && eng.enemySovereign.status !== 'guarded'; step++) {
+          for (const h of eng.heroes) {
+            h.x = eng.enemySovereign.x + 24;
+            h.y = eng.enemySovereign.y;
+            h.hp = h.maxHp;
+            h.cmdMode = 'hold';
+          }
+          eng.update(0.1);
+        }
+        assert.equal(eng.outcome, 'playing', '16b: Early Sovereign breach before 600s must keep match playing');
+        assert.equal(eng.enemySovereign.status, 'guarded');
+        assert.equal(eng.enemySovereign.hp, Math.round(eng.enemySovereign.maxHp * 0.45));
+        assert.ok(eng.grain >= g0 + 200 && eng.iron >= i0 + 80 && eng.coins >= c0 + 150);
+
+        // Post-600s recapture immediately wins (keep 1 distant enemy alive so Sovereign capture wins rather than total wipeout)
+        eng.spawnEnemy('infantry', eng.playerCitadelPos.row, eng.playerCitadelPos.x, eng.playerCitadelPos.y, 'guard');
+        eng.enemies[eng.enemies.length - 1].hp = 9999;
+        eng.enemies[eng.enemies.length - 1].maxHp = 9999;
+        eng.devMatchElapsedSec = 605;
+        eng.enemyFortressHp = 0;
+        eng.update(0.05);
+        for (let step = 0; step < 65 && eng.outcome === 'playing'; step++) {
+          for (const h of eng.heroes) {
+            h.x = eng.enemySovereign.x + 24;
+            h.y = eng.enemySovereign.y;
+            h.hp = h.maxHp;
+            h.cmdMode = 'hold';
+          }
+          if (eng.enemies[0]) {
+            eng.enemies[0].x = eng.playerCitadelPos.x;
+            eng.enemies[0].y = eng.playerCitadelPos.y;
+            eng.enemies[0].hp = 9999;
+          }
+          eng.update(0.1);
+        }
+        assert.equal(eng.enemySovereign.status, 'captured');
+        assert.equal(eng.outcome, 'won');
+
+        // 16c. Inter-Faction Dependencies: peacekeeper requires allianceSatisfied;
+        //      prosperity requires tradeBonusActive; trade_synergy +25% grain & +pop; coalition_buffer -15% dmg
+        eng.setPreferredMandate('peacekeeper');
+        eng.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'hanzhong_basin',
+          devMapSeed: 0x3704
+        });
+        eng.dismissOpeningCharter();
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.factionMandates.wei.relation = 'neutral';
+        eng.factionMandates.wu.relation = 'neutral';
+        eng.factionMandates.player.peaceSeconds = 610;
+        eng.devMatchElapsedSec = 605;
+        eng.update(0.05);
+        assert.equal(eng.factionMandates.player.allianceSatisfied, false);
+        assert.equal(eng.factionMandates.player.completed, false, '16c: Peacekeeper must NOT complete without truce/alliance');
+        assert.equal(eng.outcome, 'playing');
+
+        eng.factionMandates.wu.goodwill = 80;
+        assert.equal(eng.proposeAlliance('wu'), true);
+        eng.update(0.05);
+        assert.equal(eng.factionMandates.player.allianceSatisfied, true);
+        assert.equal(eng.factionMandates.player.completed, true);
+        assert.equal(eng.outcome, 'won');
+
+        // Prosperity + Trade Synergy (+25% grain, +1 pop/15s) + Coalition Buffer (-15% dmg)
+        eng.setPreferredMandate('prosperity');
+        eng.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'hanzhong_basin',
+          devMapSeed: 0x3705
+        });
+        eng.dismissOpeningCharter();
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.enemies = [];
+        eng.rivalHeroes = [];
+        eng.rivalBuildings = [];
+        eng.grain = 1000;
+        eng.coins = 500;
+        eng.update(0.05);
+        assert.equal(eng.factionMandates.player.tradeBonusActive, false);
+
+        // Baseline neutral passive grain over 1.0s & neutral damageAllyUnit(-100)
+        const grainStartNeutral = eng.grain;
+        for (let f = 0; f < 20; f++) eng.update(0.05);
+        const grainDeltaNeutral = eng.grain - grainStartNeutral;
+        assert.ok(grainDeltaNeutral > 0, '16c: passive grain income must be positive');
+
+        const sp = eng.getPlayerBarracksSpawnPoint();
+        eng.spawnAllyUnit('infantry', sp.row, sp.x, 1, sp.y);
+        const testAlly = eng.allies[eng.allies.length - 1];
+        testAlly.holdingLine = false;
+        testAlly.hp = 500;
+        testAlly.maxHp = 500;
+        eng.damageAllyUnit(testAlly, 100);
+        const dmgNeutral = 500 - testAlly.hp;
+        assert.equal(dmgNeutral, 100, '16c: neutral ally without coalition buffer takes 100% damage');
+
+        // Forge Alliance with Wu -> activates BOTH trade_synergy and coalition_buffer!
+        eng.factionMandates.wu.goodwill = 80;
+        assert.equal(eng.proposeAlliance('wu'), true);
+        eng.update(0.05);
+        assert.equal(eng.factionMandates.player.tradeBonusActive, true);
+        const activeDeps = eng.getFactionDependencies();
+        assert.equal(activeDeps.find((d) => d.kind === 'trade_synergy')?.active, true);
+        assert.equal(activeDeps.find((d) => d.kind === 'coalition_buffer')?.active, true);
+
+        // Verify +25% grain income boost
+        const grainStartAllied = eng.grain;
+        for (let f = 0; f < 20; f++) eng.update(0.05);
+        const grainDeltaAllied = eng.grain - grainStartAllied;
+        assert.ok(
+          grainDeltaAllied >= grainDeltaNeutral * 1.18,
+          `16c: trade_synergy must boost grain income by +25% (neutral=${grainDeltaNeutral.toFixed(2)}, allied=${grainDeltaAllied.toFixed(2)})`
+        );
+
+        // Verify coalition_buffer -15% damage reduction
+        testAlly.holdingLine = false;
+        testAlly.hp = 500;
+        eng.damageAllyUnit(testAlly, 100);
+        const dmgCoalition = 500 - testAlly.hp;
+        assert.equal(dmgCoalition, 85, '16c: active coalition_buffer must cut incoming damage by 15% (100 -> 85)');
+
+        // Verify trade_synergy +1 population every 15s
+        const popBeforeTrade = eng.factionMandates.player.population;
+        for (let f = 0; f < 160; f++) {
+          eng.enemies = [];
+          eng.update(0.1);
+        }
+        assert.ok(
+          eng.factionMandates.player.population >= popBeforeTrade + 1,
+          `16c: active trade_synergy must grant +1 bonus pop after 15s (before=${popBeforeTrade}, after=${eng.factionMandates.player.population})`
+        );
+
+        // Verify Prosperity requires tradeBonusActive even when population >= 100 & time >= 600s
+        assert.equal(eng.declareWarOnFaction('wu'), true);
+        eng.factionMandates.wei.relation = 'war';
+        eng.eventPopBonus = 100;
+        eng.devMatchElapsedSec = 605;
+        eng.update(0.05);
+        assert.ok(eng.factionMandates.player.population >= 100);
+        assert.equal(eng.factionMandates.player.tradeBonusActive, false);
+        assert.equal(eng.factionMandates.player.completed, false, '16c: Prosperity must NOT complete when trade_synergy is broken');
+        assert.equal(eng.outcome, 'playing');
+
+        eng.coins = 500;
+        assert.equal(eng.proposeTruce('wu'), true);
+        eng.update(0.05);
+        assert.equal(eng.factionMandates.player.tradeBonusActive, true);
+        assert.equal(eng.factionMandates.player.completed, true);
+        assert.equal(eng.outcome, 'won');
+
+        // 16d. Immediate Total Annihilation Elimination Defeat (triggers BEFORE 600s!)
+        eng.setPreferredMandate('conqueror');
+        eng.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'jiange_gorge',
+          devMapSeed: 0x3706
+        });
+        eng.dismissOpeningCharter();
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.devMatchElapsedSec = 45; // strictly < 600s!
+        eng.buildings = [];
+        eng.heroes = [];
+        eng.allies = [];
+        eng.ownHp = 0;
+        eng.update(0.05);
+        assert.equal(eng.factionMandates.player.eliminated, true, '16d: Total Annihilation must set player.eliminated = true');
+        assert.equal(eng.outcome, 'lost', '16d: Total Annihilation must trigger immediate Defeat even before 600s');
+
+        // 16e. All 5 Dynamic World Events x 2 Choices (10/10 trigger & resolve cleanly!)
+        eng.setPreferredMandate('random');
+        eng.startDevelopmentMode('ai', 'normal', {
+          devMapArchetype: 'chibi_shoals',
+          devMapSeed: 0x3707
+        });
+        eng.dismissOpeningCharter();
+        eng.systemPaused = false;
+        eng.paused = false;
+        let resolvedChoices = 0;
+        for (const evId of mod.ALL_WORLD_EVENT_IDS) {
+          const def = mod.WORLD_EVENT_DEFS[evId];
+          assert.equal(def.options.length, 2, `16e: ${evId} must define 2 options`);
+          for (const opt of def.options) {
+            eng.grain = 600;
+            eng.iron = 300;
+            eng.coins = 300;
+            eng.factionMandates.wu.goodwill = 20;
+            eng.factionMandates.wei.goodwill = 10;
+            if (evId === 'supply_convoy' && opt.id === 'airdrop_convoy') {
+              eng.crates = [];
+            }
+            if (evId === 'river_flood' && opt.id === 'fortify_bridges' && eng.bridges[0]) {
+              eng.bridges[0].hp = 300;
+              eng.bridges[0].state = 'damaged';
+            }
+            const preCrates = eng.crates.length;
+            const preBridgeHp = eng.bridges[0] ? eng.bridges[0].hp : 0;
+
+            const active = eng.triggerWorldEvent(evId);
+            assert.ok(active && active.id === evId, `16e: triggerWorldEvent(${evId}) failed`);
+            assert.equal(eng.getActiveWorldEvent()?.id, evId);
+            assert.equal(eng.resolveWorldEventChoice('nonexistent_option_xyz'), false);
+            assert.equal(eng.resolveWorldEventChoice(opt.id), true, `16e: resolveWorldEventChoice(${evId}/${opt.id}) failed`);
+            assert.equal(eng.getActiveWorldEvent(), null, '16e: activeWorldEvent must clear after resolution');
+
+            // Verify tangible effect per choice
+            if (evId === 'bumper_harvest' && opt.id === 'hoard_grain') {
+              assert.ok(eng.grain >= 720 && eng.worldEventBuffTimers.harvestSec >= 30);
+            } else if (evId === 'bumper_harvest' && opt.id === 'gift_wu') {
+              assert.ok(eng.factionMandates.wu.goodwill >= 48 && eng.coins >= 360);
+            } else if (evId === 'east_wind' && opt.id === 'sky_surge') {
+              assert.ok(eng.worldEventBuffTimers.eastWindSec >= 35);
+            } else if (evId === 'east_wind' && opt.id === 'clear_fog') {
+              assert.ok(eng.worldEventFogTimer >= 18);
+            } else if (evId === 'supply_convoy' && opt.id === 'airdrop_convoy') {
+              assert.ok(eng.crates.length >= preCrates + 3);
+            } else if (evId === 'supply_convoy' && opt.id === 'levy_treasury') {
+              assert.ok(eng.grain >= 695 && eng.iron >= 375 && eng.coins >= 380);
+            } else if (evId === 'diplomatic_envoy' && opt.id === 'iron_for_grain') {
+              assert.ok(eng.iron <= 255 && eng.grain >= 780);
+            } else if (evId === 'diplomatic_envoy' && opt.id === 'diplomacy_discount') {
+              assert.ok(eng.worldEventBuffTimers.allianceDiscountSec >= 60);
+            } else if (evId === 'river_flood' && opt.id === 'fortify_bridges') {
+              assert.ok(eng.worldEventBuffTimers.floodSec >= 30);
+              if (eng.bridges[0]) assert.ok(eng.bridges[0].hp > preBridgeHp);
+            } else if (evId === 'river_flood' && opt.id === 'storm_raid') {
+              assert.ok(eng.worldEventBuffTimers.floodSec >= 22);
+            }
+            resolvedChoices++;
+          }
+        }
+        assert.equal(resolvedChoices, 10, '16e: all 5 world events x 2 choices must resolve');
+        eng.setPreferredMandate('random');
+
+        return 'Opening Charter (3 phases/3 deps/3 defeat rules), >=600s Victory Gate (hold + early breach bounty + post-600s win), inter-faction dependencies (+25% grain, +pop, -15% dmg, alliance/trade gates), <600s Total Annihilation Defeat & 5x2 World Events verified';
       }
     );
   } finally {

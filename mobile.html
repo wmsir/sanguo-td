@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v3.6.1 — 自定义主公名号、16×28史诗山海大桥攻防、天工火鸢空战与三国外交合纵连横。"
+      content="烽火三国：阵防奇谋 手游触控版 v3.7 — 开局霸业天命诏书、10分钟大限依存博弈、九州风云奇遇事件与灭国红线。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -177,6 +177,16 @@
             </button>
           </div>
         </div>
+
+        <!-- v3.7 Dynamic Three Kingdoms World Event Interactive Choice Bar (Central clear corridor below #dev-era-bar!) -->
+        <aside id="world-event-bar" class="world-event-bar hidden" role="dialog" aria-label="九州风云奇遇抉择">
+          <div class="web-head">
+            <span id="world-event-title" class="web-title">⚡ 九州奇遇</span>
+            <span id="world-event-timer" class="web-timer">25s</span>
+          </div>
+          <div id="world-event-desc" class="web-desc"></div>
+          <div id="world-event-options" class="web-options"></div>
+        </aside>
 
         <!-- Historical Siege Mode Compact Top-Center Tactical Bar (Zero Overlap with Rival Bar & Top-Right Radar) -->
         <div id="siege-bar" class="siege-bar hidden" role="status" aria-label="史实守城态势">
@@ -432,7 +442,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Achievements + Armory + Codex + Settings + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v3.6.1</span>
+              <span class="mobile-badge">📱 手游 v3.7</span>
               <h1 class="title-logo" data-i18n="app.title">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -885,7 +895,7 @@
               <div id="settings-about-card" class="settings-about-card">
                 <div class="about-top">
                   <strong data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</strong>
-                  <span class="about-ver-pill">v3.6.1 · Gold Master</span>
+                  <span class="about-ver-pill">v3.7.0 · Gold Master</span>
                 </div>
                 <div class="about-meta" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</div>
                 <div class="about-meta" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</div>
@@ -1044,10 +1054,42 @@
           <div id="dip-rule-banner" class="dip-rule-banner">
             🤝 三方天命各不相同！达成自身天命或与盟友共达天命即获【盟约共赢】；若敌对诸侯先达天命则败北！
           </div>
+          <div id="dip-dependencies-strip" class="dip-dependencies-strip"></div>
           <div id="diplomacy-factions-grid" class="dip-factions-grid"></div>
           <div class="dip-modal-foot">
             <span id="dip-treasury-line" class="dip-treasury-line">🌾 0 粮 · 💰 0 钱</span>
-            <button id="btn-diplomacy-done" class="btn-gold dip-foot-btn" type="button">✅ 关闭</button>
+            <div class="dip-foot-actions">
+              <button id="btn-reopen-charter" class="btn-gold-outline dip-foot-btn" type="button">📜 胜负诏书</button>
+              <button id="btn-diplomacy-done" class="btn-gold dip-foot-btn" type="button">✅ 关闭</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- v3.7 Opening Victory Charter Modal (#modal-mandate-briefing — auto-opens on Dev Mode launch!) -->
+      <div id="modal-mandate-briefing" class="modal hidden" role="dialog" aria-modal="true" aria-label="发展模式霸业天命诏书">
+        <div class="modal-card charter-modal-card">
+          <div class="modal-head charter-modal-head">
+            <div class="charter-head-left">
+              <h2 id="charter-title">📜 发展模式 · 霸业天命诏书</h2>
+              <span id="charter-phase-pill" class="charter-phase-pill">前期 · 拓荒筑营</span>
+            </div>
+            <button id="close-mandate-briefing" class="btn-close-modal" type="button" aria-label="关闭天命诏书">✕</button>
+          </div>
+          <div id="charter-mandate-hero" class="charter-mandate-hero"></div>
+          <div class="charter-body-grid">
+            <div class="charter-col">
+              <div id="charter-deps-title" class="charter-sec-title">🔗 势力依存与合纵制约</div>
+              <div id="charter-deps-list" class="charter-deps-list"></div>
+            </div>
+            <div class="charter-col">
+              <div id="charter-defeat-title" class="charter-sec-title">💀 败北与灭国判定</div>
+              <ul id="charter-defeat-list" class="charter-defeat-list"></ul>
+            </div>
+          </div>
+          <div class="charter-modal-foot">
+            <span id="charter-lock-note" class="charter-lock-note">⏳ 霸业大限：满 10:00 后达成天命或擒王方可称霸</span>
+            <button id="btn-dismiss-charter" class="btn-gold charter-confirm-btn" type="button">⚔ 擂鼓出征</button>
           </div>
         </div>
       </div>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sanguo-td-v3.6.1';
+const CACHE_NAME = 'sanguo-td-v3.7.0';
 const CORE_URLS = [
   './manifest.json',
   './icons/icon-192.png',

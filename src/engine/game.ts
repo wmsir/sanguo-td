@@ -39,6 +39,7 @@ import { STRATAGEM_POOL } from '../data/stratagems';
 import {
   AchievementDef,
   ActiveStrategyInfo,
+  ActiveWorldEvent,
   AllyUnit,
   ArmySelectClassId,
   ArtisanWorker,
@@ -56,6 +57,7 @@ import {
   CounterReconSnapshot,
   DevGeneratedMap,
   DevMapArchetypeId,
+  DevVictoryBriefing,
   DiplomaticFactionId,
   DisplaySettings,
   EarlyWaveStatus,
@@ -64,6 +66,7 @@ import {
   EnemyInstance,
   EnemyKind,
   EnemyStrategyId,
+  FactionDependencyLink,
   FactionMandateState,
   FlyingCapInfo,
   FogLevel,
@@ -115,26 +118,34 @@ import {
   TroopQuickActionKind,
   TutorialHint,
   VoidTerrainKind,
-  WaveDef
+  WaveDef,
+  WorldEventId
 } from '../types';
 import { getLocale, t } from '../i18n';
 import { sound } from './audio';
 import {
+  ALL_WORLD_EVENT_IDS,
   assignDistinctMandates,
   BASE_GRANARY_CAP,
   BRIDGE_DEFAULT_HP,
   BRIDGE_REPAIR_GRAIN,
   BRIDGE_REPAIR_IRON,
+  buildDevVictoryBriefing,
+  buildFactionDependencies,
   computeAiGranaryCap,
   computeFactionPopCap,
   computeFactionPopulation,
   computeFlyingCapInfo,
   computeGranaryCapInfo,
+  createActiveWorldEvent,
   DIPLOMACY_CONFIG,
+  getDevPhaseInfo,
   isMandatePickerOption,
+  isWorldEventId,
   MANDATE_DEFS,
   MAX_FLYING_UNITS_PER_SIDE,
   MAX_SYMMETRIC_GUARD_HOUNDS,
+  MIN_DEV_VICTORY_SEC,
   RivalGrandStrategyAI,
   SKY_KITE_GRAIN,
   SKY_KITE_IRON
@@ -703,18 +714,42 @@ export class GameEngine {
   private enemyCitadelBreachAnnounced = false;
   private playerCitadelBreachAnnounced = false;
 
-  // v3.6.0 / v3.6.1 Grand Strategy: Custom Player Lord Name, Destructible Bridges, Flying War Kites & Mandates / Diplomacy
+  // v3.6.0 / v3.6.1 / v3.7.0 Grand Strategy: Custom Lord Name, Bridges, Sky-Kites, 10-Min Charter, Dependencies, Elimination & World Events
   private fallbackAccountLordName = '';
   playerLordName: string = this.resolveEffectivePlayerLordName();
   bridges: BridgeInstance[] = [];
   selectedMandateOption: MandatePickerOption = 'random';
   factionMandates: Record<DiplomaticFactionId, FactionMandateState> = this.createInitialFactionMandates('random', 1);
+  devMatchElapsedSec = 0;
+  openingCharterPending = false;
+  devPhaseIndex: 1 | 2 | 3 = 1;
+  devVictoryUnlockedAnnounced = false;
+  factionDependencies: FactionDependencyLink[] = [];
+  activeWorldEvent: ActiveWorldEvent | null = null;
+  worldEventBuffTimers = {
+    harvestSec: 0,
+    eastWindSec: 0,
+    floodSec: 0,
+    allianceDiscountSec: 0
+  };
   private unitBridgeTargets = new Map<number, string>();
   private artisanRepairBridges = new Map<number, { bridgeId: string; bankX: number; bankY: number }>();
   private wuTributeTimer = 38.0;
   private wuPopCarry = 0;
   private mandateSyncTimer = 0;
   private lastAntiAirSfxSec = -10;
+  private tradePopBonus = 0;
+  private tradePopCarry = 0;
+  private eventPopBonus = 0;
+  private prevTradeSynergyActive = false;
+  private enemySovereignBreachCount = 0;
+  private earlyHoldVictoryAnnounced = false;
+  private envoyWarnedFactions = new Set<DiplomaticFactionId>();
+  private worldEventCooldownSec = 85.0;
+  private usedWorldEventIds = new Set<WorldEventId>();
+  private worldEventFogTimer = 0;
+  private floodDefenseBuffSec = 0;
+  private stormRaidBuffSec = 0;
 
   get worldWidth(): number {
     return this.isRts2DMap()
@@ -3284,7 +3319,9 @@ export class GameEngine {
     this.wuPopCarry = 0;
     this.mandateSyncTimer = 0;
     this.lastAntiAirSfxSec = -10;
+    this.resetV370GrandStrategyState();
     this.factionMandates = this.createInitialFactionMandates(this.selectedMandateOption, 1);
+    this.factionDependencies = buildFactionDependencies(this.factionMandates);
     if (isRts2D) {
       // True 2D RTS continent: starts 100% unexplored (0); recomputeFogOfWar unveils playerSpawn radius!
       this.fogGrid = Array.from({ length: rows }, () =>
@@ -3916,8 +3953,42 @@ export class GameEngine {
     return true;
   }
 
+  private resetV370GrandStrategyState(): void {
+    this.devMatchElapsedSec = 0;
+    this.openingCharterPending = false;
+    this.devPhaseIndex = 1;
+    this.devVictoryUnlockedAnnounced = false;
+    this.factionDependencies = [];
+    this.activeWorldEvent = null;
+    this.worldEventBuffTimers = {
+      harvestSec: 0,
+      eastWindSec: 0,
+      floodSec: 0,
+      allianceDiscountSec: 0
+    };
+    this.tradePopBonus = 0;
+    this.tradePopCarry = 0;
+    this.eventPopBonus = 0;
+    this.prevTradeSynergyActive = false;
+    this.enemySovereignBreachCount = 0;
+    this.earlyHoldVictoryAnnounced = false;
+    this.envoyWarnedFactions.clear();
+    this.worldEventCooldownSec = 85.0;
+    this.usedWorldEventIds.clear();
+    this.worldEventFogTimer = 0;
+    this.floodDefenseBuffSec = 0;
+    this.stormRaidBuffSec = 0;
+  }
+
+  private isCoalitionBufferActive(): boolean {
+    return this.factionDependencies.some((d) => d.kind === 'coalition_buffer' && d.active);
+  }
+
   private damageAllyUnit(a: AllyUnit, rawDmg: number): void {
-    const mult = a.holdingLine ? 0.72 : 1;
+    let mult = a.holdingLine ? 0.72 : 1;
+    if (this.isRts2DMap() && this.isCoalitionBufferActive()) {
+      mult *= 0.85;
+    }
     const finalDmg = Math.max(1, Math.round(rawDmg * mult));
     a.hp -= finalDmg;
     a.hitFlash = 0.14;
@@ -4222,7 +4293,8 @@ export class GameEngine {
     if (!br || rawDmg <= 0) return false;
     if (br.state === 'destroyed') return false;
 
-    const dmg = Math.max(1, Math.round(rawDmg));
+    const dmgMult = attackerSide === 'enemy' && this.floodDefenseBuffSec > 0 ? 0.8 : 1;
+    const dmg = Math.max(1, Math.round(rawDmg * dmgMult));
     br.hitFlash = 0.2;
 
     if (br.state === 'repairing') {
@@ -7661,8 +7733,16 @@ export class GameEngine {
       if (op.owner === 'player') revealCircle(op.x, op.y, 3.6);
     }
 
-    // Active full-base spy intel window reveals enemy camp area!
-    if (this.spyRevealTimer > 0) {
+    // Active full-base spy intel window or East Wind full-map recon reveals battlefield!
+    if (this.worldEventFogTimer > 0) {
+      for (let r = 0; r < this.gridRows; r++) {
+        const row = this.fogGrid[r];
+        if (!row) continue;
+        for (let c = 0; c < this.gridCols; c++) {
+          row[c] = 2;
+        }
+      }
+    } else if (this.spyRevealTimer > 0) {
       if (is2D) {
         revealCircle(this.enemyCitadelPos.x, this.enemyCitadelPos.y, 5.5);
       } else {
@@ -8281,7 +8361,9 @@ export class GameEngine {
     this.wuPopCarry = 0;
     this.mandateSyncTimer = 0;
     this.lastAntiAirSfxSec = -10;
+    this.resetV370GrandStrategyState();
     this.factionMandates = this.createInitialFactionMandates(this.selectedMandateOption, 1);
+    this.factionDependencies = buildFactionDependencies(this.factionMandates);
     sound.stopHeroVoice();
     sound.setBossIntensity(false);
     sound.setDangerOverdrive(false);
@@ -8488,8 +8570,13 @@ export class GameEngine {
     this.unitBridgeTargets.clear();
     this.artisanRepairBridges.clear();
 
-    // v3.6.0 Assign 3 DISTINCT Asymmetric Imperial Mandates (天命任务) across Player, Wei & Wu!
+    // v3.6.0 / v3.7.0 Assign 3 DISTINCT Asymmetric Imperial Mandates (天命任务), Dependencies & Opening Charter!
+    this.resetV370GrandStrategyState();
     this.factionMandates = this.createInitialFactionMandates(this.selectedMandateOption, genMap.seed);
+    this.factionDependencies = buildFactionDependencies(this.factionMandates);
+    this.openingCharterPending = true;
+    this.devPhaseIndex = 1;
+    this.devVictoryUnlockedAnnounced = false;
     this.wuTributeTimer = 38.0;
     this.wuPopCarry = 0;
     this.mandateSyncTimer = 0;
@@ -9799,7 +9886,7 @@ export class GameEngine {
           wei.population = Math.max(0, Math.round(cmd.population));
         }
         wei.completed = Boolean(cmd.completed || wei.progress >= 1);
-        if (wei.completed && this.outcome === 'playing') {
+        if (wei.completed && this.outcome === 'playing' && this.devMatchElapsedSec >= MIN_DEV_VICTORY_SEC) {
           const mDef = MANDATE_DEFS[wei.mandate];
           if (wei.relation === 'allied') {
             sound.playAllianceForged();
@@ -12649,7 +12736,8 @@ export class GameEngine {
       ? this.ownHp / Math.max(1, this.ownMaxHp)
       : this.enemyFortressHp / Math.max(1, this.enemyFortressMaxHp);
     const hasGuardAura = sov.status === 'guarded' && citadelRatio > 0.35 && sov.hp > sov.maxHp * 0.25;
-    const dmg = Math.max(1, Math.round(rawDmg * (hasGuardAura ? 0.65 : 1.0)));
+    const guardMult = !isPlayer && this.enemySovereignBreachCount > 0 ? 0.85 : 0.65;
+    const dmg = Math.max(1, Math.round(rawDmg * (hasGuardAura ? guardMult : 1.0)));
 
     sov.hp = Math.max(0, sov.hp - dmg);
     sov.hitFlash = 0.16;
@@ -12703,13 +12791,43 @@ export class GameEngine {
 
   private completeSovereignCapture(sov: SovereignUnit): void {
     if (this.outcome !== 'playing' || sov.status === 'captured') return;
+    const lordName = this.getPlayerLordName();
+
+    // v3.7.0 >= 10:00 Victory Gate: defeating/capturing Enemy Sovereign before 600s awards Early Breach Bounty (`破阵重赏`)!
+    if (sov.side === 'enemy' && this.isRts2DMap() && this.devMatchElapsedSec < MIN_DEV_VICTORY_SEC) {
+      this.enemySovereignBreachCount++;
+      sov.hp = Math.max(1, Math.round(sov.maxHp * 0.45));
+      sov.status = 'guarded';
+      sov.captureProgress = 0;
+      sov.captorsCount = 0;
+      sov.underAttackTimer = 2.0;
+      const bountyGrain = 200;
+      const bountyIron = 80;
+      const bountyCoins = 150;
+      this.grain += bountyGrain;
+      this.iron += bountyIron;
+      this.coins += bountyCoins;
+      sound.playCombo();
+      this.vfx.addWave(sov.x, sov.y, 165, '#ffd166', 0.55);
+      this.vfx.burst(sov.x, sov.y, '#ffe066', 24, 155, 4.2);
+      const msg = t('mandate.earlyBreachBounty', {
+        grain: String(bountyGrain),
+        iron: String(bountyIron),
+        coins: String(bountyCoins)
+      });
+      this.vfx.showBanner('💥 破阵重赏 · 敌主公退守内帐！', msg, '#ffd166', 3.4);
+      this.showToast(msg, 4.0);
+      this.logEvent('boss', msg);
+      return;
+    }
+
     const doneStatus: SovereignStatus = 'captured';
     sov.status = doneStatus;
     sov.captureProgress = 1;
     sov.hp = 0;
     sound.setDangerOverdrive(false);
-    const lordName = this.getPlayerLordName();
     if (sov.side === 'enemy') {
+      this.factionMandates.wei.eliminated = true;
       if (this.factionMandates.player.mandate === 'sovereign_hunt') {
         this.factionMandates.player.currentValue = 1;
         this.factionMandates.player.progress = 1;
@@ -12722,6 +12840,7 @@ export class GameEngine {
       this.logEvent('boss', winMsg);
       this.winGame(winMsg);
     } else {
+      this.factionMandates.player.eliminated = true;
       if (this.factionMandates.wei.mandate === 'sovereign_hunt') {
         this.factionMandates.wei.currentValue = 1;
         this.factionMandates.wei.progress = 1;
@@ -12729,6 +12848,7 @@ export class GameEngine {
       }
       this.vfx.addWave(sov.x, sov.y, 185, '#ff4757', 0.65);
       this.vfx.burst(sov.x, sov.y, '#ff595e', 32, 175, 4.8);
+      sound.playEliminationHorn();
       sound.playSovereignCaptured(false);
       const loseMsg = `💀 主公【${lordName}】被俘 · 军心溃散败北！`;
       this.logEvent('boss', loseMsg);
@@ -12931,6 +13051,9 @@ export class GameEngine {
     const basePop = computeFactionPopulation({});
     const baseCap = computeFactionPopCap(0, 0);
     const lordName = this.getPlayerLordName();
+    const pDef = MANDATE_DEFS[assigned.player];
+    const wDef = MANDATE_DEFS[assigned.wei];
+    const uDef = MANDATE_DEFS[assigned.wu];
     return {
       player: {
         factionId: 'player',
@@ -12939,7 +13062,7 @@ export class GameEngine {
         color: '#4ea8de',
         mandate: assigned.player,
         currentValue: 0,
-        targetValue: MANDATE_DEFS[assigned.player].targetValue,
+        targetValue: pDef.targetValue,
         progress: 0,
         completed: false,
         population: basePop,
@@ -12948,7 +13071,13 @@ export class GameEngine {
         peaceSeconds: 0,
         relation: 'allied',
         goodwill: 100,
-        truceTimer: 0
+        truceTimer: 0,
+        dependencyHintZh: pDef.dependencyHintZh,
+        dependencyHintEn: pDef.dependencyHintEn,
+        tradeBonusActive: false,
+        eliminated: false,
+        requiresAlliance: pDef.requiresAlliance,
+        allianceSatisfied: false
       },
       wei: {
         factionId: 'wei',
@@ -12957,7 +13086,7 @@ export class GameEngine {
         color: '#ff595e',
         mandate: assigned.wei,
         currentValue: 0,
-        targetValue: MANDATE_DEFS[assigned.wei].targetValue,
+        targetValue: wDef.targetValue,
         progress: 0,
         completed: false,
         population: basePop,
@@ -12966,7 +13095,13 @@ export class GameEngine {
         peaceSeconds: 0,
         relation: 'war',
         goodwill: 10,
-        truceTimer: 0
+        truceTimer: 0,
+        dependencyHintZh: wDef.dependencyHintZh,
+        dependencyHintEn: wDef.dependencyHintEn,
+        tradeBonusActive: false,
+        eliminated: false,
+        requiresAlliance: wDef.requiresAlliance,
+        allianceSatisfied: false
       },
       wu: {
         factionId: 'wu',
@@ -12975,7 +13110,7 @@ export class GameEngine {
         color: '#52b788',
         mandate: assigned.wu,
         currentValue: 0,
-        targetValue: MANDATE_DEFS[assigned.wu].targetValue,
+        targetValue: uDef.targetValue,
         progress: 0,
         completed: false,
         population: 12,
@@ -12984,7 +13119,13 @@ export class GameEngine {
         peaceSeconds: 0,
         relation: 'neutral',
         goodwill: 32,
-        truceTimer: 0
+        truceTimer: 0,
+        dependencyHintZh: uDef.dependencyHintZh,
+        dependencyHintEn: uDef.dependencyHintEn,
+        tradeBonusActive: false,
+        eliminated: false,
+        requiresAlliance: uDef.requiresAlliance,
+        allianceSatisfied: false
       }
     };
   }
@@ -12996,6 +13137,7 @@ export class GameEngine {
   }
 
   private formatMandateSnapshot(f: FactionMandateState): FactionMandateState {
+    const def = MANDATE_DEFS[f.mandate];
     const dynamicPlayerNames =
       f.factionId === 'player'
         ? (() => {
@@ -13006,6 +13148,12 @@ export class GameEngine {
     return {
       ...f,
       ...(dynamicPlayerNames ?? {}),
+      dependencyHintZh: f.dependencyHintZh ?? def.dependencyHintZh,
+      dependencyHintEn: f.dependencyHintEn ?? def.dependencyHintEn,
+      requiresAlliance: f.requiresAlliance ?? def.requiresAlliance,
+      tradeBonusActive: Boolean(f.tradeBonusActive),
+      allianceSatisfied: Boolean(f.allianceSatisfied),
+      eliminated: Boolean(f.eliminated),
       currentValue: Math.floor(f.currentValue),
       population: Math.floor(f.population),
       popCap: Math.floor(f.popCap),
@@ -13028,6 +13176,30 @@ export class GameEngine {
     return this.isRts2DMap() ? this.formatMandateSnapshot(this.factionMandates.player) : null;
   }
 
+  getFactionDependencies(): FactionDependencyLink[] {
+    if (this.isRts2DMap() && this.factionDependencies.length === 0) {
+      this.factionDependencies = buildFactionDependencies(this.factionMandates);
+    }
+    return this.factionDependencies.map((d) => ({ ...d }));
+  }
+
+  getDevVictoryBriefing(): DevVictoryBriefing {
+    this.factionDependencies = buildFactionDependencies(this.factionMandates);
+    const snapRecord: Record<DiplomaticFactionId, FactionMandateState> = {
+      player: this.formatMandateSnapshot(this.factionMandates.player),
+      wei: this.formatMandateSnapshot(this.factionMandates.wei),
+      wu: this.formatMandateSnapshot(this.factionMandates.wu)
+    };
+    return buildDevVictoryBriefing(this.devMatchElapsedSec, snapRecord, MIN_DEV_VICTORY_SEC);
+  }
+
+  dismissOpeningCharter(): void {
+    if (!this.openingCharterPending) return;
+    this.openingCharterPending = false;
+    sound.playImperialDecree();
+    this.onModalStateChange?.();
+  }
+
   isWeiHostile(): boolean {
     if (!this.isRts2DMap()) return true;
     return this.factionMandates.wei.relation === 'war';
@@ -13046,21 +13218,23 @@ export class GameEngine {
     if (!this.isRts2DMap() || this.outcome !== 'playing') return false;
     const f = this.factionMandates[factionId];
     if (!f) return false;
-    if (this.grain < DIPLOMACY_CONFIG.giftGrain) {
-      this.showToast(`🌾 粮草不足！向【${f.nameZh}】赠粮示好需 ${DIPLOMACY_CONFIG.giftGrain} 粮草`, 2.4);
+    const discountActive = this.worldEventBuffTimers.allianceDiscountSec > 0;
+    const grainCost = discountActive ? Math.round(DIPLOMACY_CONFIG.giftGrain * 0.5) : DIPLOMACY_CONFIG.giftGrain;
+    if (this.grain < grainCost) {
+      this.showToast(`🌾 粮草不足！向【${f.nameZh}】赠粮示好需 ${grainCost} 粮草`, 2.4);
       return false;
     }
-    this.grain -= DIPLOMACY_CONFIG.giftGrain;
+    this.grain -= grainCost;
     f.goodwill = Math.min(100, f.goodwill + DIPLOMACY_CONFIG.giftGoodwill);
     sound.playGrain();
-    const msg = `🎁 已向【${f.nameZh}】赠粮 ${DIPLOMACY_CONFIG.giftGrain} 担，好感度 +${DIPLOMACY_CONFIG.giftGoodwill}（当前 ${f.goodwill}）！`;
+    const msg = `🎁 已向【${f.nameZh}】赠粮 ${grainCost} 担，好感度 +${DIPLOMACY_CONFIG.giftGoodwill}（当前 ${f.goodwill}）！`;
     this.showToast(msg, 2.8);
     this.logEvent('dev', msg);
     if (factionId === 'wei' && isOnlinePvpMode(this.pvpMode)) {
       this.onSendPvpCommand?.(
         createDiplomacyActionCommand('gift', {
           targetFaction: 'wei',
-          grainAmount: DIPLOMACY_CONFIG.giftGrain
+          grainAmount: grainCost
         })
       );
     }
@@ -13075,11 +13249,13 @@ export class GameEngine {
       this.showToast(`🤝 与【${f.nameZh}】已结同盟，无需停战！`, 2.2);
       return false;
     }
-    if (this.getAvailableCoins() < DIPLOMACY_CONFIG.truceCoins) {
-      this.showToast(`💰 钱财不足！与【${f.nameZh}】缔结停战需 ${DIPLOMACY_CONFIG.truceCoins} 钱财`, 2.4);
+    const discountActive = this.worldEventBuffTimers.allianceDiscountSec > 0;
+    const coinsCost = discountActive ? Math.round(DIPLOMACY_CONFIG.truceCoins * 0.5) : DIPLOMACY_CONFIG.truceCoins;
+    if (this.getAvailableCoins() < coinsCost) {
+      this.showToast(`💰 钱财不足！与【${f.nameZh}】缔结停战需 ${coinsCost} 钱财`, 2.4);
       return false;
     }
-    this.spendCoins(DIPLOMACY_CONFIG.truceCoins);
+    this.spendCoins(coinsCost);
     f.relation = 'truce';
     f.truceTimer = DIPLOMACY_CONFIG.truceDurationSec;
     f.goodwill = Math.min(100, f.goodwill + 12);
@@ -13087,14 +13263,14 @@ export class GameEngine {
       this.calmWeiHostileForces();
     }
     sound.playFormationHorn();
-    const msg = `🕊 已与【${f.nameZh}】签订 ${DIPLOMACY_CONFIG.truceDurationSec} 秒停战盟约！双方止戈休兵，计入【太平盛世】和平进度！`;
+    const msg = `🕊 已与【${f.nameZh}】签订 ${DIPLOMACY_CONFIG.truceDurationSec} 秒停战盟约！双方止戈休兵，计入【太平盛世】与互市增益！`;
     this.showToast(msg, 3.2);
     this.logEvent('dev', msg);
     if (factionId === 'wei' && isOnlinePvpMode(this.pvpMode)) {
       this.onSendPvpCommand?.(
         createDiplomacyActionCommand('truce', {
           targetFaction: 'wei',
-          coinsAmount: DIPLOMACY_CONFIG.truceCoins
+          coinsAmount: coinsCost
         })
       );
     }
@@ -13109,9 +13285,11 @@ export class GameEngine {
       this.showToast(`🤝 已与【${f.nameZh}】缔结同盟！`, 2.2);
       return false;
     }
-    if (f.goodwill < DIPLOMACY_CONFIG.allianceMinGoodwill) {
+    const minGoodwill =
+      this.worldEventBuffTimers.allianceDiscountSec > 0 ? 45 : DIPLOMACY_CONFIG.allianceMinGoodwill;
+    if (f.goodwill < minGoodwill) {
       this.showToast(
-        `🤝 好感度不足！与【${f.nameZh}】合纵结盟需好感 >= ${DIPLOMACY_CONFIG.allianceMinGoodwill}（当前 ${f.goodwill}），请先赠粮示好或停战！`,
+        `🤝 好感度不足！与【${f.nameZh}】合纵结盟需好感 >= ${minGoodwill}（当前 ${f.goodwill}），请先赠粮示好或停战！`,
         3.0
       );
       return false;
@@ -13124,11 +13302,12 @@ export class GameEngine {
     } else if (factionId === 'wu') {
       this.wuTributeTimer = Math.min(this.wuTributeTimer, 12.0);
     }
+    this.factionDependencies = buildFactionDependencies(this.factionMandates);
     sound.playAllianceForged();
     const benefit =
       factionId === 'wu'
-        ? '孙吴将定期驰援 +55 粮草与 2 队轻骑，并开启【盟约共赢】！'
-        : '曹魏全面止戈休战，并开启【盟约共赢】！';
+        ? '孙吴将定期驰援 +55 粮草与 2 队轻骑，激活合纵联防 (+15% 防御) 与商路互市！'
+        : '曹魏全面止戈休战，开启【盟约共赢】与商路互市！';
     this.vfx.showBanner(`🤝 合纵结盟 · ${f.nameZh}`, benefit, '#64df85', 3.0);
     const msg = `🤝 已与【${f.nameZh}】正式合纵结盟！${benefit}`;
     this.showToast(msg, 3.6);
@@ -13150,6 +13329,7 @@ export class GameEngine {
     f.relation = 'war';
     f.truceTimer = 0;
     f.goodwill = Math.max(0, f.goodwill - 35);
+    this.factionDependencies = buildFactionDependencies(this.factionMandates);
     sound.playDrum();
     const msg = `⚔ 已向【${f.nameZh}】正式宣战！止戈盟约解除，全面开战！`;
     this.showToast(msg, 2.8);
@@ -13160,8 +13340,274 @@ export class GameEngine {
     return true;
   }
 
+  // ==================== v3.7.0 Full Elimination Defeat (`势力灭亡判定`) ====================
+
+  checkEliminationDefeat(): boolean {
+    if (!this.isRts2DMap() || this.outcome !== 'playing') return false;
+    const livingBuildings = this.buildings.filter((b) => b.hp > 0).length;
+    const livingHeroes = this.heroes.filter((h) => h.hp > 0).length;
+    const livingAllies = this.allies.filter((a) => a.hp > 0).length;
+    const sovereignCaptured = Boolean(this.playerSovereign && this.playerSovereign.status === 'captured');
+    const totalAnnihilation =
+      this.ownHp <= 0 && livingBuildings === 0 && livingHeroes === 0 && livingAllies === 0;
+
+    if (sovereignCaptured || totalAnnihilation) {
+      this.factionMandates.player.eliminated = true;
+      sound.playEliminationHorn();
+      const msg = sovereignCaptured
+        ? `💀 主公【${this.getPlayerLordName()}】被俘 · 军心溃散败北！`
+        : '💀 城毁营亡 · 势力彻底覆灭，争霸败北！';
+      this.logEvent('boss', msg);
+      this.loseGame(msg);
+      return true;
+    }
+
+    // Track total enemy elimination once 10:00 victory lock has lifted!
+    const livingRivalBuildings = this.rivalBuildings.filter((rb) => rb.hp > 0).length;
+    const livingRivalHeroes = this.rivalHeroes.filter((rh) => rh.hp > 0).length;
+    const livingEnemies = this.enemies.filter((e) => e.hp > 0).length;
+    if (
+      this.devMatchElapsedSec >= MIN_DEV_VICTORY_SEC &&
+      this.enemyFortressHp <= 0 &&
+      livingRivalBuildings === 0 &&
+      livingRivalHeroes === 0 &&
+      livingEnemies === 0
+    ) {
+      this.factionMandates.wei.eliminated = true;
+      sound.playSovereignCaptured(true);
+      const winMsg = `🏆 扫平北疆 · 敌方势力彻底覆灭，主公【${this.getPlayerLordName()}】一统中原！`;
+      this.logEvent('boss', winMsg);
+      this.winGame(winMsg);
+      return false;
+    }
+
+    return false;
+  }
+
+  // ==================== v3.7.0 Dynamic Three Kingdoms World Events (`九州风云事件`) ====================
+
+  getActiveWorldEvent(): ActiveWorldEvent | null {
+    if (!this.activeWorldEvent) return null;
+    return {
+      ...this.activeWorldEvent,
+      options: this.activeWorldEvent.options.map((o) => ({ ...o }))
+    };
+  }
+
+  triggerWorldEvent(id?: WorldEventId): ActiveWorldEvent | null {
+    if (!this.isRts2DMap() || this.outcome !== 'playing') return null;
+    let chosenId: WorldEventId;
+    if (id && isWorldEventId(id)) {
+      chosenId = id;
+    } else {
+      let pool = ALL_WORLD_EVENT_IDS.filter((evId) => !this.usedWorldEventIds.has(evId));
+      if (pool.length === 0) {
+        this.usedWorldEventIds.clear();
+        pool = [...ALL_WORLD_EVENT_IDS];
+      }
+      chosenId = pool[Math.floor(Math.random() * pool.length)];
+    }
+    this.usedWorldEventIds.add(chosenId);
+    this.activeWorldEvent = createActiveWorldEvent(chosenId);
+    sound.playWorldEventChime();
+    this.vfx.showBanner(
+      t('worldEvent.banner', { title: this.activeWorldEvent.titleZh }),
+      this.activeWorldEvent.descZh,
+      '#ffd166',
+      3.4
+    );
+    this.logEvent('dev', `⚡ 九州风云事件【${this.activeWorldEvent.titleZh}】：${this.activeWorldEvent.descZh}`);
+    this.onModalStateChange?.();
+    return this.getActiveWorldEvent();
+  }
+
+  resolveWorldEventChoice(optionId: string): boolean {
+    if (!this.activeWorldEvent || this.activeWorldEvent.resolved || this.outcome !== 'playing') {
+      return false;
+    }
+    const ev = this.activeWorldEvent;
+    const aliasMap: Record<string, string> = {
+      stockpile: 'hoard_grain',
+      share_wu: 'gift_wu',
+      air_strike: 'sky_surge',
+      wind_recon: 'clear_fog',
+      seize_crate: 'airdrop_convoy',
+      escort_trade: 'levy_treasury',
+      coalition_discount: 'diplomacy_discount',
+      raid_flood: 'storm_raid'
+    };
+    const canonicalId = aliasMap[optionId] ?? optionId;
+    const chosen = ev.options.find((o) => o.id === canonicalId);
+    if (!chosen) return false;
+
+    if (ev.id === 'bumper_harvest') {
+      if (canonicalId === 'hoard_grain') {
+        this.grain += 120;
+        this.worldEventBuffTimers.harvestSec = Math.max(this.worldEventBuffTimers.harvestSec, 30);
+      } else {
+        this.factionMandates.wu.goodwill = Math.min(100, this.factionMandates.wu.goodwill + 28);
+        this.eventPopBonus += 4;
+        this.coins += 60;
+      }
+    } else if (ev.id === 'east_wind') {
+      if (canonicalId === 'sky_surge') {
+        this.worldEventBuffTimers.eastWindSec = Math.max(this.worldEventBuffTimers.eastWindSec, 35);
+      } else {
+        this.worldEventFogTimer = Math.max(this.worldEventFogTimer, 18);
+        this.recomputeFogOfWar();
+      }
+    } else if (ev.id === 'supply_convoy') {
+      if (canonicalId === 'airdrop_convoy') {
+        const anchors = this.bridges.length > 0 ? this.bridges : this.outposts;
+        for (let i = 0; i < 3; i++) {
+          const anchor = anchors[i % Math.max(1, anchors.length)];
+          if (anchor) {
+            const safe = this.clampPointToPassableWorld(anchor.x + (i - 1) * 42, anchor.y);
+            this.spawnSupplyCrate(safe.x, safe.y);
+          } else {
+            this.spawnSupplyCrate();
+          }
+        }
+        this.grain += 60;
+      } else {
+        this.grain += 95;
+        this.iron += 75;
+        this.coins += 80;
+        this.factionMandates.wu.goodwill = Math.min(100, this.factionMandates.wu.goodwill + 12);
+      }
+    } else if (ev.id === 'diplomatic_envoy') {
+      if (canonicalId === 'iron_for_grain') {
+        if (this.iron >= 45) {
+          this.iron -= 45;
+          this.grain += 180;
+          this.coins += 60;
+        } else {
+          this.grain += 90;
+        }
+        this.factionMandates.wu.goodwill = Math.min(100, this.factionMandates.wu.goodwill + 18);
+      } else {
+        this.factionMandates.wu.goodwill = Math.min(100, this.factionMandates.wu.goodwill + 18);
+        this.factionMandates.wei.goodwill = Math.min(100, this.factionMandates.wei.goodwill + 18);
+        this.worldEventBuffTimers.allianceDiscountSec = Math.max(
+          this.worldEventBuffTimers.allianceDiscountSec,
+          60
+        );
+      }
+    } else if (ev.id === 'river_flood') {
+      if (canonicalId === 'fortify_bridges') {
+        for (const br of this.bridges) {
+          if (br.state === 'intact' || br.state === 'damaged') {
+            br.hp = Math.min(br.maxHp, br.hp + 450);
+            if (br.hp >= br.maxHp * 0.65) br.state = 'intact';
+          }
+        }
+        this.worldEventBuffTimers.floodSec = Math.max(this.worldEventBuffTimers.floodSec, 30);
+        this.floodDefenseBuffSec = Math.max(this.floodDefenseBuffSec, 30);
+        this.spawnSupplyCrate();
+      } else {
+        this.worldEventBuffTimers.floodSec = Math.max(this.worldEventBuffTimers.floodSec, 22);
+        this.stormRaidBuffSec = Math.max(this.stormRaidBuffSec, 22);
+        // Storm flood damages the bridge closest to enemy camp
+        let enemyBridge: BridgeInstance | null = null;
+        let bestD = Infinity;
+        for (const br of this.bridges) {
+          if (br.state !== 'intact' && br.state !== 'damaged') continue;
+          const d = Math.hypot(br.x - this.enemyCitadelPos.x, br.y - this.enemyCitadelPos.y);
+          if (d < bestD) {
+            bestD = d;
+            enemyBridge = br;
+          }
+        }
+        if (enemyBridge) {
+          this.damageBridge(enemyBridge.id, 220, 'player');
+        }
+      }
+    }
+
+    ev.resolved = true;
+    ev.chosenOptionId = canonicalId;
+    this.activeWorldEvent = null;
+    sound.playCombo();
+    const toastMsg = t('worldEvent.chosenToast', { event: ev.titleZh, option: chosen.labelZh });
+    this.showToast(toastMsg, 3.2);
+    this.logEvent('dev', toastMsg);
+    this.onModalStateChange?.();
+    return true;
+  }
+
+  private updateWorldEvents(dt: number): void {
+    if (!this.isRts2DMap() || this.outcome !== 'playing') return;
+
+    if (this.worldEventBuffTimers.harvestSec > 0) {
+      this.worldEventBuffTimers.harvestSec = Math.max(0, this.worldEventBuffTimers.harvestSec - dt);
+    }
+    if (this.worldEventBuffTimers.eastWindSec > 0) {
+      this.worldEventBuffTimers.eastWindSec = Math.max(0, this.worldEventBuffTimers.eastWindSec - dt);
+    }
+    if (this.worldEventBuffTimers.floodSec > 0) {
+      this.worldEventBuffTimers.floodSec = Math.max(0, this.worldEventBuffTimers.floodSec - dt);
+    }
+    if (this.worldEventBuffTimers.allianceDiscountSec > 0) {
+      this.worldEventBuffTimers.allianceDiscountSec = Math.max(
+        0,
+        this.worldEventBuffTimers.allianceDiscountSec - dt
+      );
+    }
+    if (this.worldEventFogTimer > 0) {
+      this.worldEventFogTimer = Math.max(0, this.worldEventFogTimer - dt);
+    }
+    if (this.floodDefenseBuffSec > 0) {
+      this.floodDefenseBuffSec = Math.max(0, this.floodDefenseBuffSec - dt);
+    }
+    if (this.stormRaidBuffSec > 0) {
+      this.stormRaidBuffSec = Math.max(0, this.stormRaidBuffSec - dt);
+    }
+
+    if (this.activeWorldEvent && !this.activeWorldEvent.resolved) {
+      this.activeWorldEvent.remainingSec = Math.max(0, this.activeWorldEvent.remainingSec - dt);
+      if (this.activeWorldEvent.remainingSec <= 0) {
+        const expMsg = t('worldEvent.expiredToast', { event: this.activeWorldEvent.titleZh });
+        this.activeWorldEvent = null;
+        this.showToast(expMsg, 2.4);
+        this.onModalStateChange?.();
+      }
+      return;
+    }
+
+    if (!this.openingCharterPending) {
+      this.worldEventCooldownSec -= dt;
+      if (this.worldEventCooldownSec <= 0) {
+        this.worldEventCooldownSec = 105.0;
+        this.triggerWorldEvent();
+      }
+    }
+  }
+
   private updateMandatesAndDiplomacy(dt: number): void {
     if (!this.isRts2DMap() || this.outcome !== 'playing') return;
+
+    // 0. Advance Development Mode Grand-Strategy Clock, Phases (210s / 420s) & 10:00 (600s) Victory Unlock!
+    this.devMatchElapsedSec += dt;
+    const phase = getDevPhaseInfo(this.devMatchElapsedSec);
+    if (phase.phaseIndex > this.devPhaseIndex) {
+      this.devPhaseIndex = phase.phaseIndex;
+      sound.playImperialDecree();
+      const phaseTitle = t('mandate.phaseLabel', {
+        phase: String(phase.phaseIndex),
+        name: phase.phaseNameZh
+      });
+      this.vfx.showBanner(`📜 ${phaseTitle}`, phase.descZh, '#ffd166', 3.4);
+      this.showToast(`📜 ${phaseTitle} — ${phase.descZh}`, 3.8);
+      this.logEvent('dev', `📜 进入【${phaseTitle}】！`);
+    }
+    if (!this.devVictoryUnlockedAnnounced && this.devMatchElapsedSec >= MIN_DEV_VICTORY_SEC) {
+      this.devVictoryUnlockedAnnounced = true;
+      sound.playImperialDecree();
+      const unlockMsg = '🔥 十年霸业大限已至！天命登基与生擒敌主公全面解锁！';
+      this.vfx.showBanner('🏆 霸业大限解封 · 决胜中原！', unlockMsg, '#ffd166', 3.8);
+      this.showToast(unlockMsg, 4.2);
+      this.logEvent('boss', unlockMsg);
+    }
 
     const p = this.factionMandates.player;
     const wei = this.factionMandates.wei;
@@ -13183,6 +13629,30 @@ export class GameEngine {
         }
       }
     }
+
+    // 1b. Recompute Live Inter-Faction Dependencies & Trade Synergy Population Bonus (+1 pop / 15s)
+    this.factionDependencies = buildFactionDependencies(this.factionMandates);
+    const tradeDep = this.factionDependencies.find((d) => d.kind === 'trade_synergy');
+    const tradeBonusActive = Boolean(tradeDep?.active);
+    if (this.prevTradeSynergyActive && !tradeBonusActive) {
+      const brokenMsg = '⚠ 商路中断！和平或同盟关系破裂，+25% 粮钱互市与人口增长红利暂停！';
+      this.showToast(brokenMsg, 3.2);
+      this.logEvent('dev', brokenMsg);
+    }
+    this.prevTradeSynergyActive = tradeBonusActive;
+    if (tradeBonusActive && this.tradePopBonus < 35) {
+      this.tradePopCarry += dt / 15.0;
+      if (this.tradePopCarry >= 1) {
+        const gain = Math.floor(this.tradePopCarry);
+        this.tradePopCarry -= gain;
+        this.tradePopBonus = Math.min(35, this.tradePopBonus + gain);
+      }
+    }
+    const playerAllianceSatisfied =
+      wei.relation === 'allied' ||
+      wei.relation === 'truce' ||
+      wu.relation === 'allied' ||
+      wu.relation === 'truce';
 
     // 2. Allied Sun Wu periodic grain tribute (+55粮) & friendly cavalry reinforcements (~38s)
     if (wu.relation === 'allied') {
@@ -13224,18 +13694,26 @@ export class GameEngine {
     const pHeroes = this.heroes.filter((h) => h.hp > 0).length;
 
     p.strongholds = pStrongholds;
-    p.population = computeFactionPopulation({
-      granaries: pGranaries,
-      granaryLevelSum: pGranaryLvl,
-      barracks: pBarracks,
-      foundries: pFoundries,
-      strongholds: pStrongholds,
-      heroes: pHeroes,
-      allies: pGroundAllies,
-      artisans: this.artisans.length,
-      skyKites: pSkyKites
-    });
+    p.population =
+      computeFactionPopulation({
+        granaries: pGranaries,
+        granaryLevelSum: pGranaryLvl,
+        barracks: pBarracks,
+        foundries: pFoundries,
+        strongholds: pStrongholds,
+        heroes: pHeroes,
+        allies: pGroundAllies,
+        artisans: this.artisans.length,
+        skyKites: pSkyKites
+      }) +
+      this.tradePopBonus +
+      this.eventPopBonus;
     p.popCap = computeFactionPopCap(pStrongholds, pGranaries);
+    p.tradeBonusActive = tradeBonusActive;
+    p.allianceSatisfied = playerAllianceSatisfied;
+    p.requiresAlliance = MANDATE_DEFS[p.mandate].requiresAlliance;
+    p.dependencyHintZh = MANDATE_DEFS[p.mandate].dependencyHintZh;
+    p.dependencyHintEn = MANDATE_DEFS[p.mandate].dependencyHintEn;
 
     const playerAtPeace = wei.relation !== 'war' && wu.relation !== 'war';
     if (playerAtPeace) {
@@ -13254,7 +13732,13 @@ export class GameEngine {
         : 0;
     const pRawMetric = p.mandate === 'peacekeeper' ? p.peaceSeconds : p.currentValue;
     p.progress = Math.max(0, Math.min(1, pRawMetric / Math.max(1, p.targetValue)));
-    p.completed = pRawMetric >= p.targetValue;
+    const pDepOk =
+      p.mandate === 'peacekeeper'
+        ? playerAllianceSatisfied
+        : p.mandate === 'prosperity'
+        ? tradeBonusActive
+        : true;
+    p.completed = pRawMetric >= p.targetValue && pDepOk;
 
     // 4. Recompute live Cao Wei metrics (local AI mode; online P2P also synced via mandate_sync)
     if (!isOnlinePvpMode(this.pvpMode)) {
@@ -13291,6 +13775,9 @@ export class GameEngine {
         skyKites: wSkyKites
       });
       wei.popCap = computeFactionPopCap(wStrongholds, wGranaries);
+      wei.tradeBonusActive = wei.relation === 'allied' || wei.relation === 'truce';
+      wei.allianceSatisfied = wei.tradeBonusActive;
+      wei.requiresAlliance = MANDATE_DEFS[wei.mandate].requiresAlliance;
       if (wei.relation === 'truce' || wei.relation === 'allied') {
         wei.peaceSeconds += dt;
       }
@@ -13310,10 +13797,10 @@ export class GameEngine {
       wei.completed = wRawMetric >= wei.targetValue;
     }
 
-    // 5. Organic 3rd-Faction East Sun Wu progression (slowed if player declares war; accelerated if allied!)
+    // 5. Organic 3rd-Faction East Sun Wu progression calibrated for 10–15 min grand strategy arc
     const wuWarPenalty = wu.relation === 'war' ? 0.45 : 1.0;
-    const wuPopRate = (wu.relation === 'allied' ? 0.16 : 0.11) * wuWarPenalty;
-    const wuPopLimit = wu.mandate === 'prosperity' ? 60 : 54;
+    const wuPopRate = (wu.relation === 'allied' ? 0.14 : 0.105) * wuWarPenalty;
+    const wuPopLimit = wu.mandate === 'prosperity' ? 100 : 88;
     this.wuPopCarry += wuPopRate * dt;
     if (this.wuPopCarry >= 1) {
       const whole = Math.floor(this.wuPopCarry);
@@ -13322,11 +13809,14 @@ export class GameEngine {
     } else {
       wu.population = Math.floor(wu.population);
     }
-    const wuMilestoneSec = this.elapsedTotal * wuWarPenalty;
-    wu.strongholds = Math.min(4, 1 + Math.floor(wuMilestoneSec / 140));
+    const wuMilestoneSec = this.devMatchElapsedSec * wuWarPenalty;
+    wu.strongholds = Math.min(5, 1 + Math.floor(wuMilestoneSec / 185));
     wu.popCap = computeFactionPopCap(wu.strongholds, 3);
+    wu.tradeBonusActive = wu.relation === 'allied' || wu.relation === 'truce';
+    wu.allianceSatisfied = wu.tradeBonusActive;
+    wu.requiresAlliance = MANDATE_DEFS[wu.mandate].requiresAlliance;
     if (wu.relation !== 'war') {
-      wu.peaceSeconds += (wu.relation === 'allied' ? 0.85 : 0.36) * dt;
+      wu.peaceSeconds += (wu.relation === 'allied' ? 0.92 : 0.72) * dt;
     }
     wu.targetValue = MANDATE_DEFS[wu.mandate].targetValue;
     wu.currentValue =
@@ -13343,6 +13833,22 @@ export class GameEngine {
     wu.progress = Math.max(0, Math.min(1, wuRawMetric / Math.max(1, wu.targetValue)));
     wu.completed = wuRawMetric >= wu.targetValue;
 
+    // 5b. Balance-of-Power Envoy Alert when an un-allied rival crosses 70% Mandate progress!
+    for (const rival of [wei, wu]) {
+      if (
+        !this.envoyWarnedFactions.has(rival.factionId) &&
+        rival.relation !== 'allied' &&
+        rival.progress >= 0.7
+      ) {
+        this.envoyWarnedFactions.add(rival.factionId);
+        sound.playWorldEventChime();
+        const pct = Math.round(rival.progress * 100);
+        const envoyMsg = `📜 诸侯急报！【${rival.nameZh}】天命进度已达 ${pct}%，速合纵结盟或发兵遏制！`;
+        this.showToast(envoyMsg, 3.8);
+        this.logEvent('boss', envoyMsg);
+      }
+    }
+
     // 6. Periodic P2P Mandate Sync in Online PvP
     if (isOnlinePvpMode(this.pvpMode)) {
       this.mandateSyncTimer += dt;
@@ -13358,7 +13864,18 @@ export class GameEngine {
       }
     }
 
-    // 7. Evaluate Asymmetric Mandate & Allied Coalition Win / Loss
+    // 7. Evaluate Asymmetric Mandate & Allied Coalition Win / Loss (Strictly Gated by >= 10:00 MIN_DEV_VICTORY_SEC!)
+    const victoryUnlocked = this.devMatchElapsedSec >= MIN_DEV_VICTORY_SEC;
+    if (!victoryUnlocked) {
+      if (p.completed && !this.earlyHoldVictoryAnnounced) {
+        this.earlyHoldVictoryAnnounced = true;
+        const holdMsg = '⏳ 条件已达！稳守优势至 10:00 霸业大限即可登基称霸！';
+        this.showToast(holdMsg, 3.8);
+        this.logEvent('dev', holdMsg);
+      }
+      return;
+    }
+
     if (p.completed) {
       const mDef = MANDATE_DEFS[p.mandate];
       sound.playSovereignCaptured(true);
@@ -14126,10 +14643,16 @@ export class GameEngine {
       }
     }
 
-    // Passive resource trickle (including Difficulty mult, PvP Send-Raid bonus + Captured Outpost income!)
+    // Passive resource trickle (including Difficulty mult, Trade Synergy +25%, Bumper Harvest +50%, PvP Send-Raid + Outpost!)
     const diffIncomeMult = getDifficultyConfig(this.difficulty).incomeMult;
     const outpostInc = this.getOutpostIncome();
-    this.trickleGrainAccum += (7.0 * diffIncomeMult + this.raidIncomeGrain + outpostInc.grainPerSec) * dt;
+    const tradeGrainMult = this.isRts2DMap() && this.factionMandates.player.tradeBonusActive ? 1.25 : 1.0;
+    const harvestGrainMult = this.worldEventBuffTimers.harvestSec > 0 ? 1.5 : 1.0;
+    this.trickleGrainAccum +=
+      (7.0 * diffIncomeMult + this.raidIncomeGrain + outpostInc.grainPerSec) *
+      tradeGrainMult *
+      harvestGrainMult *
+      dt;
     if (this.trickleGrainAccum >= 1) {
       const add = Math.floor(this.trickleGrainAccum);
       this.grain += add;
@@ -14271,6 +14794,7 @@ export class GameEngine {
     this.updateGuardHounds(dt);
     this.updateRivalBase(dt);
     this.updateSovereigns(dt);
+    this.updateWorldEvents(dt);
     this.updateMandatesAndDiplomacy(dt);
     this.updateFogOfWar(dt);
     this.updateProjectiles(dt);
@@ -14283,6 +14807,7 @@ export class GameEngine {
       }
     }
     this.allies = this.allies.filter((a) => a.hp > 0);
+    this.checkEliminationDefeat();
     const bossActive = this.enemies.some((e) => e.isBoss);
     const sovereignDanger = Boolean(
       this.isRts2DMap() &&
@@ -14913,7 +15438,10 @@ export class GameEngine {
       switch (b.defId) {
         case 'granary': {
           b.actionTimer = 7.0;
-          const amt = Math.round((spec.grainYield ?? 30) * econStratMult);
+          const tradeYieldMult = this.isRts2DMap() && this.factionMandates.player.tradeBonusActive ? 1.25 : 1.0;
+          const harvestYieldMult = this.worldEventBuffTimers.harvestSec > 0 ? 1.5 : 1.0;
+          const amt = Math.round((spec.grainYield ?? 30) * econStratMult * tradeYieldMult * harvestYieldMult);
+          const coinsAmt = Math.round((spec.coinsYield ?? 0) * tradeYieldMult);
           this.orbs.push({
             uid: this.nextUid++,
             kind: 'grain',
@@ -14922,7 +15450,7 @@ export class GameEngine {
             y: b.y - 26,
             targetY: b.y + 8,
             amount: amt,
-            coinsAmount: spec.coinsYield ?? 0,
+            coinsAmount: coinsAmt,
             ironAmount: spec.ironYield ?? 0,
             age: 0,
             collected: false
@@ -16579,8 +17107,15 @@ export class GameEngine {
       if (a.isFlying || a.kind === 'sky_kite') {
         const bombRange = 170;
         const skipAirCombat = a.cmdMode === 'move';
-        const mwMult = this.masterworkBuffTimer > 0 ? 1.15 : 1;
-        const airSpd = a.speed * (this.frenzyTimer > 0 ? 1.25 : 1) * (this.siegeAssaultBuffTimer > 0 ? 1.2 : 1);
+        const eastWindMult = this.worldEventBuffTimers.eastWindSec > 0 ? 1.4 : 1;
+        const stormAllyMult = this.stormRaidBuffSec > 0 ? 1.2 : 1;
+        const mwMult = (this.masterworkBuffTimer > 0 ? 1.15 : 1) * eastWindMult;
+        const airSpd =
+          a.speed *
+          (this.frenzyTimer > 0 ? 1.25 : 1) *
+          (this.siegeAssaultBuffTimer > 0 ? 1.2 : 1) *
+          eastWindMult *
+          stormAllyMult;
 
         let airBridgeTarget: BridgeInstance | null = null;
         const focusBridgeId = this.unitBridgeTargets.get(a.uid);
@@ -17864,6 +18399,7 @@ export class GameEngine {
           speedMult *= 0.85;
         }
 
+        if (this.stormRaidBuffSec > 0) speedMult *= 0.75;
         const stepPx = e.speed * speedMult * dt;
 
         if (rts2d) {
@@ -18247,9 +18783,12 @@ export class GameEngine {
       else if (h.defId === 'liubei') dmg *= 0.6;
       else dmg *= 0.8;
     }
-    // Highland melee defender damage reduction (-15%)
+    // Highland melee defender damage reduction (-15%) + Coalition Buffer defense (+15%)
     const defTile = this.isRts2DMap() ? this.tiles[h.row]?.[h.col] : this.tiles[h.homeRow]?.[h.homeCol];
     if (defTile?.terrain === 'highland' && !RANGED_HERO_IDS.has(h.defId)) {
+      dmg *= 0.85;
+    }
+    if (this.isRts2DMap() && this.isCoalitionBufferActive()) {
       dmg *= 0.85;
     }
     // Phoenix Armor relic special: reflect 35% fire damage + fire status!

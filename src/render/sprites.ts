@@ -8231,20 +8231,30 @@ export function drawGuardHoundSprite(
   ctx.restore();
 }
 
+export interface SovereignRenderOptions {
+  /** Pre-10:00 Enemy Sovereign Imperial Sanctuary active (breaking it grants Bounty rather than instant game end) */
+  sanctuaryLocked?: boolean;
+  /** Remaining seconds until 10:00 final Sovereign capture unlocks */
+  remainingLockSec?: number;
+}
+
 /**
- * Renders a Three Kingdoms Grand Strategy Sovereign (`👑 <customLordName>` / `👑 敌方主公`, v3.6.1 Custom Sovereign Name):
+ * Renders a Three Kingdoms Grand Strategy Sovereign (`👑 <customLordName>` / `👑 敌方主公`, v3.7.0):
  * - Dignified royal portrait composite (`hero_liubei` for Allied Sovereign, `hero_caocao` for Enemy Sovereign) honoring `facing`
  * - Imperial Dragon Battle Banner (`龙旗`), Golden-Jade / Crimson-Obsidian Royal Canopy Aura (`华盖圣光`),
- *   and protective Guard Barrier Dome when `status === 'guarded'`
+ *   protective Guard Barrier Dome when `status === 'guarded'`, and Pre-10:00 Imperial Sanctuary Aura (`护驾大阵`)
  * - Urgent expanding crimson-gold distress ripples when `underAttackTimer > 0`
  * - Dramatic pulsing `⛓ 生擒中 XX%` circular 2.5D capture ring & status pill when `vulnerable` / `capturing` / `captured`!
  */
 export function drawSovereignSprite(
   ctx: CanvasRenderingContext2D,
   sovereign: SovereignUnit,
-  time: number
+  time: number,
+  options?: SovereignRenderOptions
 ): void {
   const isPlayer = sovereign.side === 'player';
+  const sanctuaryLocked = !isPlayer && Boolean(options?.sanctuaryLocked);
+  const remainingLockSec = Math.max(0, Number(options?.remainingLockSec) || 0);
   const facing: 1 | -1 = sovereign.facing === -1 ? -1 : 1;
   const footY = sovereign.y + 32;
   const isEn = getLocale() === 'en-US';
@@ -8517,6 +8527,57 @@ export function drawSovereignSprite(
     ctx.stroke();
   }
 
+  // v3.7.0 Pre-10:00 Enemy Sovereign Imperial Sanctuary Barrier Rim (`护驾大阵`)
+  if (sanctuaryLocked) {
+    const sPulse = 0.72 + 0.28 * Math.sin(time * 4.2 + sovereign.uid);
+    const domeCx = sovereign.x;
+    const domeCy = footY - 46;
+    const domeR = 50;
+
+    // Translucent golden-imperial sanctuary energy halo (zero ctx.filter)
+    const sGrad = ctx.createRadialGradient(domeCx, domeCy, domeR * 0.56, domeCx, domeCy, domeR + 4);
+    sGrad.addColorStop(0, 'rgba(255, 214, 102, 0)');
+    sGrad.addColorStop(0.76, `rgba(255, 204, 86, ${0.14 * sPulse})`);
+    sGrad.addColorStop(1, `rgba(255, 236, 152, ${0.34 * sPulse})`);
+    ctx.fillStyle = sGrad;
+    ctx.beginPath();
+    ctx.arc(domeCx, domeCy, domeR + 2, Math.PI * 0.92, Math.PI * 2.08);
+    ctx.fill();
+
+    // Crisp outer gilded sanctuary rim + slow marching runic dashes
+    ctx.strokeStyle = `rgba(255, 224, 122, ${0.72 * sPulse})`;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.arc(domeCx, domeCy, domeR, Math.PI * 0.96, Math.PI * 2.04);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.setLineDash([7, 6]);
+    ctx.lineDashOffset = -time * 18;
+    ctx.strokeStyle = `rgba(255, 246, 198, ${0.65 * sPulse})`;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.arc(domeCx, domeCy, domeR - 4.5, Math.PI * 1.0, Math.PI * 2.0);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 4 tiny floating imperial diamond crest glints orbiting dome rim
+    for (let k = 0; k < 4; k++) {
+      const ang = Math.PI * 1.1 + (k / 3) * (Math.PI * 0.8) + Math.sin(time * 1.8 + k) * 0.08;
+      const rx = domeCx + Math.cos(ang) * domeR;
+      const ry = domeCy + Math.sin(ang) * domeR;
+      ctx.fillStyle = `rgba(255, 246, 186, ${0.88 * sPulse})`;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry - 3.2);
+      ctx.lineTo(rx + 2.4, ry);
+      ctx.lineTo(rx, ry + 3.2);
+      ctx.lineTo(rx - 2.4, ry);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   // Hit flash rim glow
   if (sovereign.hitFlash > 0) {
     const fg = ctx.createRadialGradient(sovereign.x, footY - 48, 4, sovereign.x, footY - 48, 44);
@@ -8607,6 +8668,33 @@ export function drawSovereignSprite(
     ctx.stroke();
     ctx.fillStyle = '#fff5cc';
     ctx.fillText(capText, sovereign.x, cy + 0.4);
+  }
+
+  // v3.7.0 Pre-10:00 Imperial Sanctuary Bounty Cue Pill (`🛡 护驾大阵 · 破阵得重赏`)
+  if (sanctuaryLocked) {
+    let timerSuffix = '';
+    if (remainingLockSec > 0) {
+      const total = Math.ceil(remainingLockSec);
+      const mm = String(Math.floor(total / 60)).padStart(2, '0');
+      const ss = String(total % 60).padStart(2, '0');
+      timerSuffix = ` ${mm}:${ss}`;
+    }
+    const sanctText = isEn
+      ? `🛡 Royal Sanctuary · Bounty${timerSuffix}`
+      : `🛡 护驾大阵 · 破阵得重赏${timerSuffix}`;
+    ctx.font = 'bold 9.5px "Microsoft YaHei", sans-serif';
+    const sw = Math.max(108, Math.min(220, ctx.measureText(sanctText).width + 14));
+    const sy = Math.max(12, by - (isVulnerable ? 49 : 33));
+    const sPulse = 0.78 + 0.22 * Math.sin(time * 4.5 + sovereign.uid);
+    ctx.fillStyle = 'rgba(44, 28, 8, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(sovereign.x - sw * 0.5, sy - 7.5, sw, 15, 4.5);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255, 214, 102, ${0.72 + 0.25 * sPulse})`;
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+    ctx.fillStyle = '#ffe99c';
+    ctx.fillText(sanctText, sovereign.x, sy + 0.4, sw - 10);
   }
   ctx.textBaseline = 'alphabetic';
   ctx.restore();
