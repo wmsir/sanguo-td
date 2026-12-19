@@ -821,6 +821,7 @@ export function resolveStageBgmTheme(opts?: StageBgmResolveOptions): BgmTheme {
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private masterCompressor: DynamicsCompressorNode | null = null;
   private bgmBus: GainNode | null = null;
   private bgmWarmFilter: BiquadFilterNode | null = null;
   private bgmCompressor: DynamicsCompressorNode | null = null;
@@ -853,6 +854,7 @@ class SoundEngine {
   private speakingTimer: ReturnType<typeof setTimeout> | null = null;
   private lastVoiceHeroId: HeroId | null = null;
   private lastVoiceAtMs = 0;
+  private voiceLineCursor = new Map<HeroId, number>();
   private voiceAudioEnabled = !platformEnv.isWeChatMiniGame;
   private lifecycleBound = false;
   private hiddenByLifecycle = false;
@@ -978,7 +980,28 @@ class SoundEngine {
           this.ctx = createdCtx;
           this.masterGain = this.ctx.createGain();
           this.masterGain.gain.value = this.volume;
-          this.masterGain.connect(this.ctx.destination);
+
+          // Master soft-limiting DynamicsCompressor between masterGain and destination so dense
+          // multi-tower & combo volleys stay crisp and never clip or distort!
+          if (typeof this.ctx.createDynamicsCompressor === 'function') {
+            try {
+              const comp = this.ctx.createDynamicsCompressor();
+              comp.threshold.value = -10;
+              comp.knee.value = 14;
+              comp.ratio.value = 6;
+              comp.attack.value = 0.003;
+              comp.release.value = 0.12;
+              this.masterGain.connect(comp);
+              comp.connect(this.ctx.destination);
+              this.masterCompressor = comp;
+            } catch {
+              this.masterCompressor = null;
+              this.masterGain.connect(this.ctx.destination);
+            }
+          } else {
+            this.masterCompressor = null;
+            this.masterGain.connect(this.ctx.destination);
+          }
 
           this.bgmGain = this.ctx.createGain();
           this.bgmGain.gain.value = this.bgmVolume * this.bgmDuckMult;
@@ -2306,9 +2329,34 @@ class SoundEngine {
     this.playHorn();
   }
 
+  hasMasterCompressor(): boolean {
+    return this.masterCompressor !== null;
+  }
+
   playFocusLock(): void {
     this.tone(880, 1318.5, 0.08, 'triangle', 0.075, 0);
     this.tone(1318.5, 1760, 0.09, 'sine', 0.06, 0.045);
+  }
+
+  /** Crisp bronze gong + triumphant rising chord when interrupting a Boss signature charge! */
+  playBossInterrupt(): void {
+    // Crisp bronze war-gong strike (metallic transient burst + resonant inharmonic bronze partials)
+    this.noise(0.22, 2350, 0.14, 0);
+    this.tone(196.0, 182.0, 0.42, 'triangle', 0.18, 0);
+    this.tone(311.13, 302.0, 0.36, 'sine', 0.11, 0.006);
+    this.tone(587.33, 574.0, 0.3, 'sine', 0.085, 0.01);
+    // Triumphant rising heroic chord (D4 -> F#4 -> A4 -> D5 -> F#5)
+    this.tone(293.66, 293.66, 0.18, 'triangle', 0.12, 0.06);
+    this.tone(369.99, 369.99, 0.2, 'triangle', 0.11, 0.11);
+    this.tone(440.0, 440.0, 0.22, 'triangle', 0.12, 0.16);
+    this.tone(587.33, 739.99, 0.32, 'sine', 0.13, 0.21);
+  }
+
+  /** Clean jade-bell refund chime for 3-second free build undo */
+  playUndoRefund(): void {
+    this.tone(587.33, 659.25, 0.085, 'triangle', 0.09, 0);
+    this.tone(880.0, 1174.66, 0.12, 'sine', 0.095, 0.045);
+    this.tone(1318.51, 1567.98, 0.15, 'sine', 0.07, 0.09);
   }
 
   /** Stately Three Kingdoms war horn + crisp taiko tap for troop orders & battle formations */
@@ -2615,7 +2663,17 @@ class SoundEngine {
 
     this.stopHeroVoice();
     this.speakingHeroId = heroId;
-    this.onHeroVoiceStart?.(def);
+
+    // Rotate through primary + altLines cleanly so repeated hero taps feel alive and varied
+    const allLines =
+      def.altLines && def.altLines.length > 0 ? [def.line, ...def.altLines] : [def.line];
+    const cursor = this.voiceLineCursor.get(heroId) ?? 0;
+    const selectedLine = allLines[cursor % allLines.length];
+    this.voiceLineCursor.set(heroId, (cursor + 1) % allLines.length);
+    const voiceEvent: HeroVoiceDef =
+      selectedLine === def.line ? def : { ...def, line: selectedLine };
+
+    this.onHeroVoiceStart?.(voiceEvent);
 
     const effectiveVoiceVol = Math.min(1, Math.max(0, this.volume * this.voiceVolume * 1.15));
     const hasInteractiveRuntime = typeof window !== 'undefined' || platformEnv.isWeChatMiniGame;
@@ -2634,7 +2692,7 @@ class SoundEngine {
       } else {
         this.speakingHeroId = null;
       }
-      return def;
+      return voiceEvent;
     }
 
     try {
@@ -2649,7 +2707,7 @@ class SoundEngine {
           }
           this.speakingTimer = null;
         }, 3200);
-        return def;
+        return voiceEvent;
       }
 
       audio.seek(0);
@@ -2700,7 +2758,7 @@ class SoundEngine {
       }, 3200);
     }
 
-    return def;
+    return voiceEvent;
   }
 }
 

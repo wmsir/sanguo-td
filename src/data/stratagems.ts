@@ -84,5 +84,47 @@ export const STRATAGEM_POOL: StratagemDef[] = [
     tag: '统帅战术',
     desc: '【炮火齐射】与【急援先锋】冷却缩短 30%，伤害与治疗威力 +30%。',
     color: '#ff7b54'
+  },
+  {
+    id: 'arrow_wind_infuse',
+    name: '风矢穿云',
+    tag: '箭塔附风',
+    desc: '所有连弩箭塔每第 2 轮齐射附带【风】元素印记，轻松触发风火燎原与雷暴聚怪！',
+    color: '#6be5c2'
+  },
+  {
+    id: 'barricade_thorns_blast',
+    name: '铁蒺爆雷',
+    tag: '拒马反爆',
+    desc: '拒马栅被攻破时，或受击每满 6 秒迸发范围震荡爆裂，造成高伤并眩晕敌军 1.1 秒。',
+    color: '#ff9f43'
+  },
+  {
+    id: 'hero_swap_shockwave',
+    name: '奇兵换位',
+    tag: '机动控场',
+    desc: '名将移形换位冷却缩短 65%，且落位瞬间震退周围敌军并附加 5 秒【破甲】！',
+    color: '#5ceeff'
+  },
+  {
+    id: 'ambush_vanguard',
+    name: '伏兵奇袭',
+    tag: '先登奇兵',
+    desc: '每波敌军来袭时，自动在敌军战线前伏击杀出 2 名精锐先登死士突击牵制！',
+    color: '#7bed9f'
+  },
+  {
+    id: 'boss_hunter_bounty',
+    name: '擒贼赏金',
+    tag: '斩将重赏',
+    desc: '全军对名将 Boss 伤害 +25%，且破招打断 Boss 蓄力获得的粮草与战意赏赐翻倍！',
+    color: '#ffd166'
+  },
+  {
+    id: 'elemental_chain_amp',
+    name: '五行连环',
+    tag: '元素连爆',
+    desc: '每次触发元素反应额外迸发范围五行冲击溅射，并额外回复 +6% 合体战意！',
+    color: '#c77dff'
   }
 ];

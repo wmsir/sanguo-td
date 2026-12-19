@@ -123,6 +123,7 @@ import {
   TroopOrder,
   TroopQuickActionKind,
   TutorialHint,
+  UndoBuildInfo,
   VoidTerrainKind,
   WaveDef,
   WorldEventId
@@ -130,6 +131,7 @@ import {
 import { getLocale, t } from '../i18n';
 import { sound } from './audio';
 import {
+  AI_WOUNDED_HERO_HP_RATIO,
   ALL_WORLD_EVENT_IDS,
   assignDistinctMandates,
   BASE_GRANARY_CAP,
@@ -139,12 +141,14 @@ import {
   buildDevVictoryBriefing,
   buildFactionDependencies,
   computeAiGranaryCap,
+  computeDevClockRate,
   computeFactionPopCap,
   computeFactionPopulation,
   computeFlyingCapInfo,
   computeGranaryCapInfo,
   createActiveWorldEvent,
   DIPLOMACY_CONFIG,
+  evaluateThreatenedBridge,
   getDevPhaseInfo,
   isMandatePickerOption,
   isWorldEventId,
@@ -213,6 +217,10 @@ import {
   generateEndlessWaveDef
 } from './systems/waveSpawner';
 import { ProjectilePool, ProjectileSpawnSpec } from './systems/projectilePool';
+import {
+  computeBossInterruptRewards,
+  getBossChargeSkillSpec
+} from './systems/bossMechanics';
 
 const RANGED_HERO_IDS = new Set<HeroId>([
   'zhugeliang',
@@ -622,6 +630,17 @@ export class GameEngine {
   awaitingStratagem = false;
   stratagemChoices: StratagemDef[] = [];
   pickedStratagems = new Set<string>();
+  stratagemRerollUsedThisWave = false;
+  private lastPlacedUndo: UndoBuildInfo | null = null;
+  private barricadeBlastCooldowns = new Map<number, number>();
+  private sapperDefusedUids = new Set<number>();
+  private sapperDetonatedUids = new Set<number>();
+  private activeBannerBearers: Array<{ x: number; y: number; uid: number }> = [];
+  private bannerAuraPulseAccum = 0;
+  private lastReactionPos: { x: number; y: number } | null = null;
+  private inElementalChainAmpSplash = false;
+  private aiBridgeReinforceCooldown = 0;
+  private devOverwhelmingAccelAnnounced = false;
 
   currentWaveIdx = 0;
   waveElapsed = 0;
@@ -1893,6 +1912,17 @@ export class GameEngine {
     this.killSpreeHighestTier = 0;
     this.trickleGrainAccum = 0;
     this.trickleIronAccum = 0;
+    this.stratagemRerollUsedThisWave = false;
+    this.lastPlacedUndo = null;
+    this.barricadeBlastCooldowns.clear();
+    this.sapperDefusedUids.clear();
+    this.sapperDetonatedUids.clear();
+    this.activeBannerBearers.length = 0;
+    this.bannerAuraPulseAccum = 0;
+    this.lastReactionPos = null;
+    this.inElementalChainAmpSplash = false;
+    this.aiBridgeReinforceCooldown = 0;
+    this.devOverwhelmingAccelAnnounced = false;
   }
 
   /**
@@ -1940,67 +1970,6 @@ export class GameEngine {
     return { cast: false };
   }
 
-  private getBossChargeSkillSpec(kind: EnemyKind): {
-    name: string;
-    chargeSec: number;
-    radius: number;
-    heroDmg: number;
-    bldDmg: number;
-    shieldSec?: number;
-    fortifyRadius?: number;
-    color: string;
-  } {
-    switch (kind) {
-      case 'boss_huaxiong':
-        return {
-          name: '温酒破阵斩',
-          chargeSec: 2.4,
-          radius: 145,
-          heroDmg: 68,
-          bldDmg: 95,
-          color: '#ff4d4d'
-        };
-      case 'boss_xiahoudun':
-        return {
-          name: '刚烈拔矢冲',
-          chargeSec: 2.3,
-          radius: 155,
-          heroDmg: 64,
-          bldDmg: 85,
-          shieldSec: 3.5,
-          color: '#ff6b35'
-        };
-      case 'boss_caoren':
-        return {
-          name: '八门金锁阵',
-          chargeSec: 2.5,
-          radius: 175,
-          heroDmg: 56,
-          bldDmg: 75,
-          fortifyRadius: 195,
-          color: '#fbbf24'
-        };
-      case 'boss_caocao_ship':
-        return {
-          name: '横槊铁索炮',
-          chargeSec: 2.4,
-          radius: 220,
-          heroDmg: 68,
-          bldDmg: 105,
-          color: '#f43f5e'
-        };
-      default:
-        return {
-          name: '猛将破阵吼',
-          chargeSec: 2.3,
-          radius: 135,
-          heroDmg: 55,
-          bldDmg: 70,
-          color: '#ff4d4d'
-        };
-    }
-  }
-
   /**
    * Tactical Counterplay: Interrupting a telegraphed Boss charge with Stun, ArmorBreak, Charm,
    * Artillery, Hero Ult, or Combo Ult cancels the Boss nuke and awards burst damage + grain + combo energy!
@@ -2010,39 +1979,48 @@ export class GameEngine {
       return false;
     }
     const canceledSkill = enemy.bossChargeSkillName ?? '蓄力绝技';
+    const rewards = computeBossInterruptRewards(enemy.maxHp, this.hasStratagem('boss_hunter_bounty'));
     enemy.bossChargeTimer = 0;
     enemy.bossChargeMax = 0;
     enemy.bossChargeSkillName = undefined;
     enemy.bossSkillTimer = 9.0;
-    enemy.stunTimer = Math.max(enemy.stunTimer, 1.6);
-    enemy.statuses.armorBreak = Math.max(enemy.statuses.armorBreak, 5.5);
+    enemy.stunTimer = Math.max(enemy.stunTimer, rewards.stunSec);
+    enemy.statuses.armorBreak = Math.max(enemy.statuses.armorBreak, rewards.armorBreakSec);
 
     this.bossInterruptsCount++;
-    const counterDmg = Math.min(260, Math.max(60, Math.round(enemy.maxHp * 0.08)));
-    this.grain += 40;
-    this.gainComboEnergy(18);
+    const counterDmg = rewards.counterDmg;
+    this.grain += rewards.grainReward;
+    this.gainComboEnergy(rewards.comboEnergyReward);
     this.bumpStreak(2);
     this.triggerHitStop(0.055);
     this.vfx.triggerShake(5.5, 0.24);
     this.vfx.addWave(enemy.x, enemy.y, 132, '#fde047', 0.45);
     this.vfx.burst(enemy.x, enemy.y, '#fef08a', 22, 160, 4.5);
-    this.vfx.addText(enemy.x, enemy.y - 48, `💥 ${sourceLabel}！+40粮 +18%战意`, '#fde047', 17);
-    sound.playCombo();
+    this.vfx.addText(
+      enemy.x,
+      enemy.y - 48,
+      `💥 ${sourceLabel}！+${rewards.grainReward}粮 +${rewards.comboEnergyReward}%战意`,
+      '#fde047',
+      17
+    );
+    const sfxExt = sound as typeof sound & { playBossInterrupt?: () => void };
+    if (typeof sfxExt.playBossInterrupt === 'function') sfxExt.playBossInterrupt();
+    else sound.playCombo();
     this.haptic(26);
     this.showToast(
-      `💥 ${sourceLabel}！成功击破【${enemy.name}】蓄力【${canceledSkill}】，眩晕破甲并赏 +40粮/+18%战意！`,
+      `💥 ${sourceLabel}！成功击破【${enemy.name}】蓄力【${canceledSkill}】，眩晕破甲并赏 +${rewards.grainReward}粮/+${rewards.comboEnergyReward}%战意！`,
       3.0
     );
     this.logEvent(
       'boss',
-      `💥 ${sourceLabel}！打断【${enemy.name}】蓄力【${canceledSkill}】，破甲 5.5s 并赏 +40粮/+18%战意！`
+      `💥 ${sourceLabel}！打断【${enemy.name}】蓄力【${canceledSkill}】，破甲 5.5s 并赏 +${rewards.grainReward}粮/+${rewards.comboEnergyReward}%战意！`
     );
     this.damageEnemy(enemy, counterDmg, true, `破招 -${counterDmg}`, '#fde047');
     return true;
   }
 
   private executeBossSignatureSkill(e: EnemyInstance): void {
-    const spec = this.getBossChargeSkillSpec(e.kind);
+    const spec = getBossChargeSkillSpec(e.kind);
     e.bossChargeTimer = 0;
     e.bossChargeMax = 0;
     e.bossChargeSkillName = undefined;
@@ -2251,8 +2229,7 @@ export class GameEngine {
       }
     }
     this.selection = null;
-
-    // Set authentic clutch resources, low Citadel HP & near-full Combo Energy
+    this.lastPlacedUndo = null;
     this.grain = def.startGrain;
     this.iron = def.startIron;
     this.ownHp = Math.max(50, Math.round(this.ownMaxHp * def.citadelHpRatio));
@@ -2335,6 +2312,8 @@ export class GameEngine {
 
   getNextMainStoryCampaignId(): CampaignId | null {
     if (this.gameMode !== 'defense' || isPvpMode(this.pvpMode)) return null;
+    if (this.campaign.id === 'guandu') return 'yiling';
+    if (this.campaign.id === 'yiling') return null;
     const idx = MAIN_STORY_CAMPAIGN_IDS.indexOf(this.campaign.id as CampaignId);
     if (idx < 0 || idx + 1 >= MAIN_STORY_CAMPAIGN_IDS.length) {
       return null;
@@ -4547,6 +4526,8 @@ export class GameEngine {
     this.worldEventFogTimer = 0;
     this.floodDefenseBuffSec = 0;
     this.stormRaidBuffSec = 0;
+    this.aiBridgeReinforceCooldown = 0;
+    this.devOverwhelmingAccelAnnounced = false;
   }
 
   private isCoalitionBufferActive(): boolean {
@@ -5232,7 +5213,9 @@ export class GameEngine {
       return false;
     }
 
-    // Fast straight-line glide when target is close & line-of-sight stays strictly on passable tiles
+    // Fast straight-line glide when target is close & line-of-sight stays strictly on passable tiles (avoid stepping into blazing grass_oil)
+    const curTileNow = this.tiles[curRow]?.[curCol];
+    const curBurning = Boolean(curTileNow && curTileNow.terrain === 'grass_oil' && curTileNow.burningTimer > 0);
     if (distGoal <= CELL_W * 1.45) {
       const ux = dxGoal / distGoal;
       const uy = dyGoal / distGoal;
@@ -5242,7 +5225,11 @@ export class GameEngine {
       const nextX = unit.x + ux * step;
       const nextY = unit.y + uy * step;
       const nextC = this.worldToCell(nextX, nextY);
+      const nextTile = nextC ? this.tiles[nextC.row]?.[nextC.col] : undefined;
+      const avoidsFreshFire =
+        curBurning || !nextTile || nextTile.terrain !== 'grass_oil' || nextTile.burningTimer <= 0;
       if (
+        avoidsFreshFire &&
         (!midC || this.isCellPassableForGround(midC.row, midC.col)) &&
         (!nextC || this.isCellPassableForGround(nextC.row, nextC.col))
       ) {
@@ -5288,9 +5275,14 @@ export class GameEngine {
       }
       const nd = field[nr]?.[nc] ?? Infinity;
       if (!Number.isFinite(nd)) continue;
-      // Slight diagonal natural-curve reward when descending strictly toward goal
+      // Slight diagonal natural-curve reward when descending strictly toward goal, plus penalty for blazing grass_oil tiles
       const diagReward = dr !== 0 && dc !== 0 && nd < curD - 0.5 ? -0.18 : 0;
-      const score = nd + diagReward;
+      const nTile = this.tiles[nr]?.[nc];
+      const firePenalty =
+        nTile && nTile.terrain === 'grass_oil' && nTile.burningTimer > 0 && !(nr === goalRow && nc === goalCol)
+          ? 3.2
+          : 0;
+      const score = nd + diagReward + firePenalty;
       if (score < bestScore - 0.001) {
         bestScore = score;
         bestR = nr;
@@ -5515,6 +5507,20 @@ export class GameEngine {
           }
         }
         if (earlyRow !== row) return earlyRow;
+      }
+
+      // Smart fire avoidance: steer around blazing grass_oil tile ahead when a cool neighboring lane is open
+      const nextTileAhead = this.tiles[row]?.[nextCol];
+      if (nextTileAhead && nextTileAhead.terrain === 'grass_oil' && nextTileAhead.burningTimer > 0) {
+        for (const altR of [row - 1, row + 1]) {
+          if (altR < 0 || altR >= this.gridRows) continue;
+          if (!this.isCellPassableForGround(altR, col) || !this.isCellPassableForGround(altR, nextCol)) continue;
+          const altNextTile = this.tiles[altR]?.[nextCol];
+          if (altNextTile && altNextTile.terrain === 'grass_oil' && altNextTile.burningTimer > 0) continue;
+          if (distAt(altR, nextCol) <= nextDist + 1.8) {
+            return altR;
+          }
+        }
       }
 
       return row;
@@ -6612,6 +6618,61 @@ export class GameEngine {
               this.showToast(`🔨 敌军工程兵正抢修【${bestBr.nameZh}】，可发兵或火鸢阻断！`, 3.0);
             }
             this.logEvent('dev', `🔨 敌军启动抢修断桥【${bestBr.nameZh}】！`);
+          }
+        }
+
+        // v4.0 Smarter AI: Reinforce threatened strategic bridges under player pressure!
+        if (this.aiBridgeReinforceCooldown > 0) {
+          this.aiBridgeReinforceCooldown = Math.max(0, this.aiBridgeReinforceCooldown - dt);
+        }
+        if (
+          !aiDirective.rescueSovereignActive &&
+          this.isWeiHostile() &&
+          this.bridges.length > 0 &&
+          this.aiBridgeReinforceCooldown <= 0
+        ) {
+          const playerThreatPts: Array<{ x: number; y: number }> = [];
+          for (const h of this.heroes) {
+            if (h.hp > 0) playerThreatPts.push(h);
+          }
+          for (const a of this.allies) {
+            if (a.hp > 0) playerThreatPts.push(a);
+          }
+          const threatenedBr = evaluateThreatenedBridge(
+            this.bridges,
+            playerThreatPts,
+            this.enemyCitadelPos
+          );
+          if (threatenedBr) {
+            this.aiBridgeReinforceCooldown = 12.0;
+            let redirected = 0;
+            for (const e of this.enemies) {
+              if (
+                e.hp > 0 &&
+                !e.isFlying &&
+                e.kind !== 'enemy_sky_kite' &&
+                (e.aiRole === 'patrol' || e.aiRole === 'garrison') &&
+                Math.hypot(e.x - threatenedBr.x, e.y - threatenedBr.y) <= 680
+              ) {
+                e.aiRole = 'patrol';
+                e.patrolTargetX = threatenedBr.x;
+                e.patrolTargetY = threatenedBr.y;
+                redirected++;
+                if (redirected >= 3) break;
+              }
+            }
+            if (redirected < 2 && this.rivalGrain >= 55 && this.enemies.length < 48) {
+              this.rivalGrain -= 55;
+              const anchor =
+                this.rivalBuildings.find((rb) => rb.defId === 'barracks' && rb.hp > 0) ??
+                this.enemyCitadelPos;
+              this.spawnEnemy('cavalry', anchor.row, anchor.x, anchor.y, 'patrol');
+              const guard = this.enemies[this.enemies.length - 1];
+              if (guard) {
+                guard.patrolTargetX = threatenedBr.x;
+                guard.patrolTargetY = threatenedBr.y;
+              }
+            }
           }
         }
 
@@ -10576,7 +10637,35 @@ export class GameEngine {
   }
 
   private generateEndlessWave(waveNum: number): WaveDef {
-    return generateEndlessWaveDef(waveNum, ROWS);
+    const base = generateEndlessWaveDef(waveNum, ROWS);
+    if (waveNum >= 3) {
+      const spawns = [...base.spawns];
+      spawns.push({
+        delay: 5.2,
+        row: (waveNum + 1) % ROWS,
+        kind: 'shield_guard',
+        count: Math.min(4, 1 + Math.floor(waveNum / 3)),
+        spacing: 2.0
+      });
+      spawns.push({
+        delay: 7.4,
+        row: (waveNum + 2) % ROWS,
+        kind: 'banner_bearer',
+        count: waveNum >= 8 ? 2 : 1,
+        spacing: 4.5
+      });
+      if (waveNum >= 4) {
+        spawns.push({
+          delay: 9.2,
+          row: (waveNum + 4) % ROWS,
+          kind: 'fire_sapper',
+          count: Math.min(4, 1 + Math.floor((waveNum - 2) / 3)),
+          spacing: 2.4
+        });
+      }
+      return { ...base, spawns };
+    }
+    return base;
   }
 
   private setupWave(idx: number): void {
@@ -10614,6 +10703,27 @@ export class GameEngine {
       this.vfx.showBanner(wave.name, '整备阵线，迎战敌军！', '#ffd166', 1.6);
       this.logEvent('info', `🚩 ${wave.name} 来袭！`);
       sound.playDrum();
+    }
+
+    // Stratagem: `ambush_vanguard` (伏兵奇袭) — spawn 2 elite vanguard allies on active enemy lanes every wave start!
+    if (this.hasStratagem('ambush_vanguard') && !this.isRts2DMap() && !isPvpMode(this.pvpMode)) {
+      const lanePool: number[] = [];
+      for (const sp of wave.spawns) {
+        const r = sp.row >= 0 && sp.row < this.gridRows ? sp.row : 2;
+        if (!lanePool.includes(r)) lanePool.push(r);
+      }
+      if (lanePool.length === 0) lanePool.push(1, 3);
+      else if (lanePool.length === 1) lanePool.push((lanePool[0] + 2) % this.gridRows);
+      const ambushX = Math.min(this.enemyFortressX - 180, GRID_X + Math.min(this.gridCols - 4, 9) * CELL_W);
+      for (let v = 0; v < 2; v++) {
+        const r = lanePool[v % lanePool.length];
+        this.spawnAllyUnit('elite', r, ambushX + (v === 0 ? -10 : 12), 3);
+        const y = GRID_Y + r * CELL_H + CELL_H / 2;
+        this.vfx.addWave(ambushX, y, 64, '#7bed9f', 0.36);
+        this.vfx.burst(ambushX, y, '#7bed9f', 10, 95, 3.6);
+      }
+      this.vfx.addText(ambushX, GRID_Y + lanePool[0] * CELL_H, '⚔ 伏兵奇袭! 先登×2', '#7bed9f', 15);
+      this.logEvent('tactic', '⚔ 奇谋【伏兵奇袭】触发：2 名精锐先登死士突入敌阵牵制！');
     }
   }
 
@@ -10706,7 +10816,49 @@ export class GameEngine {
     }
     if (!wave) return null;
 
-    return buildNextWavePreview(waveNum, wave, this.findNavigableWaterRow(2) !== null);
+    let banners = 0;
+    let shields = 0;
+    let sappers = 0;
+    const classicSpawns = wave.spawns.filter((sp) => {
+      if (sp.kind === 'banner_bearer') {
+        banners += sp.count;
+        return false;
+      }
+      if (sp.kind === 'shield_guard') {
+        shields += sp.count;
+        return false;
+      }
+      if (sp.kind === 'fire_sapper') {
+        sappers += sp.count;
+        return false;
+      }
+      return true;
+    });
+    const basePreview = buildNextWavePreview(
+      waveNum,
+      { ...wave, spawns: classicSpawns },
+      this.findNavigableWaterRow(2) !== null
+    );
+    const extraParts: string[] = [];
+    if (shields > 0) extraParts.push(`🛡重盾×${shields}`);
+    if (banners > 0) extraParts.push(`🚩战旗×${banners}`);
+    if (sappers > 0) extraParts.push(`💣火工×${sappers}`);
+    if (extraParts.length > 0) {
+      const baseSummary = basePreview.summary === '侦察兵团' ? '' : basePreview.summary;
+      basePreview.summary = baseSummary
+        ? `${baseSummary} · ${extraParts.join(' · ')}`
+        : extraParts.join(' · ');
+      if (!basePreview.hasBoss) {
+        if (sappers > 0) {
+          basePreview.tip = '潜行火工兵来袭！用水系或眩晕拆弹可防爆破并额外赢 +25 粮！';
+        } else if (shields > 0) {
+          basePreview.tip = '重盾反箭兵抵御箭雨！请用元素反应、破甲或近战侧击破盾！';
+        } else if (banners > 0) {
+          basePreview.tip = '战旗号令兵鼓舞全军提速增攻，优先集火斩旗！';
+        }
+      }
+    }
+    return basePreview;
   }
 
   setFocusEnemy(uid: number | null): void {
@@ -11130,6 +11282,14 @@ export class GameEngine {
       tile.occupantKind = 'building';
       tile.occupantId = b.uid;
       this.inspect = { kind: 'building', uid: b.uid };
+      this.lastPlacedUndo = {
+        kind: 'building',
+        uid: b.uid,
+        label: def.name,
+        grainRefund: def.grainCost,
+        ironRefund: def.ironCost,
+        remainingSec: 3.0
+      };
       this.vfx.burst(pos.x, pos.y, def.color, 10, 75, 4);
       this.vfx.addClickRipple(pos.x, pos.y, '#7ef2a6', 54, 0.42);
       sound.playBuild();
@@ -11208,6 +11368,14 @@ export class GameEngine {
         tile.occupantId = h.uid;
       }
       this.inspect = { kind: 'hero', uid: h.uid };
+      this.lastPlacedUndo = {
+        kind: 'hero',
+        uid: h.uid,
+        label: def.name,
+        grainRefund: def.grainCost,
+        ironRefund: def.ironCost,
+        remainingSec: 3.0
+      };
       this.selectedHeroUids = new Set([h.uid]);
       this.selectedAllyUids.clear();
       this.vfx.burst(pos.x, pos.y, def.accentColor, 14, 95, 4.5);
@@ -11222,6 +11390,104 @@ export class GameEngine {
       this.checkDevelopmentEraAutoAdvance();
       return true;
     }
+  }
+
+  /**
+   * 3-Second Free Build Undo info for HUD banner/button (auto-clears if expired or unit died).
+   */
+  getUndoBuildInfo(): UndoBuildInfo | null {
+    const info = this.lastPlacedUndo;
+    if (!info || info.remainingSec <= 0 || this.outcome !== 'playing') {
+      if (info && (info.remainingSec <= 0 || this.outcome !== 'playing')) {
+        this.lastPlacedUndo = null;
+      }
+      return null;
+    }
+    if (info.kind === 'building') {
+      const b = this.buildings.find((x) => x.uid === info.uid && x.hp > 0);
+      if (!b) {
+        this.lastPlacedUndo = null;
+        return null;
+      }
+    } else {
+      const h = this.heroes.find((x) => x.uid === info.uid && x.hp > 0);
+      if (!h) {
+        this.lastPlacedUndo = null;
+        return null;
+      }
+    }
+    return { ...info };
+  }
+
+  /**
+   * Refunds 100% of grain & iron cost and frees the tile for the most recently placed building/hero
+   * within the 3.0s grace window. Returns false if expired, dead, or unavailable.
+   */
+  undoLastBuild(): boolean {
+    const info = this.getUndoBuildInfo();
+    if (!info) return false;
+    let fxX = 0;
+    let fxY = 0;
+    if (info.kind === 'building') {
+      const idx = this.buildings.findIndex((b) => b.uid === info.uid && b.hp > 0);
+      if (idx < 0) {
+        this.lastPlacedUndo = null;
+        return false;
+      }
+      const b = this.buildings[idx];
+      fxX = b.x;
+      fxY = b.y;
+      this.releaseBuildingArtisan(b);
+      const tile = this.tiles[b.row]?.[b.col];
+      if (tile && tile.occupantKind === 'building' && tile.occupantId === b.uid) {
+        tile.occupantKind = 'none';
+        tile.occupantId = null;
+      }
+      this.buildings.splice(idx, 1);
+      if (this.inspect?.kind === 'building' && this.inspect.uid === b.uid) {
+        this.inspect = null;
+      }
+      if (b.defId === 'barracks' && this.isBarracksRequiredForEngineers()) {
+        this.refreshArtisanHomeAnchors();
+      }
+    } else {
+      const idx = this.heroes.findIndex((h) => h.uid === info.uid && h.hp > 0);
+      if (idx < 0) {
+        this.lastPlacedUndo = null;
+        return false;
+      }
+      const h = this.heroes[idx];
+      fxX = h.x;
+      fxY = h.y;
+      const tile = this.tiles[h.homeRow]?.[h.homeCol];
+      if (tile && tile.occupantKind === 'hero' && tile.occupantId === h.uid) {
+        tile.occupantKind = 'none';
+        tile.occupantId = null;
+      }
+      this.heroes.splice(idx, 1);
+      this.selectedHeroUids.delete(h.uid);
+      if (this.inspect?.kind === 'hero' && this.inspect.uid === h.uid) {
+        this.inspect = null;
+      }
+      if (this.repositionHeroUid === h.uid) {
+        this.repositionHeroUid = null;
+      }
+      this.recheckHeroMaxHpBonuses();
+    }
+
+    this.grain += info.grainRefund;
+    this.iron += info.ironRefund;
+    this.lastPlacedUndo = null;
+    this.vfx.burst(fxX, fxY, '#7ef2a6', 10, 80, 3.6);
+    this.vfx.addWave(fxX, fxY, 54, '#7ef2a6', 0.32);
+    const refundLabel = `↩ 撤回【${info.label}】 +${info.grainRefund}粮${info.ironRefund > 0 ? ` +${info.ironRefund}铁` : ''}`;
+    this.vfx.addText(fxX, fxY - 26, refundLabel, '#7ef2a6', 14);
+    this.showToast(`↩ 3秒无损撤回成功：退还 ${info.grainRefund} 粮草${info.ironRefund > 0 ? ` / ${info.ironRefund} 铁矿` : ''}！`, 2.2);
+    const sfxExt = sound as typeof sound & { playUndoRefund?: () => void };
+    if (typeof sfxExt.playUndoRefund === 'function') sfxExt.playUndoRefund();
+    else sound.playCoin();
+    this.onModalStateChange?.();
+    return true;
   }
 
   private recheckHeroMaxHpBonuses(): void {
@@ -11337,7 +11603,11 @@ export class GameEngine {
       this.vfx.addWave(dstPos.x, dstPos.y, 58, '#5ceeff', 0.32);
       this.vfx.burst(dstPos.x, dstPos.y, '#8ef5ff', 12, 95, 3.5);
       this.vfx.addText(dstPos.x, dstPos.y - 30, '移形换位!', '#7cf5ff', 14);
-      this.heroMoveCooldowns[h.uid] = 5.0;
+      const swapShock = this.hasStratagem('hero_swap_shockwave');
+      this.heroMoveCooldowns[h.uid] = swapShock ? 1.75 : 5.0;
+      if (swapShock) {
+        this.triggerHeroSwapShockwave(h, dstPos.x, dstPos.y);
+      }
       this.repositionHeroUid = null;
       sound.playBuild();
       this.haptic(14);
@@ -11382,7 +11652,11 @@ export class GameEngine {
       this.vfx.addWave(dstPos.x, dstPos.y, 55, '#5ceeff', 0.32);
       this.vfx.addWave(oldPos.x, oldPos.y, 55, '#ffd166', 0.32);
       this.vfx.addText(dstPos.x, dstPos.y - 30, '互换阵位!', '#7cf5ff', 14);
-      this.heroMoveCooldowns[h.uid] = 5.0;
+      const swapShock = this.hasStratagem('hero_swap_shockwave');
+      this.heroMoveCooldowns[h.uid] = swapShock ? 1.75 : 5.0;
+      if (swapShock) {
+        this.triggerHeroSwapShockwave(h, dstPos.x, dstPos.y);
+      }
       this.repositionHeroUid = null;
       sound.playBuild();
       this.haptic(16);
@@ -11390,6 +11664,38 @@ export class GameEngine {
     }
 
     return false;
+  }
+
+  private triggerHeroSwapShockwave(hero: HeroInstance, cx: number, cy: number): void {
+    const radius = 145;
+    const dmg = 65 + Math.round(hero.atk * 0.65);
+    this.vfx.addWave(cx, cy, radius, '#5ceeff', 0.42);
+    this.vfx.burst(cx, cy, '#9ef7ff', 16, 140, 4.0);
+    this.vfx.addText(cx, cy - 42, '⚡ 奇兵震退·破甲!', '#7cf5ff', 15);
+    this.vfx.triggerShake(3.4, 0.18);
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const dx = e.x - cx;
+      const dy = e.y - cy;
+      const d = Math.hypot(dx, dy);
+      if (d <= radius) {
+        if (!e.isBoss && !e.anchoredAtShore) {
+          if (this.isRts2DMap()) {
+            const nx = d > 1 ? dx / d : 1;
+            const ny = d > 1 ? dy / d : 0;
+            const pushed = this.clampPointToPassableWorld(e.x + nx * 56, e.y + ny * 56);
+            e.x = pushed.x;
+            e.y = pushed.y;
+            e.row = pushed.row;
+          } else {
+            e.x = Math.min(this.enemyFortressX - 10, e.x + 58);
+          }
+        }
+        e.statuses.armorBreak = Math.max(e.statuses.armorBreak, 5.0);
+        this.tryInterruptChargingBoss(e, '奇兵破招');
+        this.damageEnemy(e, dmg, true, '奇兵震击', '#7cf5ff', hero.uid, 'wind', true);
+      }
+    }
   }
 
   armCommanderSkill(skill: CommanderSkillId): boolean {
@@ -12851,6 +13157,29 @@ export class GameEngine {
           };
           this.logEvent('reaction', names[kind]);
         }
+        // Stratagem: `elemental_chain_amp` (五行连环) -> bonus AoE splash + extra +6% combo energy!
+        if (
+          this.hasStratagem('elemental_chain_amp') &&
+          !this.inElementalChainAmpSplash &&
+          this.lastReactionPos
+        ) {
+          this.inElementalChainAmpSplash = true;
+          try {
+            const rx = this.lastReactionPos.x;
+            const ry = this.lastReactionPos.y;
+            const splashRad = 130;
+            this.gainComboEnergy(6);
+            this.vfx.addWave(rx, ry, splashRad, '#c77dff', 0.34);
+            this.vfx.burst(rx, ry, '#d8b4fe', 10, 115, 3.6);
+            for (const oe of this.enemies) {
+              if (oe.hp > 0 && Math.hypot(oe.x - rx, oe.y - ry) <= splashRad) {
+                this.damageEnemy(oe, 58, true, '五行连环!', '#c77dff');
+              }
+            }
+          } finally {
+            this.inElementalChainAmpSplash = false;
+          }
+        }
       },
       onIgniteTile: (r, c, dur) => {
         const t = this.tiles[r]?.[c];
@@ -12864,7 +13193,11 @@ export class GameEngine {
   }
 
   private applyStatus(enemy: EnemyInstance, status: StatusEffect, dur = 5.5): void {
+    this.lastReactionPos = { x: enemy.x, y: enemy.y };
     applyElementalStatus(enemy, status, this.createReactionContext(), dur);
+    if (enemy.kind === 'fire_sapper') {
+      this.tryDefuseFireSapper(enemy);
+    }
     if (
       enemy.isBoss &&
       enemy.hp > 0 &&
@@ -12875,6 +13208,76 @@ export class GameEngine {
     }
   }
 
+  private tryDefuseFireSapper(enemy: EnemyInstance): boolean {
+    if (
+      enemy.kind !== 'fire_sapper' ||
+      this.sapperDefusedUids.has(enemy.uid) ||
+      this.sapperDetonatedUids.has(enemy.uid)
+    ) {
+      return false;
+    }
+    if (enemy.stunTimer > 0 || enemy.statuses.water > 0) {
+      this.sapperDefusedUids.add(enemy.uid);
+      this.grain += 25;
+      this.vfx.addWave(enemy.x, enemy.y, 58, '#63e6ff', 0.34);
+      this.vfx.burst(enemy.x, enemy.y, '#7ce8ff', 10, 90, 3.2);
+      this.vfx.addText(enemy.x, enemy.y - 34, '💧 拆弹成功! +25粮', '#63e6ff', 14);
+      sound.playWater();
+      this.logEvent('combat', '💧 水攻/眩晕成功拆除【潜行火工兵】火药桶，奖赏 +25 粮草！');
+      return true;
+    }
+    return false;
+  }
+
+  private detonateFireSapper(enemy: EnemyInstance): void {
+    if (this.sapperDetonatedUids.has(enemy.uid) || this.sapperDefusedUids.has(enemy.uid)) {
+      return;
+    }
+    if (enemy.stunTimer > 0 || enemy.statuses.water > 0) {
+      this.tryDefuseFireSapper(enemy);
+      return;
+    }
+    this.sapperDetonatedUids.add(enemy.uid);
+    const radius = 115;
+    const bldDmg = Math.max(95, Math.round(enemy.atk * 5.2));
+    const unitDmg = Math.max(45, Math.round(enemy.atk * 2.4));
+    this.vfx.addWave(enemy.x, enemy.y, radius, '#ff6d2e', 0.42);
+    this.vfx.burst(enemy.x, enemy.y, '#ff8c3b', 20, 155, 4.4);
+    this.vfx.addDecal(enemy.x, enemy.y + 6, 42, 'scorch', 8.0);
+    this.vfx.triggerShake(4.8, 0.24);
+    this.vfx.addText(enemy.x, enemy.y - 36, '💥 火桶爆破!', '#ff6d2e', 16);
+    sound.playExplosion();
+
+    for (const b of this.buildings) {
+      if (b.hp > 0 && Math.hypot(b.x - enemy.x, b.y - enemy.y) <= radius) {
+        b.hp -= bldDmg;
+        b.hitFlash = 0.2;
+      }
+    }
+    for (const h of this.heroes) {
+      if (h.hp > 0 && Math.hypot(h.x - enemy.x, h.y - enemy.y) <= radius) {
+        this.damageHero(h, unitDmg, enemy);
+      }
+    }
+    for (const a of this.allies) {
+      if (a.hp > 0 && Math.hypot(a.x - enemy.x, a.y - enemy.y) <= radius) {
+        this.damageAllyUnit(a, unitDmg);
+      }
+    }
+    for (let tr = 0; tr < this.gridRows; tr++) {
+      for (let tc = 0; tc < this.gridCols; tc++) {
+        const t = this.tiles[tr]?.[tc];
+        if (t && t.terrain === 'grass_oil') {
+          const pos = this.cellCenter(tr, tc);
+          if (Math.hypot(pos.x - enemy.x, pos.y - enemy.y) <= radius + 28) {
+            t.burningTimer = Math.max(t.burningTimer, 7.5);
+          }
+        }
+      }
+    }
+    this.logEvent('combat', '💥 【潜行火工兵】引爆火药桶重创我方工事并引燃周围油草！');
+  }
+
   private damageEnemy(
     enemy: EnemyInstance,
     rawDmg: number,
@@ -12882,10 +13285,16 @@ export class GameEngine {
     label?: string,
     color = '#fff',
     sourceHeroUid?: number,
-    elementTag?: 'fire' | 'fireboat' | 'water' | 'lightning' | 'wind' | 'physical'
+    elementTag?: 'fire' | 'fireboat' | 'water' | 'lightning' | 'wind' | 'physical',
+    isMeleeFlank = false
   ): void {
     if (enemy.hp <= 0) return;
     let dmg = rawDmg;
+
+    // Stratagem: `boss_hunter_bounty` (擒贼赏金) -> +25% damage vs Bosses!
+    if (enemy.isBoss && this.hasStratagem('boss_hunter_bounty')) {
+      dmg *= 1.25;
+    }
 
     // Terrain x Weapon elemental combat modifiers
     const eCell = this.worldToCell(enemy.x, enemy.y);
@@ -12910,6 +13319,36 @@ export class GameEngine {
     }
     if (enemy.statuses.charm > 0) {
       dmg *= 1.25;
+    }
+    // Specialist Enemy: `shield_guard` (重盾反箭兵) takes 55% reduced physical/arrow damage
+    // unless armorBreak > 0, elemental hit (fire/water/lightning/wind), or behind/melee flank!
+    if (enemy.kind === 'shield_guard' && !ignoreArmor && enemy.statuses.armorBreak <= 0) {
+      const isElementalHit =
+        elementTag === 'fire' ||
+        elementTag === 'fireboat' ||
+        elementTag === 'water' ||
+        elementTag === 'lightning' ||
+        elementTag === 'wind';
+      let flankBypass = isMeleeFlank;
+      if (!flankBypass) {
+        const effHeroUid = sourceHeroUid ?? this.activeHeroSourceUid;
+        if (effHeroUid !== undefined) {
+          const srcH = this.heroes.find((x) => x.uid === effHeroUid);
+          if (srcH) {
+            const eFacing = (enemy as EnemyInstance & { facing?: 1 | -1 }).facing ?? -1;
+            const behindEnemy = (srcH.x - enemy.x) * eFacing < -10;
+            if (!RANGED_HERO_IDS.has(srcH.defId) || behindEnemy) {
+              flankBypass = true;
+            }
+          }
+        }
+      }
+      if (!isElementalHit && !flankBypass) {
+        dmg *= 0.45;
+        if (!label && color === '#fff') {
+          color = '#cbd5e1';
+        }
+      }
     }
     // Stage Strategy Shield Counterplay: physical resisted by enemy shield, elemental/armorBreak shatters it!
     if (enemy.shieldTimer && enemy.shieldTimer > 0 && !ignoreArmor) {
@@ -12992,6 +13431,14 @@ export class GameEngine {
     if (this.focusEnemyUid === enemy.uid) {
       this.focusEnemyUid = null;
       this.focusTimer = 0;
+    }
+    // Specialist Enemy: `fire_sapper` dies next to a building -> detonate unless stunned/water-doused!
+    if (enemy.kind === 'fire_sapper') {
+      if (enemy.stunTimer > 0 || enemy.statuses.water > 0 || this.sapperDefusedUids.has(enemy.uid)) {
+        this.tryDefuseFireSapper(enemy);
+      } else if (this.buildings.some((b) => b.hp > 0 && Math.hypot(b.x - enemy.x, b.y - enemy.y) <= 95)) {
+        this.detonateFireSapper(enemy);
+      }
     }
     let wasBossLocked = false;
     if (enemy.isBoss) {
@@ -14185,7 +14632,24 @@ export class GameEngine {
     if (!this.isRts2DMap() || this.outcome !== 'playing') return;
 
     // 0. Advance Development Mode Grand-Strategy Clock, Phases (210s / 420s) & 10:00 (600s) Victory Unlock!
-    this.devMatchElapsedSec += dt;
+    // v4.0 Overwhelming Advantage Acceleration: advances 2.0x ONLY when player holds >=75% outposts AND >=2 Sovereign breaches!
+    let earlyOutpostCount = 0;
+    for (const op of this.outposts) {
+      if (op.owner === 'player') earlyOutpostCount++;
+    }
+    const clockRate = computeDevClockRate(
+      earlyOutpostCount,
+      this.outposts.length,
+      this.enemySovereignBreachCount
+    );
+    if (clockRate > 1 && !this.devOverwhelmingAccelAnnounced && this.devMatchElapsedSec < MIN_DEV_VICTORY_SEC) {
+      this.devOverwhelmingAccelAnnounced = true;
+      const accelMsg = '⚡ 胜局已定！占领 ≥75% 要隘且两破敌主公御阵，霸业大限倒计时加速 2.0x！';
+      this.vfx.showBanner('⚡ 霸业压制 · 2.0x 加速', accelMsg, '#ffd166', 3.0);
+      this.showToast(accelMsg, 3.6);
+      this.logEvent('dev', accelMsg);
+    }
+    this.devMatchElapsedSec += dt * clockRate;
     const phase = getDevPhaseInfo(this.devMatchElapsedSec);
     if (phase.phaseIndex > this.devPhaseIndex) {
       this.devPhaseIndex = phase.phaseIndex;
@@ -14920,6 +15384,9 @@ export class GameEngine {
       archer: { name: '连弩弓手', isBoss: false, hp: 135, atk: 16, speed: 31, range: 230, interval: 1.4, grain: 16, iron: 7, fortDmg: 70 },
       cavalry: { name: '虎豹轻骑', isBoss: false, hp: 268, atk: 28, speed: 66, range: 40, interval: 0.92, grain: 22, iron: 9, fortDmg: 115 },
       ram: { name: '重装冲车', isBoss: false, hp: 680, atk: 48, speed: 21, range: 44, interval: 1.45, grain: 35, iron: 16, fortDmg: 195 },
+      banner_bearer: { name: '战旗号令兵', isBoss: false, hp: 235, atk: 14, speed: 33, range: 38, interval: 1.25, grain: 24, iron: 10, fortDmg: 85 },
+      shield_guard: { name: '重盾反箭兵', isBoss: false, hp: 360, atk: 24, speed: 27, range: 38, interval: 1.18, grain: 26, iron: 12, fortDmg: 105 },
+      fire_sapper: { name: '潜行火工兵', isBoss: false, hp: 145, atk: 20, speed: 58, range: 40, interval: 0.95, grain: 22, iron: 8, fortDmg: 150 },
       boss_huaxiong: { name: '猛将华雄', isBoss: true, hp: 1600, atk: 52, speed: 26, range: 48, interval: 1.1, grain: 120, iron: 55, fortDmg: 340 },
       boss_xiahoudun: { name: '独眼夏侯惇', isBoss: true, hp: 2050, atk: 58, speed: 28, range: 52, interval: 1.08, grain: 140, iron: 65, fortDmg: 380 },
       boss_caoren: { name: '八门曹仁', isBoss: true, hp: 2650, atk: 62, speed: 24, range: 52, interval: 1.12, grain: 160, iron: 80, fortDmg: 430 },
@@ -15267,6 +15734,18 @@ export class GameEngine {
     if (this.commanderCooldowns.reinforce > 0) {
       this.commanderCooldowns.reinforce = Math.max(0, this.commanderCooldowns.reinforce - dt);
     }
+    if (this.lastPlacedUndo) {
+      this.lastPlacedUndo.remainingSec = Math.max(0, this.lastPlacedUndo.remainingSec - dt);
+      if (this.lastPlacedUndo.remainingSec <= 0) {
+        this.lastPlacedUndo = null;
+      } else if (
+        this.lastPlacedUndo.kind === 'building'
+          ? !this.buildings.some((b) => b.uid === this.lastPlacedUndo!.uid && b.hp > 0)
+          : !this.heroes.some((h) => h.uid === this.lastPlacedUndo!.uid && h.hp > 0)
+      ) {
+        this.lastPlacedUndo = null;
+      }
+    }
     for (const key in this.raidCooldowns) {
       const rk = key as RaidUnitId;
       const v = this.raidCooldowns[rk] ?? 0;
@@ -15377,14 +15856,14 @@ export class GameEngine {
     this.updateFogOfWar(dt);
     this.updateProjectiles(dt);
 
-    // Cleanup dead entities (and prune dead allies from selectedAllyUids)
-    this.enemies = this.enemies.filter((e) => e.hp > 0);
+    // Zero-GC in-place cleanup of dead entities (and prune dead allies from selectedAllyUids)
+    this.compactDeadInPlace(this.enemies);
     if (this.selectedAllyUids.size > 0) {
       for (const a of this.allies) {
         if (a.hp <= 0) this.selectedAllyUids.delete(a.uid);
       }
     }
-    this.allies = this.allies.filter((a) => a.hp > 0);
+    this.compactDeadInPlace(this.allies);
     this.checkEliminationDefeat();
     const bossActive = this.enemies.some((e) => e.isBoss);
     const sovereignDanger = Boolean(
@@ -15586,6 +16065,18 @@ export class GameEngine {
     }
   }
 
+  private compactDeadInPlace<T extends { hp: number }>(arr: T[]): void {
+    let write = 0;
+    for (let read = 0; read < arr.length; read++) {
+      const item = arr[read];
+      if (item.hp > 0) {
+        if (write !== read) arr[write] = item;
+        write++;
+      }
+    }
+    arr.length = write;
+  }
+
   private openStratagemPicker(): void {
     const avail = STRATAGEM_POOL.filter((s) => !this.pickedStratagems.has(s.id));
     const pool = avail.length >= 3 ? [...avail] : [...STRATAGEM_POOL];
@@ -15594,8 +16085,45 @@ export class GameEngine {
       [pool[i], pool[j]] = [pool[j], pool[i]];
     }
     this.stratagemChoices = pool.slice(0, 3);
+    this.stratagemRerollUsedThisWave = false;
     this.awaitingStratagem = true;
     this.onModalStateChange?.();
+  }
+
+  canRerollStratagems(): boolean {
+    return (
+      this.awaitingStratagem &&
+      !this.stratagemRerollUsedThisWave &&
+      STRATAGEM_POOL.length > this.stratagemChoices.length
+    );
+  }
+
+  rerollStratagems(): boolean {
+    if (!this.canRerollStratagems()) return false;
+    const shownIds = new Set(this.stratagemChoices.map((s) => s.id));
+    const freshUnpicked = STRATAGEM_POOL.filter(
+      (s) => !this.pickedStratagems.has(s.id) && !shownIds.has(s.id)
+    );
+    const pool =
+      freshUnpicked.length >= 3
+        ? [...freshUnpicked]
+        : STRATAGEM_POOL.filter((s) => !shownIds.has(s.id));
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    if (pool.length < 3) {
+      for (const s of STRATAGEM_POOL) {
+        if (!pool.some((x) => x.id === s.id)) pool.push(s);
+        if (pool.length >= 3) break;
+      }
+    }
+    this.stratagemChoices = pool.slice(0, 3);
+    this.stratagemRerollUsedThisWave = true;
+    sound.playClick();
+    this.showToast('🎲 已使用本波免费重抽，换取 3 项全新奇谋！', 2.2);
+    this.onModalStateChange?.();
+    return true;
   }
 
   private updateTiles(dt: number): void {
@@ -15969,9 +16497,21 @@ export class GameEngine {
     const barracksStratSpd = this.hasStratagem('double_barracks') ? 1.4 : 1;
     const techAtkMult = this.techLevel === 3 ? 1.15 : 1;
 
+    if (this.barricadeBlastCooldowns.size > 0) {
+      for (const [bUid, rem] of this.barricadeBlastCooldowns.entries()) {
+        const next = rem - dt;
+        if (next <= 0) this.barricadeBlastCooldowns.delete(bUid);
+        else this.barricadeBlastCooldowns.set(bUid, next);
+      }
+    }
+
     for (let i = this.buildings.length - 1; i >= 0; i--) {
       const b = this.buildings[i];
       if (b.hp <= 0) {
+        if (b.defId === 'barricade' && this.hasStratagem('barricade_thorns_blast')) {
+          this.triggerBarricadeThornsBlast(b, true);
+        }
+        this.barricadeBlastCooldowns.delete(b.uid);
         this.releaseBuildingArtisan(b);
         const tile = this.tiles[b.row]?.[b.col];
         if (tile) {
@@ -16140,11 +16680,26 @@ export class GameEngine {
           const shots = spec.shots ?? 1;
           const isLv4Lightning = b.level >= 4;
           const isLv3Fire = b.level === 3 && (count % 2 === 0 || shots >= 3);
+          const windInfused = this.hasStratagem('arrow_wind_infuse') && count % 2 === 0;
 
           for (let s = 0; s < shots; s++) {
             const spread = shots === 1 ? 0 : (s - (shots - 1) / 2) * 0.07;
             const ang = Math.atan2(aimY - b.y, aimX - b.x) + spread;
             const fireThis = isLv3Fire && (s === Math.floor(shots / 2) || count % 2 === 0);
+            const primaryStatus: StatusEffect | undefined = isLv4Lightning
+              ? 'lightning'
+              : fireThis
+              ? 'fire'
+              : windInfused
+              ? 'wind'
+              : undefined;
+            const secondaryStatus: StatusEffect | undefined = isLv4Lightning
+              ? windInfused
+                ? 'wind'
+                : 'armorBreak'
+              : fireThis && windInfused
+              ? 'wind'
+              : undefined;
             this.spawnProjectile({
               uid: this.nextUid++,
               fromEnemy: false,
@@ -16157,11 +16712,11 @@ export class GameEngine {
               dmg,
               splashRadius: 0,
               pierce: isLv4Lightning || fireThis ? 2 : 1,
-              applyStatus: isLv4Lightning ? 'lightning' : fireThis ? 'fire' : undefined,
-              extraStatus: isLv4Lightning ? 'armorBreak' : undefined,
+              applyStatus: primaryStatus,
+              extraStatus: secondaryStatus,
               siegeMult: isLv4Lightning ? 1.25 : 1,
               life: 1.5,
-              color: isLv4Lightning ? '#7ce8ff' : fireThis ? '#ff7034' : '#f2d388'
+              color: isLv4Lightning ? '#7ce8ff' : fireThis ? '#ff7034' : windInfused ? '#6be5c2' : '#f2d388'
             });
           }
           b.attackAnim = 0.35;
@@ -17239,7 +17794,7 @@ export class GameEngine {
           ? status
           : 'physical';
       const finalAmt = dmg * mult;
-      this.damageEnemy(enemy, finalAmt, false, critLabel, critLabel ? '#ff595e' : '#fff', h.uid, elemTag);
+      this.damageEnemy(enemy, finalAmt, false, critLabel, critLabel ? '#ff595e' : '#fff', h.uid, elemTag, true);
       if (status) this.applyStatus(enemy, status, 5.5);
       // Taiping Scroll special: 24% bonus wind/lightning strike!
       if (h.gearSpecials?.includes('taiping_proc') && enemy.hp > 0 && Math.random() < 0.24) {
@@ -18088,7 +18643,10 @@ export class GameEngine {
                   sub.uid === target.uid ? hitDmg : Math.round(hitDmg * 0.72),
                   ignoreArmor,
                   sub.uid === target.uid ? '玄甲顺劈!' : undefined,
-                  '#ffd166'
+                  '#ffd166',
+                  undefined,
+                  'physical',
+                  true
                 );
                 if (sub.uid === target.uid) {
                   sub.statuses.armorBreak = Math.max(sub.statuses.armorBreak, 3.0);
@@ -18096,7 +18654,7 @@ export class GameEngine {
               }
             }
           } else {
-            this.damageEnemy(target, hitDmg, ignoreArmor);
+            this.damageEnemy(target, hitDmg, ignoreArmor, undefined, '#fff', undefined, 'physical', true);
             if (a.armorPierce && a.armorPierce >= 0.2) {
               target.statuses.armorBreak = Math.max(target.statuses.armorBreak, 2.2);
             }
@@ -18636,9 +19194,43 @@ export class GameEngine {
     }
   }
 
+  private triggerBarricadeThornsBlast(b: BuildingInstance, onBreak: boolean): void {
+    const radius = 135;
+    const dmg = 75 + b.level * 22;
+    this.vfx.addWave(b.x, b.y, radius, '#ff9f43', 0.4);
+    this.vfx.burst(b.x, b.y, '#ffbe76', 14, 130, 3.8);
+    this.vfx.triggerShake(3.0, 0.16);
+    this.vfx.addText(b.x, b.y - 30, onBreak ? '💥 铁蒺破阵爆!' : '⚡ 铁蒺反爆!', '#ff9f43', 14);
+    sound.playExplosion();
+    for (const e of this.enemies) {
+      if (e.hp > 0 && Math.hypot(e.x - b.x, e.y - b.y) <= radius) {
+        e.stunTimer = Math.max(e.stunTimer, 1.1);
+        if (e.kind === 'fire_sapper') {
+          this.tryDefuseFireSapper(e);
+        }
+        this.tryInterruptChargingBoss(e, '铁蒺破招');
+        this.damageEnemy(e, dmg, true, undefined, '#ff9f43', undefined, 'physical', true);
+      }
+    }
+  }
+
   private updateEnemies(dt: number): void {
     const shuiyanActive = this.isComboPassiveActive('shuiyan');
     const blockLoad = new Map<number, number>();
+
+    // Collect live non-stunned Banner Bearers (`战旗号令兵`, 170px speed +18% & atk +20% aura) with zero per-frame allocation
+    this.activeBannerBearers.length = 0;
+    this.bannerAuraPulseAccum += dt;
+    const emitBannerPulse = this.bannerAuraPulseAccum >= 0.9;
+    if (emitBannerPulse) this.bannerAuraPulseAccum = 0;
+    for (const cand of this.enemies) {
+      if (cand.hp > 0 && cand.kind === 'banner_bearer' && cand.stunTimer <= 0) {
+        this.activeBannerBearers.push({ x: cand.x, y: cand.y, uid: cand.uid });
+        if (emitBannerPulse) {
+          this.vfx.addWave(cand.x, cand.y, 170, 'rgba(255, 209, 102, 0.45)', 0.42);
+        }
+      }
+    }
 
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
@@ -18651,6 +19243,19 @@ export class GameEngine {
       }
       if (e.stunTimer > 0) e.stunTimer = Math.max(0, e.stunTimer - dt);
       if (e.attackAnim && e.attackAnim > 0) e.attackAnim = Math.max(0, e.attackAnim - dt);
+
+      // Banner Bearer aura check (170px radius -> +18% speed & +20% atk)
+      let bannerBuffed = false;
+      for (let bi = 0; bi < this.activeBannerBearers.length; bi++) {
+        const bb = this.activeBannerBearers[bi];
+        if (bb.uid !== e.uid && Math.hypot(e.x - bb.x, e.y - bb.y) <= 170) {
+          bannerBuffed = true;
+          break;
+        }
+      }
+      (e as EnemyInstance & { bannerBuffed?: boolean }).bannerBuffed = bannerBuffed;
+      const bannerAtkMult = bannerBuffed ? 1.2 : 1.0;
+      const bannerSpeedMult = bannerBuffed ? 1.18 : 1.0;
 
       // Status decay & fire DoT
       for (const key of Object.keys(e.statuses) as Array<keyof typeof e.statuses>) {
@@ -18679,6 +19284,9 @@ export class GameEngine {
       if (inWater && e.statuses.water < 0.85) {
         this.applyStatus(e, 'water', 2.5);
       }
+      if (e.kind === 'fire_sapper' && (e.stunTimer > 0 || e.statuses.water > 0)) {
+        this.tryDefuseFireSapper(e);
+      }
 
       // Boss Telegraphed Signature Skill Charge & Tactical Counter-Interrupt!
       if (e.isBoss) {
@@ -18695,7 +19303,7 @@ export class GameEngine {
         } else if (e.stunTimer <= 0) {
           e.bossSkillTimer -= dt;
           if (e.bossSkillTimer <= 0) {
-            const spec = this.getBossChargeSkillSpec(e.kind);
+            const spec = getBossChargeSkillSpec(e.kind);
             e.bossChargeTimer = spec.chargeSec;
             e.bossChargeMax = spec.chargeSec;
             e.bossChargeSkillName = spec.name;
@@ -18906,7 +19514,7 @@ export class GameEngine {
               y: rts2d ? e.y - 8 + Math.sin(aimAng) * 10 : e.y - 8,
               vx: rts2d ? Math.cos(aimAng) * 420 : -420,
               vy: rts2d ? Math.sin(aimAng) * 420 : 0,
-              dmg: Math.max(1, Math.round(e.atk * charmAtkMult)),
+              dmg: Math.max(1, Math.round(e.atk * charmAtkMult * bannerAtkMult)),
               splashRadius: 0,
               pierce: 1,
               siegeMult: 1,
@@ -18914,7 +19522,7 @@ export class GameEngine {
               color: e.anchoredAtShore ? '#ffb347' : '#ff7070'
             });
           } else {
-            this.applyEnemyMeleeHit(e, target, eTerrain);
+            this.applyEnemyMeleeHit(e, target, eTerrain, bannerAtkMult);
           }
         }
       } else if (canHitPlayerSov && this.playerSovereign) {
@@ -18928,7 +19536,7 @@ export class GameEngine {
           const charmAtkMult = e.statuses.charm > 0 ? 0.4 : 1;
           this.damageSovereign(
             this.playerSovereign,
-            Math.max(1, Math.round(e.atk * charmAtkMult)),
+            Math.max(1, Math.round(e.atk * charmAtkMult * bannerAtkMult)),
             e.x
           );
         }
@@ -18939,8 +19547,8 @@ export class GameEngine {
           eFace.facing = -1;
           continue;
         }
-        // March with real Terrain x Unit speed modifiers + Stage Strategy Flank & Charge
-        let speedMult = 1;
+        // March with real Terrain x Unit speed modifiers + Stage Strategy Flank & Charge + Banner Bearer aura
+        let speedMult = bannerSpeedMult;
         if (this.siegeGuqinSlowTimer > 0) speedMult *= 0.45;
         if (e.chargeBuffTimer && e.chargeBuffTimer > 0) speedMult *= 1.28;
         if (e.statuses.water > 0) speedMult *= shuiyanActive ? 0.55 : 0.72;
@@ -19118,30 +19726,34 @@ export class GameEngine {
               arriveDist = 16;
             }
           } else {
-            // Short 170px combat aggro toward nearby player troops/heroes/buildings in 2D space
+            // Short 170px combat aggro toward nearby player troops/heroes/buildings (prioritizes wounded heroes <= 40% HP!)
             let aggro: { x: number; y: number } | null = null;
-            let bestAggroD = 170;
+            let bestAggroScore = 170;
             for (const h of this.heroes) {
               if (h.hp <= 0) continue;
               const d = Math.hypot(h.x - e.x, h.y - e.y);
-              if (d < bestAggroD) {
-                bestAggroD = d;
-                aggro = h;
+              if (d <= 190) {
+                const woundedBonus = h.hp / Math.max(1, h.maxHp) <= AI_WOUNDED_HERO_HP_RATIO ? -115 : 0;
+                const sc = d + woundedBonus;
+                if (sc < bestAggroScore) {
+                  bestAggroScore = sc;
+                  aggro = h;
+                }
               }
             }
             for (const a of this.allies) {
               if (a.hp <= 0) continue;
               const d = Math.hypot(a.x - e.x, a.y - e.y);
-              if (d < bestAggroD) {
-                bestAggroD = d;
+              if (d < bestAggroScore) {
+                bestAggroScore = d;
                 aggro = a;
               }
             }
             for (const b of this.buildings) {
               if (b.hp <= 0) continue;
               const d = Math.hypot(b.x - e.x, b.y - e.y);
-              if (d < bestAggroD) {
-                bestAggroD = d;
+              if (d < bestAggroScore) {
+                bestAggroScore = d;
                 aggro = b;
               }
             }
@@ -19276,6 +19888,7 @@ export class GameEngine {
 
     let bestHero: HeroInstance | null = null;
     let bestHeroDist = meleeReach;
+    let bestHeroScore = Infinity;
     for (const h of this.heroes) {
       if (h.hp <= 0 || !hasSlot('hero', h)) continue;
       if (!rts2d && h.row !== e.row) continue;
@@ -19283,9 +19896,14 @@ export class GameEngine {
       const hTile = rts2d ? this.tiles[h.row]?.[h.col] : this.tiles[h.homeRow]?.[h.homeCol];
       if (!isRangedEnemy && hTile?.terrain === 'mountain') continue;
       const dist = rts2d ? Math.hypot(e.x - h.x, e.y - h.y) : e.x - h.x;
-      if ((rts2d || dist >= -24) && dist <= bestHeroDist) {
-        bestHeroDist = dist;
-        bestHero = h;
+      if ((rts2d || dist >= -24) && dist <= meleeReach) {
+        const woundedBias = h.hp / Math.max(1, h.maxHp) <= AI_WOUNDED_HERO_HP_RATIO ? -140 : 0;
+        const sc = dist + woundedBias;
+        if (sc < bestHeroScore) {
+          bestHeroScore = sc;
+          bestHeroDist = dist;
+          bestHero = h;
+        }
       }
     }
 
@@ -19321,8 +19939,8 @@ export class GameEngine {
       | { kind: 'ally'; unit: AllyUnit }
       | null = null;
     let chosenDist = Infinity;
-    if (bestHero && bestHeroDist < chosenDist) {
-      chosenDist = bestHeroDist;
+    if (bestHero && bestHeroScore < chosenDist) {
+      chosenDist = bestHeroScore;
       chosen = { kind: 'hero', unit: bestHero };
     }
     if (bestAlly && bestAllyDist < chosenDist) {
@@ -19332,6 +19950,8 @@ export class GameEngine {
     if (bestBld && bestBldDist < chosenDist) {
       chosen = { kind: 'building', unit: bestBld };
     }
+    // Keep hero dist referenced cleanly for type checkers
+    void bestHeroDist;
     if (chosen && !isRangedEnemy) {
       blockLoad.set(chosen.unit.uid, (blockLoad.get(chosen.unit.uid) ?? 0) + 1);
     }
@@ -19341,8 +19961,18 @@ export class GameEngine {
   private applyEnemyMeleeHit(
     e: EnemyInstance,
     target: { kind: 'hero'; unit: HeroInstance } | { kind: 'building'; unit: BuildingInstance } | { kind: 'ally'; unit: AllyUnit },
-    eTerrain: string = 'plain'
+    eTerrain: string = 'plain',
+    bannerAtkMult = 1.0
   ): void {
+    // Specialist Enemy: `fire_sapper` slamming into a Barricade/building detonates unless stunned/water-doused!
+    if (e.kind === 'fire_sapper' && target.kind === 'building') {
+      if (e.stunTimer <= 0 && e.statuses.water <= 0 && !this.sapperDefusedUids.has(e.uid)) {
+        this.detonateFireSapper(e);
+        e.hp = 0;
+        return;
+      }
+    }
+
     // Tactical Cavalry Charge Interception Counterplay:
     // Charging enemy cavalry slamming into a Barricade or Guarding Hero is dismounted, stunned & armor-broken!
     if (
@@ -19377,7 +20007,7 @@ export class GameEngine {
           ? 1.2
           : 1
         : 1;
-    const raw = (e.kind === 'ram' && target.kind === 'building' ? e.atk * 1.65 : e.atk) * cavTerrainMult;
+    const raw = (e.kind === 'ram' && target.kind === 'building' ? e.atk * 1.65 : e.atk) * cavTerrainMult * bannerAtkMult;
     const dmg = Math.max(1, Math.round(raw * charmMult));
     if (target.kind === 'hero') {
       this.damageHero(target.unit, dmg, e);
@@ -19390,6 +20020,15 @@ export class GameEngine {
         const bSpec = getBuildingTierSpec('barricade', target.unit.level);
         const reflect = Math.max(1, Math.round(dmg * (bSpec.reflectPct ?? 0.15)));
         this.damageEnemy(e, reflect, true);
+        // Stratagem: `barricade_thorns_blast` (铁蒺爆雷) emits AoE shockwave + stun every 6s under attack!
+        if (
+          this.hasStratagem('barricade_thorns_blast') &&
+          target.unit.hp > 0 &&
+          (this.barricadeBlastCooldowns.get(target.unit.uid) ?? 0) <= 0
+        ) {
+          this.barricadeBlastCooldowns.set(target.unit.uid, 6.0);
+          this.triggerBarricadeThornsBlast(target.unit, false);
+        }
       }
     }
   }
@@ -19874,6 +20513,8 @@ export class GameEngine {
               }
             }
           } else {
+            const eFacing = (e as EnemyInstance & { facing?: 1 | -1 }).facing ?? -1;
+            const hitFromBehind = p.vx * eFacing > 0;
             this.damageEnemy(
               e,
               p.dmg,
@@ -19881,7 +20522,8 @@ export class GameEngine {
               hitLabel,
               hitLabel ? p.color : '#fff',
               p.sourceHeroUid,
-              projElem
+              projElem,
+              hitFromBehind
             );
             if (p.applyStatus) this.applyStatus(e, p.applyStatus, p.applyStatus === 'charm' ? 2.6 : 5.5);
             if (p.extraStatus) this.applyStatus(e, p.extraStatus, p.extraStatus === 'charm' ? 1.8 : 5.5);

@@ -59,6 +59,9 @@ export type EnemyKind =
   | 'archer'
   | 'cavalry'
   | 'ram'
+  | 'banner_bearer'
+  | 'shield_guard'
+  | 'fire_sapper'
   | 'enemy_sky_kite'
   | 'boss_huaxiong'
   | 'boss_xiahoudun'
@@ -174,9 +177,20 @@ export type CampaignId =
   | 'bowang'
   | 'changban'
   | 'chibi'
+  | 'guandu'
+  | 'yiling'
   | 'sandbox'
   | 'endless'
   | 'trial';
+
+export interface UndoBuildInfo {
+  kind: 'building' | 'hero';
+  uid: number;
+  label: string;
+  grainRefund: number;
+  ironRefund: number;
+  remainingSec: number;
+}
 
 export type CampaignVictoryRule =
   | 'slay_boss'

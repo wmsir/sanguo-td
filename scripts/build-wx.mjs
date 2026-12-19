@@ -14,6 +14,9 @@ const publicAssetsDir = path.join(rootDir, 'public', 'assets');
 const MAX_MAIN_PKG_BYTES = 4 * 1024 * 1024; // 4.0 MB WeChat MiniGame main-package hard limit
 const SAFE_MAIN_PKG_BYTES = Math.round(3.2 * 1024 * 1024); // 3.2 MB recommended safety margin
 const MAX_TOTAL_PKG_BYTES = 30 * 1024 * 1024; // 30.0 MB WeChat MiniGame total-package hard limit
+const SHARE_COVER_WIDTH = 500;
+const SHARE_COVER_HEIGHT = 400;
+const MAX_SHARE_COVER_BYTES = 45 * 1024; // 45 KB target ceiling for fast WeChat share card loading
 
 /**
  * Core 5-lane defense main-package asset whitelist (mirrors CORE_WX_ASSET_KEYS in src/render/assets.ts).
@@ -211,6 +214,122 @@ async function buildSubpackages() {
   };
 }
 
+async function generateShareCover() {
+  const srcBg = path.join(publicAssetsDir, 'map', 'yangtze_river.jpg');
+  const dstCover = path.join(outDir, 'assets', 'share_cover.jpg');
+  if (!fs.existsSync(srcBg)) {
+    throw new Error(`[build:wx] Missing share cover backdrop: ${srcBg}`);
+  }
+  fs.mkdirSync(path.dirname(dstCover), { recursive: true });
+
+  const overlaySvg = Buffer.from(
+    `<svg width="${SHARE_COVER_WIDTH}" height="${SHARE_COVER_HEIGHT}" viewBox="0 0 ${SHARE_COVER_WIDTH} ${SHARE_COVER_HEIGHT}" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="lacquerVignette" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#140908" stop-opacity="0.88"/>
+      <stop offset="28%" stop-color="#1c0d0b" stop-opacity="0.34"/>
+      <stop offset="58%" stop-color="#1a0b09" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#0d0504" stop-opacity="0.94"/>
+    </linearGradient>
+    <linearGradient id="goldInk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff4c4"/>
+      <stop offset="52%" stop-color="#f2c45a"/>
+      <stop offset="100%" stop-color="#c28326"/>
+    </linearGradient>
+    <linearGradient id="pillBg" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#5c1612" stop-opacity="0.92"/>
+      <stop offset="50%" stop-color="#7f1d1d" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#5c1612" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="goldRule" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#c89b3c" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#f5d073" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#c89b3c" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="${SHARE_COVER_WIDTH}" height="${SHARE_COVER_HEIGHT}" fill="url(#lacquerVignette)"/>
+
+  <!-- Antique double lacquer-gold frame -->
+  <rect x="12" y="12" width="476" height="376" rx="10" fill="none" stroke="#d4a656" stroke-opacity="0.72" stroke-width="2"/>
+  <rect x="18" y="18" width="464" height="364" rx="7" fill="none" stroke="#f6d88b" stroke-opacity="0.28" stroke-width="1"/>
+
+  <!-- Top-left crimson wax seal -->
+  <rect x="28" y="28" width="54" height="28" rx="5" fill="#8b1d18" stroke="#f0c869" stroke-width="1.4"/>
+  <text x="55" y="47" text-anchor="middle" font-family="Microsoft YaHei, KaiTi, SimHei, sans-serif" font-size="14" font-weight="700" fill="#fff2cc">三国</text>
+
+  <!-- Top-right 5-lane elemental badge -->
+  <rect x="352" y="28" width="120" height="28" rx="14" fill="#180b09" fill-opacity="0.76" stroke="#d4a656" stroke-opacity="0.65" stroke-width="1"/>
+  <text x="412" y="47" text-anchor="middle" font-family="Microsoft YaHei, SimHei, sans-serif" font-size="12.5" font-weight="600" fill="#f7dca0">五路阵防 · 策略</text>
+
+  <!-- Center-bottom calligraphic title composition -->
+  <rect x="36" y="220" width="428" height="2" fill="url(#goldRule)"/>
+
+  <text x="250" y="274" text-anchor="middle" font-family="STKaiti, KaiTi, Microsoft YaHei, SimHei, serif" font-size="40" font-weight="900" fill="#120605" stroke="#120605" stroke-width="7" stroke-linejoin="round" letter-spacing="2">烽火三国：阵防奇谋</text>
+  <text x="250" y="274" text-anchor="middle" font-family="STKaiti, KaiTi, Microsoft YaHei, SimHei, serif" font-size="40" font-weight="900" fill="url(#goldInk)" letter-spacing="2">烽火三国：阵防奇谋</text>
+
+  <!-- Subtitle pill completing full banner tagline -->
+  <rect x="96" y="298" width="308" height="38" rx="19" fill="url(#pillBg)" stroke="#f0c869" stroke-width="1.4"/>
+  <text x="250" y="323" text-anchor="middle" font-family="Microsoft YaHei, KaiTi, SimHei, sans-serif" font-size="19" font-weight="700" fill="#fff3d1" letter-spacing="3">· 五行合体破千军 ·</text>
+
+  <text x="250" y="365" text-anchor="middle" font-family="Microsoft YaHei, SimHei, sans-serif" font-size="12.5" fill="#e6cfa0" fill-opacity="0.92" letter-spacing="1.5">十二名将 · 风火水雷连携 · 竖屏即开即战</text>
+</svg>`,
+    'utf8'
+  );
+
+  const composed = sharp(srcBg)
+    .resize({
+      width: SHARE_COVER_WIDTH,
+      height: SHARE_COVER_HEIGHT,
+      fit: 'cover',
+      position: 'centre'
+    })
+    .modulate({ saturation: 1.08, brightness: 0.92 })
+    .composite([{ input: overlaySvg, top: 0, left: 0 }]);
+
+  let finalBuf = null;
+  let usedQuality = 78;
+  for (const q of [78, 72, 66, 60, 54]) {
+    const candidate = await composed
+      .clone()
+      .jpeg({ quality: q, mozjpeg: true, progressive: true })
+      .toBuffer();
+    finalBuf = candidate;
+    usedQuality = q;
+    if (candidate.length < MAX_SHARE_COVER_BYTES) break;
+  }
+
+  fs.writeFileSync(dstCover, finalBuf);
+  const meta = await sharp(finalBuf).metadata();
+  if (meta.width !== SHARE_COVER_WIDTH || meta.height !== SHARE_COVER_HEIGHT) {
+    throw new Error(
+      `[build:wx] share_cover.jpg dimensions ${meta.width}x${meta.height} !== ${SHARE_COVER_WIDTH}x${SHARE_COVER_HEIGHT}`
+    );
+  }
+  if (finalBuf.length >= MAX_SHARE_COVER_BYTES) {
+    throw new Error(
+      `[build:wx] share_cover.jpg size ${formatBytes(finalBuf.length)} exceeds 45 KB target limit!`
+    );
+  }
+  return {
+    width: meta.width,
+    height: meta.height,
+    bytes: finalBuf.length,
+    quality: usedQuality
+  };
+}
+
+function copyOpenDataContext() {
+  const srcFile = path.join(wxTemplateDir, 'openDataContext', 'index.js');
+  const dstFile = path.join(outDir, 'openDataContext', 'index.js');
+  if (!fs.existsSync(srcFile)) {
+    return { copied: false, bytes: 0 };
+  }
+  fs.mkdirSync(path.dirname(dstFile), { recursive: true });
+  fs.copyFileSync(srcFile, dstFile);
+  return { copied: true, bytes: fs.statSync(dstFile).size };
+}
+
 function auditBundleResiduals() {
   const jsFiles = [
     path.join(outDir, 'bundle.js'),
@@ -218,6 +337,10 @@ function auditBundleResiduals() {
     path.join(subpackagesOutDir, 'pkg_voices', 'game.js'),
     path.join(subpackagesOutDir, 'pkg_extra_modes', 'game.js')
   ];
+  const openDataJs = path.join(outDir, 'openDataContext', 'index.js');
+  if (fs.existsSync(openDataJs)) {
+    jsFiles.push(openDataJs);
+  }
   const forbiddenPatterns = [
     { name: 'peerjs', regex: /\bpeerjs\b/i },
     { name: 'document.', regex: /\bdocument\./ },
@@ -258,7 +381,7 @@ async function main() {
     stdio: 'inherit'
   });
 
-  console.log('\n[build:wx] 2/5 Copying WeChat project templates (game.json, project.config.json, game.js)...');
+  console.log('\n[build:wx] 2/5 Copying WeChat project templates (game.json, project.config.json, game.js, openDataContext)...');
   for (const fname of ['game.json', 'project.config.json', 'game.js']) {
     const src = path.join(wxTemplateDir, fname);
     const dst = path.join(outDir, fname);
@@ -267,9 +390,11 @@ async function main() {
     }
     fs.copyFileSync(src, dst);
   }
+  const openDataStats = copyOpenDataContext();
 
-  console.log(`[build:wx] 3/5 Optimizing & copying ${CORE_WX_ASSETS.length} core 5-lane assets into dist-wx/assets/...`);
+  console.log(`[build:wx] 3/5 Optimizing & copying ${CORE_WX_ASSETS.length} core 5-lane assets + 5:4 share cover into dist-wx/assets/...`);
   const assetStats = await optimizeAndCopyCoreAssets();
+  const shareCoverStats = await generateShareCover();
 
   console.log('[build:wx] 4/5 Packaging WeChat subpackages (pkg_voices + pkg_extra_modes)...');
   const subStats = await buildSubpackages();
@@ -297,8 +422,14 @@ async function main() {
   const totalBytes = mainBytes + subTotalBytes;
 
   console.log('\n=== WeChat MiniGame (dist-wx/) Build & Size Report ===');
-  console.log(`  JS Bundle (bundle.js + game.js): ${formatBytes(jsBytes)}`);
+  console.log(`  JS Bundle (bundle.js + game.js${openDataStats.copied ? ' + openDataContext' : ''}): ${formatBytes(jsBytes)}`);
+  if (openDataStats.copied) {
+    console.log(`  OpenDataContext (openDataContext/index.js): ${formatBytes(openDataStats.bytes)}`);
+  }
   console.log(`  Config (game.json + project.config.json): ${formatBytes(cfgBytes)}`);
+  console.log(
+    `  Share Cover (assets/share_cover.jpg): ${shareCoverStats.width}x${shareCoverStats.height}, ${formatBytes(shareCoverStats.bytes)} (q=${shareCoverStats.quality}, < 45.0 KB limit)`
+  );
   console.log(
     `  Core Assets (${CORE_WX_ASSETS.length} files): ${formatBytes(assetStats.outTotal)} (compressed from ${formatBytes(assetStats.rawTotal)})`
   );

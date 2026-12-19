@@ -1,4 +1,4 @@
-import { ComboDef } from '../types';
+import { ComboDef, ComboId } from '../types';
 
 export const COMBO_DEFS: ComboDef[] = [
   {
@@ -91,3 +91,87 @@ export const COMBO_DEFS: ComboDef[] = [
     color: '#ff7f45'
   }
 ];
+
+export interface ComboLocaleText {
+  name: string;
+  ultName: string;
+  minorDesc: string;
+  passiveDesc: string;
+  ultDesc: string;
+}
+
+export const COMBO_EN_TEXT: Record<ComboId, ComboLocaleText> = {
+  taoyuan: {
+    name: 'Peach Garden Oath',
+    ultName: 'Peach Garden Breaker',
+    minorDesc: '2 Sworn Brothers deployed: +15% Max HP for the trio',
+    passiveDesc: 'All 3 Sworn Brothers deployed: Share 30% damage taken & +25% Max HP',
+    ultDesc: '3s Invulnerable Shield! Zhang Fei stuns the whole battlefield, Guan Yu sweeps 3 lanes, and Liu Bei heals all & summons 3 elites!'
+  },
+  chibi: {
+    name: 'Fire at Red Cliffs',
+    ultName: 'East Wind Inferno',
+    minorDesc: 'Wind + Fire [Wildfire] damage +50%',
+    passiveDesc: 'Zhuge Liang + Zhou Yu: Wildfire damage +50% and ignited oil-grass duration doubled',
+    ultDesc: 'Gale-force East Wind knocks back and marks all foes with [Wind], followed by 3 blazing fireboats incinerating the battlefield & Enemy Camp!'
+  },
+  shuiyan: {
+    name: 'Flood the Seven Armies',
+    ultName: 'Deluge of Fancheng',
+    minorDesc: '[Wet] slow strengthened; [Electro-Chain] +2 bounces',
+    passiveDesc: 'Guan Yu + Guo Jia: Water slow boosted to 45% and Electro-Chain gains +2 extra bounces',
+    ultDesc: 'Torrential floodwaters knock all enemies back 2 tiles with [Wet], followed by sky lightning detonating full-field Electro-Chain crits!'
+  },
+  longdan: {
+    name: "Dragon's Gall & Wit",
+    ultName: 'Seven-In Seven-Out Gambit',
+    minorDesc: 'Zhao Yun gains +25% Crit & boosted Assault speed',
+    passiveDesc: 'Zhao Yun + Zhuge Liang: Zhao Yun gains +25% Crit & Armor-Break execution; Zhuge Liang gains +25% Rage',
+    ultDesc: 'Eight-Trigram Thunder locks all foes with [Armor Break] while Zhao Yun dashes as 3 silver dragons across 3 lanes into the Enemy Camp!'
+  },
+  weiwu: {
+    name: "Wei Overlord's Scheme",
+    ultName: 'Tiger-Leopard Thunderbolt',
+    minorDesc: 'All buildings & barracks operate +25% faster',
+    passiveDesc: 'Cao Cao + Guo Jia: All Granaries, Foundries, Arrow Towers & Barracks operate +25% faster',
+    ultDesc: 'Heavy Tiger-Leopard Cavalry stampede down all 5 lanes beneath thunderclouds, crushing enemies and slamming the Enemy Camp!'
+  },
+  yingxiong: {
+    name: 'Warlord & Beauty',
+    ultName: 'Peerless Moonlit Dance',
+    minorDesc: 'Lu Bu ATK +30% with 15% Lifesteal; Diao Chan Charm +1s',
+    passiveDesc: 'Lu Bu + Diao Chan: Lu Bu gains +30% ATK & 15% Lifesteal; Diao Chan Charm lasts +1s longer',
+    ultDesc: 'Blossom storm charms all enemies for 2.8s while Lu Bu charges across 3 lanes on Red Hare with blazing halberd strikes!'
+  },
+  wuhu: {
+    name: 'Five Tiger Generals',
+    ultName: "Five Tigers' Wrath",
+    minorDesc: '2 Tiger Generals deployed: Tiger Generals ATK +15%',
+    passiveDesc: '3+ Tiger Generals deployed: Tiger Generals gain +20% ATK, +22% Crit & unlock the Grand Combo!',
+    ultDesc: 'Golden shockwaves, meteor arrow rain, and silver dragon charges sweep all 5 lanes simultaneously, shattering the Enemy Camp!'
+  },
+  jiangdong: {
+    name: 'Heroes of Jiangdong',
+    ultName: 'Blazing Phoenix & Thunder',
+    minorDesc: 'All Fire & Lightning heroes gain +25% Attack Speed',
+    passiveDesc: 'Zhou Yu + Sun Shangxiang: All Fire and Lightning heroes gain +25% Attack Speed',
+    ultDesc: 'Three lanes of blazing fireboats launch alongside ricocheting thunder chakrams, detonating Wildfire and Storm Vortex across the field!'
+  }
+};
+
+export function getComboLocaleText(
+  id: ComboId,
+  locale: 'zh-CN' | 'en-US' = 'zh-CN'
+): ComboLocaleText {
+  if (locale === 'en-US') {
+    return COMBO_EN_TEXT[id];
+  }
+  const def = COMBO_DEFS.find((c) => c.id === id) ?? COMBO_DEFS[0];
+  return {
+    name: def.name,
+    ultName: def.ultName,
+    minorDesc: def.minorDesc,
+    passiveDesc: def.passiveDesc,
+    ultDesc: def.ultDesc
+  };
+}

@@ -5,6 +5,7 @@ import {
   isClientCommand,
   isPeerStateSync
 } from '../engine/pvpProtocol';
+import { getRuntimeConfig } from './runtimeConfig';
 
 export type ConnectionStatus =
   | 'idle'
@@ -26,6 +27,7 @@ export interface ConnectedInfo {
 
 export interface MultiplayerCallbacks {
   onConnected?: (info: ConnectedInfo) => void;
+  onReconnected?: (info: ConnectedInfo) => void;
   onDisconnected?: (reason: string) => void;
   onStatusChange?: (status: ConnectionStatus, message: string) => void;
   onCommand?: (cmd: ClientCommand) => void;
@@ -60,11 +62,39 @@ const PEER_ID_PREFIX = 'sanguotd-v1-';
 /** Unambiguous alphabet (excludes 0/O and 1/I/L for effortless mobile typing) */
 const ROOM_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 
+export const DOMESTIC_STUN_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.miwifi.com:3478' },
+  { urls: 'stun:stun.qq.com:3478' }
+];
+
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  ...DOMESTIC_STUN_SERVERS,
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:global.stun.twilio.com:3478' }
 ];
+
+function mergeIceServers(...groups: Array<RTCIceServer[] | undefined>): RTCIceServer[] {
+  const seen = new Set<string>();
+  const merged: RTCIceServer[] = [];
+
+  for (const group of groups) {
+    if (!group || group.length === 0) continue;
+    for (const server of group) {
+      if (!server || !server.urls) continue;
+      const urlsKey = Array.isArray(server.urls) ? server.urls.join(',') : server.urls;
+      const dedupeKey = `${urlsKey}|${server.username ?? ''}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      merged.push({
+        ...server,
+        urls: Array.isArray(server.urls) ? [...server.urls] : server.urls
+      });
+    }
+  }
+
+  return merged;
+}
 
 /**
  * Generates a clean 6-char room code formatted as `SG-XXXX`.
@@ -156,6 +186,7 @@ function isWirePacket(data: unknown): data is WirePacket {
  */
 export class MultiplayerManager {
   onConnected?: (info: ConnectedInfo) => void;
+  onReconnected?: (info: ConnectedInfo) => void;
   onDisconnected?: (reason: string) => void;
   onStatusChange?: (status: ConnectionStatus, message: string) => void;
   onCommand?: (cmd: ClientCommand) => void;
@@ -166,7 +197,7 @@ export class MultiplayerManager {
   private readonly connectTimeoutMs: number;
   private readonly heartbeatIntervalMs: number;
   private readonly heartbeatTimeoutMs: number;
-  private readonly iceServers: RTCIceServer[];
+  private readonly customIceServers?: RTCIceServer[];
   private readonly peerServer?: MultiplayerOptions['peerServer'];
 
   private peer: Peer | null = null;
@@ -183,24 +214,39 @@ export class MultiplayerManager {
 
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private connectTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingReconnectResolve: ((ok: boolean) => void) | null = null;
   private lastRemoteActivityAt = 0;
   private lastStateSentAt = 0;
+  private lastOutboundState: PeerStateSync | null = null;
   private reconnectAttempted = false;
+  private dataReconnectAttempted = false;
+  private hasEverConnectedInSession = false;
 
   constructor(options?: MultiplayerOptions) {
     this.connectTimeoutMs = options?.connectTimeoutMs ?? 12000;
     this.heartbeatIntervalMs = options?.heartbeatIntervalMs ?? 2000;
     this.heartbeatTimeoutMs = options?.heartbeatTimeoutMs ?? 12000;
-    this.iceServers = options?.iceServers ?? DEFAULT_ICE_SERVERS;
+    this.customIceServers = options?.iceServers;
     this.peerServer = options?.peerServer;
 
     this.onConnected = options?.onConnected;
+    this.onReconnected = options?.onReconnected;
     this.onDisconnected = options?.onDisconnected;
     this.onStatusChange = options?.onStatusChange;
     this.onCommand = options?.onCommand;
     this.onStateSync = options?.onStateSync;
     this.onPingUpdate = options?.onPingUpdate;
     this.onError = options?.onError;
+  }
+
+  get lastSentState(): PeerStateSync | null {
+    return this.lastOutboundState;
+  }
+
+  getEffectiveIceServers(): RTCIceServer[] {
+    const runtimeP2p = getRuntimeConfig().p2p;
+    return mergeIceServers(this.customIceServers, runtimeP2p?.iceServers, DEFAULT_ICE_SERVERS);
   }
 
   get status(): ConnectionStatus {
@@ -278,6 +324,10 @@ export class MultiplayerManager {
     this._roomCode = normalized;
     this._remotePeerId = hostPeerId;
     this._pingMs = 0;
+    this.lastOutboundState = null;
+    this.reconnectAttempted = false;
+    this.dataReconnectAttempted = false;
+    this.hasEverConnectedInSession = false;
     this.setStatus('joining', `正在加入房间 ${normalized}...`);
 
     return new Promise<void>((resolve, reject) => {
@@ -405,9 +455,11 @@ export class MultiplayerManager {
 
   /**
    * Sends a PeerStateSync snapshot over the open DataChannel.
+   * Caches the latest snapshot so an automatic reconnect immediately re-syncs state.
    * Returns `true` if sent, `false` if not connected.
    */
   sendState(sync: PeerStateSync): boolean {
+    this.lastOutboundState = sync;
     if (!this.conn || !this.conn.open) return false;
     try {
       const packet: WirePacket = { kind: 'state', payload: sync };
@@ -424,6 +476,7 @@ export class MultiplayerManager {
    * Always sends immediately when `sync.outcome !== 'playing'`.
    */
   sendStateThrottled(sync: PeerStateSync, minIntervalMs = 200): boolean {
+    this.lastOutboundState = sync;
     if (!this.isConnected) return false;
     const now = Date.now();
     if (sync.outcome !== 'playing' || now - this.lastStateSentAt >= minIntervalMs) {
@@ -433,10 +486,186 @@ export class MultiplayerManager {
   }
 
   /**
+   * Automatic 1-shot P2P reconnect retry after an unexpected mid-match drop.
+   * Upon re-establishing the DataChannel, immediately re-broadcasts the last `PeerStateSync` snapshot.
+   */
+  async attemptReconnect(reason = '网络波动，连接已中断'): Promise<boolean> {
+    if (this.dataReconnectAttempted) return false;
+    if (this._role === 'none' || !this._roomCode) return false;
+    if (!this.checkWebRtcSupport()) return false;
+
+    const gen = this.sessionGen;
+    const role = this._role;
+    const roomCode = this._roomCode;
+    const reconnectTimeoutMs = Math.min(this.connectTimeoutMs, 7500);
+
+    this.dataReconnectAttempted = true;
+    this.stopHeartbeat();
+    this.clearReconnectState(false);
+
+    if (this.conn) {
+      try {
+        this.conn.close();
+      } catch {
+        // ignore stale close errors
+      }
+      this.conn = null;
+    }
+    this._pingMs = 0;
+
+    if (role === 'host') {
+      if (!this.peer || this.peer.destroyed) {
+        this.finalizeDisconnect(reason);
+        return false;
+      }
+
+      this.setStatus('reconnecting', `网络波动，正在等待对手重连 (${roomCode})...`);
+      if (this.peer.disconnected) {
+        try {
+          this.peer.reconnect();
+        } catch {
+          // Wait out reconnect window even if signaling reconnect throws synchronously
+        }
+      }
+
+      return new Promise<boolean>((resolve) => {
+        this.pendingReconnectResolve = resolve;
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          if (gen !== this.sessionGen) {
+            this.pendingReconnectResolve = null;
+            resolve(false);
+            return;
+          }
+          if (!this.isConnected) {
+            this.pendingReconnectResolve = null;
+            this.finalizeDisconnect(reason);
+            resolve(false);
+          }
+        }, reconnectTimeoutMs);
+      });
+    }
+
+    // Guest 1-shot reconnect back to Host deterministic peer ID
+    const hostPeerId = this._remotePeerId || roomCodeToPeerId(roomCode);
+    this.setStatus('reconnecting', `网络波动，正在自动重连房间 ${roomCode}...`);
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+
+      const finish = (ok: boolean): void => {
+        if (settled) return;
+        settled = true;
+        this.clearReconnectTimerOnly();
+        this.pendingReconnectResolve = null;
+        if (!ok && gen === this.sessionGen && !this.isConnected) {
+          this.finalizeDisconnect(reason);
+        }
+        resolve(ok);
+      };
+
+      this.pendingReconnectResolve = finish;
+      this.reconnectTimer = setTimeout(() => {
+        finish(false);
+      }, reconnectTimeoutMs);
+
+      const dialHost = (activePeer: Peer): void => {
+        if (settled || gen !== this.sessionGen) return;
+        let nextConn: DataConnection;
+        try {
+          nextConn = activePeer.connect(hostPeerId, {
+            reliable: true,
+            serialization: 'json',
+            metadata: { roomCode, version: 1, reconnect: true }
+          });
+        } catch {
+          finish(false);
+          return;
+        }
+
+        this.conn = nextConn;
+
+        nextConn.on('open', () => {
+          if (gen !== this.sessionGen) {
+            try {
+              nextConn.close();
+            } catch {
+              // ignore stale close errors
+            }
+            finish(false);
+            return;
+          }
+          if (!settled) {
+            this.attachActiveConnection(nextConn, gen, 'guest', roomCode, true);
+            finish(true);
+          }
+        });
+
+        nextConn.on('error', (err) => {
+          if (gen !== this.sessionGen) return;
+          const { message } = translatePeerError(err);
+          if (!settled) {
+            finish(false);
+          } else {
+            this.handleActiveDisconnect(`重连后连接中断：${message}`);
+          }
+        });
+
+        nextConn.on('close', () => {
+          if (gen !== this.sessionGen) return;
+          if (!settled) {
+            finish(false);
+          } else {
+            this.handleActiveDisconnect('对手已断开连接');
+          }
+        });
+      };
+
+      if (this.peer && !this.peer.destroyed) {
+        const existingPeer = this.peer;
+        if (existingPeer.disconnected) {
+          existingPeer.once('open', () => dialHost(existingPeer));
+          try {
+            existingPeer.reconnect();
+          } catch {
+            finish(false);
+          }
+        } else {
+          dialHost(existingPeer);
+        }
+        return;
+      }
+
+      let freshPeer: Peer;
+      try {
+        freshPeer = new Peer(this.buildPeerOptions());
+      } catch {
+        finish(false);
+        return;
+      }
+      this.peer = freshPeer;
+      freshPeer.once('open', (assignedId) => {
+        if (gen !== this.sessionGen) return;
+        this._peerId = assignedId;
+        dialHost(freshPeer);
+      });
+      freshPeer.on('error', (err) => {
+        if (gen !== this.sessionGen) return;
+        const { message, code } = translatePeerError(err);
+        if (!settled) {
+          finish(false);
+        } else {
+          this.onError?.(message, code);
+        }
+      });
+    });
+  }
+
+  /**
    * Closes the active P2P connection and destroys the underlying Peer instance.
    */
   disconnect(silent = false): void {
-    const wasConnected = this.isConnected;
+    const wasConnected = this.isConnected || this._status === 'reconnecting';
     this.sessionGen++;
     this.cleanupInternal();
     this._role = 'none';
@@ -444,6 +673,9 @@ export class MultiplayerManager {
     this._peerId = null;
     this._remotePeerId = null;
     this._pingMs = 0;
+    this.lastOutboundState = null;
+    this.dataReconnectAttempted = false;
+    this.hasEverConnectedInSession = false;
 
     if (silent) {
       this.setStatus('idle', '未连接');
@@ -461,6 +693,7 @@ export class MultiplayerManager {
   destroy(): void {
     this.disconnect(true);
     this.onConnected = undefined;
+    this.onReconnected = undefined;
     this.onDisconnected = undefined;
     this.onStatusChange = undefined;
     this.onCommand = undefined;
@@ -481,7 +714,10 @@ export class MultiplayerManager {
     this._peerId = peerId;
     this._remotePeerId = null;
     this._pingMs = 0;
+    this.lastOutboundState = null;
     this.reconnectAttempted = false;
+    this.dataReconnectAttempted = false;
+    this.hasEverConnectedInSession = false;
     this.setStatus('creating', `正在创建房间 ${code}...`);
 
     return new Promise<string>((resolve, reject) => {
@@ -544,11 +780,16 @@ export class MultiplayerManager {
 
         this.conn = incoming;
         this._remotePeerId = incoming.peer;
-        this.setStatus('joining', '对手正在加入房间，建立 P2P 直连...');
+        const isReconnect = this._status === 'reconnecting' || this.hasEverConnectedInSession;
+        this.setStatus(
+          isReconnect ? 'reconnecting' : 'joining',
+          isReconnect ? '对手正在恢复 P2P 直连...' : '对手正在加入房间，建立 P2P 直连...'
+        );
 
         const finalizeHostConnection = (): void => {
           if (gen !== this.sessionGen) return;
-          this.attachActiveConnection(incoming, gen, 'host', code);
+          this.clearReconnectState(true);
+          this.attachActiveConnection(incoming, gen, 'host', code, isReconnect);
         };
 
         if (incoming.open) {
@@ -614,25 +855,41 @@ export class MultiplayerManager {
     conn: DataConnection,
     gen: number,
     role: 'host' | 'guest',
-    roomCode: string
+    roomCode: string,
+    isReconnect = false
   ): void {
     this.conn = conn;
     this._remotePeerId = conn.peer;
     this.lastRemoteActivityAt = Date.now();
     this.lastStateSentAt = 0;
+    this.hasEverConnectedInSession = true;
 
     conn.on('data', (raw: unknown) => {
       if (gen !== this.sessionGen) return;
       this.handleInboundData(raw);
     });
 
-    this.setStatus('connected', `已联机对战 (${roomCode})`);
+    this.setStatus(
+      'connected',
+      isReconnect ? `已自动重连对战 (${roomCode})` : `已联机对战 (${roomCode})`
+    );
     this.startHeartbeat(gen);
-    this.onConnected?.({
+
+    const info: ConnectedInfo = {
       role,
       roomCode,
       remotePeerId: conn.peer
-    });
+    };
+
+    if (isReconnect) {
+      // Immediately re-broadcast last known authoritative state snapshot so peer catches up cleanly
+      if (this.lastOutboundState) {
+        this.sendState(this.lastOutboundState);
+      }
+      this.onReconnected?.(info);
+    } else {
+      this.onConnected?.(info);
+    }
   }
 
   private handleInboundData(raw: unknown): void {
@@ -700,25 +957,52 @@ export class MultiplayerManager {
     }
     this._pingMs = 0;
 
-    // If Host lost the guest while peer is still open, return to disconnected cleanly
+    // Automatic 1-shot reconnect retry with state snapshot re-sync on mid-match drops
+    if (wasConnected && !this.dataReconnectAttempted && this._roomCode) {
+      void this.attemptReconnect(reason);
+      return;
+    }
+
+    this.finalizeDisconnect(reason, wasConnected || this._status === 'reconnecting');
+  }
+
+  private finalizeDisconnect(reason: string, notify = true): void {
+    this.clearReconnectState(false);
+    this.stopHeartbeat();
+    if (this.conn) {
+      try {
+        this.conn.close();
+      } catch {
+        // ignore
+      }
+      this.conn = null;
+    }
+    this._pingMs = 0;
     this.setStatus('disconnected', reason);
-    if (wasConnected) {
+    if (notify) {
       this.onDisconnected?.(reason);
     }
   }
 
   private buildPeerOptions(): PeerOptions {
+    const runtimeP2p = getRuntimeConfig().p2p;
+    const mergedIceServers = this.getEffectiveIceServers();
     const opts: PeerOptions = {
       debug: 0,
       config: {
-        iceServers: this.iceServers
+        iceServers: mergedIceServers
       }
     };
-    if (this.peerServer) {
-      if (this.peerServer.host !== undefined) opts.host = this.peerServer.host;
-      if (this.peerServer.port !== undefined) opts.port = this.peerServer.port;
-      if (this.peerServer.path !== undefined) opts.path = this.peerServer.path;
-      if (this.peerServer.secure !== undefined) opts.secure = this.peerServer.secure;
+
+    const mergedPeerServer = {
+      ...(runtimeP2p?.peerServer ?? {}),
+      ...(this.peerServer ?? {})
+    };
+    if (mergedPeerServer.host) {
+      opts.host = mergedPeerServer.host;
+      if (mergedPeerServer.port !== undefined) opts.port = mergedPeerServer.port;
+      if (mergedPeerServer.path !== undefined) opts.path = mergedPeerServer.path;
+      if (mergedPeerServer.secure !== undefined) opts.secure = mergedPeerServer.secure;
     }
     return opts;
   }
@@ -740,6 +1024,22 @@ export class MultiplayerManager {
     }
   }
 
+  private clearReconnectTimerOnly(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private clearReconnectState(resolvedValue: boolean): void {
+    this.clearReconnectTimerOnly();
+    if (this.pendingReconnectResolve) {
+      const resolve = this.pendingReconnectResolve;
+      this.pendingReconnectResolve = null;
+      resolve(resolvedValue);
+    }
+  }
+
   private stopHeartbeat(): void {
     if (this.heartbeatTimer !== null) {
       clearInterval(this.heartbeatTimer);
@@ -749,6 +1049,7 @@ export class MultiplayerManager {
 
   private cleanupInternal(): void {
     this.clearConnectTimeout();
+    this.clearReconnectState(false);
     this.stopHeartbeat();
     if (this.conn) {
       try {

@@ -21,6 +21,23 @@ export interface FatalErrorReport {
   timestamp: number;
 }
 
+export interface SteamAchievementUnlockResult {
+  unlocked: boolean;
+  sdkEnabled: boolean;
+  apiName: string;
+  fallback: boolean;
+  reason?: string;
+}
+
+export interface SteamCloudSyncResult {
+  synced: boolean;
+  steamCloudSynced: boolean;
+  localSynced: boolean;
+  sdkEnabled: boolean;
+  path?: string;
+  reason?: string;
+}
+
 interface TauriInternalsLike {
   invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 }
@@ -217,7 +234,122 @@ class SteamPlatformBridge {
     if (!this.pendingDiskJson || !isTauriDesktop()) return;
     const payload = this.pendingDiskJson;
     this.pendingDiskJson = null;
-    void invokeTauri<string>('save_cloud_profile', { json: payload });
+    void this.syncSteamCloudSave(payload);
+  }
+
+  async getSteamUserName(): Promise<string | null> {
+    if (!isTauriDesktop()) return null;
+    const raw = await invokeTauri<unknown>('get_steam_user_name');
+    if (raw === null) return null;
+    try {
+      const parsed =
+        typeof raw === 'string'
+          ? (JSON.parse(raw) as { available?: boolean; name?: unknown })
+          : (raw as { available?: boolean; name?: unknown });
+      if (typeof parsed?.name === 'string' && parsed.name.trim().length > 0) {
+        return parsed.name.trim();
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async unlockSteamAchievement(steamApiName: string): Promise<SteamAchievementUnlockResult> {
+    const cleanName = typeof steamApiName === 'string' ? steamApiName.trim() : '';
+    if (!cleanName) {
+      return {
+        unlocked: false,
+        sdkEnabled: false,
+        apiName: '',
+        fallback: true,
+        reason: 'empty_api_name'
+      };
+    }
+
+    this.notifiedSteamAchievements.add(cleanName);
+    if (!isTauriDesktop()) {
+      return {
+        unlocked: false,
+        sdkEnabled: false,
+        apiName: cleanName,
+        fallback: true,
+        reason: 'not_desktop'
+      };
+    }
+
+    const raw = await invokeTauri<unknown>('unlock_steam_achievement', {
+      apiName: cleanName
+    });
+    if (raw !== null) {
+      try {
+        const parsed =
+          typeof raw === 'string'
+            ? (JSON.parse(raw) as Partial<SteamAchievementUnlockResult>)
+            : (raw as Partial<SteamAchievementUnlockResult>);
+        return {
+          unlocked: Boolean(parsed?.unlocked),
+          sdkEnabled: Boolean(parsed?.sdkEnabled),
+          apiName: typeof parsed?.apiName === 'string' ? parsed.apiName : cleanName,
+          fallback: parsed?.fallback !== undefined ? Boolean(parsed.fallback) : !parsed?.sdkEnabled,
+          reason: typeof parsed?.reason === 'string' ? parsed.reason : undefined
+        };
+      } catch {
+        // Fall through to safe fallback
+      }
+    }
+
+    return {
+      unlocked: false,
+      sdkEnabled: false,
+      apiName: cleanName,
+      fallback: true,
+      reason: 'invoke_unavailable'
+    };
+  }
+
+  async syncSteamCloudSave(serializedJson: string): Promise<SteamCloudSyncResult> {
+    if (!serializedJson || !isTauriDesktop()) {
+      return {
+        synced: false,
+        steamCloudSynced: false,
+        localSynced: false,
+        sdkEnabled: false,
+        reason: !serializedJson ? 'empty_payload' : 'not_desktop'
+      };
+    }
+
+    const raw = await invokeTauri<unknown>('sync_steam_cloud_save', {
+      json: serializedJson
+    });
+    if (raw !== null) {
+      try {
+        const parsed =
+          typeof raw === 'string'
+            ? (JSON.parse(raw) as Partial<SteamCloudSyncResult>)
+            : (raw as Partial<SteamCloudSyncResult>);
+        return {
+          synced: Boolean(parsed?.synced),
+          steamCloudSynced: Boolean(parsed?.steamCloudSynced),
+          localSynced: Boolean(parsed?.localSynced),
+          sdkEnabled: Boolean(parsed?.sdkEnabled),
+          path: typeof parsed?.path === 'string' ? parsed.path : undefined,
+          reason: typeof parsed?.reason === 'string' ? parsed.reason : undefined
+        };
+      } catch {
+        // Fall through to legacy local mirror command
+      }
+    }
+
+    const legacyPath = await invokeTauri<string>('save_cloud_profile', { json: serializedJson });
+    return {
+      synced: typeof legacyPath === 'string' && legacyPath.length > 0,
+      steamCloudSynced: false,
+      localSynced: typeof legacyPath === 'string' && legacyPath.length > 0,
+      sdkEnabled: false,
+      path: legacyPath ?? undefined,
+      reason: legacyPath ? 'legacy_save_cloud_profile' : 'invoke_failed'
+    };
   }
 
   /**
@@ -273,6 +405,9 @@ class SteamPlatformBridge {
   notifyAchievementUnlocked(steamApiName: string): void {
     if (!steamApiName) return;
     this.notifiedSteamAchievements.add(steamApiName);
+    if (isTauriDesktop()) {
+      void this.unlockSteamAchievement(steamApiName);
+    }
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
       try {
         window.dispatchEvent(
@@ -382,6 +517,20 @@ export function hydrateNativeCloudSaveIfNewer(): Promise<CloudHydrateResult> {
 
 export function notifyAchievementUnlocked(steamApiName: string): void {
   steamBridge.notifyAchievementUnlocked(steamApiName);
+}
+
+export function getSteamUserName(): Promise<string | null> {
+  return steamBridge.getSteamUserName();
+}
+
+export function unlockSteamAchievement(
+  steamApiName: string
+): Promise<SteamAchievementUnlockResult> {
+  return steamBridge.unlockSteamAchievement(steamApiName);
+}
+
+export function syncSteamCloudSave(serializedJson: string): Promise<SteamCloudSyncResult> {
+  return steamBridge.syncSteamCloudSave(serializedJson);
 }
 
 export function installGlobalErrorBoundary(

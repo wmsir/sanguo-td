@@ -8,5 +8,9 @@
   "clientId": "sanguo-td",
   "scope": "openid profile offline_access",
   "redirectUri": "",
-  "postLogoutRedirectUri": ""
+  "postLogoutRedirectUri": "",
+  "p2p": {
+    "peerServer": {},
+    "iceServers": []
+  }
 }

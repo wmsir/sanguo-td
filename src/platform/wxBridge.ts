@@ -9,7 +9,13 @@ import type { CampaignId } from '../types';
  * - Exposes `trackEvent(name, params)` telemetry hook without accessing any sensitive privacy APIs
  */
 
-export type EndgameChallengeId = 'bowang_100grain' | 'hulao_lubu_clutch';
+export type EndgameChallengeId =
+  | 'bowang_100grain'
+  | 'hulao_lubu_clutch'
+  | 'changban_zhaoyun_solo'
+  | 'chibi_east_wind'
+  | 'guandu_supply_raid'
+  | 'xicheng_empty_fort_clutch';
 
 export interface WxLaunchRoute {
   stage?: CampaignId;
@@ -33,9 +39,24 @@ export interface WxTrackedEvent {
   ts: number;
 }
 
+export interface WxFriendRankPostResult {
+  ok: boolean;
+  uploaded: boolean;
+  notifiedOpenData: boolean;
+  endlessWave: number;
+  trialBestSec: number;
+}
+
+export const WX_SHARE_COVER_PATH = 'assets/share_cover.jpg';
+
 interface WxLaunchOptionsLike {
   scene?: number;
   query?: Record<string, unknown>;
+}
+
+interface WxOpenDataContextLike {
+  canvas?: unknown;
+  postMessage?(message: Record<string, unknown>): void;
 }
 
 interface WxBridgeGlobal {
@@ -46,6 +67,12 @@ interface WxBridgeGlobal {
   showShareMenu?(opts: { withShareTicket?: boolean; menus?: string[] }): void;
   onShareAppMessage?(cb: () => { title: string; query?: string; imageUrl?: string }): void;
   reportEvent?(eventId: string, data: Record<string, unknown>): void;
+  setUserCloudStorage?(opts: {
+    KVDataList: Array<{ key: string; value: string }>;
+    success?: () => void;
+    fail?: (err: unknown) => void;
+  }): void;
+  getOpenDataContext?(): WxOpenDataContextLike | null;
   loadSubpackage?(opts: {
     name: string;
     success?: () => void;
@@ -53,7 +80,16 @@ interface WxBridgeGlobal {
   }): { onProgressUpdate?: (cb: (res: { progress: number }) => void) => void } | void;
 }
 
-const ALLOWED_STAGE_IDS: readonly CampaignId[] = ['hulao', 'bowang', 'changban', 'chibi'];
+const ALLOWED_STAGE_IDS: readonly CampaignId[] = [
+  'hulao',
+  'bowang',
+  'changban',
+  'chibi',
+  'guandu',
+  'yiling',
+  'endless',
+  'trial'
+];
 
 /**
  * Pre-submission Privacy & Compliance Self-Audit Manifest (Phase 2.5).
@@ -62,6 +98,7 @@ const ALLOWED_STAGE_IDS: readonly CampaignId[] = ['hulao', 'bowang', 'changban',
 export const WX_PRIVACY_COMPLIANCE_MANIFEST = {
   monetizationModel: 'pure_iaa_only',
   usesVirtualPaymentOrIAP: false,
+  friendCloudLeaderboard: 'explicit_on_demand_only',
   sensitiveApisCalled: {
     getPhoneNumber: false,
     getLocation: false,
@@ -73,8 +110,8 @@ export const WX_PRIVACY_COMPLIANCE_MANIFEST = {
     clipboardWrite: false
   },
   mpPrivacyGuideNotes: [
-    '当前纯 IAA 版本仅使用本地存储（wx.setStorageSync）、基础音频、触控与广告组件，不采集手机号/地理位置/相册/麦克风。',
-    '若后续在微信 MP 后台启用好友排行榜或自定义昵称头像分享，需在《用户隐私保护指引》勾选对应条款后再发版。'
+    '当前纯 IAA 版本仅使用本地存储（wx.setStorageSync）、基础音频、触控、分享与广告组件，不采集手机号/地理位置/相册/麦克风/头像昵称。',
+    '好友排行榜（wx.setUserCloudStorage 与 openDataContext）仅在玩家显式提交或打开好友榜时按需触发，冷启动不主动调用；发版前按需在 MP 后台《用户隐私保护指引》勾选好友关系链项即可。'
   ]
 } as const;
 
@@ -112,6 +149,18 @@ function parseChallengeParam(val?: string): EndgameChallengeId | undefined {
   }
   if (low === 'hulao_lubu_clutch' || low === 'lubu' || low === 'hulao_clutch') {
     return 'hulao_lubu_clutch';
+  }
+  if (low === 'changban_zhaoyun_solo' || low === 'changban_clutch' || low === 'zhaoyun') {
+    return 'changban_zhaoyun_solo';
+  }
+  if (low === 'chibi_east_wind' || low === 'chibi_clutch' || low === 'east_wind') {
+    return 'chibi_east_wind';
+  }
+  if (low === 'guandu_supply_raid' || low === 'guandu_clutch' || low === 'guandu') {
+    return 'guandu_supply_raid';
+  }
+  if (low === 'xicheng_empty_fort_clutch' || low === 'xicheng' || low === 'empty_fort') {
+    return 'xicheng_empty_fort_clutch';
   }
   return undefined;
 }
@@ -156,7 +205,8 @@ class WxPlatformBridge {
   private initialized = false;
   private defaultSharePayload: WxSharePayload = {
     title: '五路阵防×五行合体！敢来挑战博望坡100粮守残城吗？',
-    query: 'stage=bowang&challenge=bowang_100grain&ref=share'
+    query: 'stage=bowang&challenge=bowang_100grain&ref=share',
+    imageUrl: WX_SHARE_COVER_PATH
   };
 
   init(onRoute?: (route: WxLaunchRoute) => void): WxLaunchRoute {
@@ -230,7 +280,10 @@ class WxPlatformBridge {
   }
 
   setDefaultSharePayload(payload: WxSharePayload): void {
-    this.defaultSharePayload = { ...payload };
+    this.defaultSharePayload = {
+      ...payload,
+      imageUrl: payload.imageUrl || WX_SHARE_COVER_PATH
+    };
   }
 
   /**
@@ -258,26 +311,104 @@ class WxPlatformBridge {
     } else {
       title = `【${opts.stageShortName}】敌军压境太凶猛，快来帮我守住城池反杀！`;
     }
-    return { title, query };
+    return { title, query, imageUrl: WX_SHARE_COVER_PATH };
   }
 
   shareAppMessage(payload: WxSharePayload): boolean {
-    this.setDefaultSharePayload(payload);
-    this.trackEvent('wx_share_click', { title: payload.title, query: payload.query });
+    const resolvedPayload: WxSharePayload = {
+      ...payload,
+      imageUrl: payload.imageUrl || WX_SHARE_COVER_PATH
+    };
+    this.setDefaultSharePayload(resolvedPayload);
+    this.trackEvent('wx_share_click', {
+      title: resolvedPayload.title,
+      query: resolvedPayload.query,
+      imageUrl: resolvedPayload.imageUrl
+    });
     const wxApi = getWxBridgeApi();
     if (!wxApi?.shareAppMessage) {
       return false;
     }
     try {
       wxApi.shareAppMessage({
-        title: payload.title,
-        query: payload.query,
-        imageUrl: payload.imageUrl
+        title: resolvedPayload.title,
+        query: resolvedPayload.query,
+        imageUrl: resolvedPayload.imageUrl
       });
       return true;
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Explicitly uploads friend leaderboard scores (`endlessWave`, `trialBestSec`) to WeChat Cloud Storage
+   * and notifies OpenDataContext. Never invoked during launch/init — call ONLY on explicit score submission.
+   */
+  async postFriendRankScore(
+    endlessWave: number,
+    trialBestSec: number
+  ): Promise<WxFriendRankPostResult> {
+    const safeWave = Math.max(0, Math.floor(Number.isFinite(endlessWave) ? endlessWave : 0));
+    const safeTrialSec = Math.max(0, Math.round(Number.isFinite(trialBestSec) ? trialBestSec : 0));
+    const updatedAt = Math.floor(Date.now() / 1000);
+    const wxApi = getWxBridgeApi();
+
+    let uploaded = false;
+    if (wxApi?.setUserCloudStorage) {
+      const kvDataList: Array<{ key: string; value: string }> = [
+        {
+          key: 'sanguo_endless_wave',
+          value: JSON.stringify({ wxgame: { score: safeWave, update_time: updatedAt } })
+        },
+        {
+          key: 'sanguo_trial_best_sec',
+          value: JSON.stringify({ wxgame: { score: safeTrialSec, update_time: updatedAt } })
+        }
+      ];
+      uploaded = await new Promise<boolean>((resolve) => {
+        try {
+          wxApi.setUserCloudStorage!({
+            KVDataList: kvDataList,
+            success: () => resolve(true),
+            fail: () => resolve(false)
+          });
+        } catch {
+          resolve(false);
+        }
+      });
+    }
+
+    let notifiedOpenData = false;
+    try {
+      const openCtx = wxApi?.getOpenDataContext?.();
+      if (openCtx && typeof openCtx.postMessage === 'function') {
+        openCtx.postMessage({
+          type: 'UPDATE_SCORE_HINT',
+          endlessWave: safeWave,
+          trialBestSec: safeTrialSec,
+          updatedAt
+        });
+        notifiedOpenData = true;
+      }
+    } catch {
+      notifiedOpenData = false;
+    }
+
+    this.trackEvent('wx_friend_rank_post', {
+      endlessWave: safeWave,
+      trialBestSec: safeTrialSec,
+      uploaded,
+      notifiedOpenData
+    });
+
+    return {
+      ok: uploaded || notifiedOpenData,
+      uploaded,
+      notifiedOpenData,
+      endlessWave: safeWave,
+      trialBestSec: safeTrialSec
+    };
   }
 
   /**
@@ -334,6 +465,11 @@ class WxPlatformBridge {
     this.loadedSubpackages.clear();
     this.initialized = false;
     this.lastRoute = parseWxLaunchOptions(null);
+    this.defaultSharePayload = {
+      title: '五路阵防×五行合体！敢来挑战博望坡100粮守残城吗？',
+      query: 'stage=bowang&challenge=bowang_100grain&ref=share',
+      imageUrl: WX_SHARE_COVER_PATH
+    };
   }
 }
 

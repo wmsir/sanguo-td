@@ -50,6 +50,83 @@ export const SKY_KITE_IRON = 65;
 /** v3.7 Minimum elapsed match duration (10 minutes = 600s) before ANY Development Mode victory can finalize. */
 export const MIN_DEV_VICTORY_SEC = 600;
 
+/** v4.0 Overwhelming Advantage Acceleration thresholds (still strictly gated by MIN_DEV_VICTORY_SEC = 600s). */
+export const OVERWHELMING_OUTPOST_RATIO = 0.75;
+export const OVERWHELMING_BREACH_MIN = 2;
+export const OVERWHELMING_CLOCK_MULT = 2.0;
+
+/**
+ * Computes Development Mode grand-strategy clock speed multiplier.
+ * Advances at 2.0x ONLY when the player dominates >= 75% of strategic outposts AND has
+ * breached the Enemy Sovereign at least twice; otherwise stays strictly at 1.0x.
+ */
+export function computeDevClockRate(
+  playerOutposts: number,
+  totalOutposts: number,
+  enemySovereignBreachCount: number
+): number {
+  const safeTotal = Math.max(0, Math.floor(totalOutposts));
+  const safePlayer = Math.max(0, Math.floor(playerOutposts));
+  const safeBreaches = Math.max(0, Math.floor(enemySovereignBreachCount));
+  if (
+    safeTotal > 0 &&
+    safePlayer / safeTotal >= OVERWHELMING_OUTPOST_RATIO &&
+    safeBreaches >= OVERWHELMING_BREACH_MIN
+  ) {
+    return OVERWHELMING_CLOCK_MULT;
+  }
+  return 1.0;
+}
+
+/** v4.0 Wounded Hero HP threshold for smarter AI target focus (<= 40% HP). */
+export const AI_WOUNDED_HERO_HP_RATIO = 0.4;
+
+export interface ThreatenedBridgeCandidate {
+  id: string;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  state: 'intact' | 'damaged' | 'destroyed' | 'repairing';
+}
+
+export interface Point2DLike {
+  x: number;
+  y: number;
+}
+
+/**
+ * Evaluates strategic bridges to identify the highest-priority threatened bridge for AI reinforcement:
+ * prioritizes intact/damaged bridges under active player assault (units within 190px) or below 85% HP.
+ */
+export function evaluateThreatenedBridge(
+  bridges: readonly ThreatenedBridgeCandidate[],
+  playerUnits: readonly Point2DLike[],
+  enemyHome: Point2DLike
+): ThreatenedBridgeCandidate | null {
+  let best: ThreatenedBridgeCandidate | null = null;
+  let bestScore = 0;
+  for (const br of bridges) {
+    if (br.state === 'destroyed') continue;
+    let nearbyThreats = 0;
+    for (const u of playerUnits) {
+      if (Math.hypot(u.x - br.x, u.y - br.y) <= 190) {
+        nearbyThreats++;
+      }
+    }
+    const hpRatio = br.hp / Math.max(1, br.maxHp);
+    const isDamaged = br.state === 'damaged' || hpRatio < 0.85;
+    if (nearbyThreats === 0 && !isDamaged) continue;
+    const distHome = Math.hypot(br.x - enemyHome.x, br.y - enemyHome.y);
+    const score = nearbyThreats * 120 + (1 - hpRatio) * 140 - distHome * 0.04;
+    if (score > bestScore) {
+      bestScore = score;
+      best = br;
+    }
+  }
+  return best;
+}
+
 /** v3.7 Grand-strategy match phase boundaries (seconds). */
 export const DEV_PHASE_2_START_SEC = 210;
 export const DEV_PHASE_3_START_SEC = 420;

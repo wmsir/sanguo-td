@@ -368,10 +368,22 @@ export function getGearDef(id: string | undefined | null): GearDef | null {
 }
 
 /**
- * Formats a relic's numeric stat bonuses into concise Chinese pills for Armory & Loot UI.
+ * Formats a relic's numeric stat bonuses into concise stat pills for Armory & Loot UI.
  */
-export function formatGearStats(def: GearDef): string[] {
+export function formatGearStats(def: GearDef, locale: 'zh-CN' | 'en-US' = 'zh-CN'): string[] {
   const pills: string[] = [];
+  if (locale === 'en-US') {
+    if (def.atkPct > 0) pills.push(`ATK +${Math.round(def.atkPct * 100)}%`);
+    if (def.hpFlat > 0) pills.push(`HP +${def.hpFlat}`);
+    if (def.blockBonus > 0) pills.push(`Block +${def.blockBonus}`);
+    if (def.critBonus > 0) pills.push(`Crit +${Math.round(def.critBonus * 100)}%`);
+    if (def.speedPct > 0) pills.push(`ASPD +${Math.round(def.speedPct * 100)}%`);
+    if (def.ragePct > 0) pills.push(`Rage +${Math.round(def.ragePct * 100)}%`);
+    if (def.reactionPct > 0) pills.push(`React +${Math.round(def.reactionPct * 100)}%`);
+    if (def.lifestealPct > 0) pills.push(`Steal +${Math.round(def.lifestealPct * 100)}%`);
+    if (def.comboChargePct > 0) pills.push(`Combo +${Math.round(def.comboChargePct * 100)}%`);
+    return pills;
+  }
   if (def.atkPct > 0) pills.push(`攻击 +${Math.round(def.atkPct * 100)}%`);
   if (def.hpFlat > 0) pills.push(`生命 +${def.hpFlat}`);
   if (def.blockBonus > 0) pills.push(`阻挡 +${def.blockBonus}`);
@@ -525,4 +537,126 @@ export function rollForgeGear(ownedIds: string[]): { gear: GearDef; duplicate: b
   }
   const gear = pickWeightedGear(GEAR_LIST, 2);
   return { gear, duplicate: ownedSet.has(gear.id) };
+}
+
+export interface GearLocaleText {
+  name: string;
+  desc: string;
+  specialDesc: string;
+  lore?: string;
+}
+
+export const GEAR_SLOT_LABELS_EN: Record<GearSlot, string> = {
+  weapon: 'Weapon',
+  armor: 'Armor',
+  relic: 'Mount & Relic'
+};
+
+export const GEAR_RARITY_LABELS_EN: Record<GearRarity, string> = {
+  rare: 'Rare',
+  epic: 'Epic',
+  legendary: 'Legendary'
+};
+
+export const GEAR_EN_TEXT: Record<GearId, GearLocaleText> = {
+  qinglong_dao: {
+    name: 'Green Dragon Crescent Blade',
+    desc: 'ATK +28%, HP +90, Crit +14%. [Azure Cleave] Expands melee sweep radius to cleave through enemy ranks!',
+    specialDesc: '[Azure Cleave] Expands melee sweep radius across wide enemy formations.',
+    lore: 'Weighing eighty-two catties, its frost-bright edge cleaves through ten thousand troops in a single arc.'
+  },
+  fangtian_ji: {
+    name: 'Sky Piercer Halberd',
+    desc: 'ATK +34%, Crit +22%, ASPD +10%, Lifesteal +12%. Ultimate line-breaking weapon for peerless warlords!',
+    specialDesc: 'Peerless Assault: Massive ATK, Crit, Attack Speed & 12% Lifesteal sustain.',
+    lore: 'Painted shaft and twin-crescent steel that defied the allied warlords before Hulao Pass.'
+  },
+  qixing_blade: {
+    name: 'Seven-Star Jeweled Blade',
+    desc: 'ATK +16%, Crit +15%, ASPD +12%. [Seven-Star Arc] Attacks on Armor-Broken foes call bouncing lightning!',
+    specialDesc: '[Seven-Star Arc] Attacks on Armor-Broken enemies trigger bouncing lightning arcs.',
+    lore: 'An heirloom dagger inlaid with seven gems, once borne by Cao Cao in a daring plot against Dong Zhuo.'
+  },
+  bazhen_fan: {
+    name: 'Eight-Trigram Feather Fan',
+    desc: 'ATK +18%, Reaction +28%, Rage +22%, Combo +18%. Core strategist relic for elemental mastery!',
+    specialDesc: 'Strategist Core: Amplifies elemental reaction damage, Rage gain, and Combo Energy charge.',
+    lore: 'A casual wave turns wind and cloud; amidst laughter, mighty armadas turn to ash.'
+  },
+  liangyin_armor: {
+    name: 'Silver Dragon-Gall Plate',
+    desc: 'HP +180, Block +1, ATK +8%, ASPD +8%. Stalwart Changshan scale armor for frontline anchoring!',
+    specialDesc: 'Frontline Bulwark: Adds +1 enemy Block count and high durability.',
+    lore: 'Forged of overlapping silver scales, unstained through seven charges across Changban.'
+  },
+  rende_robe: {
+    name: 'Jade Dragon Benevolence Robe',
+    desc: 'HP +220, Rage +18%, Combo +20%. [Benevolent Grace] Periodically heals nearby allies & the Citadel!',
+    specialDesc: '[Benevolent Grace] Periodically restores HP to nearby allies and the Allied Citadel.',
+    lore: 'Emerald silk embroidered with jade dragons; wherever it flies, army morale rises anew.'
+  },
+  phoenix_armor: {
+    name: 'Gilded Phoenix Armor',
+    desc: 'HP +280, Block +1, ATK +12%, Lifesteal +8%. [Phoenix Backlash] Reflects flame damage & applies [Fire] when hit!',
+    specialDesc: '[Phoenix Backlash] Reflects fiery damage to surrounding enemies when struck and applies [Fire].',
+    lore: 'Forged in crimson gold with feathered plates, unbroken by fire as an immortal phoenix.'
+  },
+  biyue_dress: {
+    name: 'Moon-Eclipsing Silk Raiment',
+    desc: 'HP +150, ASPD +18%, Rage +26%, Reaction +18%. Fleet and graceful for rapid-fire skills!',
+    specialDesc: 'Graceful Tempo: Greatly accelerates attack speed, Rage gain, and elemental reactions.',
+    lore: 'Woven from twilight gossamer, fluttering like swirling snow to dazzle entire armies.'
+  },
+  chitu_seal: {
+    name: 'Red Hare War Seal',
+    desc: 'ATK +22%, ASPD +22%, Crit +12%. [Red Hare Trample] Assault charges trample foes and ignite [Fire]!',
+    specialDesc: '[Red Hare Trample] Assault charges trample enemies and inflict blazing [Fire].',
+    lore: 'Crimson as glowing embers, crossing a thousand li a day over rivers and peaks as flat ground.'
+  },
+  dilu_steed: {
+    name: 'Dilu Steed of Tanxi',
+    desc: 'HP +160, ASPD +14%, Rage +15%. [Tanxi Leap] Grants an invulnerable shield & emergency heal at critical HP!',
+    specialDesc: '[Tanxi Leap] Triggers an invulnerable shield and emergency heal when near defeat.',
+    lore: 'Leaped three zhang over the rushing Tanxi stream to carry its lord out of mortal peril.'
+  },
+  sunzi_scroll: {
+    name: 'Art of War Fragment',
+    desc: 'ATK +12%, Crit +8%, Rage +18%, Combo +22%. Master tactics accelerating team-wide Combo Ultimates!',
+    specialDesc: 'Master Strategist: Accelerates Rage generation and team-wide Combo Ultimate charge.',
+    lore: 'All warfare is based on deception; the master commander commands initiative, never reacts to it.'
+  },
+  taiping_scroll: {
+    name: 'Taiping Scroll of Wind & Thunder',
+    desc: 'ATK +14%, Reaction +30%, Combo +18%. [Wind & Thunder Omen] Attacks can inflict bonus [Wind]/[Lightning]!',
+    specialDesc: '[Wind & Thunder Omen] Attacks have a chance to apply bonus [Wind] or [Lightning] marks.',
+    lore: 'Three mystic scrolls gifted by the Sage of Nanhua, summoning tempests to ignite five-element chains.'
+  }
+};
+
+const GEAR_ZH_SPECIAL: Record<GearId, string> = {
+  qinglong_dao: '【青龙阔斩】近战横扫范围扩大，威震华夏！',
+  fangtian_ji: '无双猛将的终极破阵利器（高攻暴击+12%吸血）',
+  qixing_blade: '【七星雷链】攻击破甲目标引落雷弧弹射！',
+  bazhen_fan: '奇谋军师核心法器（元素反应+28%/怒气+22%/战意+18%）',
+  liangyin_armor: '稳固前线抗压的常山精铠（生命+180/阻挡+1）',
+  rende_robe: '【仁德泽被】周期回复周围友军与城防耐久！',
+  phoenix_armor: '【凤炎反灼】受击反伤周围敌军并挂【火】！',
+  biyue_dress: '轻盈灵动高频连招（攻速+18%/怒气+26%/反应+18%）',
+  chitu_seal: '【赤兔烈踏】突击冲锋践踏附加烈焰灼烧！',
+  dilu_steed: '【跃溪护主】濒危触发无敌护盾并回复生命！',
+  sunzi_scroll: '运筹帷幄加速全军合体大招（战意充能+22%）',
+  taiping_scroll: '【风雷天象】攻击有几率额外触发风/雷印记！'
+};
+
+export function getGearLocaleText(id: GearId, locale: 'zh-CN' | 'en-US' = 'zh-CN'): GearLocaleText {
+  if (locale === 'en-US') {
+    return GEAR_EN_TEXT[id];
+  }
+  const def = GEAR_DEFS[id];
+  return {
+    name: def.name,
+    desc: def.desc,
+    specialDesc: GEAR_ZH_SPECIAL[id],
+    lore: def.lore
+  };
 }

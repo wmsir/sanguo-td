@@ -2,7 +2,7 @@ import { BUILDING_DEFS } from '../data/buildings';
 import { COMBO_DEFS } from '../data/combos';
 import { HERO_DEFS } from '../data/heroes';
 import type { GameEngine } from '../engine/game';
-import type { ComboId, HeroId } from '../types';
+import type { ComboId, HeroId, UndoBuildInfo } from '../types';
 
 export interface ActiveBossHudInfo {
   uid: number;
@@ -64,6 +64,8 @@ export interface BattleHudSnapshot {
   speed3xUnlocked: boolean;
   canOfferRevive: boolean;
   canClaimDoubleReward: boolean;
+  undoBuildInfo: UndoBuildInfo | null;
+  canRerollStratagems: boolean;
 }
 
 export function getStreakDamageBonusPct(game: GameEngine): number {
@@ -104,7 +106,7 @@ export function getActiveSynergyHint(game: GameEngine): SynergyHintInfo | null {
 export function buildBattleHudSnapshot(game: GameEngine): BattleHudSnapshot {
   const waveTotal = Math.max(1, game.campaign.waves.length);
   const waveCurrent = Math.min(waveTotal, game.currentWaveIdx + 1);
-  const stageShortName = game.campaign.name.replace(/^第[一二三四]关\s*·\s*/, '');
+  const stageShortName = game.campaign.name.replace(/^第[一二三四五六]关\s*·\s*/, '');
 
   const techUpgradeCost = game.getTechUpgradeCost();
   const canUpgradeTech =
@@ -179,6 +181,8 @@ export function buildBattleHudSnapshot(game: GameEngine): BattleHudSnapshot {
     timeScale: game.timeScale,
     speed3xUnlocked: game.speed3xUnlockedThisMatch,
     canOfferRevive: game.canOfferRevive(),
-    canClaimDoubleReward: !game.doubleRewardClaimedThisMatch && Boolean(game.lastBattleLoot)
+    canClaimDoubleReward: !game.doubleRewardClaimedThisMatch && Boolean(game.lastBattleLoot),
+    undoBuildInfo: game.getUndoBuildInfo(),
+    canRerollStratagems: game.canRerollStratagems()
   };
 }

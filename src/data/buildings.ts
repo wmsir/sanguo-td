@@ -751,3 +751,110 @@ export function getArtisanHireCost(
     maxCap: MAX_ARTISAN_COUNT
   };
 }
+
+export interface BuildingLocaleText {
+  name: string;
+  roleTag: string;
+  desc: string;
+  tierNames: [string, string, string, string];
+}
+
+export const BUILDING_EN_TEXT: Record<BuildingId, BuildingLocaleText> = {
+  granary: {
+    name: 'Field Granary',
+    roleTag: 'Grain / Coins',
+    desc: 'Economy core producing Grain & Coins. Evolves through 4 tiers to Imperial Granary with auto-magnet pickup!',
+    tierNames: ['Village Granary', 'Prefecture Granary', 'Bountiful Depot', 'Imperial Granary']
+  },
+  foundry: {
+    name: 'Iron Foundry',
+    roleTag: 'Iron / ATK Aura',
+    desc: 'Smelts Iron and buffs nearby ATK & Crit. Tier 3+ drops Tempered Weapon Crates; Tier 4 boosts Relic drop rate!',
+    tierNames: ['Crude Forge', 'Tempered Smithy', 'Masterwork Armory', 'Ouye Grand Furnace']
+  },
+  barricade: {
+    name: 'Spiked Barricade',
+    roleTag: 'Tank / Thorns',
+    desc: 'High-HP frontline wall evolving to Tier 4 Bagua Fortress with heavy thorns, self-regen, and enemy slow!',
+    tierNames: ['Timber Cheval', 'Iron-Spiked Wall', 'Dark-Iron Bastion', 'Bagua Fortress']
+  },
+  arrow_tower: {
+    name: 'Repeater Tower',
+    roleTag: 'Rapid Volley',
+    desc: 'Rapid ranged DPS: Lv.1 Single -> Lv.2 Twin -> Lv.3 Triple Fire Arrows -> Lv.4 Zhuge Quad Lightning Bolts!',
+    tierNames: ['Timber Watchtower', 'Twin-Bolt Tower', 'Fire-Arrow Tower', 'Zhuge Crossbow Spire']
+  },
+  barracks: {
+    name: 'Marching Barracks',
+    roleTag: '4-Tier Troops',
+    desc: 'Auto-trains counter-push troops: Lv.1 Footmen -> Lv.2 Heavy Halberdiers -> Lv.3 Tiger Cavalry -> Lv.4 Imperial Black-Armor!',
+    tierNames: ['Militia Camp', 'Heavy Halberd Camp', 'Tiger Cavalry Camp', 'Imperial Guard Camp']
+  },
+  trebuchet: {
+    name: 'Thunder Trebuchet',
+    roleTag: 'T2 Siege Artil.',
+    desc: 'Long-range siege artillery: Lv.2 Fire Boulders -> Lv.3 Twin Cluster -> Lv.4 Meteor Shockwave & Slow!',
+    tierNames: ['Light Trebuchet', 'Blazing Trebuchet', 'Twin-Thunder Catapult', 'Meteor Siege Cannon']
+  }
+};
+
+export interface DifficultyLocaleText {
+  label: string;
+  badge: string;
+  shortLabel: string;
+  desc: string;
+}
+
+export const DIFFICULTY_EN_TEXT: Record<DifficultyMode, DifficultyLocaleText> = {
+  easy: {
+    label: '🌿 Casual',
+    badge: 'Relaxed',
+    shortLabel: 'Casual',
+    desc: 'Extra starting grain, 3 artisans, softer enemies, and faster builds. Ideal for learning terrain & elemental combos.'
+  },
+  normal: {
+    label: '⚔ Iron-Blood',
+    badge: 'Standard',
+    shortLabel: 'Iron-Blood',
+    desc: 'Full tactical challenge: enemy commanders deploy stage tactics with +25% battle spoils.'
+  },
+  hard: {
+    label: '🔥 Overlord',
+    badge: 'Hardcore',
+    shortLabel: 'Overlord',
+    desc: 'Relentless elite waves (+48% HP / +42% ATK / +14% Speed) & rapid tactics. +50% coin rewards!'
+  }
+};
+
+export function getBuildingLocaleText(
+  id: BuildingId,
+  locale: 'zh-CN' | 'en-US' = 'zh-CN'
+): BuildingLocaleText {
+  if (locale === 'en-US') {
+    return BUILDING_EN_TEXT[id];
+  }
+  const def = BUILDING_DEFS[id];
+  const tiers = BUILDING_TIERS[id];
+  return {
+    name: def.name,
+    roleTag: def.roleTag,
+    desc: def.desc,
+    tierNames: [tiers[0].title, tiers[1].title, tiers[2].title, tiers[3].title]
+  };
+}
+
+export function getDifficultyLocaleText(
+  mode: DifficultyMode,
+  locale: 'zh-CN' | 'en-US' = 'zh-CN'
+): DifficultyLocaleText {
+  if (locale === 'en-US') {
+    return DIFFICULTY_EN_TEXT[mode] ?? DIFFICULTY_EN_TEXT.normal;
+  }
+  const cfg = getDifficultyConfig(mode);
+  return {
+    label: cfg.label,
+    badge: cfg.badge,
+    shortLabel: cfg.shortLabel,
+    desc: cfg.desc
+  };
+}

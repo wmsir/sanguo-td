@@ -1,6 +1,24 @@
 export type AuthMode = 'optional' | 'required';
 export type ConfigOverrideSource = 'default' | 'config' | 'url' | 'local';
 
+export interface RuntimeP2pPeerServer {
+  host?: string;
+  port?: number;
+  path?: string;
+  secure?: boolean;
+}
+
+export interface RuntimeP2pIceServer {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+export interface RuntimeP2pConfig {
+  peerServer?: RuntimeP2pPeerServer;
+  iceServers?: RuntimeP2pIceServer[];
+}
+
 export interface RuntimeAuthConfig {
   authEnabled: boolean;
   authMode: AuthMode;
@@ -12,6 +30,7 @@ export interface RuntimeAuthConfig {
   scope: string;
   redirectUri: string;
   postLogoutRedirectUri: string;
+  p2p?: RuntimeP2pConfig;
   overrideSource: ConfigOverrideSource;
 }
 
@@ -71,12 +90,111 @@ function normalizeOptionalUrl(raw: unknown): string {
   return '';
 }
 
+function normalizeIceUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^(stuns?|turns?):/i.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
+function parsePeerServerConfig(raw: unknown): RuntimeP2pPeerServer | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: RuntimeP2pPeerServer = {};
+
+  if (typeof obj.host === 'string' && obj.host.trim().length > 0) {
+    out.host = obj.host.trim();
+  }
+  if (
+    typeof obj.port === 'number' &&
+    Number.isInteger(obj.port) &&
+    obj.port >= 1 &&
+    obj.port <= 65535
+  ) {
+    out.port = obj.port;
+  }
+  if (typeof obj.path === 'string' && obj.path.trim().length > 0) {
+    out.path = obj.path.trim();
+  }
+  if (typeof obj.secure === 'boolean') {
+    out.secure = obj.secure;
+  }
+
+  // Only activate custom PeerJS signaling server when host is explicitly configured
+  return out.host ? out : undefined;
+}
+
+function parseIceServersConfig(raw: unknown): RuntimeP2pIceServer[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const parsed: RuntimeP2pIceServer[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    let urls: string | string[] | null = null;
+
+    if (typeof obj.urls === 'string') {
+      urls = normalizeIceUrl(obj.urls);
+    } else if (Array.isArray(obj.urls)) {
+      const validList = obj.urls
+        .map((u) => normalizeIceUrl(u))
+        .filter((u): u is string => u !== null);
+      if (validList.length > 0) {
+        urls = validList;
+      }
+    }
+
+    if (!urls) continue;
+    const entry: RuntimeP2pIceServer = { urls };
+    if (typeof obj.username === 'string' && obj.username.trim().length > 0) {
+      entry.username = obj.username.trim();
+    }
+    if (typeof obj.credential === 'string' && obj.credential.trim().length > 0) {
+      entry.credential = obj.credential.trim();
+    }
+    parsed.push(entry);
+  }
+
+  return parsed.length > 0 ? parsed : undefined;
+}
+
+function parseP2pConfig(raw: unknown): RuntimeP2pConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const peerServer = parsePeerServerConfig(obj.peerServer);
+  const iceServers = parseIceServersConfig(obj.iceServers);
+  if (!peerServer && !iceServers) return undefined;
+  return {
+    ...(peerServer ? { peerServer } : {}),
+    ...(iceServers ? { iceServers } : {})
+  };
+}
+
+function cloneP2pConfig(p2p?: RuntimeP2pConfig): RuntimeP2pConfig | undefined {
+  if (!p2p) return undefined;
+  const out: RuntimeP2pConfig = {};
+  if (p2p.peerServer) {
+    out.peerServer = { ...p2p.peerServer };
+  }
+  if (p2p.iceServers) {
+    out.iceServers = p2p.iceServers.map((s) => ({
+      ...s,
+      urls: Array.isArray(s.urls) ? [...s.urls] : s.urls
+    }));
+  }
+  return out;
+}
+
 function parseRawConfigJson(raw: unknown): RuntimeAuthConfig {
   if (!raw || typeof raw !== 'object') {
     return { ...DEFAULT_CONFIG };
   }
   const obj = raw as Record<string, unknown>;
   const authMode: AuthMode = obj.authMode === 'required' ? 'required' : 'optional';
+  const p2p = parseP2pConfig(obj.p2p);
 
   return {
     authEnabled: typeof obj.authEnabled === 'boolean' ? obj.authEnabled : DEFAULT_CONFIG.authEnabled,
@@ -90,6 +208,7 @@ function parseRawConfigJson(raw: unknown): RuntimeAuthConfig {
     scope: normalizeString(obj.scope, DEFAULT_CONFIG.scope),
     redirectUri: normalizeOptionalUrl(obj.redirectUri),
     postLogoutRedirectUri: normalizeOptionalUrl(obj.postLogoutRedirectUri),
+    ...(p2p ? { p2p } : {}),
     overrideSource: 'config'
   };
 }
@@ -110,7 +229,10 @@ export function getLocalAuthOverride(): boolean | null {
 }
 
 function applyOverrides(base: RuntimeAuthConfig): RuntimeAuthConfig {
-  const next: RuntimeAuthConfig = { ...base };
+  const next: RuntimeAuthConfig = {
+    ...base,
+    ...(base.p2p ? { p2p: cloneP2pConfig(base.p2p) } : {})
+  };
 
   // 1. Local administrator/developer override in localStorage
   const localOverride = getLocalAuthOverride();
@@ -222,5 +344,16 @@ export function getRuntimeConfig(): RuntimeAuthConfig {
   if (!loadedOnce) {
     currentConfig = applyOverrides(baseConfigFromFile);
   }
-  return { ...currentConfig };
+  return {
+    ...currentConfig,
+    ...(currentConfig.p2p ? { p2p: cloneP2pConfig(currentConfig.p2p) } : {})
+  };
+}
+
+/**
+ * Convenience accessor returning optional runtime P2P signaling/ICE overrides from `config.json`.
+ * Returns `undefined` when unconfigured so zero extra network requests occur.
+ */
+export function getRuntimeP2pConfig(): RuntimeP2pConfig | undefined {
+  return getRuntimeConfig().p2p;
 }

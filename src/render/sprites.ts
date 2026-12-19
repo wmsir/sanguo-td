@@ -58,7 +58,16 @@ export function isSpriteColorblindMode(): boolean {
 }
 
 const LEG_PALETTES: Record<
-  'ally_footman' | 'ally_elite' | 'enemy_infantry' | 'enemy_archer' | 'boss_huaxiong' | 'boss_xiahoudun' | 'boss_caoren',
+  | 'ally_footman'
+  | 'ally_elite'
+  | 'enemy_infantry'
+  | 'enemy_archer'
+  | 'enemy_banner_bearer'
+  | 'enemy_shield_guard'
+  | 'enemy_fire_sapper'
+  | 'boss_huaxiong'
+  | 'boss_xiahoudun'
+  | 'boss_caoren',
   LegArmorPalette
 > = {
   ally_footman: {
@@ -104,6 +113,39 @@ const LEG_PALETTES: Record<
     kneeAccent: '#877656',
     bootLit: '#5c402a',
     bootDark: '#261910'
+  },
+  enemy_banner_bearer: {
+    thighLit: '#7a2528',
+    thighMid: '#4f1619',
+    thighDark: '#290b0d',
+    greaveLit: '#b89452',
+    greaveMid: '#73582c',
+    greaveDark: '#362712',
+    kneeAccent: '#f2c96b',
+    bootLit: '#4f3324',
+    bootDark: '#21140d'
+  },
+  enemy_shield_guard: {
+    thighLit: '#4b4f5a',
+    thighMid: '#2f333b',
+    thighDark: '#191b20',
+    greaveLit: '#9a8b68',
+    greaveMid: '#5e533b',
+    greaveDark: '#2b251a',
+    kneeAccent: '#d9b15f',
+    bootLit: '#3d342b',
+    bootDark: '#1a1511'
+  },
+  enemy_fire_sapper: {
+    thighLit: '#4a352c',
+    thighMid: '#2e201a',
+    thighDark: '#17100d',
+    greaveLit: '#69432d',
+    greaveMid: '#402719',
+    greaveDark: '#1f120b',
+    kneeAccent: '#f28c38',
+    bootLit: '#362319',
+    bootDark: '#170e0a'
   },
   boss_huaxiong: {
     thighLit: '#54352c',
@@ -3624,9 +3666,73 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
   const isShip = e.kind === 'boss_caocao_ship' && !isLandVariant;
   const isCavalry = e.kind === 'cavalry';
   const isRam = e.kind === 'ram';
+  const isBannerBearer = e.kind === 'banner_bearer';
+  const isShieldGuard = e.kind === 'shield_guard';
+  const isFireSapper = e.kind === 'fire_sapper';
   const footY = e.y + (e.isBoss ? 32 : isRam ? 26 : 20);
-  const shadowRx = isShip ? 52 : isCaocaoLandBoss ? 36 : e.isBoss ? 32 : isRam ? 36 : isCavalry ? 27 : 16;
+  const shadowRx = isShip
+    ? 52
+    : isCaocaoLandBoss
+    ? 36
+    : e.isBoss
+    ? 32
+    : isRam
+    ? 36
+    : isCavalry
+    ? 27
+    : isShieldGuard
+    ? 19
+    : isBannerBearer
+    ? 18
+    : 16;
   drawGroundShadow(ctx, e.x, footY, shadowRx, shadowRx * 0.36, isCavalry ? 0.42 : 0.48);
+
+  // Specialist ground auras: Banner Bearer golden rally aura ring & Fire Sapper ember trail
+  if (isBannerBearer) {
+    ctx.save();
+    const auraPulse = 0.62 + 0.38 * Math.sin(time * 5.2 + e.uid);
+    // Subtle outer 170px buff radius tactical perimeter ring
+    ctx.strokeStyle = `rgba(255, 206, 78, ${(0.18 + 0.09 * auraPulse).toFixed(3)})`;
+    ctx.lineWidth = 1.35;
+    ctx.setLineDash([8, 7]);
+    ctx.lineDashOffset = -time * 18;
+    ctx.beginPath();
+    ctx.ellipse(e.x, footY - 2, 168, 60, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Pulsing golden ground buff ring directly beneath the war standard bearer
+    ctx.globalCompositeOperation = 'lighter';
+    const rg = ctx.createRadialGradient(e.x, footY - 2, 4, e.x, footY - 2, 34);
+    rg.addColorStop(0, `rgba(255, 232, 128, ${(0.34 * auraPulse).toFixed(3)})`);
+    rg.addColorStop(0.65, `rgba(245, 168, 42, ${(0.22 * auraPulse).toFixed(3)})`);
+    rg.addColorStop(1, 'rgba(218, 102, 22, 0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.ellipse(e.x, footY - 2, 34, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Expanding golden war-drum ripple ring
+    const rippleP = (time * 0.85 + (e.uid % 7) * 0.14) % 1;
+    ctx.strokeStyle = `rgba(255, 218, 102, ${((1 - rippleP) * 0.72).toFixed(3)})`;
+    ctx.lineWidth = 1.8 - rippleP * 0.8;
+    ctx.beginPath();
+    ctx.ellipse(e.x, footY - 2, 20 + rippleP * 28, 7.5 + rippleP * 10, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  } else if (isFireSapper && e.stunTimer <= 0 && e.statuses.water <= 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const fp = 0.55 + 0.45 * Math.sin(time * 11 + e.uid);
+    const fg = ctx.createRadialGradient(e.x, footY - 2, 2, e.x, footY - 2, 24);
+    fg.addColorStop(0, `rgba(255, 140, 38, ${(0.32 * fp).toFixed(3)})`);
+    fg.addColorStop(1, 'rgba(235, 58, 16, 0)');
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.ellipse(e.x, footY - 2, 24, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
   // Boss sinister crimson warlord ring (or dark-gold Wei imperial aura on land-campaign Cao Cao)
   if (e.isBoss) {
@@ -3670,6 +3776,15 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
   } else if (isCavalry) {
     spriteH = 78;
     maxW = 94;
+  } else if (isShieldGuard) {
+    spriteH = 64;
+    maxW = 80;
+  } else if (isBannerBearer) {
+    spriteH = 62;
+    maxW = 76;
+  } else if (isFireSapper) {
+    spriteH = 56;
+    maxW = 70;
   }
 
   const isMoving = e.blockedByUid === null && e.stunTimer <= 0 && !anchoredAtShore;
@@ -3718,9 +3833,20 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       facing: enemyFacing
     });
   } else if (!isShip && !isCaocaoLandBoss) {
-    // 3. Route ALL humanoid enemies & land Bosses through articulated striding-leg + 3-stage weapon slash/bow renderer!
+    // 3. Route ALL humanoid enemies, 3 v4.0 specialist archetypes & land Bosses through articulated striding-leg renderer!
     const isArcher = e.kind === 'archer';
-    const assetKey = (e.isBoss ? e.kind : `enemy_${e.kind}`) as AssetKey;
+    const specialistKind = isBannerBearer
+      ? 'banner_bearer'
+      : isShieldGuard
+      ? 'shield_guard'
+      : isFireSapper
+      ? 'fire_sapper'
+      : undefined;
+    const assetKey: AssetKey = e.isBoss
+      ? (e.kind as AssetKey)
+      : isArcher
+      ? 'enemy_archer'
+      : 'enemy_infantry';
     const legPalette =
       e.kind === 'boss_huaxiong'
         ? LEG_PALETTES.boss_huaxiong
@@ -3730,6 +3856,12 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
         ? LEG_PALETTES.boss_caoren
         : isArcher
         ? LEG_PALETTES.enemy_archer
+        : isBannerBearer
+        ? LEG_PALETTES.enemy_banner_bearer
+        : isShieldGuard
+        ? LEG_PALETTES.enemy_shield_guard
+        : isFireSapper
+        ? LEG_PALETTES.enemy_fire_sapper
         : LEG_PALETTES.enemy_infantry;
     const weaponKind = isArcher
       ? 'crossbow'
@@ -3737,6 +3869,8 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       ? 'halberd'
       : e.isBoss
       ? 'axe_glaive'
+      : isBannerBearer
+      ? 'spear'
       : 'saber';
     const hipNormX = isArcher ? 0.65 : e.kind === 'boss_caoren' ? 0.5 : 0.55;
 
@@ -3747,6 +3881,12 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       uid: e.uid,
       time,
       assetKey,
+      fallbackAssetKey: 'enemy_infantry',
+      specialistKind,
+      postureTilt: isFireSapper ? 0.19 : 0,
+      strideScale: isFireSapper ? 0.34 : isShieldGuard ? 0.21 : 0.26,
+      shieldBroken: isShieldGuard && e.statuses.armorBreak > 0,
+      fuseDoused: isFireSapper && (e.statuses.water > 0 || isStunned),
       facing: enemyFacing,
       spriteH,
       maxW,
@@ -3757,12 +3897,22 @@ export function drawEnemySprite(ctx: CanvasRenderingContext2D, e: EnemyInstance,
       isStunned,
       hitFlash: e.hitFlash,
       weaponKind,
-      accentColor: e.isBoss ? '#ff7666' : isArcher ? '#ffd480' : '#ffb8a8',
+      accentColor: e.isBoss
+        ? '#ff7666'
+        : isBannerBearer
+        ? '#ffd666'
+        : isShieldGuard
+        ? '#e8c47a'
+        : isFireSapper
+        ? '#ff8c38'
+        : isArcher
+        ? '#ffd480'
+        : '#ffb8a8',
       legPalette,
       torsoFadeStart: e.isBoss ? 0.69 : 0.67,
       torsoFadeEnd: e.isBoss ? 0.77 : 0.75,
       hipNormX,
-      legThickness: e.isBoss ? 1.32 : 0.96
+      legThickness: e.isBoss ? 1.32 : isShieldGuard ? 1.14 : isFireSapper ? 0.88 : 0.96
     });
 
     if (res.moveAmp > 0.15) {

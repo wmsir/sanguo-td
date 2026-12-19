@@ -256,3 +256,126 @@ export const HERO_DEFS: Record<HeroId, HeroDef> = {
 };
 
 export const HERO_LIST: HeroDef[] = Object.values(HERO_DEFS);
+
+export interface HeroLocaleText {
+  name: string;
+  title: string;
+  guardDesc: string;
+  assaultDesc: string;
+  skillName: string;
+  skillDesc: string;
+}
+
+export const HERO_EN_TEXT: Record<HeroId, HeroLocaleText> = {
+  liubei: {
+    name: 'Liu Bei',
+    title: 'Benevolent Sovereign',
+    guardDesc: '[Hold] Heals allied units & buildings in a 3x3 area every 1.5s; takes 40% less damage.',
+    assaultDesc: '[Assault] Boosts allies in a 3x3 area by +25% attack speed and slashes nearby foes with twin swords.',
+    skillName: 'Benevolent Decree',
+    skillDesc: 'Greatly restores HP to allies & fortifications in a 3x3 area and summons 2 Shu Elite Footmen!'
+  },
+  guanyu: {
+    name: 'Guan Yu',
+    title: 'Azure Dragon Saint',
+    guardDesc: '[Hold] Sweeps foes within 2 tiles with the Crescent Blade; blocks up to 2 enemies steadily.',
+    assaultDesc: '[Assault] Advances down the lane to duel foes; guaranteed heavy crit against [Armor Break] enemies!',
+    skillName: 'Azure Dragon Wave',
+    skillDesc: 'Unleashes a 3-tile Water blade wave dealing heavy AoE damage and applying [Wet] & [Armor Break]!'
+  },
+  zhangfei: {
+    name: 'Zhang Fei',
+    title: 'Iron Wall of Yan',
+    guardDesc: '[Hold] Anchors the frontline with his Serpent Spear, blocking 3 enemies with 45% damage reduction.',
+    assaultDesc: '[Assault] Thrusts forward with crackling thunder shockwaves, applying [Lightning].',
+    skillName: 'Roar of Dangyang',
+    skillDesc: 'Three-lane thunderous roar! Knocks enemies back, stuns for 1.8s, and inflicts [Lightning] to detonate Electro-Chain!'
+  },
+  zhugeliang: {
+    name: 'Zhuge Liang',
+    title: 'Sleeping Dragon',
+    guardDesc: '[Hold] Waves his feather fan to launch piercing cold gusts that inflict [Wind] across enemy ranks.',
+    assaultDesc: '[Assault] Calls down precision lightning bolts inflicting [Lightning] to trigger Wind/Water reactions.',
+    skillName: 'Borrow the East Wind',
+    skillDesc: 'Sweeps the entire battlefield with a 2.5s East Wind! Knocks back all foes, applies [Wind], and ignites infernos!'
+  },
+  zhouyu: {
+    name: 'Zhou Yu',
+    title: 'Grand Viceroy of Wu',
+    guardDesc: '[Hold] Hurls blazing fire orbs that burst in a small radius and apply [Fire].',
+    assaultDesc: '[Assault] Rapid-fires fire arrow volleys (+35% attack speed) to suppress distant enemies and the Enemy Camp.',
+    skillName: 'Hellfire Fleet',
+    skillDesc: 'Summons blazing fireboats roaring down the entire lane, scorching all foes and slamming the Enemy Camp!'
+  },
+  zhaoyun: {
+    name: 'Zhao Yun',
+    title: 'Unbeaten Silver Dragon',
+    guardDesc: '[Hold] Rapid silver spear thrusts with stun immunity, holding his tile steadfastly.',
+    assaultDesc: '[Assault] Charges down the lane straight at the Enemy Camp; leaps back safely when below 28% HP!',
+    skillName: 'Seven-In, Seven-Out',
+    skillDesc: 'Turns into an invulnerable silver dragon surging back and forth down the lane, landing multi-crits & [Armor Break]!'
+  },
+  caocao: {
+    name: 'Cao Cao',
+    title: 'Overlord of Wei',
+    guardDesc: '[Hold] Wei Logistics Aura: adjacent Granaries, Foundries & Barracks run +45% faster while sword waves repel foes.',
+    assaultDesc: '[Assault] Slashes with Heaven-Reliant sword waves; every 3rd attack summons 1 Qingzhou Vanguard!',
+    skillName: 'Command the Realm',
+    skillDesc: 'Frenzies all allies for 6s (+40% attack speed, +30% move speed) and dispatches troops across 3 lanes!'
+  },
+  guojia: {
+    name: 'Guo Jia',
+    title: 'Peerless Strategist',
+    guardDesc: '[Hold] Frost Gambit Aura: boosts all elemental reaction damage by +35%; basic attacks apply [Water] slow.',
+    assaultDesc: '[Assault] Fires frost-thunder orbs across his lane and both adjacent lanes, alternating [Water] and [Lightning]!',
+    skillName: 'Final Stratagem',
+    skillDesc: 'Freezes a wide zone with [Water] then calls down sky lightning, guaranteeing chained [Electro-Chain] blasts!'
+  },
+  lubu: {
+    name: 'Lu Bu',
+    title: 'Flying General',
+    guardDesc: '[Hold] Immune to stun, blocks 3 enemies, and carves crimson 2-tile arcs with the Sky Piercer Halberd!',
+    assaultDesc: '[Assault] Rides Red Hare into the fray! Cleaves with [Fire] and executes [Armor Break] enemies!',
+    skillName: 'Peerless Under Heaven',
+    skillDesc: 'Shatters 3 lanes with a devastating halberd slam! Applies [Fire] & [Armor Break] in a massive crimson blast!'
+  },
+  diaochan: {
+    name: 'Diao Chan',
+    title: 'Moon-Eclipsing Beauty',
+    guardDesc: '[Hold] Dancing petals inflict [Charm] (-75% speed, -60% ATK, +25% damage taken) and [Wind]!',
+    assaultDesc: '[Assault] Casts piercing silk ribbons while granting +35% Rage recovery to allied heroes in a 3x3 area!',
+    skillName: 'Alluring Stratagem',
+    skillDesc: 'Three-lane petal storm charms enemies for 2.8s with [Wind] while restoring substantial HP to all allies!'
+  },
+  huangzhong: {
+    name: 'Huang Zhong',
+    title: 'Unerring Marksman',
+    guardDesc: '[Hold] Extreme 8.5-tile sniper range! Prioritizes Bosses & Siege Rams with precision crits and [Armor Break]!',
+    assaultDesc: '[Assault] Fires a 3-arrow fan of blazing fire shafts across the frontline, applying [Fire]!',
+    skillName: 'Mount Dingjun Shot',
+    skillDesc: 'Locks onto the highest-HP enemy anywhere across 15 tiles, firing a golden meteor arrow for massive true crit + [Fire] + [Armor Break]!'
+  },
+  sunshangxiang: {
+    name: 'Sun Shangxiang',
+    title: 'Bow-Waist Warrioress',
+    guardDesc: '[Hold] Hurls gilded chakrams that ricochet among up to 3 enemies, applying [Lightning]!',
+    assaultDesc: '[Assault] +35% attack speed twin-chakram volleys to suppress foes and build Rage rapidly!',
+    skillName: 'Tempest Chakram Dance',
+    skillDesc: 'Launches 5 thunder chakrams across 3 lanes that bounce wildly through enemy ranks, detonating Electro-Chain & Storm Vortex!'
+  }
+};
+
+export function getHeroLocaleText(id: HeroId, locale: 'zh-CN' | 'en-US' = 'zh-CN'): HeroLocaleText {
+  if (locale === 'en-US') {
+    return HERO_EN_TEXT[id];
+  }
+  const def = HERO_DEFS[id];
+  return {
+    name: def.name,
+    title: def.title,
+    guardDesc: def.guardDesc,
+    assaultDesc: def.assaultDesc,
+    skillName: def.skillName,
+    skillDesc: def.skillDesc
+  };
+}

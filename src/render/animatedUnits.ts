@@ -827,6 +827,18 @@ export interface ArticulatedUnitParams {
   legThickness?: number;
   /** Optional barracks unit tier (1..4) for silver-bronze pauldron / extended silver spear accents */
   tier?: number;
+  /** Optional fallback sprite key when primary sprite image is missing (e.g. 'enemy_infantry') */
+  fallbackAssetKey?: AssetKey;
+  /** Specialist enemy archetype vector prop & posture override */
+  specialistKind?: 'banner_bearer' | 'shield_guard' | 'fire_sapper';
+  /** Extra forward torso posture lean in radians (positive = hunched forward) */
+  postureTilt?: number;
+  /** Optional custom stride phase scale (default 0.26) */
+  strideScale?: number;
+  /** Visual state: shield guard's tower shield is fractured by Armor Break */
+  shieldBroken?: boolean;
+  /** Visual state: fire sapper's fuse is doused by Water or Stun */
+  fuseDoused?: boolean;
 }
 
 /**
@@ -899,7 +911,13 @@ export function drawArticulatedHumanoid(
     torsoFadeEnd = 0.75,
     hipNormX = 0.5,
     legThickness = 1.0,
-    tier = 1
+    tier = 1,
+    fallbackAssetKey,
+    specialistKind,
+    postureTilt = 0,
+    strideScale = 0.26,
+    shieldBroken = false,
+    fuseDoused = false
   } = params;
 
   const motion = sampleUnitMotion(
@@ -911,7 +929,7 @@ export function drawArticulatedHumanoid(
     attackAnim,
     isMoving,
     isStunned,
-    0.26,
+    strideScale,
     Math.min(0.46, Math.max(0.34, attackInterval * 0.45))
   );
 
@@ -928,7 +946,16 @@ export function drawArticulatedHumanoid(
         }
       : evalThreeStageMelee(motion.swingProgress);
 
-  const img = assets.get(assetKey);
+  let resolvedAssetKey: AssetKey = assetKey;
+  let img = assets.get(assetKey);
+  if (!img && fallbackAssetKey) {
+    img = assets.get(fallbackAssetKey);
+    if (img) resolvedAssetKey = fallbackAssetKey;
+  }
+  if (!img && assetKey.startsWith('enemy_')) {
+    img = assets.get('enemy_infantry');
+    if (img) resolvedAssetKey = 'enemy_infantry';
+  }
   const scale = spriteH / 60;
   const legLen = spriteH * 0.30;
   const hipY = -legLen * 0.96;
@@ -941,7 +968,9 @@ export function drawArticulatedHumanoid(
   let drawW = maxW * 0.72;
   let drawH = spriteH;
   if (img) {
-    const aspect = img.naturalWidth / img.naturalHeight;
+    const iw = img.naturalWidth || img.width || 1;
+    const ih = img.naturalHeight || img.height || 1;
+    const aspect = iw / Math.max(1, ih);
     drawH = spriteH;
     drawW = drawH * aspect;
     if (drawW > maxW) {
@@ -956,6 +985,87 @@ export function drawArticulatedHumanoid(
   // Translate to ground foot center; mirror by `facing` so `+x` is ALWAYS forward!
   ctx.translate(x + stunJitter + facing * stage.bodyLunge * 0.55 * scale, footY);
   ctx.scale(facing, 1);
+
+  // 0. Back-mounted tall fluttering war standard for `banner_bearer` (rises cleanly behind shoulder & torso)
+  if (specialistKind === 'banner_bearer') {
+    const poleSway = Math.sin(motion.stridePhase) * 0.036 * motion.moveAmp + Math.sin(time * 2.2 + uid) * 0.018;
+    const poleBaseX = -6.5 * scale;
+    const poleBaseY = -spriteH * 0.28 - strideBounce * 0.7;
+    const poleLen = spriteH * 1.42;
+
+    ctx.save();
+    ctx.translate(poleBaseX, poleBaseY);
+    ctx.rotate(-0.08 + poleSway);
+
+    // Dark lacquered war-standard shaft
+    const shaftGrad = ctx.createLinearGradient(-1.8 * scale, 0, 1.8 * scale, 0);
+    shaftGrad.addColorStop(0, '#2a160c');
+    shaftGrad.addColorStop(0.5, '#6e4226');
+    shaftGrad.addColorStop(1, '#24120a');
+    ctx.fillStyle = shaftGrad;
+    ctx.fillRect(-1.5 * scale, -poleLen, 3.0 * scale, poleLen);
+
+    // Burnished bronze spear-finial + crimson silk tassel
+    ctx.fillStyle = '#f5cb5c';
+    ctx.beginPath();
+    ctx.moveTo(0, -poleLen - 10 * scale);
+    ctx.lineTo(3.2 * scale, -poleLen - 2 * scale);
+    ctx.lineTo(0, -poleLen + 1.5 * scale);
+    ctx.lineTo(-3.2 * scale, -poleLen - 2 * scale);
+    ctx.closePath();
+    ctx.fill();
+
+    // Fluttering crimson & gold Three Kingdoms war standard streaming backward (`-X`)
+    const flagW = 34 * scale;
+    const flagH = 21 * scale;
+    const flagTopY = -poleLen + 3 * scale;
+    const segs = 6;
+    ctx.beginPath();
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const fx = -u * flagW;
+      const wave = Math.sin(time * 6.8 - u * 4.6 + uid) * (1.1 + u * 3.8) * scale;
+      const fy = flagTopY + wave + u * u * 2.2 * scale;
+      if (i === 0) ctx.moveTo(fx, fy);
+      else ctx.lineTo(fx, fy);
+    }
+    const tailWave = Math.sin(time * 6.8 - 4.6 + uid) * 4.9 * scale;
+    ctx.lineTo(-flagW * 0.78, flagTopY + flagH * 0.5 + tailWave);
+    for (let i = segs; i >= 0; i--) {
+      const u = i / segs;
+      const fx = -u * flagW;
+      const wave = Math.sin(time * 6.8 - u * 4.6 + uid) * (1.1 + u * 3.8) * scale;
+      const fy = flagTopY + flagH * (1 - u * 0.14) + wave + u * u * 2.2 * scale;
+      ctx.lineTo(fx, fy);
+    }
+    ctx.closePath();
+    const clothGrad = ctx.createLinearGradient(0, flagTopY, -flagW, flagTopY + flagH);
+    clothGrad.addColorStop(0, '#7a1216');
+    clothGrad.addColorStop(0.45, '#cc292b');
+    clothGrad.addColorStop(0.78, '#8c171a');
+    clothGrad.addColorStop(1, '#d93829');
+    ctx.fillStyle = clothGrad;
+    ctx.fill();
+
+    // Gold embroidered border trim along top and bottom banner edges
+    ctx.strokeStyle = '#ffd666';
+    ctx.lineWidth = 1.45 * scale;
+    ctx.stroke();
+
+    // Golden war-seal calligraphy emblem (`令`) centered on flag
+    const midWave = Math.sin(time * 6.8 - 1.8 + uid) * 2.1 * scale;
+    ctx.save();
+    ctx.scale(facing, 1); // Keep Chinese seal glyph un-mirrored regardless of unit facing!
+    ctx.font = `bold ${Math.round(11 * scale)}px "KaiTi", "STKaiti", "Microsoft YaHei", serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffec99';
+    ctx.fillText('令', -facing * flagW * 0.4, flagTopY + flagH * 0.48 + midWave);
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+
+    ctx.restore();
+  }
 
   // 1. Far armored leg (behind torso, depth-darkened)
   drawArmoredLeg(
@@ -985,11 +1095,12 @@ export function drawArticulatedHumanoid(
     legThickness * Math.max(0.85, scale * 0.85)
   );
 
-  // 3. Feathered photorealistic upper torso cutout (single full-height gradient -> ZERO clipping bugs!)
+  // 3. Feathered photorealistic upper torso cutout (or articulated vector armor fallback if sprite missing!)
+  const marchTilt = Math.cos(motion.stridePhase) * 0.042 * motion.moveAmp;
+  const totalTilt = marchTilt + stage.bodyTilt + postureTilt;
+
   if (img) {
     const cutout = getTorsoCutout(img, torsoFadeStart, torsoFadeEnd) ?? img;
-    const marchTilt = Math.cos(motion.stridePhase) * 0.042 * motion.moveAmp;
-    const totalTilt = marchTilt + stage.bodyTilt;
 
     ctx.save();
     ctx.translate(0, -strideBounce);
@@ -1000,12 +1111,33 @@ export function drawArticulatedHumanoid(
     // Native-LEFT PNGs (`nativeFacing === -1`) are flipped unconditionally (`ctx.scale(-1, 1)`) so their
     // face/weapon aligns with local `+X`. Placing the PNG at `drawX = -hipNormX * drawW` puts pixel
     // `u = hipNormX` at exact `localX = 0`, which stays invariant (`-0 === 0`) under `ctx.scale(-1, 1)`!
-    const nativeFacing = getAssetNativeFacing(assetKey);
+    const nativeFacing = getAssetNativeFacing(resolvedAssetKey);
     const drawX = -hipNormX * drawW;
     if (nativeFacing === -1) {
       ctx.scale(-1, 1);
     }
     ctx.drawImage(cutout, drawX, -drawH, drawW, drawH);
+    ctx.restore();
+  } else {
+    // Graceful articulated vector armored torso fallback (guarantees zero crashes / disembodied legs if PNG missing!)
+    ctx.save();
+    ctx.translate(0, -strideBounce);
+    ctx.rotate(totalTilt);
+    ctx.scale(1 - idleBreath * 0.5, 1 + idleBreath);
+    ctx.fillStyle = legPalette.thighMid;
+    ctx.beginPath();
+    ctx.ellipse(0, -spriteH * 0.56, 10 * scale, 14 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = legPalette.kneeAccent;
+    ctx.lineWidth = 1.4 * scale;
+    ctx.stroke();
+    // Helmet dome + visor
+    ctx.fillStyle = legPalette.greaveMid;
+    ctx.beginPath();
+    ctx.arc(1.5 * scale, -spriteH * 0.84, 7.2 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = legPalette.kneeAccent;
+    ctx.fillRect(-3.5 * scale, -spriteH * 0.88, 10 * scale, 2.2 * scale);
     ctx.restore();
   }
 
@@ -1059,17 +1191,257 @@ export function drawArticulatedHumanoid(
   }
 
   // 4. Foreground 3-stage weapon slash / spear thrust / bow draw-and-twang overlay!
-  drawWeaponSwingOverlay(
-    ctx,
-    weaponKind,
-    5.5 * scale,
-    -spriteH * 0.56 - strideBounce,
-    motion.swingProgress,
-    motion.stridePhase,
-    motion.moveAmp,
-    scale,
-    accentColor
-  );
+  if (specialistKind !== 'fire_sapper') {
+    drawWeaponSwingOverlay(
+      ctx,
+      weaponKind,
+      5.5 * scale,
+      -spriteH * 0.56 - strideBounce,
+      motion.swingProgress,
+      motion.stridePhase,
+      motion.moveAmp,
+      scale,
+      accentColor
+    );
+  }
+
+  // 4b. Foreground Specialist Enemy Vector Props (articulated with stride bounce & facing!)
+  if (specialistKind === 'shield_guard') {
+    // Heavy front-facing bronze-rimmed tower shield (`重盾`) with animated metallic glint
+    const bracePush = motion.swingProgress >= 0 ? Math.sin(motion.swingProgress * Math.PI) * 3.5 * scale : 0;
+    const shX = 11.5 * scale + bracePush;
+    const shY = -spriteH * 0.49 - strideBounce * 0.85;
+    const shW = 16.5 * scale;
+    const shH = 38 * scale;
+
+    ctx.save();
+    ctx.translate(shX, shY);
+    ctx.rotate(0.08 + marchTilt * 0.55);
+
+    // Arched heavy tower shield silhouette path
+    const buildShieldPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(-shW * 0.42, -shH * 0.44);
+      ctx.quadraticCurveTo(0, -shH * 0.56, shW * 0.48, -shH * 0.44);
+      ctx.lineTo(shW * 0.52, shH * 0.38);
+      ctx.quadraticCurveTo(0, shH * 0.54, -shW * 0.44, shH * 0.38);
+      ctx.closePath();
+    };
+
+    // Dark iron-lacquer shield face
+    const faceGrad = ctx.createLinearGradient(-shW * 0.5, -shH * 0.5, shW * 0.5, shH * 0.5);
+    faceGrad.addColorStop(0, '#444b57');
+    faceGrad.addColorStop(0.45, '#2b303a');
+    faceGrad.addColorStop(1, '#191c22');
+    buildShieldPath();
+    ctx.fillStyle = faceGrad;
+    ctx.fill();
+
+    // Vertical bronze spine ridge + animated metallic specular glint sweep
+    ctx.save();
+    buildShieldPath();
+    ctx.clip();
+
+    ctx.fillStyle = 'rgba(218, 174, 86, 0.28)';
+    ctx.fillRect(-1.2 * scale, -shH * 0.5, 2.4 * scale, shH);
+
+    // Sweeping diagonal metallic sheen across tower shield every ~2.4s
+    const glintPhase = (time * 0.44 + (uid % 11) * 0.13) % 1;
+    if (glintPhase < 0.48) {
+      const gp = glintPhase / 0.48;
+      const gy = -shH * 0.65 + gp * shH * 1.4;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(255, 246, 206, 0.62)';
+      ctx.lineWidth = 4.2 * scale;
+      ctx.beginPath();
+      ctx.moveTo(-shW, gy + 7 * scale);
+      ctx.lineTo(shW, gy - 7 * scale);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 1.6 * scale;
+      ctx.beginPath();
+      ctx.moveTo(-shW, gy + 7 * scale);
+      ctx.lineTo(shW, gy - 7 * scale);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Thick riveted burnished-bronze shield rim
+    const rimGrad = ctx.createLinearGradient(-shW * 0.5, -shH * 0.5, shW * 0.5, shH * 0.5);
+    rimGrad.addColorStop(0, '#ffe394');
+    rimGrad.addColorStop(0.5, '#b88635');
+    rimGrad.addColorStop(1, '#6e4918');
+    buildShieldPath();
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = 2.6 * scale;
+    ctx.stroke();
+
+    // Embossed central bronze boss (`盾脐`) + corner studs
+    const bossGrad = ctx.createRadialGradient(0.5 * scale, -1 * scale, 0.6 * scale, 1 * scale, 0, 5.2 * scale);
+    bossGrad.addColorStop(0, '#fff3bf');
+    bossGrad.addColorStop(0.55, '#c9933c');
+    bossGrad.addColorStop(1, '#5e3d12');
+    ctx.fillStyle = bossGrad;
+    ctx.beginPath();
+    ctx.ellipse(1 * scale, 0, 4.2 * scale, 5.5 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Corner bronze rivets
+    ctx.fillStyle = '#ffe599';
+    const rivetPos: ReadonlyArray<readonly [number, number]> = [
+      [-shW * 0.28, -shH * 0.34],
+      [shW * 0.32, -shH * 0.34],
+      [-shW * 0.28, shH * 0.28],
+      [shW * 0.32, shH * 0.28]
+    ];
+    for (let r = 0; r < rivetPos.length; r++) {
+      ctx.beginPath();
+      ctx.arc(rivetPos[r][0], rivetPos[r][1], 1.15 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Visual fracture lines when Armor Break cracks the tower shield's arrow resistance
+    if (shieldBroken) {
+      ctx.strokeStyle = '#ffdf70';
+      ctx.lineWidth = 1.5 * scale;
+      ctx.beginPath();
+      ctx.moveTo(-shW * 0.2, -shH * 0.25);
+      ctx.lineTo(1.5 * scale, -shH * 0.04);
+      ctx.lineTo(-2.5 * scale, shH * 0.14);
+      ctx.lineTo(shW * 0.26, shH * 0.28);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (specialistKind === 'fire_sapper') {
+    // Hunched agile sapper carrying a smoking orange-glowing oil-powder keg (`火药桶`)
+    const kegX = 9.5 * scale;
+    const kegY = -spriteH * 0.5 - strideBounce * 0.9;
+    const kegRx = 9.2 * scale;
+    const kegRy = 11.2 * scale;
+    const emberPulse = 0.62 + 0.38 * Math.sin(time * 13 + uid);
+
+    ctx.save();
+    ctx.translate(kegX, kegY);
+    ctx.rotate(0.22 + marchTilt * 0.7);
+
+    // Subtle glowing heat aura around volatile powder keg when fuse is live
+    if (!fuseDoused) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = `rgba(255, 114, 28, ${(0.28 * emberPulse).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, kegRy * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Wooden oak oil-powder keg barrel body
+    const kegGrad = ctx.createLinearGradient(-kegRx, -kegRy, kegRx, kegRy);
+    kegGrad.addColorStop(0, '#9c4820');
+    kegGrad.addColorStop(0.5, '#6e2a12');
+    kegGrad.addColorStop(1, '#3b1508');
+    ctx.fillStyle = kegGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, kegRx, kegRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#260d05';
+    ctx.lineWidth = 1.2 * scale;
+    ctx.stroke();
+
+    // Glowing orange oil-powder core seams pulsing inside barrel staves
+    if (!fuseDoused) {
+      ctx.strokeStyle = `rgba(255, 168, 54, ${(0.75 * emberPulse).toFixed(3)})`;
+      ctx.lineWidth = 1.35 * scale;
+      ctx.beginPath();
+      ctx.moveTo(-kegRx * 0.35, -kegRy * 0.78);
+      ctx.quadraticCurveTo(-kegRx * 0.55, 0, -kegRx * 0.35, kegRy * 0.78);
+      ctx.moveTo(kegRx * 0.35, -kegRy * 0.78);
+      ctx.quadraticCurveTo(kegRx * 0.55, 0, kegRx * 0.35, kegRy * 0.78);
+      ctx.stroke();
+    }
+
+    // Twin dark-iron reinforcing barrel bands
+    ctx.strokeStyle = '#2a2e36';
+    ctx.lineWidth = 2.2 * scale;
+    ctx.beginPath();
+    ctx.moveTo(-kegRx * 0.92, -kegRy * 0.42);
+    ctx.lineTo(kegRx * 0.92, -kegRy * 0.42);
+    ctx.moveTo(-kegRx * 0.92, kegRy * 0.42);
+    ctx.lineTo(kegRx * 0.92, kegRy * 0.42);
+    ctx.stroke();
+
+    // Bright warning ember-gold `火` mark on keg face (kept upright & un-mirrored!)
+    ctx.save();
+    ctx.scale(facing, 1);
+    ctx.font = `bold ${Math.round(9.5 * scale)}px "Microsoft YaHei", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = fuseDoused ? '#9cc4d6' : '#ffe380';
+    ctx.fillText('火', 0, 0.5 * scale);
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+
+    // Braided fuse cord arching out of top bung
+    const fuseTipX = -3.5 * scale;
+    const fuseTipY = -kegRy - 7.5 * scale;
+    ctx.strokeStyle = '#d6b482';
+    ctx.lineWidth = 1.6 * scale;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -kegRy + 1 * scale);
+    ctx.quadraticCurveTo(-5.5 * scale, -kegRy - 3 * scale, fuseTipX, fuseTipY);
+    ctx.stroke();
+
+    if (fuseDoused) {
+      // Extinguished / water-doused pale steam wisps
+      for (let s = 0; s < 3; s++) {
+        const sp = (time * 1.4 + s * 0.33 + uid * 0.1) % 1;
+        ctx.fillStyle = `rgba(196, 232, 248, ${((1 - sp) * 0.48).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(fuseTipX - sp * 10 * scale, fuseTipY - sp * 14 * scale, (1.8 + sp * 2.8) * scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // Sizzling orange-white fuse flare + trailing smoke puffs & fire sparks!
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = '#ff7b1a';
+      ctx.beginPath();
+      ctx.arc(fuseTipX, fuseTipY, (4.2 + emberPulse * 2.2) * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff9cc';
+      ctx.beginPath();
+      ctx.arc(fuseTipX, fuseTipY, 2.2 * scale, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Crackling trailing ember sparks (`🔥` spark trail)
+      for (let k = 0; k < 4; k++) {
+        const kp = (time * 3.1 + k * 0.25 + uid * 0.17) % 1;
+        const sx = fuseTipX - kp * 22 * scale + Math.sin(time * 14 + k * 2.3) * 2.2 * scale;
+        const sy = fuseTipY - kp * 13 * scale + kp * kp * 6 * scale;
+        ctx.fillStyle = k % 2 === 0
+          ? `rgba(255, 224, 102, ${((1 - kp) * 0.92).toFixed(3)})`
+          : `rgba(255, 104, 34, ${((1 - kp) * 0.88).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, (2.0 * (1 - kp * 0.55)) * scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Trailing dark curling charcoal smoke puffs
+      for (let sm = 0; sm < 3; sm++) {
+        const smp = (time * 1.8 + sm * 0.33 + uid * 0.11) % 1;
+        const smx = fuseTipX - (4 + smp * 18) * scale;
+        const smy = fuseTipY - (3 + smp * 14) * scale;
+        ctx.fillStyle = `rgba(42, 34, 32, ${((1 - smp) * 0.42).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(smx, smy, (2.1 + smp * 3.6) * scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
 
   // 5. Crisp arcade white-core -> warm amber hit-flash (80-120ms peak pop without ctx.filter)
   if (hitFlash > 0) {

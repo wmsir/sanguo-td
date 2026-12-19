@@ -57,16 +57,24 @@ import {
   drawWastelandPlot,
   setSpriteColorblindMode
 } from './sprites';
+import { drawBossChargeTelegraph, drawPlacementPreview } from './placementPreview';
+import { drawBiomeWeather } from './weatherFx';
 
-// Pre-seeded ambient dust & drifting battle embers across wide world
-const AMBIENT_MOTES = Array.from({ length: 42 }, (_, i) => ({
-  x: (i * 211) % 3224,
-  y: (i * 89) % STAGE_H,
-  vx: 10 + (i % 5) * 4.5,
-  vy: -4 - (i % 3) * 3,
-  size: 1.2 + (i % 3) * 0.9,
-  isEmber: i % 3 === 0
-}));
+// Pre-allocated module-scoped depth-sort buffers (reused & truncated `.length = 0` every frame — zero per-frame array allocations!)
+interface DepthDrawItem {
+  y: number;
+  fn: () => void;
+}
+interface AerialDrawItem {
+  y: number;
+  drawShadow: () => void;
+  drawBody: () => void;
+}
+const depthSortBuffer: DepthDrawItem[] = [];
+const aerialSortBuffer: AerialDrawItem[] = [];
+function compareDrawItemY(a: { y: number }, b: { y: number }): number {
+  return a.y - b.y;
+}
 
 // Cached seamless stitched panoramas keyed per mapTheme+worldW+worldH+enemyFortressX+isRts2D+src:
 // Supports Classic 5-row (2080x560), Wide 5-row, AND Epic 16x28 2D RTS Continents (3400x1660) with ZERO internal seams!
@@ -642,8 +650,10 @@ export function renderGame(
   drawCommanderReticle(ctx, game, timeSec);
 
   // 6. Depth-sorted 2.5D Entities (Dynamic 2D Citadels + Buildings/Heroes/Allies + War Banners + Rival Base/Ghosts + Visible Enemies)
-  type DrawItem = { y: number; fn: () => void };
-  const items: DrawItem[] = [];
+  const items = depthSortBuffer;
+  items.length = 0;
+  const aerialItems = aerialSortBuffer;
+  aerialItems.length = 0;
   const fogActive = game.isFogActive();
   const rv = rtsView(game);
   const selectedAllyUids = rv.selectedAllyUids;
@@ -805,13 +815,6 @@ export function renderGame(
     }
   }
 
-  type AerialDrawItem = {
-    y: number;
-    drawShadow: () => void;
-    drawBody: () => void;
-  };
-  const aerialItems: AerialDrawItem[] = [];
-
   for (const a of game.allies) {
     const isAllySel = Boolean(selectedAllyUids?.has(a.uid));
     if (a.isFlying || a.kind === 'sky_kite') {
@@ -870,20 +873,22 @@ export function renderGame(
       fn: () => drawEnemySprite(ctx, e, timeSec)
     });
   }
-  items.sort((a, b) => a.y - b.y);
-  for (const item of items) {
-    item.fn();
+  items.sort(compareDrawItemY);
+  for (let i = 0; i < items.length; i++) {
+    items[i].fn();
   }
+  items.length = 0;
 
   // 6a. Dedicated Aerial Pass ABOVE all buildings, bridges, trees, citadels & ground units (`天工火鸢` & `敌营火鸢`)
   if (aerialItems.length > 0) {
-    aerialItems.sort((a, b) => a.y - b.y);
-    for (const aItem of aerialItems) {
-      aItem.drawShadow();
+    aerialItems.sort(compareDrawItemY);
+    for (let i = 0; i < aerialItems.length; i++) {
+      aerialItems[i].drawShadow();
     }
-    for (const aItem of aerialItems) {
-      aItem.drawBody();
+    for (let i = 0; i < aerialItems.length; i++) {
+      aerialItems[i].drawBody();
     }
+    aerialItems.length = 0;
   }
 
   // 6b. Tactical Full-Army Focus Target Reticle (🎯 全军集火)
@@ -961,8 +966,18 @@ export function renderGame(
   ctx.restore();
   // ==================== SCREEN SPACE (anchored to 1280x560 viewport) ====================
 
-  // 10. Map-Specific Atmospheric Sunbeams, Biome Ambiance Particles & Vignette (scaled by RenderQuality)
-  drawAtmosphere(ctx, timeSec, game.cameraX, game.cameraY, game.selectedMapTheme, lowPower, prefs.quality);
+  // 10. Biome Atmospheric Weather VFX (zero-GC pooled, lowPower-aware) + Sunbeams & Vignette
+  drawBiomeWeather(
+    ctx,
+    game.selectedMapTheme,
+    VIEW_W,
+    STAGE_H,
+    timeSec,
+    lowPower || prefs.quality === 'medium',
+    game.cameraX,
+    game.cameraY
+  );
+  drawAtmosphere(ctx, timeSec, game.selectedMapTheme, prefs.quality);
 
   // 10a. v3.7.0 Dynamic Three Kingdoms World Event Weather/Atmosphere (East Wind / Golden Harvest / River-Flood Rain)
   if (rv.worldEventBuffTimers) {
@@ -1020,7 +1035,7 @@ export function renderGame(
 
   // 11. Hero / Combo Cut-In Banner (centered inside active screenViewport for both landscape & WeChat portrait!)
   if (game.vfx.bannerTimer > 0) {
-    drawBanner(ctx, game, svOffX, svWidth);
+    drawBanner(ctx, game, svOffX, svWidth, timeSec);
   }
 
   // 12. Combo Screen Flash
@@ -5248,380 +5263,6 @@ function drawSelectedRangeOverlay(ctx: CanvasRenderingContext2D, game: GameEngin
   ctx.restore();
 }
 
-function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine, time: number): void {
-  if (!game.selection || !game.hoverCell) return;
-  const { row, col } = game.hoverCell;
-  const tile = game.tiles[row]?.[col];
-  if (!tile) return;
-
-  const x = GRID_X + col * CELL_W;
-  const y = GRID_Y + row * CELL_H;
-  const center = game.cellCenter(row, col);
-
-  // Non-playable carved natural barrier tile (`deep_sea` / `cliff` / `deep_water` / `ravine`): show crisp barrier notice, no ghost unit
-  if (tile.playable === false) {
-    const voidLabel =
-      tile.voidKind === 'deep_sea'
-        ? t('hud.voidDeepSea')
-        : tile.voidKind === 'deep_water'
-        ? '🌊 深水江湾 · 不可建造'
-        : tile.voidKind === 'ravine'
-        ? '🌲 密林深涧 · 天然屏障'
-        : '⛰ 险峻绝壁 · 不可建造';
-    ctx.save();
-    ctx.fillStyle = 'rgba(20, 10, 10, 0.88)';
-    ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const bw = ctx.measureText(voidLabel).width + 14;
-    const by = Math.max(22, center.y - 10);
-    ctx.beginPath();
-    ctx.roundRect(center.x - bw * 0.5, by - 10, bw, 20, 5);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 128, 92, 0.88)';
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-    ctx.fillStyle = '#ffd9c2';
-    ctx.fillText(voidLabel, center.x, by + 0.5);
-    ctx.textBaseline = 'alphabetic';
-    ctx.restore();
-    return;
-  }
-
-  const canPlace = game.canPlaceSelectionOnTile(row, col);
-
-  ctx.save();
-  ctx.fillStyle = canPlace ? 'rgba(92, 232, 136, 0.22)' : 'rgba(255, 76, 76, 0.28)';
-  ctx.fillRect(x + 2, y + 2, CELL_W - 4, CELL_H - 4);
-  ctx.strokeStyle = canPlace ? '#6df29c' : '#ff5e5e';
-  ctx.lineWidth = 2.4;
-  ctx.strokeRect(x + 2, y + 2, CELL_W - 4, CELL_H - 4);
-
-  // Translucent ghost miniature preview on hovered cell!
-  const previewKey =
-    game.selection.kind === 'building'
-      ? (`bld_${game.selection.id}` as AssetKey)
-      : (`hero_${game.selection.id}` as AssetKey);
-  const img = assets.get(previewKey);
-  if (img) {
-    ctx.globalAlpha = canPlace ? 0.62 : 0.3;
-    const aspect = img.naturalWidth / img.naturalHeight;
-    const h = 84;
-    const w = Math.min(92, h * aspect);
-    ctx.drawImage(img, center.x - w / 2, center.y + 30 - h, w, h);
-    ctx.globalAlpha = 1;
-  }
-
-  const isMountain = tile.terrain === 'mountain';
-  const isHighland = tile.terrain === 'highland';
-  const elevBonus = isMountain ? 2.0 : isHighland ? 1.8 : 0;
-
-  if (canPlace && game.selection.kind === 'hero') {
-    const def = HERO_DEFS[game.selection.id];
-    const baseRange = def.rangeTiles * CELL_W;
-    const rangePx =
-      (def.rangeTiles <= 1.8 ? Math.max(baseRange, CELL_H * 1.42) : baseRange) + elevBonus * CELL_W;
-    ctx.beginPath();
-    ctx.arc(center.x, center.y, rangePx, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255, 214, 102, 0.05)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 214, 102, 0.58)';
-    ctx.lineWidth = 1.65;
-    ctx.setLineDash([7, 5]);
-    ctx.lineDashOffset = -time * 22;
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Live Hero Synergy Arcs (`COMBO_DEFS`) + Elemental Reaction Preview!
-    const hoveredId = game.selection.id;
-    const deployedIds = new Set(game.heroes.map((h) => h.defId));
-    deployedIds.add(hoveredId);
-    let comboBadge: { text: string; color: string } | null = null;
-    const linkedPartnerUids = new Set<number>();
-
-    for (const c of COMBO_DEFS) {
-      if (!c.heroes.includes(hoveredId)) continue;
-      const partners = game.heroes.filter(
-        (h) => h.hp > 0 && h.defId !== hoveredId && c.heroes.includes(h.defId)
-      );
-      if (partners.length === 0) continue;
-      const need = c.minCountForFull ?? c.heroes.length;
-      const countWithHover = c.heroes.filter((id) => deployedIds.has(id)).length;
-      const completes = countWithHover >= need;
-
-      for (const p of partners) {
-        if (linkedPartnerUids.has(p.uid)) continue;
-        linkedPartnerUids.add(p.uid);
-        const midX = (center.x + p.x) * 0.5;
-        const midY = Math.min(center.y, p.y) - 34;
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(center.x, center.y - 10);
-        ctx.quadraticCurveTo(midX, midY, p.x, p.y - 10);
-        ctx.strokeStyle = completes ? '#fde047' : c.color;
-        ctx.lineWidth = completes ? 2.6 : 1.9;
-        ctx.setLineDash([6, 4]);
-        ctx.lineDashOffset = -time * 32;
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.beginPath();
-        ctx.ellipse(p.x, p.y + 26, 28, 10, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = completes ? '#fde047' : c.color;
-        ctx.lineWidth = 2.1;
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      if (!comboBadge || completes) {
-        comboBadge = completes
-          ? { text: `★ 激活【${c.name}·${c.ultName}】合体技!`, color: '#fde047' }
-          : { text: `⚡ 羁绊推进【${c.name} ${countWithHover}/${need}】`, color: c.color };
-      }
-    }
-
-    // Complementary Elemental Reaction Preview with nearby deployed heroes
-    let reactionHint: { text: string; color: string } | null = null;
-    const elem = def.element;
-    if (elem === 'fire' || elem === 'wind' || elem === 'water' || elem === 'lightning') {
-      for (const p of game.heroes) {
-        if (p.hp <= 0 || Math.abs(p.row - row) > 1) continue;
-        const pe = HERO_DEFS[p.defId].element;
-        if ((elem === 'fire' && pe === 'wind') || (elem === 'wind' && pe === 'fire')) {
-          reactionHint = { text: '🔥 风火连携·烈焰燎原!', color: '#ff8c3b' };
-          break;
-        }
-        if ((elem === 'water' && pe === 'lightning') || (elem === 'lightning' && pe === 'water')) {
-          reactionHint = { text: '⚡ 水雷连携·感电连锁!', color: '#63e6ff' };
-          break;
-        }
-        if ((elem === 'water' && pe === 'fire') || (elem === 'fire' && pe === 'water')) {
-          reactionHint = { text: '💨 水火连携·滚烫蒸汽破甲!', color: '#ffe29a' };
-          break;
-        }
-        if ((elem === 'wind' && pe === 'lightning') || (elem === 'lightning' && pe === 'wind')) {
-          reactionHint = { text: '🌀 风雷连携·雷暴聚怪!', color: '#c7a4ff' };
-          break;
-        }
-      }
-    }
-
-    // Draw stacked tactical preview pills cleanly above hovered hero cell
-    const topPills: Array<{ text: string; color: string }> = [];
-    if (comboBadge) topPills.push(comboBadge);
-    if (reactionHint) topPills.push(reactionHint);
-    if (topPills.length > 0) {
-      const bob = Math.sin(time * 5.8) * 2.0;
-      ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      for (let pi = 0; pi < topPills.length; pi++) {
-        const pill = topPills[pi];
-        const py = Math.max(18, y - 16 - pi * 22 + bob);
-        const tw = ctx.measureText(pill.text).width + 14;
-        ctx.fillStyle = 'rgba(20, 13, 8, 0.92)';
-        ctx.beginPath();
-        ctx.roundRect(center.x - tw * 0.5, py - 9, tw, 18, 5);
-        ctx.fill();
-        ctx.strokeStyle = pill.color;
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-        ctx.fillStyle = pill.color;
-        ctx.fillText(pill.text, center.x, py + 0.5);
-      }
-      ctx.textBaseline = 'alphabetic';
-    }
-  } else if (canPlace && game.selection.kind === 'building') {
-    const bId = game.selection.id;
-    const spec = getBuildingTierSpec(bId, 1);
-
-    if (bId === 'arrow_tower' || bId === 'trebuchet') {
-      // Exact tower / trebuchet firing range dashed circle (including Highland +1.8 / Mountain +2.0 bonus!)
-      const baseTiles = bId === 'arrow_tower' ? 4.2 : 6.5;
-      const rangePx = (baseTiles + (spec.rangeBonusTiles ?? 0) + elevBonus) * CELL_W;
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, rangePx, 0, Math.PI * 2);
-      ctx.fillStyle = bId === 'trebuchet' ? 'rgba(255, 178, 86, 0.055)' : 'rgba(255, 224, 118, 0.05)';
-      ctx.fill();
-      ctx.strokeStyle = bId === 'trebuchet' ? 'rgba(255, 188, 92, 0.65)' : 'rgba(255, 224, 118, 0.62)';
-      ctx.lineWidth = 1.7;
-      ctx.setLineDash([8, 6]);
-      ctx.lineDashOffset = -time * 22;
-      ctx.stroke();
-      ctx.setLineDash([]);
-    } else if (bId === 'granary' || bId === 'foundry' || bId === 'barricade') {
-      // Support / defense aura radius circle + highlight all neighboring friendly heroes & buildings covered!
-      const auraTiles =
-        bId === 'foundry'
-          ? spec.auraRadiusTiles ?? 1.85
-          : bId === 'granary'
-          ? spec.magnetRadiusTiles ?? spec.auraRadiusTiles ?? 1.65
-          : spec.auraRadiusTiles ?? 1.55;
-      const auraPx = auraTiles * CELL_W;
-      const auraStroke =
-        bId === 'foundry'
-          ? 'rgba(255, 168, 72, 0.72)'
-          : bId === 'granary'
-          ? 'rgba(116, 240, 156, 0.7)'
-          : 'rgba(112, 214, 255, 0.72)';
-      const auraFill =
-        bId === 'foundry'
-          ? 'rgba(255, 162, 62, 0.08)'
-          : bId === 'granary'
-          ? 'rgba(104, 232, 146, 0.075)'
-          : 'rgba(104, 206, 255, 0.08)';
-
-      ctx.beginPath();
-      ctx.arc(center.x, center.y, auraPx, 0, Math.PI * 2);
-      ctx.fillStyle = auraFill;
-      ctx.fill();
-      ctx.strokeStyle = auraStroke;
-      ctx.lineWidth = 1.75;
-      ctx.setLineDash([7, 5]);
-      ctx.lineDashOffset = -time * 20;
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Gently illuminate friendly heroes & buildings inside aura coverage!
-      const pulse = 0.65 + 0.35 * Math.sin(time * 6.5);
-      for (const h of game.heroes) {
-        if (h.hp > 0 && Math.hypot(h.x - center.x, h.y - center.y) <= auraPx) {
-          ctx.strokeStyle = auraStroke;
-          ctx.globalAlpha = 0.75 * pulse;
-          ctx.lineWidth = 2.0;
-          ctx.beginPath();
-          ctx.ellipse(h.x, h.y + 28, 30, 11, 0, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-      }
-      for (const b of game.buildings) {
-        if (b.hp > 0 && Math.hypot(b.x - center.x, b.y - center.y) <= auraPx) {
-          ctx.strokeStyle = auraStroke;
-          ctx.globalAlpha = 0.68 * pulse;
-          ctx.lineWidth = 1.8;
-          ctx.beginPath();
-          ctx.ellipse(b.x, b.y + 27, 40, 15, 0, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-      }
-      ctx.globalAlpha = 1;
-    }
-  }
-
-  // High-Ground / Mountain Peak / Terrain Tactical Affinity Callout
-  const getsElevation =
-    canPlace &&
-    elevBonus > 0 &&
-    (game.selection.kind === 'hero' ||
-      game.selection.id === 'arrow_tower' ||
-      game.selection.id === 'trebuchet');
-  let terrainCallout: { label: string; border: string; fg: string } | null = null;
-  if (getsElevation) {
-    terrainCallout = {
-      label: isMountain ? '▲ 险峰制高点 射程+2.0格 伤+20%' : '▲ 制高点 射程+1.8格 伤+20%',
-      border: '#ffd666',
-      fg: '#fff0a8'
-    };
-  } else if (canPlace && game.selection.kind === 'hero') {
-    const hDef = HERO_DEFS[game.selection.id];
-    if (tile.terrain === 'grass_oil' && hDef.element === 'fire') {
-      terrainCallout = { label: '🔥 油草地形·火攻+35%可引燃!', border: '#fb923c', fg: '#ffedd5' };
-    } else if (tile.terrain === 'water' && (hDef.element === 'water' || hDef.element === 'lightning')) {
-      terrainCallout = { label: '⚡ 水域地形·水雷增伤+30%!', border: '#38bdf8', fg: '#e0f2fe' };
-    } else if (tile.terrain === 'water' && !tile.hasBridge && hDef.rangeTiles <= 1.8) {
-      terrainCallout = { label: '⚠ 浅滩涉水·建议岸边布阵', border: '#f87171', fg: '#fee2e2' };
-    } else if (tile.terrain === 'plain' && (hDef.id === 'zhaoyun' || hDef.id === 'lubu')) {
-      terrainCallout = { label: '🐎 开阔平原·铁骑突击+25%!', border: '#fbbf24', fg: '#fef3c7' };
-    }
-  }
-  if (terrainCallout) {
-    const bob = Math.sin(time * 5.6) * 2.2;
-    const by = Math.min(STAGE_H - 18, y + CELL_H + 12 + bob);
-    ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const tw = ctx.measureText(terrainCallout.label).width + 14;
-    ctx.fillStyle = 'rgba(28, 18, 6, 0.92)';
-    ctx.beginPath();
-    ctx.roundRect(center.x - tw * 0.5, by - 9, tw, 18, 5);
-    ctx.fill();
-    ctx.strokeStyle = terrainCallout.border;
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-    ctx.fillStyle = terrainCallout.fg;
-    ctx.fillText(terrainCallout.label, center.x, by + 0.5);
-    ctx.textBaseline = 'alphabetic';
-  }
-
-  ctx.restore();
-}
-
-function drawBossChargeTelegraph(
-  ctx: CanvasRenderingContext2D,
-  e: {
-    x: number;
-    y: number;
-    bossChargeTimer?: number;
-    bossChargeMax?: number;
-    bossChargeSkillName?: string;
-  },
-  time: number
-): void {
-  const rem = e.bossChargeTimer ?? 0;
-  const max = Math.max(0.2, e.bossChargeMax ?? 2.4);
-  if (rem <= 0) return;
-  const progress = Math.max(0, Math.min(1, 1 - rem / max));
-  const pulse = 0.68 + 0.32 * Math.sin(time * 16);
-
-  ctx.save();
-  // Expanding ground danger circle telegraphing AoE blast zone
-  const outerR = 135;
-  ctx.beginPath();
-  ctx.ellipse(e.x, e.y + 18, outerR, outerR * 0.42, 0, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(220, 38, 38, ${(0.08 + progress * 0.14).toFixed(3)})`;
-  ctx.fill();
-  ctx.strokeStyle = `rgba(248, 113, 113, ${(0.55 + pulse * 0.4).toFixed(3)})`;
-  ctx.lineWidth = 2.2;
-  ctx.setLineDash([8, 5]);
-  ctx.lineDashOffset = -time * 40;
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Inner filling ring converging to outer edge as charge completes
-  ctx.beginPath();
-  ctx.ellipse(e.x, e.y + 18, outerR * progress, outerR * 0.42 * progress, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(253, 224, 71, ${(0.75 * pulse).toFixed(3)})`;
-  ctx.lineWidth = 2.0;
-  ctx.stroke();
-
-  // Overhead interruptible cast bar
-  const barW = 122;
-  const barH = 17;
-  const bx = e.x - barW * 0.5;
-  const by = e.y - 84;
-  ctx.fillStyle = 'rgba(32, 8, 8, 0.92)';
-  ctx.beginPath();
-  ctx.roundRect(bx, by, barW, barH, 5);
-  ctx.fill();
-  ctx.fillStyle = progress > 0.72 ? '#ef4444' : '#f97316';
-  ctx.beginPath();
-  ctx.roundRect(bx + 2, by + 2, Math.max(4, (barW - 4) * progress), barH - 4, 3);
-  ctx.fill();
-  ctx.strokeStyle = '#fde047';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.roundRect(bx, by, barW, barH, 5);
-  ctx.stroke();
-
-  ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
-  ctx.fillStyle = '#fffbeb';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const label = `⚠ ${e.bossChargeSkillName ?? '蓄力'} · 可打断`;
-  ctx.fillText(label, e.x, by + barH * 0.5 + 0.5, barW - 8);
-  ctx.textBaseline = 'alphabetic';
-  ctx.restore();
-}
-
 /**
  * Draws an understated breathing ground highlight ring & crisp Chinese action tooltip when
  * hovering interactive battlefield objects (wasteland, supply crate, upgradable building,
@@ -8325,13 +7966,10 @@ function drawWorldEventAtmosphere(
 function drawAtmosphere(
   ctx: CanvasRenderingContext2D,
   time: number,
-  cameraX: number,
-  cameraY: number,
   mapTheme: string,
-  lowPower = false,
   quality: EffectiveRenderQuality = 'ultra'
 ): void {
-  // Medium quality (Steam Deck / 60 FPS budget): skip sunlight shafts & ambient mote loops, retain subtle vignette
+  // Medium quality (Steam Deck / 60 FPS budget): skip sunlight shafts, retain subtle vignette (weather handled by drawBiomeWeather)
   if (quality !== 'medium') {
     ctx.save();
     // 1. Cinematic Golden-Hour Directional NW Sunlight Wash + Radial Sky-Bloom (warm NW sun -> cool SE depth!)
@@ -8414,104 +8052,6 @@ function drawAtmosphere(
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-
-    // 3. Yangtze translucent drifting river-mist veil bands (`ultra` only)
-    if (mapTheme === 'yangtze_river' && quality === 'ultra') {
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      for (let b = 0; b < 3; b++) {
-        const bx = (((b * 460 + time * (11 + b * 3) - cameraX * 0.25) % (VIEW_W + 320)) + (VIEW_W + 320)) % (VIEW_W + 320) - 160;
-        const by = 96 + b * 168 + Math.sin(time * 0.55 + b) * 16 - (cameraY * 0.12) % 40;
-        const mg = ctx.createRadialGradient(bx, by, 10, bx, by, 175);
-        mg.addColorStop(0, 'rgba(220, 242, 248, 0.065)');
-        mg.addColorStop(1, 'rgba(196, 232, 242, 0)');
-        ctx.fillStyle = mg;
-        ctx.beginPath();
-        ctx.ellipse(bx, by, 175, 42, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    // 4. Map-specific ambient drifting particles (`ultra`: 100%, `high`: ~60%, mobile `lowPower`: 50%)
-    const step = lowPower ? 2 : 1;
-    for (let i = 0; i < AMBIENT_MOTES.length; i += step) {
-      if (quality === 'high' && (i % 5 === 1 || i % 5 === 3)) continue;
-      const m = AMBIENT_MOTES[i];
-      const pulse = 0.35 + 0.38 * Math.sin(time * 2.6 + m.x);
-      if (mapTheme === 'mountain_valley') {
-        // Sculpted crimson & burnished-gold autumn maple leaves descending diagonally through the gorge
-        const mx = (((m.x + time * (m.vx * 0.95) - cameraX * 0.48) % VIEW_W) + VIEW_W) % VIEW_W;
-        const my = (((m.y + time * (11 + (i % 4) * 3.5) + Math.sin(time * 2.2 + i) * 10 - cameraY * 0.36) % STAGE_H) + STAGE_H) % STAGE_H;
-        const sz = m.size * 1.45;
-        ctx.save();
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.translate(mx, my);
-        ctx.rotate(time * (1.35 + (i % 3) * 0.4) + i);
-        ctx.scale(1, 0.65 + 0.35 * Math.cos(time * 3.1 + i));
-        ctx.fillStyle =
-          i % 3 === 0
-            ? `rgba(218, 66, 42, ${0.46 + pulse * 0.34})`
-            : i % 3 === 1
-            ? `rgba(238, 148, 52, ${0.44 + pulse * 0.32})`
-            : `rgba(186, 44, 34, ${0.42 + pulse * 0.3})`;
-        ctx.beginPath();
-        ctx.moveTo(0, -sz * 2.0);
-        ctx.lineTo(sz * 0.7, -sz * 0.6);
-        ctx.lineTo(sz * 2.0, -sz * 0.5);
-        ctx.lineTo(sz * 0.85, sz * 0.45);
-        ctx.lineTo(sz * 1.25, sz * 1.65);
-        ctx.lineTo(0, sz * 0.85);
-        ctx.lineTo(-sz * 1.25, sz * 1.65);
-        ctx.lineTo(-sz * 0.85, sz * 0.45);
-        ctx.lineTo(-sz * 2.0, -sz * 0.5);
-        ctx.lineTo(-sz * 0.7, -sz * 0.6);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      } else if (mapTheme === 'yangtze_river') {
-        // Floating pale willow fluff, shimmering river surface glints & warm naval-camp fire embers
-        const mx = (((m.x + time * m.vx - cameraX * 0.45) % VIEW_W) + VIEW_W) % VIEW_W;
-        const my = (((m.y + time * (m.isEmber ? m.vy * 1.5 : 5.5) + Math.sin(time * 2.0 + i) * 7 - cameraY * 0.32) % STAGE_H) + STAGE_H) % STAGE_H;
-        if (m.isEmber) {
-          ctx.fillStyle = `rgba(255, 138, 48, ${pulse * 0.76})`;
-          ctx.beginPath();
-          ctx.arc(mx, my, m.size * 1.15, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (i % 3 === 0) {
-          // Soft drifting pale-ivory Yangtze willow fluff (`江南柳絮`)
-          ctx.fillStyle = `rgba(242, 250, 246, ${pulse * 0.52})`;
-          ctx.beginPath();
-          ctx.arc(mx, my, m.size * 1.25, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.fillStyle = `rgba(175, 238, 255, ${pulse * 0.44})`;
-          ctx.fillRect(mx - m.size * 2.4, my, m.size * 4.8, 1.4);
-        }
-      } else if (mapTheme === 'frontier_bastion') {
-        // Highland meadow wind pollen + subtle distant watchtower hearth embers
-        const mx = (((m.x + time * (m.vx * 1.15) - cameraX * 0.45) % VIEW_W) + VIEW_W) % VIEW_W;
-        const my = (((m.y + (m.isEmber ? time * m.vy * 1.15 : Math.sin(time * 1.8 + i) * 18) - cameraY * 0.32) % STAGE_H) + STAGE_H) % STAGE_H;
-        ctx.fillStyle = m.isEmber
-          ? `rgba(255, 164, 72, ${pulse * 0.66})`
-          : i % 3 === 0
-          ? `rgba(172, 248, 168, ${pulse * 0.52})`
-          : `rgba(255, 242, 178, ${pulse * 0.46})`;
-        ctx.beginPath();
-        ctx.arc(mx, my, m.size * 1.08, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // Loess Pass: warm sunlit golden dust motes & gentle battlefield embers
-        const mx = (((m.x + time * m.vx - cameraX * 0.45) % VIEW_W) + VIEW_W) % VIEW_W;
-        const my = (((m.y + time * m.vy - cameraY * 0.34) % STAGE_H) + STAGE_H) % STAGE_H;
-        ctx.fillStyle = m.isEmber
-          ? `rgba(255, 152, 58, ${pulse * 0.72})`
-          : `rgba(255, 234, 182, ${pulse * 0.48})`;
-        ctx.beginPath();
-        ctx.arc(mx, my, m.size * 1.1, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
     ctx.restore();
   }
 
@@ -8678,83 +8218,230 @@ function drawBanner(
   ctx: CanvasRenderingContext2D,
   game: GameEngine,
   viewportOffsetX = 0,
-  viewportWidth = VIEW_W
+  viewportWidth = VIEW_W,
+  timeSec = 0
 ): void {
   const alpha = Math.min(1, game.vfx.bannerTimer * 1.8);
+  const maxDur = Math.max(0.4, game.vfx.bannerMax || 2.3);
+  const elapsed = Math.max(0, maxDur - game.vfx.bannerTimer);
+  const slideInT = Math.min(1, elapsed / 0.24);
+  const easeIn = 1 - Math.pow(1 - slideInT, 3);
+  const slideOutT = Math.min(1, game.vfx.bannerTimer / 0.28);
+  const easeOut = 1 - Math.pow(1 - slideOutT, 2);
+  const cutInSlide = Math.min(easeIn, easeOut);
+
   ctx.save();
   ctx.globalAlpha = alpha;
 
   const centerX = viewportOffsetX + viewportWidth * 0.5;
   const compact = viewportWidth < 680;
+  const matchedCombo = COMBO_DEFS.find(
+    (c) => game.vfx.bannerText.includes(c.ultName) || game.vfx.bannerText.includes(c.name)
+  );
+  const isComboCutIn = Boolean(matchedCombo) || game.vfx.bannerText.includes('合体技');
+
   const bw = compact ? Math.max(260, viewportWidth - 20) : 660;
   const bx = centerX - bw * 0.5;
   const by = compact ? 112 : 82;
   const bh = compact ? 74 : 86;
 
-  // Lacquer & gold cinematic splash bar
-  const grad = ctx.createLinearGradient(bx, by, bx + bw, by);
-  grad.addColorStop(0, 'rgba(18, 12, 9, 0.1)');
-  grad.addColorStop(0.15, 'rgba(22, 14, 10, 0.92)');
-  grad.addColorStop(0.85, 'rgba(22, 14, 10, 0.92)');
-  grad.addColorStop(1, 'rgba(18, 12, 9, 0.1)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(bx, by, bw, bh);
+  // Dramatic Combo Ultimate Cut-In Flash: diagonal speed-lines + edge-sliding hero portraits!
+  if (isComboCutIn) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(viewportOffsetX, 0, viewportWidth, STAGE_H);
+    ctx.clip();
 
-  ctx.strokeStyle = game.vfx.bannerColor;
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.moveTo(bx + (compact ? 14 : 40), by);
-  ctx.lineTo(bx + bw - (compact ? 14 : 40), by);
-  ctx.moveTo(bx + (compact ? 14 : 40), by + bh);
-  ctx.lineTo(bx + bw - (compact ? 14 : 40), by + bh);
-  ctx.stroke();
+    const stripY = by - (compact ? 14 : 20);
+    const stripH = bh + (compact ? 28 : 40);
+    const stripGrad = ctx.createLinearGradient(viewportOffsetX, stripY, viewportOffsetX + viewportWidth, stripY);
+    stripGrad.addColorStop(0, 'rgba(14, 8, 6, 0.94)');
+    stripGrad.addColorStop(0.24, 'rgba(30, 14, 10, 0.88)');
+    stripGrad.addColorStop(0.5, 'rgba(18, 10, 8, 0.92)');
+    stripGrad.addColorStop(0.76, 'rgba(30, 14, 10, 0.88)');
+    stripGrad.addColorStop(1, 'rgba(14, 8, 6, 0.94)');
+    ctx.fillStyle = stripGrad;
+    ctx.fillRect(viewportOffsetX, stripY, viewportWidth, stripH);
 
-  // Render hero cut-in badges on left/right of combo banner (falls back to hero sprite when portraits are split out!)
-  const matchedCombo = COMBO_DEFS.find((c) => game.vfx.bannerText.includes(c.ultName));
-  if (matchedCombo) {
-    const avatarSize = compact ? 44 : 68;
-    const avatarRad = avatarSize * 0.5;
-    matchedCombo.heroes.forEach((heroId, idx) => {
-      const pImg =
-        assets.get(`portrait_${heroId}` as AssetKey) ??
-        assets.get(`hero_${heroId}` as AssetKey);
-      if (!pImg) return;
-      const px = compact
-        ? idx % 2 === 0
-          ? bx + 10 + idx * 14
-          : bx + bw - avatarSize - 10 - (idx - 1) * 14
-        : idx % 2 === 0
-        ? bx + 54 + idx * 34
-        : bx + bw - 122 - (idx - 1) * 34;
-      const py = by + (bh - avatarSize) * 0.5;
-      ctx.save();
+    // High-velocity diagonal cinematic speed-lines sweeping across the cut-in strip
+    const lineCount = compact ? 12 : 22;
+    const speedClock = elapsed > 0 ? elapsed : timeSec;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(viewportOffsetX, stripY, viewportWidth, stripH);
+    ctx.clip();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < lineCount; i++) {
+      const ratio = i / lineCount;
+      const ly = stripY + 4 + ratio * (stripH - 8);
+      const speed = 340 + (i % 5) * 140;
+      const segLen = (compact ? 70 : 135) + (i % 4) * 42;
+      const dir = i % 2 === 0 ? 1 : -1;
+      const span = viewportWidth + segLen * 2;
+      const rawX = (i * 197 + speedClock * speed * dir) % span;
+      const lx = viewportOffsetX - segLen + (rawX < 0 ? rawX + span : rawX);
+      const slantY = (i % 2 === 0 ? -1 : 1) * (compact ? 10 : 18);
+      ctx.strokeStyle = i % 3 === 0 ? '#fff3c4' : game.vfx.bannerColor;
+      ctx.lineWidth = i % 4 === 0 ? 2.4 : 1.25;
+      ctx.globalAlpha = alpha * (i % 3 === 0 ? 0.44 : 0.28);
       ctx.beginPath();
-      ctx.arc(px + avatarRad, py + avatarRad, avatarRad - 1, 0, Math.PI * 2);
-      ctx.clip();
-      ctx.fillStyle = '#241811';
-      ctx.fillRect(px, py, avatarSize, avatarSize);
-      ctx.drawImage(pImg, px, py, avatarSize, avatarSize);
-      ctx.restore();
-      ctx.strokeStyle = matchedCombo.color;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(px + avatarRad, py + avatarRad, avatarRad - 1, 0, Math.PI * 2);
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(lx + segLen, ly + slantY);
       ctx.stroke();
-    });
+    }
+
+    // Crisp initial golden-white burst flash on cut-in activation (0..0.24s)
+    if (elapsed < 0.24) {
+      const flashA = (1 - elapsed / 0.24) * 0.48;
+      ctx.fillStyle = '#fff5d1';
+      ctx.globalAlpha = flashA;
+      ctx.fillRect(viewportOffsetX, stripY, viewportWidth, stripH);
+    }
+    ctx.restore();
+
+    // Slanted top & bottom gilded speed rails
+    ctx.strokeStyle = game.vfx.bannerColor;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(viewportOffsetX, stripY + 1);
+    ctx.lineTo(viewportOffsetX + viewportWidth, stripY + 1);
+    ctx.moveTo(viewportOffsetX, stripY + stripH - 1);
+    ctx.lineTo(viewportOffsetX + viewportWidth, stripY + stripH - 1);
+    ctx.stroke();
+
+    // Participating Heroes' Portraits (`portrait_<id>` with `hero_<id>` fallback for WeChat!) sliding in on left/right edges
+    if (matchedCombo) {
+      const deployedSet = new Set(game.heroes.map((h) => h.defId));
+      const orderedHeroes: HeroId[] = [
+        ...matchedCombo.heroes.filter((id) => deployedSet.has(id)),
+        ...matchedCombo.heroes.filter((id) => !deployedSet.has(id))
+      ];
+      const maxSlots = compact ? 2 : Math.min(4, orderedHeroes.length);
+      const cardW = compact ? 74 : 128;
+      const cardH = stripH - 8;
+      const slant = compact ? 14 : 24;
+      const slideDist = cardW + 46;
+
+      let leftCount = 0;
+      let rightCount = 0;
+
+      for (let i = 0; i < maxSlots; i++) {
+        const heroId = orderedHeroes[i];
+        const pImg =
+          assets.get(`portrait_${heroId}` as AssetKey) ??
+          assets.get(`hero_${heroId}` as AssetKey);
+        if (!pImg) continue;
+
+        const isLeft = i % 2 === 0;
+        const tierIdx = isLeft ? leftCount++ : rightCount++;
+        const offsetFromEdge = compact ? 6 + tierIdx * 48 : 14 + tierIdx * (cardW - 18);
+        const shiftPx = (1 - cutInSlide) * (slideDist + tierIdx * 36);
+        const px = isLeft
+          ? viewportOffsetX + offsetFromEdge - shiftPx
+          : viewportOffsetX + viewportWidth - offsetFromEdge - cardW + shiftPx;
+        const py = stripY + 4;
+
+        ctx.save();
+        // Slanted cinematic parallelogram cut-in mask
+        ctx.beginPath();
+        if (isLeft) {
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + cardW, py);
+          ctx.lineTo(px + cardW - slant, py + cardH);
+          ctx.lineTo(px - slant * 0.4, py + cardH);
+        } else {
+          ctx.moveTo(px + slant, py);
+          ctx.lineTo(px + cardW + slant * 0.4, py);
+          ctx.lineTo(px + cardW, py + cardH);
+          ctx.lineTo(px, py + cardH);
+        }
+        ctx.closePath();
+
+        ctx.save();
+        ctx.clip();
+        const bgG = ctx.createLinearGradient(px, py, px, py + cardH);
+        bgG.addColorStop(0, 'rgba(38, 22, 14, 0.96)');
+        bgG.addColorStop(1, 'rgba(16, 10, 8, 0.98)');
+        ctx.fillStyle = bgG;
+        ctx.fillRect(px - slant, py, cardW + slant * 2, cardH);
+
+        // Cover-fit portrait/sprite with top bias so the hero's face/helmet stays framed cleanly
+        const iw = pImg.naturalWidth || pImg.width || 1;
+        const ih = pImg.naturalHeight || pImg.height || 1;
+        const scale = Math.max((cardW + 10) / iw, (cardH + 8) / ih);
+        const dw = iw * scale;
+        const dh = ih * scale;
+        const drawX = px + (cardW - dw) * 0.5;
+        const drawY = py + Math.min(0, (cardH - dh) * 0.18);
+        if (!isLeft) {
+          // Mirror right-edge portraits so heroes face dramatically inward toward the title!
+          ctx.translate(px + cardW * 0.5, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(pImg, -(dw * 0.5), drawY, dw, dh);
+        } else {
+          ctx.drawImage(pImg, drawX, drawY, dw, dh);
+        }
+
+        // Subtle colored rim sheen across bottom edge
+        const rimG = ctx.createLinearGradient(px, py + cardH * 0.65, px, py + cardH);
+        rimG.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        rimG.addColorStop(1, 'rgba(18, 10, 6, 0.72)');
+        ctx.fillStyle = rimG;
+        ctx.fillRect(px - slant, py, cardW + slant * 2, cardH);
+        ctx.restore();
+
+        // Glowing gilded slash border around parallelogram panel
+        ctx.strokeStyle = tierIdx === 0 ? '#ffe58f' : matchedCombo.color;
+        ctx.lineWidth = tierIdx === 0 ? 2.4 : 1.8;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+  } else {
+    // Classic Lacquer & gold cinematic splash bar for standard wave / boss / siege banners
+    const grad = ctx.createLinearGradient(bx, by, bx + bw, by);
+    grad.addColorStop(0, 'rgba(18, 12, 9, 0.1)');
+    grad.addColorStop(0.15, 'rgba(22, 14, 10, 0.92)');
+    grad.addColorStop(0.85, 'rgba(22, 14, 10, 0.92)');
+    grad.addColorStop(1, 'rgba(18, 12, 9, 0.1)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(bx, by, bw, bh);
+
+    ctx.strokeStyle = game.vfx.bannerColor;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(bx + (compact ? 14 : 40), by);
+    ctx.lineTo(bx + bw - (compact ? 14 : 40), by);
+    ctx.moveTo(bx + (compact ? 14 : 40), by + bh);
+    ctx.lineTo(bx + bw - (compact ? 14 : 40), by + bh);
+    ctx.stroke();
   }
 
-  const maxTextW = compact ? bw - 110 : bw - 180;
+  const maxTextW = isComboCutIn
+    ? compact
+      ? Math.max(120, viewportWidth - 166)
+      : Math.max(260, viewportWidth - 460)
+    : compact
+    ? bw - 48
+    : bw - 140;
   ctx.textAlign = 'center';
   ctx.fillStyle = game.vfx.bannerColor;
-  ctx.font = compact ? 'bold 20px "KaiTi", "STKaiti", serif' : 'bold 28px "KaiTi", "STKaiti", serif';
-  ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-  ctx.lineWidth = 3.5;
+  ctx.font = compact ? 'bold 20px "KaiTi", "STKaiti", serif' : 'bold 30px "KaiTi", "STKaiti", serif';
+  ctx.strokeStyle = 'rgba(0,0,0,0.92)';
+  ctx.lineWidth = isComboCutIn ? 4.2 : 3.5;
   ctx.strokeText(game.vfx.bannerText, centerX, by + (compact ? 32 : 39), maxTextW);
   ctx.fillText(game.vfx.bannerText, centerX, by + (compact ? 32 : 39), maxTextW);
 
   ctx.fillStyle = '#f8ecd4';
   ctx.font = compact ? '11.5px "Microsoft YaHei", sans-serif' : '13.5px "Microsoft YaHei", sans-serif';
-  ctx.fillText(game.vfx.bannerSub, centerX, by + (compact ? 56 : 68), bw - 28);
+  ctx.strokeStyle = 'rgba(0,0,0,0.78)';
+  ctx.lineWidth = 2.4;
+  if (isComboCutIn) {
+    ctx.strokeText(game.vfx.bannerSub, centerX, by + (compact ? 56 : 68), maxTextW);
+  }
+  ctx.fillText(game.vfx.bannerSub, centerX, by + (compact ? 56 : 68), maxTextW);
   ctx.restore();
 }
 

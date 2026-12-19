@@ -122,7 +122,19 @@ export interface SaveData {
   recommendedCampaignId: CampaignId | null;
   /** v3.8.0 True after one-time post-campaign (Chibi / 12★) next-mode recommendation card was shown */
   postCampaignRecoShown: boolean;
+  /** v4.0.0 Calendar date key (`YYYY-MM-DD`) of the last claimed non-IAP Daily Supply */
+  lastDailySupplyDate?: string;
   updatedAtMs?: number;
+}
+
+export interface DailySupplyResult {
+  claimed: boolean;
+  dateKey: string;
+  coinsGranted: number;
+  refinedIronGranted: number;
+  doubled: boolean;
+  totalCoinsAfter: number;
+  totalRefinedIronAfter: number;
 }
 
 export interface ForgeGearResult {
@@ -191,11 +203,29 @@ const ALL_VALID_CAMPAIGN_IDS: readonly CampaignId[] = [
   'bowang',
   'changban',
   'chibi',
+  'guandu',
+  'yiling',
   'sandbox',
   'endless',
   'trial'
 ];
 const ALL_SLOTS: readonly GearSlot[] = ['weapon', 'armor', 'relic'];
+
+export const DAILY_SUPPLY_BASE_COINS = 80;
+export const DAILY_SUPPLY_BASE_IRON = 15;
+
+export function getLocalTodayDateKey(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function sanitizeDateKey(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  const clean = val.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(clean) ? clean : '';
+}
 
 function isValidCampaignId(val: unknown): val is CampaignId {
   return typeof val === 'string' && (ALL_VALID_CAMPAIGN_IDS as readonly string[]).includes(val);
@@ -206,6 +236,8 @@ const CAMPAIGN_STAGE_TITLES: Record<CampaignId, { zh: string; en: string }> = {
   bowang: { zh: '第二关 · 博望坡火攻', en: 'Stage 2 · Bowang Slope' },
   changban: { zh: '第三关 · 长坂坡突围', en: 'Stage 3 · Changban Bridge' },
   chibi: { zh: '第四关 · 赤壁总攻', en: 'Stage 4 · Chibi Finale' },
+  guandu: { zh: '第五关 · 官渡粮道', en: 'Stage 5 · Guandu Supply Road' },
+  yiling: { zh: '第六关 · 夷陵连营', en: 'Stage 6 · Yiling Encampments' },
   sandbox: { zh: '演武场 · 群雄会战', en: 'Skirmish Drill' },
   endless: { zh: '无尽烽火 · 极限守关', en: 'Endless Survival' },
   trial: { zh: '神兵无双试炼', en: 'Warlord Trial' }
@@ -345,6 +377,7 @@ function createDefaultSave(): SaveData {
     playerLordName: '',
     recommendedCampaignId: null,
     postCampaignRecoShown: false,
+    lastDailySupplyDate: '',
     updatedAtMs: Date.now()
   };
 }
@@ -582,6 +615,7 @@ function parseSaveObject(rawObj: unknown): SaveData | null {
       ? parsed.recommendedCampaignId
       : null,
     postCampaignRecoShown: Boolean(parsed.postCampaignRecoShown),
+    lastDailySupplyDate: sanitizeDateKey(parsed.lastDailySupplyDate),
     updatedAtMs
   };
 }
@@ -757,6 +791,10 @@ function mergeSaveData(target: SaveData, incoming: SaveData): SaveData {
     playerLordName: target.playerLordName || incoming.playerLordName || '',
     recommendedCampaignId: target.recommendedCampaignId ?? incoming.recommendedCampaignId ?? null,
     postCampaignRecoShown: Boolean(target.postCampaignRecoShown || incoming.postCampaignRecoShown),
+    lastDailySupplyDate:
+      sanitizeDateKey(target.lastDailySupplyDate) >= sanitizeDateKey(incoming.lastDailySupplyDate)
+        ? sanitizeDateKey(target.lastDailySupplyDate)
+        : sanitizeDateKey(incoming.lastDailySupplyDate),
     updatedAtMs: Math.max(target.updatedAtMs ?? 0, incoming.updatedAtMs ?? 0, Date.now())
   };
 }
@@ -1080,18 +1118,37 @@ class SaveStore {
         this.hasLegacyStageProgress('hulao') ||
         this.hasLegacyStageProgress('bowang') ||
         this.hasLegacyStageProgress('changban') ||
-        this.hasLegacyStageProgress('chibi')
+        this.hasLegacyStageProgress('chibi') ||
+        this.hasLegacyStageProgress('guandu') ||
+        this.hasLegacyStageProgress('yiling')
       );
     }
     if (id === 'changban') {
       return (
         this.hasLegacyStageProgress('bowang') ||
         this.hasLegacyStageProgress('changban') ||
-        this.hasLegacyStageProgress('chibi')
+        this.hasLegacyStageProgress('chibi') ||
+        this.hasLegacyStageProgress('guandu') ||
+        this.hasLegacyStageProgress('yiling')
       );
     }
     if (id === 'chibi') {
-      return this.hasLegacyStageProgress('changban') || this.hasLegacyStageProgress('chibi');
+      return (
+        this.hasLegacyStageProgress('changban') ||
+        this.hasLegacyStageProgress('chibi') ||
+        this.hasLegacyStageProgress('guandu') ||
+        this.hasLegacyStageProgress('yiling')
+      );
+    }
+    if (id === 'guandu') {
+      return (
+        this.hasLegacyStageProgress('chibi') ||
+        this.hasLegacyStageProgress('guandu') ||
+        this.hasLegacyStageProgress('yiling')
+      );
+    }
+    if (id === 'yiling') {
+      return this.hasLegacyStageProgress('guandu') || this.hasLegacyStageProgress('yiling');
     }
     if (id === 'endless') {
       return (
@@ -1135,6 +1192,16 @@ class SaveStore {
         return {
           zh: '通关【第三关 · 长坂坡】任意星级解锁',
           en: 'Clear Stage 3 (Changban) with 1★+ to unlock'
+        };
+      case 'guandu':
+        return {
+          zh: '通关【第四关 · 赤壁总攻】任意星级解锁',
+          en: 'Clear Stage 4 (Chibi Finale) with 1★+ to unlock'
+        };
+      case 'yiling':
+        return {
+          zh: '通关【第五关 · 官渡粮道】任意星级解锁',
+          en: 'Clear Stage 5 (Guandu Supply Road) with 1★+ to unlock'
         };
       case 'endless':
         return {
@@ -1435,6 +1502,50 @@ class SaveStore {
     if (add <= 0) return;
     this.data.treasury.coins += add;
     this.save();
+  }
+
+  /**
+   * Non-IAP Daily Supply check: returns true once per calendar day (`YYYY-MM-DD`).
+   */
+  canClaimDailySupply(todayKey?: string): boolean {
+    const key = sanitizeDateKey(todayKey) || getLocalTodayDateKey();
+    return sanitizeDateKey(this.data.lastDailySupplyDate) !== key;
+  }
+
+  /**
+   * Non-IAP Daily Supply claim: grants modest Treasury coins & refined iron once per calendar day.
+   * Passing `doubled = true` (after optional IAA Rewarded Video) doubles the grant with ZERO IAP.
+   */
+  claimDailySupply(doubled = false, todayKey?: string): DailySupplyResult {
+    const key = sanitizeDateKey(todayKey) || getLocalTodayDateKey();
+    if (!this.canClaimDailySupply(key)) {
+      return {
+        claimed: false,
+        dateKey: key,
+        coinsGranted: 0,
+        refinedIronGranted: 0,
+        doubled: false,
+        totalCoinsAfter: this.data.treasury.coins,
+        totalRefinedIronAfter: this.data.treasury.refinedIron
+      };
+    }
+    const mult = doubled ? 2 : 1;
+    const coinsGranted = DAILY_SUPPLY_BASE_COINS * mult;
+    const refinedIronGranted = DAILY_SUPPLY_BASE_IRON * mult;
+    this.data.lastDailySupplyDate = key;
+    this.data.treasury.coins += coinsGranted;
+    this.data.treasury.refinedIron += refinedIronGranted;
+    this.save();
+    this.notifyListeners();
+    return {
+      claimed: true,
+      dateKey: key,
+      coinsGranted,
+      refinedIronGranted,
+      doubled: Boolean(doubled),
+      totalCoinsAfter: this.data.treasury.coins,
+      totalRefinedIronAfter: this.data.treasury.refinedIron
+    };
   }
 
   updateAudio(partial: Partial<AudioSettings>): void {
@@ -2009,6 +2120,14 @@ export function shouldShowPostCampaignReco(): boolean {
 
 export function markPostCampaignRecoShown(): void {
   saveStore.markPostCampaignRecoShown();
+}
+
+export function canClaimDailySupply(todayKey?: string): boolean {
+  return saveStore.canClaimDailySupply(todayKey);
+}
+
+export function claimDailySupply(doubled = false, todayKey?: string): DailySupplyResult {
+  return saveStore.claimDailySupply(doubled, todayKey);
 }
 
 export { GEAR_DEFS };

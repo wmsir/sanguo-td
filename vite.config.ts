@@ -49,8 +49,32 @@ export default defineConfig({
   build: {
     outDir,
     emptyOutDir: true,
+    chunkSizeWarningLimit: 700,
     rollupOptions: {
-      input
+      input,
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/node_modules/peerjs/') ||
+            normalized.includes('/node_modules/webrtc-adapter/') ||
+            normalized.includes('/node_modules/eventemitter3/') ||
+            normalized.includes('/node_modules/sdp/')
+          ) {
+            return 'vendor-p2p';
+          }
+          if (normalized.includes('/src/data/')) {
+            return 'game-data';
+          }
+          if (normalized.includes('/src/render/')) {
+            return 'game-render';
+          }
+          if (normalized.includes('/src/engine/')) {
+            return 'game-engine';
+          }
+          return undefined;
+        }
+      }
     }
   }
 });

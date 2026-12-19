@@ -7,6 +7,20 @@ export const MAIN_STORY_CAMPAIGN_IDS: readonly CampaignId[] = [
   'chibi'
 ] as const;
 
+export const EXTENDED_STORY_CAMPAIGN_IDS: readonly CampaignId[] = [
+  'guandu',
+  'yiling'
+] as const;
+
+export const ALL_STORY_CAMPAIGN_IDS: readonly CampaignId[] = [
+  'hulao',
+  'bowang',
+  'changban',
+  'chibi',
+  'guandu',
+  'yiling'
+] as const;
+
 function makeGrid(overrides: Array<[number, number, TerrainType]>): TerrainType[][] {
   const grid: TerrainType[][] = Array.from({ length: 5 }, () =>
     Array.from({ length: 15 }, () => 'plain' as TerrainType)
@@ -267,6 +281,7 @@ export const CAMPAIGNS: CampaignDef[] = [
         spawns: [
           { delay: 1.5, row: 1, kind: 'ram', count: 1, spacing: 1.0 },
           { delay: 3, row: 3, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 5.5, row: 2, kind: 'shield_guard', count: 2, spacing: 2.2 },
           { delay: 6, row: 0, kind: 'cavalry', count: 3, spacing: 2.0 },
           { delay: 9, row: 2, kind: 'infantry', count: 6, spacing: 1.3 },
           { delay: 13, row: 4, kind: 'archer', count: 4, spacing: 1.6 }
@@ -277,19 +292,23 @@ export const CAMPAIGNS: CampaignDef[] = [
         spawns: [
           { delay: 1.2, row: 0, kind: 'cavalry', count: 4, spacing: 1.6 },
           { delay: 2.2, row: 4, kind: 'cavalry', count: 4, spacing: 1.6 },
+          { delay: 4.5, row: 2, kind: 'banner_bearer', count: 1, spacing: 1.0 },
           { delay: 5.5, row: 2, kind: 'ram', count: 2, spacing: 3.6 },
+          { delay: 7.5, row: 1, kind: 'shield_guard', count: 2, spacing: 2.0 },
           { delay: 8.5, row: 1, kind: 'archer', count: 5, spacing: 1.4 },
           { delay: 11.5, row: 3, kind: 'infantry', count: 6, spacing: 1.2 }
         ]
       },
       {
         name: '第 4 波：曹仁八门金锁总攻',
-        bossAnnouncement: '大将【曹仁】携双冲车与铁骑总攻长坂坡！水雷破甲合体斩将！',
+        bossAnnouncement: '大将【曹仁】携重盾战旗与铁骑总攻长坂坡！水雷破甲合体斩将！',
         spawns: [
           { delay: 1.2, row: 0, kind: 'cavalry', count: 4, spacing: 1.6 },
           { delay: 2.4, row: 4, kind: 'cavalry', count: 4, spacing: 1.6 },
+          { delay: 5.0, row: 2, kind: 'shield_guard', count: 2, spacing: 2.0 },
           { delay: 6, row: 1, kind: 'ram', count: 1, spacing: 1.0 },
           { delay: 7.5, row: 3, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 9.0, row: 2, kind: 'banner_bearer', count: 1, spacing: 1.0 },
           { delay: 10, row: 2, kind: 'boss_caoren', count: 1, spacing: 1.0 },
           { delay: 13.5, row: 1, kind: 'archer', count: 5, spacing: 1.4 },
           { delay: 16, row: 3, kind: 'infantry', count: 6, spacing: 1.1 }
@@ -389,7 +408,9 @@ export const CAMPAIGNS: CampaignDef[] = [
         spawns: [
           { delay: 1.2, row: 0, kind: 'cavalry', count: 4, spacing: 1.6 },
           { delay: 2.5, row: 4, kind: 'cavalry', count: 4, spacing: 1.6 },
+          { delay: 5.0, row: 0, kind: 'fire_sapper', count: 2, spacing: 2.6 },
           { delay: 6, row: 2, kind: 'ram', count: 2, spacing: 3.4 },
+          { delay: 8.0, row: 1, kind: 'shield_guard', count: 2, spacing: 2.0 },
           { delay: 9.5, row: 1, kind: 'boss_xiahoudun', count: 1, spacing: 1.0 },
           { delay: 12.5, row: 3, kind: 'archer', count: 5, spacing: 1.4 }
         ]
@@ -399,8 +420,10 @@ export const CAMPAIGNS: CampaignDef[] = [
         spawns: [
           { delay: 1.0, row: 0, kind: 'ram', count: 1, spacing: 1.0 },
           { delay: 2.0, row: 4, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 3.5, row: 2, kind: 'banner_bearer', count: 1, spacing: 1.0 },
           { delay: 4.5, row: 1, kind: 'cavalry', count: 5, spacing: 1.5 },
           { delay: 6.5, row: 3, kind: 'cavalry', count: 5, spacing: 1.5 },
+          { delay: 8.0, row: 4, kind: 'fire_sapper', count: 2, spacing: 2.4 },
           { delay: 9.5, row: 2, kind: 'archer', count: 6, spacing: 1.3 },
           { delay: 13, row: 2, kind: 'infantry', count: 7, spacing: 1.0 }
         ]
@@ -411,8 +434,10 @@ export const CAMPAIGNS: CampaignDef[] = [
         spawns: [
           { delay: 1.2, row: 0, kind: 'ram', count: 1, spacing: 1.0 },
           { delay: 2.2, row: 4, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 4.0, row: 0, kind: 'shield_guard', count: 2, spacing: 2.0 },
           { delay: 4.5, row: 1, kind: 'cavalry', count: 5, spacing: 1.5 },
           { delay: 6.5, row: 3, kind: 'cavalry', count: 5, spacing: 1.5 },
+          { delay: 8.5, row: 4, kind: 'banner_bearer', count: 1, spacing: 1.0 },
           { delay: 9.5, row: 2, kind: 'boss_caocao_ship', count: 1, spacing: 1.0 },
           { delay: 13.5, row: 0, kind: 'boss_caoren', count: 1, spacing: 1.0 },
           { delay: 16, row: 1, kind: 'archer', count: 5, spacing: 1.4 },
@@ -422,8 +447,238 @@ export const CAMPAIGNS: CampaignDef[] = [
     ]
   },
   {
-    id: 'sandbox',
+    id: 'guandu',
     index: 5,
+    name: '第五关 · 官渡粮道',
+    subtitle: '官渡奇袭：黄土官道战旗蔽日、重盾反箭推进，且防潜行火工兵爆破粮道拒马！',
+    difficulty: '五星 · 官渡',
+    mapTheme: 'loess_pass',
+    startGrain: 315,
+    startIron: 150,
+    enemyFortressHp: 5000,
+    stageHpMult: 2.06,
+    stageAtkMult: 1.8,
+    stageSpeedMult: 1.15,
+    enemyStrategy: 'pincer_armor',
+    strategyName: '🚩 官渡战旗·盾火齐进',
+    strategyDesc: '战旗号令兵鼓舞邻近敌军提速增攻，重盾反箭兵格挡正前箭雨，火工兵潜行爆破前排拒马！',
+    counterTip: '对策：水系或眩晕可拆除火工兵火桶赢 +25 粮，元素/破甲/近战克制重盾兵，优先集火斩旗！',
+    victoryRule: 'slay_boss_or_siege',
+    bossGateFortressFloorRatio: 0,
+    stageBossNameZh: '曹仁 / 夏侯惇',
+    stageBossNameEn: 'Cao Ren & Xiahou Dun',
+    victoryRuleLabelZh: '⚔ 斩将或速推敌营（速推最高★★）',
+    victoryRuleLabelEn: '⚔ Slay Boss or Rush Enemy Camp (Rush capped at ★★)',
+    threeStarHintZh: '★★★ 条件：我城≥80% 且 斩杀官渡主将（速推敌营最高★★）',
+    threeStarHintEn: '★★★ Rule: Citadel ≥80% HP & Slay Guandu Boss (Camp Rush max ★★)',
+    availableHeroes: [
+      'liubei',
+      'guanyu',
+      'zhangfei',
+      'sunshangxiang',
+      'zhugeliang',
+      'zhouyu',
+      'zhaoyun',
+      'huangzhong',
+      'diaochan',
+      'caocao',
+      'guojia',
+      'lubu'
+    ],
+    terrainPreset: makeGrid([
+      [1, 1, 'highland'],
+      [3, 1, 'highland'],
+      [0, 5, 'highland'],
+      [4, 5, 'highland'],
+      [1, 5, 'grass_oil'],
+      [2, 5, 'grass_oil'],
+      [3, 5, 'grass_oil'],
+      [2, 6, 'grass_oil'],
+      [1, 8, 'highland'],
+      [3, 8, 'highland'],
+      [1, 10, 'grass_oil'],
+      [2, 10, 'grass_oil'],
+      [3, 10, 'grass_oil'],
+      [0, 11, 'highland'],
+      [4, 11, 'highland'],
+      [2, 12, 'grass_oil']
+    ]),
+    waves: [
+      {
+        name: '第 1 波：乌巢前锋护粮队',
+        spawns: [
+          { delay: 1.4, row: 2, kind: 'shield_guard', count: 2, spacing: 2.2 },
+          { delay: 3.5, row: 1, kind: 'infantry', count: 5, spacing: 1.4 },
+          { delay: 6.5, row: 2, kind: 'banner_bearer', count: 1, spacing: 1.0 },
+          { delay: 9.0, row: 3, kind: 'archer', count: 4, spacing: 1.6 },
+          { delay: 12.5, row: 0, kind: 'cavalry', count: 3, spacing: 2.0 }
+        ]
+      },
+      {
+        name: '第 2 波：潜行火工破垒袭',
+        spawns: [
+          { delay: 1.5, row: 1, kind: 'fire_sapper', count: 2, spacing: 2.8 },
+          { delay: 3.5, row: 3, kind: 'fire_sapper', count: 2, spacing: 2.8 },
+          { delay: 6.0, row: 2, kind: 'shield_guard', count: 3, spacing: 1.9 },
+          { delay: 8.5, row: 2, kind: 'banner_bearer', count: 1, spacing: 1.0 },
+          { delay: 10.5, row: 0, kind: 'cavalry', count: 4, spacing: 1.7 },
+          { delay: 13.5, row: 4, kind: 'archer', count: 5, spacing: 1.5 }
+        ]
+      },
+      {
+        name: '第 3 波：铁壁双翼合围阵',
+        bossAnnouncement: '曹军先登【夏侯惇】率重盾战旗与冲车强攻官渡粮道！',
+        spawns: [
+          { delay: 1.2, row: 1, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 2.4, row: 3, kind: 'ram', count: 1, spacing: 1.0 },
+          { delay: 4.2, row: 2, kind: 'shield_guard', count: 3, spacing: 1.8 },
+          { delay: 5.5, row: 1, kind: 'banner_bearer', count: 1, spacing: 1.0 },
+          { delay: 7.0, row: 0, kind: 'fire_sapper', count: 2, spacing: 2.4 },
+          { delay: 8.8, row: 2, kind: 'boss_xiahoudun', count: 1, spacing: 1.0 },
+          { delay: 11.5, row: 4, kind: 'cavalry', count: 4, spacing: 1.6 },
+          { delay: 14.0, row: 3, kind: 'archer', count: 5, spacing: 1.4 }
+        ]
+      },
+      {
+        name: '第 4 波：官渡大决战·曹仁督粮',
+        bossAnnouncement: '终极镇将【曹仁】携双战旗、重盾精锐与火工死士压境官渡！',
+        spawns: [
+          { delay: 1.0, row: 0, kind: 'cavalry', count: 4, spacing: 1.5 },
+          { delay: 2.0, row: 4, kind: 'cavalry', count: 4, spacing: 1.5 },
+          { delay: 3.8, row: 1, kind: 'shield_guard', count: 3, spacing: 1.7 },
+          { delay: 4.8, row: 3, kind: 'shield_guard', count: 3, spacing: 1.7 },
+          { delay: 6.2, row: 2, kind: 'banner_bearer', count: 2, spacing: 4.2 },
+          { delay: 7.5, row: 1, kind: 'fire_sapper', count: 3, spacing: 2.2 },
+          { delay: 9.5, row: 2, kind: 'boss_caoren', count: 1, spacing: 1.0 },
+          { delay: 12.5, row: 3, kind: 'ram', count: 2, spacing: 3.2 },
+          { delay: 15.0, row: 2, kind: 'archer', count: 6, spacing: 1.2 }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'yiling',
+    index: 6,
+    name: '第六关 · 夷陵连营',
+    subtitle: '火烧连营七百里：崇山险谷密林油草纵横，战旗重盾与火工兵猛扑连营，迎战魏武霸主！',
+    difficulty: '六星 · 炼狱',
+    mapTheme: 'mountain_valley',
+    startGrain: 335,
+    startIron: 165,
+    enemyFortressHp: 5600,
+    stageHpMult: 2.22,
+    stageAtkMult: 1.92,
+    stageSpeedMult: 1.17,
+    enemyStrategy: 'shield_volley',
+    strategyName: '🔥 夷陵火袭·山谷铁壁',
+    strategyDesc: '敌军借山谷隘口结盾推进并遣火工兵引燃密林油草，战旗督战掩护终极霸主亲征压境！',
+    counterTip: '对策：高台与险峰架设远程箭塔抛石，以水雷截灭潜行火工兵，破招打断主将绝技！',
+    victoryRule: 'slay_boss_or_siege',
+    bossGateFortressFloorRatio: 0,
+    stageBossNameZh: '魏武曹操',
+    stageBossNameEn: 'Warlord Cao Cao',
+    victoryRuleLabelZh: '⚔ 斩将或速推敌营（速推最高★★）',
+    victoryRuleLabelEn: '⚔ Slay Boss or Rush Enemy Camp (Rush capped at ★★)',
+    threeStarHintZh: '★★★ 条件：我城≥80% 且 击破魏武曹操（速推敌营最高★★）',
+    threeStarHintEn: '★★★ Rule: Citadel ≥80% HP & Defeat Warlord Cao Cao (Camp Rush max ★★)',
+    availableHeroes: [
+      'liubei',
+      'guanyu',
+      'zhangfei',
+      'sunshangxiang',
+      'zhugeliang',
+      'zhouyu',
+      'zhaoyun',
+      'huangzhong',
+      'diaochan',
+      'caocao',
+      'guojia',
+      'lubu'
+    ],
+    terrainPreset: makeGrid([
+      [1, 1, 'highland'],
+      [2, 1, 'highland'],
+      [3, 1, 'highland'],
+      [0, 4, 'mountain'],
+      [4, 4, 'mountain'],
+      [1, 5, 'grass_oil'],
+      [2, 5, 'grass_oil'],
+      [3, 5, 'grass_oil'],
+      [1, 6, 'grass_oil'],
+      [2, 6, 'grass_oil'],
+      [3, 6, 'grass_oil'],
+      [0, 7, 'highland'],
+      [4, 7, 'highland'],
+      [1, 8, 'mountain'],
+      [3, 8, 'mountain'],
+      [2, 8, 'water'],
+      [2, 9, 'water'],
+      [1, 10, 'grass_oil'],
+      [2, 10, 'grass_oil'],
+      [3, 10, 'grass_oil'],
+      [0, 11, 'mountain'],
+      [4, 11, 'mountain'],
+      [1, 12, 'grass_oil'],
+      [2, 12, 'grass_oil'],
+      [3, 12, 'grass_oil']
+    ]),
+    waves: [
+      {
+        name: '第 1 波：连营哨探火袭',
+        spawns: [
+          { delay: 1.4, row: 1, kind: 'fire_sapper', count: 2, spacing: 2.5 },
+          { delay: 3.0, row: 2, kind: 'shield_guard', count: 2, spacing: 2.0 },
+          { delay: 5.5, row: 3, kind: 'infantry', count: 5, spacing: 1.3 },
+          { delay: 8.0, row: 2, kind: 'banner_bearer', count: 1, spacing: 1.0 },
+          { delay: 10.5, row: 0, kind: 'archer', count: 4, spacing: 1.5 },
+          { delay: 13.0, row: 4, kind: 'cavalry', count: 3, spacing: 1.9 }
+        ]
+      },
+      {
+        name: '第 2 波：山谷重盾强突',
+        spawns: [
+          { delay: 1.2, row: 2, kind: 'ram', count: 2, spacing: 3.6 },
+          { delay: 2.8, row: 1, kind: 'shield_guard', count: 3, spacing: 1.8 },
+          { delay: 4.2, row: 3, kind: 'shield_guard', count: 3, spacing: 1.8 },
+          { delay: 6.5, row: 2, kind: 'banner_bearer', count: 1, spacing: 1.0 },
+          { delay: 8.5, row: 1, kind: 'fire_sapper', count: 3, spacing: 2.2 },
+          { delay: 11.5, row: 3, kind: 'archer', count: 5, spacing: 1.4 }
+        ]
+      },
+      {
+        name: '第 3 波：双雄合围火烧连营',
+        bossAnnouncement: '【夏侯惇】携重装火工与战旗营杀入夷陵山谷！',
+        spawns: [
+          { delay: 1.2, row: 0, kind: 'cavalry', count: 4, spacing: 1.5 },
+          { delay: 2.2, row: 4, kind: 'cavalry', count: 4, spacing: 1.5 },
+          { delay: 4.0, row: 2, kind: 'fire_sapper', count: 3, spacing: 2.1 },
+          { delay: 5.5, row: 1, kind: 'banner_bearer', count: 1, spacing: 1.0 },
+          { delay: 7.0, row: 3, kind: 'shield_guard', count: 3, spacing: 1.7 },
+          { delay: 8.8, row: 2, kind: 'boss_xiahoudun', count: 1, spacing: 1.0 },
+          { delay: 12.0, row: 1, kind: 'ram', count: 2, spacing: 3.0 },
+          { delay: 14.5, row: 3, kind: 'archer', count: 6, spacing: 1.3 }
+        ]
+      },
+      {
+        name: '第 4 波：七百里连营·魏武亲征终决战',
+        bossAnnouncement: '终极霸主【魏武曹操】亲率曹仁、双战旗与潜行火工总攻夷陵！',
+        spawns: [
+          { delay: 1.0, row: 1, kind: 'shield_guard', count: 3, spacing: 1.6 },
+          { delay: 2.0, row: 3, kind: 'shield_guard', count: 3, spacing: 1.6 },
+          { delay: 3.8, row: 2, kind: 'banner_bearer', count: 2, spacing: 4.5 },
+          { delay: 5.0, row: 0, kind: 'fire_sapper', count: 3, spacing: 2.1 },
+          { delay: 6.2, row: 4, kind: 'fire_sapper', count: 3, spacing: 2.1 },
+          { delay: 8.5, row: 2, kind: 'boss_caocao_ship', count: 1, spacing: 1.0 },
+          { delay: 12.0, row: 1, kind: 'boss_caoren', count: 1, spacing: 1.0 },
+          { delay: 14.5, row: 3, kind: 'ram', count: 2, spacing: 3.2 },
+          { delay: 17.0, row: 2, kind: 'cavalry', count: 5, spacing: 1.4 }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'sandbox',
+    index: 7,
     name: '演武场 · 群雄会战',
     subtitle: '智将演武：敌军会实时洞察我方兵种比例并动态反制，自由检验最强阵容！',
     difficulty: '演武 · 智斗',
@@ -518,7 +773,7 @@ export const CAMPAIGNS: CampaignDef[] = [
   },
   {
     id: 'endless',
-    index: 6,
+    index: 8,
     name: '无尽烽火 · 极限守关',
     subtitle: '无限波次阶梯狂飙！每3波切换敌军兵法并降临强化Boss，挑战人类极限！',
     difficulty: '无尽 · 修罗',
@@ -870,7 +1125,7 @@ export const TERRAIN_META: Record<
 
 export const TRIAL_CAMPAIGN: CampaignDef = {
   id: 'trial',
-  index: 7,
+  index: 9,
   name: '神兵无双试炼 · 群雄 Boss 速通',
   subtitle: '全12名将满阶速战！连续迎战四大强化名将 Boss，神兵掉率翻倍、海量铜钱精铁！',
   difficulty: '试炼 · 高危',
