@@ -325,7 +325,11 @@ assert(
   swText.includes("cache: 'no-store'") && swText.includes("mode === 'navigate'"),
   'dist/sw.js must enforce strict no-store Network-First on HTML navigations to prevent stale cache traps'
 );
-assert(swText.includes('sanguo-td-v3.8.0'), 'dist/sw.js CACHE_NAME must match v3.8.0');
+const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+assert(
+  swText.includes(`sanguo-td-v${pkgVersion}`),
+  `dist/sw.js CACHE_NAME must match v${pkgVersion}`
+);
 assert(fs.existsSync(path.join(ROOT, 'docs/FWPT_AUTH_SETUP.md')), 'Missing docs/FWPT_AUTH_SETUP.md');
 
 const capConf = JSON.parse(fs.readFileSync(path.join(ROOT, 'capacitor.config.json'), 'utf8'));

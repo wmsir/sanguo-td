@@ -12,7 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta
       name="description"
-      content="烽火三国：阵防奇谋 手游触控版 v3.8 — 斩将破营三星评定、主线软锁进阶引导、神兵试炼战前速报与首战布阵冻结。"
+      content="烽火三国：阵防奇谋 手游触控版 v4.0 — 六大主线战役、三大精英敌军、18张机械奇谋、双指缩放与3秒免费撤回、动态天气与纯正双语体验。"
     />
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
@@ -74,6 +74,7 @@
           </button>
           <button id="btn-speed" class="btn-hud btn-speed" type="button">1x</button>
           <button id="btn-pause" class="btn-hud btn-icon" type="button" aria-label="暂停或继续">⏸</button>
+          <button id="btn-top-codex" class="btn-hud btn-icon btn-codex-q" type="button" aria-label="兵法图鉴与速查" title="兵法图鉴与速查">?</button>
           <button id="btn-pvp" class="btn-hud btn-pvp-entry" type="button"><span>🌐</span><span class="btn-lbl-short">联机</span></button>
           <button id="btn-settings" class="btn-hud btn-menu-entry" type="button" aria-label="暂停菜单与退出"><span>🚪</span><span class="btn-lbl-short">菜单</span></button>
         </div>
@@ -223,6 +224,7 @@
           </button>
           <div id="next-wave-brief" class="next-wave-brief hidden" role="status"></div>
           <div id="streak-badge" class="streak-badge hidden">🔥 连携 ×2</div>
+          <div id="kill-spree-badge" class="kill-spree-badge hidden">⚔ 3连斩!</div>
           <div id="stratagem-strip" class="stratagem-strip hidden"></div>
         </div>
 
@@ -369,6 +371,12 @@
         <!-- Floating Right-Thumb Tactical Action Cluster (Two-Thumb Ergonomic Arc) -->
         <section id="thumb-cluster" class="thumb-cluster" aria-label="右手战术操作区">
           <div class="thumb-top-pills">
+            <button id="btn-undo-build" class="undo-build-pill hidden" type="button" aria-label="3秒免费撤回">
+              ↩ 撤回 (3.0s)
+            </button>
+            <button id="btn-smart-ult" class="smart-ult-btn" type="button" aria-label="一键智能大招">
+              ⚡ 一键大招
+            </button>
             <button id="btn-quick-upgrade" class="quick-upgrade-btn hidden" type="button">
               ⬆ 快捷升阶
             </button>
@@ -410,6 +418,13 @@
         <!-- Floating PvP Emote Speech Popup -->
         <div id="emote-popup" class="emote-popup hidden"></div>
 
+        <!-- v4.0 Non-Blocking 30s Development / Historical Siege First-Match Tactical Guide -->
+        <div id="mode-guide-banner" class="mode-guide-banner hidden" role="status" aria-live="polite">
+          <span id="mode-guide-text" class="mgb-text"></span>
+          <span id="mode-guide-timer" class="mgb-timer">30s</span>
+          <button id="btn-mode-guide-close" class="mgb-close" type="button" aria-label="关闭战术指引">✕</button>
+        </div>
+
         <!-- Stage Toast -->
         <div id="stage-toast" class="stage-toast hidden"></div>
         </div>
@@ -448,7 +463,7 @@
           <!-- Top Utility Bar: Badge + Logo + Account + Achievements + Armory + Codex + Settings + Audio + PC Switch -->
           <div class="title-top-row">
             <div class="title-brand-wrap">
-              <span class="mobile-badge">📱 手游 v3.8</span>
+              <span class="mobile-badge">📱 手游 v4.0</span>
               <h1 class="title-logo" data-i18n="app.title">烽火三国：阵防奇谋</h1>
             </div>
             <div class="title-top-tools">
@@ -905,7 +920,7 @@
               <div id="settings-about-card" class="settings-about-card">
                 <div class="about-top">
                   <strong data-i18n="settings.creditsTitle">烽火三国：阵防奇谋</strong>
-                  <span class="about-ver-pill">v3.8.0 · Gold Master</span>
+                  <span class="about-ver-pill">v4.0.0 · Gold Master</span>
                 </div>
                 <div class="about-meta" data-i18n="settings.creditsStudio">出品与研发：烽火三国工作室</div>
                 <div class="about-meta" data-i18n="settings.creditsTech">技术架构：TypeScript · Canvas 2D · Tauri v2 · WebRTC P2P</div>
@@ -920,10 +935,15 @@
       <div id="modal-stratagem" class="modal hidden">
         <div class="modal-card modal-wide">
           <div class="modal-head">
-            <h2>✨ 军师献策 · 战法三选一</h2>
+            <h2 id="stratagem-title">✨ 军师献策 · 战法三选一</h2>
           </div>
-          <p class="modal-desc">击退本波敌军！择一奇谋强化本局阵线与组合技：</p>
+          <p id="stratagem-desc" class="modal-desc">击退本波敌军！择一奇谋强化本局阵线与组合技：</p>
           <div id="stratagem-choices" class="stratagem-grid"></div>
+          <div id="stratagem-footer" class="stratagem-footer">
+            <button id="btn-stratagem-reroll" class="btn-stratagem-reroll" type="button">
+              🎲 换一批 (免费1次)
+            </button>
+          </div>
         </div>
       </div>
 
@@ -931,9 +951,10 @@
       <div id="modal-codex" class="modal hidden">
         <div class="modal-card modal-wide">
           <div class="modal-head">
-            <h2>📜 兵法图鉴 · 设施进阶、医治与地形克制</h2>
+            <h2 id="codex-title">📜 兵法图鉴 · 元素连携、破招与速查</h2>
             <button id="close-codex" class="btn-close-modal" type="button">✕</button>
           </div>
+          <div id="codex-tabs" class="codex-tabs" role="tablist"></div>
           <div id="codex-body" class="codex-body"></div>
         </div>
       </div>

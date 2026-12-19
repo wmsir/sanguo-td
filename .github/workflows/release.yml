@@ -1,4 +1,4 @@
-name: Build & Release Sanguo TD (Win + macOS + Android + iOS + Web)
+name: Build & Release Sanguo TD (Win + macOS + Android + iOS + Web + WeChat)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.8.0)'
+        description: 'Release tag (e.g. v4.0.0)'
         required: false
-        default: 'v3.8.0'
+        default: 'v4.0.0'
 
 permissions:
   contents: write
@@ -24,9 +24,10 @@ jobs:
         with:
           node-version: '20'
           cache: 'npm'
-      - name: Install & Verify all 3 build targets
+      - name: Install & Verify all build targets & regression suite
         run: |
           npm ci --no-audit --no-fund
+          npm test
           npm run verify
 
   build-web:
@@ -41,7 +42,7 @@ jobs:
           cache: 'npm'
       - name: Build & Zip Unified Web Edition
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v4.0.0' }}
         run: |
           npm ci --no-audit --no-fund
           npm run build
@@ -52,6 +53,31 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: web-all-in-one-zip
+          path: release-artifacts/*.zip
+
+  build-wx:
+    name: Package WeChat MiniGame Pure-IAA Portrait ZIP (<= 4MB Main)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - name: Build & Zip WeChat MiniGame Package
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v4.0.0' }}
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build:wx
+          mkdir -p release-artifacts
+          cd dist-wx
+          zip -qry "../release-artifacts/SanguoTD-WeChat-MiniGame-${TAG}.zip" .
+          ls -lh "../release-artifacts/SanguoTD-WeChat-MiniGame-${TAG}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wechat-minigame-zip
           path: release-artifacts/*.zip
 
   build-windows:
@@ -78,7 +104,7 @@ jobs:
       - name: Build Windows NSIS Setup & Standalone Portable ZIP
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v4.0.0' }}
         run: |
           npx tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -129,7 +155,7 @@ jobs:
           npm install --no-save --no-audit --no-fund @tauri-apps/cli@^2
       - name: Build macOS arm64 .app & Package .dmg
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v4.0.0' }}
         run: |
           npx tauri build --bundles app
           APP_PATH="src-tauri/target/release/bundle/macos/SanguoTD.app"
@@ -168,7 +194,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :UISupportedInterfaceOrientations:1 string UIInterfaceOrientationLandscapeRight" "$PLIST"
       - name: Build unsigned arm64 iOS Release .app & package .ipa
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v4.0.0' }}
         run: |
           cd ios/App
           if [ -d "App.xcworkspace" ]; then
@@ -303,7 +329,7 @@ jobs:
           exit 1
       - name: Align & Sign Installable Release APK
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v4.0.0' }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BUILD_TOOLS="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
@@ -333,8 +359,8 @@ jobs:
           path: release-artifacts/*.apk
 
   publish-release:
-    name: Publish Unified 5-Platform GitHub Release
-    needs: [build-web, build-windows, build-apple, build-android]
+    name: Publish Unified 6-Platform GitHub Release
+    needs: [build-web, build-wx, build-windows, build-apple, build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -345,7 +371,7 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v3.8.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v4.0.0' }}
         run: |
           ls -lh all-artifacts/
           cat << 'EOF' > release-notes.md
@@ -371,6 +397,26 @@ jobs:
           - **🖥 PC / 浏览器大屏 RTS 版**：[https://wmsir.github.io/sanguo-td/](https://wmsir.github.io/sanguo-td/)
           - **📱 手机触控专属网页版**：[https://wmsir.github.io/sanguo-td/mobile.html](https://wmsir.github.io/sanguo-td/mobile.html)
           - **📦 全端离线网页包**：下载 **`SanguoTD-Web-AllInOne-__TAG__.zip`**，内含 PC 端（`index.html`）与手机端（`mobile.html`）双入口，解压部署到任意静态服务器即可离线运行。
+
+          ### 🟢 微信小游戏（纯 IAA 竖屏单手版 · 主包 ≤ 4MB）
+
+          - **📦 微信开发者工具工程包**：下载 **`SanguoTD-WeChat-MiniGame-__TAG__.zip`**，解压后直接导入微信开发者工具（主包仅 ~2.28 MB，内置 `pkg_voices` + `pkg_extra_modes` 双分包、`share_cover.jpg` 5:4 分享图与独立 `openDataContext` 好友榜；零内购、零浏览器 DOM、零 WebRTC 残留；提审前请替换为自有 `appid` 与广告位 ID）。
+
+          ### 🔥 v4.0.0 全端旗舰里程碑：六大主线战役 × 三大精英敌军 × 18 机械奇谋 × 微信完整闭环 × 完整中英双语 × 端到端质量保障
+
+          - **⚔ 剧情主线扩充至 6 关 & 三大战术精英敌军 & 6 大病毒传播残局**：
+            - 新增第 5 关 **「官渡粮道」(`guandu`)** 与第 6 关 **「夷陵连营」(`yiling`)**（赤壁通关后平滑解锁），新增 **🚩 战鼓旗手**（范围增速增攻光环）、**🛡 陷阵重盾兵**（正面格挡、惧元素破甲）与 **💣 炸桥工兵**（专袭防御工事与桥梁）三大精英兵种；
+            - 残局试炼扩充至 **6 大名场面**（博望百粮、虎牢丝血吕布、长坂赵云单骑、赤壁借东风、官渡奇袭粮道、西城空城计）！
+          - **📜 18 张机械联动奇谋（含免费重掷）× ↩ 3 秒免费无损撤回 × Boss 破招打断 × 发展 2× 优势时钟**：
+            - 奇谋池扩充至 18 张（风箭附魔、拒马荆棘震荡、名将换位冲击波、伏兵先锋、斩将重赏、元素连锁增幅）并开放 **1× 免费换一批**；
+            - 建筑/名将误放 3 秒内一键 **↩ 免费撤回**（PC `Backspace` / 手机与微信浮窗胶囊，100% 返还粮铁）；Boss 蓄力金圈可被大招/炮火/感电打断获高额反制赏金；发展模式绝对优势触发 **2× 霸业加速时钟**（坚守 ≥10:00 霸业大限）！
+          - **🌧 四大河山动态天气 × 合体技 Cut-In × 音频主压限器 × 36 句轮换台词**：
+            - 全程零 GC 粒子绘制落雪/江雨/沙尘/火烬四类天气（低功耗自动降档）、合体大招全屏立绘切入、Web Audio 主控 `DynamicsCompressorNode` 彻底消除高波次混音爆音，12 名将新增 36 句轮换典故字幕！
+          - **📱 微信小游戏完整闭环 & PC / 手机双端体验全面打磨**：
+            - 微信端补齐 12 件神兵军库、24 项成就、设置导出、兵法图鉴、每日免氪补给、屏幕外敌军红箭预警、3 秒撤回与连建锁定；
+            - PC 与手机端新增 4 栏交互式兵法与快捷键/手势图鉴（`?`）、首局 30 秒发展/名城非阻塞指引、连斩动态徽章、手机双指捏合缩放与按需懒加载 P2P 模块（首屏 JS 显著瘦身）！
+          - **🌐 完整双语数据本地化 × 国内 P2P 断线重连 × Steamworks 原生 SDK 钩子 × 25 项回归 + 真浏览器/微信 E2E**：
+            - 367 条 UI 双语键 + 全量数据英文化词典零遗漏；P2P 内置国内 STUN、运行时可配中继与断线自动重连；Tauri 集成 `steam-sdk` 特性门控原生 Steam 成就/云存档命令；配套 25/25 回归测试、真实 Headless Chrome + 无 DOM 微信 E2E 及 12/12 离线数值平衡遥测！
 
           ### 🏆 v3.8.0 主线四关递进漏斗 × 斩将锁血与星级对齐 × 战前冻结部署 × 试炼战前简报
 

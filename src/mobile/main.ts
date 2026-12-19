@@ -1,10 +1,9 @@
 import './styles.css';
-import { BUILDING_DEFS } from '../data/buildings';
-import { HERO_DEFS } from '../data/heroes';
 import { sound } from '../engine/audio';
 import { GameEngine, STAGE_H, VIEW_W } from '../engine/game';
 import { saveStore } from '../engine/storage';
 import { getLocale, t } from '../i18n';
+import { getBuildingText, getHeroText } from '../i18n/dataLocale';
 import { fwptAuth } from '../net/fwptAuth';
 import { FatalErrorReport, steamBridge } from '../platform/steamBridge';
 import { assets } from '../render/assets';
@@ -15,9 +14,9 @@ import { MobileHudManager } from './hud';
 
 assets.preloadAll();
 
-// Register offline PWA Service Worker safely in production with automatic v3.8.0 stale-cache upgrade
+// Register offline PWA Service Worker safely in production with automatic v4.0.0 stale-cache upgrade
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  const SW_RELOAD_TAG = 'v3.8.0';
+  const SW_RELOAD_TAG = 'v4.0.0';
   const hadController = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) return;
@@ -302,8 +301,8 @@ window.addEventListener('pointermove', (ev) => {
           : `${base}assets/portraits/${activeDrag.id}.png`;
       elDragGhostLabel.textContent =
         activeDrag.kind === 'building'
-          ? BUILDING_DEFS[activeDrag.id as BuildingId].name
-          : HERO_DEFS[activeDrag.id as HeroId].name;
+          ? getBuildingText(activeDrag.id as BuildingId).name
+          : getHeroText(activeDrag.id as HeroId).name;
       elDragGhost.classList.remove('hidden');
       triggerHaptic(8);
     }
@@ -334,8 +333,8 @@ window.addEventListener('pointermove', (ev) => {
       } else {
         elDragGhostLabel.textContent =
           activeDrag.kind === 'building'
-            ? BUILDING_DEFS[activeDrag.id as BuildingId].name
-            : HERO_DEFS[activeDrag.id as HeroId].name;
+            ? getBuildingText(activeDrag.id as BuildingId).name
+            : getHeroText(activeDrag.id as HeroId).name;
         elDragGhost.classList.remove('void-blocked');
       }
       pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
@@ -388,6 +387,7 @@ let pinchState: {
   prevMidX: number;
   prevMidY: number;
 } | null = null;
+let pinchSuppressUntil = 0;
 
 let panState: {
   pointerId: number;
@@ -463,11 +463,21 @@ canvas.addEventListener('pointerdown', (ev) => {
 
   if (activeCanvasPointers.size >= 2) {
     panState = null;
+    if (activeDrag) {
+      activeDrag = null;
+      elDragGhost.classList.add('hidden');
+      elDragGhost.classList.remove('void-blocked');
+    }
     const m = getTwoPointerMetrics();
     if (m) {
       pinchState = { prevDist: Math.max(12, m.dist), prevMidX: m.midX, prevMidY: m.midY };
+      pinchSuppressUntil = performance.now() + 220;
       pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
     }
+    return;
+  }
+
+  if (performance.now() < pinchSuppressUntil) {
     return;
   }
 
@@ -516,18 +526,19 @@ canvas.addEventListener('pointermove', (ev) => {
     activeCanvasPointers.set(ev.pointerId, { clientX: ev.clientX, clientY: ev.clientY });
   }
 
-  // Two-finger midpoint-anchored pinch zoom + 2D pan
+  // Two-finger midpoint-anchored pinch zoom + 2D pan (suppresses single-finger pan/tap!)
   if (activeCanvasPointers.size >= 2) {
+    panState = null;
     const m = getTwoPointerMetrics();
     if (m) {
       if (!pinchState) {
         pinchState = { prevDist: Math.max(12, m.dist), prevMidX: m.midX, prevMidY: m.midY };
       } else {
         const curDist = Math.max(12, m.dist);
-        const factor = Math.max(0.72, Math.min(1.38, curDist / Math.max(12, pinchState.prevDist)));
+        const scaleRatio = Math.max(0.75, Math.min(1.35, curDist / Math.max(12, pinchState.prevDist)));
         const stageMid = clientToStageClamped(m.midX, m.midY);
-        if (Math.abs(factor - 1) > 0.004) {
-          game.setZoomAt(game.targetZoom * factor, stageMid.x, stageMid.y, true);
+        if (Math.abs(scaleRatio - 1) > 0.003) {
+          game.zoomCameraBy(scaleRatio, stageMid.x, stageMid.y, true);
         }
         const rect = canvas.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
@@ -541,6 +552,7 @@ canvas.addEventListener('pointermove', (ev) => {
           }
         }
         pinchState = { prevDist: curDist, prevMidX: m.midX, prevMidY: m.midY };
+        pinchSuppressUntil = performance.now() + 200;
         pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
       }
     }
@@ -610,10 +622,16 @@ canvas.addEventListener('pointerup', (ev) => {
   }
 
   if (pinchState) {
+    pinchSuppressUntil = performance.now() + 200;
     if (activeCanvasPointers.size < 2) {
       pinchState = null;
       pauseAutoFollow(AUTO_FOLLOW_PAUSE_SEC);
     }
+    panState = null;
+    return;
+  }
+
+  if (performance.now() < pinchSuppressUntil) {
     panState = null;
     return;
   }
@@ -786,6 +804,25 @@ window.addEventListener('keydown', (ev) => {
       target.tagName === 'SELECT' ||
       target.isContentEditable)
   ) {
+    return;
+  }
+  if (ev.key === '?' || (ev.shiftKey && ev.code === 'Slash')) {
+    ev.preventDefault();
+    hud.toggleCodex();
+    return;
+  }
+  if (ev.key === 'Backspace') {
+    ev.preventDefault();
+    if (game.getUndoBuildInfo()) {
+      game.undoLastBuild();
+      triggerHaptic(10);
+    }
+    return;
+  }
+  if (ev.code === 'Backquote' || ev.key === '`') {
+    ev.preventDefault();
+    game.castSmartUltimate();
+    triggerHaptic(14);
     return;
   }
   if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'a') {

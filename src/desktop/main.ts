@@ -1,10 +1,9 @@
 import './styles.css';
-import { BUILDING_DEFS } from '../data/buildings';
-import { HERO_DEFS } from '../data/heroes';
 import { sound } from '../engine/audio';
 import { GameEngine, STAGE_H, VIEW_W } from '../engine/game';
 import { getDisplaySettings, saveStore } from '../engine/storage';
 import { applyI18nToDocument, setLocale, t } from '../i18n';
+import { getBuildingText, getHeroText } from '../i18n/dataLocale';
 import { fwptAuth } from '../net/fwptAuth';
 import { FatalErrorReport, steamBridge } from '../platform/steamBridge';
 import { assets } from '../render/assets';
@@ -22,8 +21,8 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || swReloading) return;
     try {
-      if (sessionStorage.getItem('sanguo_sw_reloaded') === 'v3.8.0') return;
-      sessionStorage.setItem('sanguo_sw_reloaded', 'v3.8.0');
+      if (sessionStorage.getItem('sanguo_sw_reloaded') === 'v4.0.0') return;
+      sessionStorage.setItem('sanguo_sw_reloaded', 'v4.0.0');
     } catch {
       // Ignore restricted storage environments
     }
@@ -253,8 +252,8 @@ window.addEventListener('pointermove', (ev) => {
           : `${base}assets/portraits/${activeDrag.id}.png`;
       elDragGhostLabel.textContent =
         activeDrag.kind === 'building'
-          ? BUILDING_DEFS[activeDrag.id as BuildingId].name
-          : HERO_DEFS[activeDrag.id as HeroId].name;
+          ? getBuildingText(activeDrag.id as BuildingId).name
+          : getHeroText(activeDrag.id as HeroId).name;
       elDragGhost.classList.remove('hidden');
     }
     elDragGhost.style.left = `${ev.clientX}px`;
@@ -774,6 +773,13 @@ window.addEventListener('keydown', (ev) => {
 
   if (isTypingTarget(ev.target)) return;
 
+  // Interactive Quick-Reference Codex & Hotkey Guide (? / Shift+/)
+  if (ev.key === '?' || (ev.shiftKey && ev.code === 'Slash')) {
+    ev.preventDefault();
+    hud.toggleCodex();
+    return;
+  }
+
   if (ev.key === 'Escape' && hud.closeTopModal()) {
     return;
   }
@@ -929,6 +935,13 @@ window.addEventListener('keydown', (ev) => {
     } else {
       game.paused = !game.paused;
       sound.playClick();
+    }
+  } else if (ev.key === 'Backspace') {
+    ev.preventDefault();
+    if (game.getUndoBuildInfo()) {
+      // game.undoLastBuild() refunds 100% grain/iron & triggers sound.playUndoRefund()
+      game.undoLastBuild();
+      syncCanvasCursor();
     }
   } else if (ev.code === 'Backquote' || ev.key === '`') {
     ev.preventDefault();

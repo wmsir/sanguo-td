@@ -12,8 +12,8 @@ import {
   getDifficultyConfig
 } from '../data/buildings';
 import {
+  ALL_STORY_CAMPAIGN_IDS,
   CAMPAIGNS,
-  MAIN_STORY_CAMPAIGN_IDS,
   MAP_THEME_DEFS,
   MAP_THEME_LIST,
   TERRAIN_META
@@ -25,10 +25,8 @@ import {
   FORGE_COST_COINS,
   GEAR_LIST,
   GEAR_RARITY_META,
-  GEAR_SLOT_LABELS,
   GearDef,
   GearSlot,
-  formatGearStats,
   getGearDef
 } from '../data/equipment';
 import { HeroVoiceDef } from '../data/heroVoices';
@@ -73,8 +71,22 @@ import {
   saveStore
 } from '../engine/storage';
 import { applyI18nToDocument, getLocale, onLocaleChange, setLocale, t } from '../i18n';
+import {
+  formatLocalizedGearStats,
+  getBuildingText,
+  getCampaignText,
+  getComboText,
+  getEnemyKindLabel,
+  getGearRarityLabel,
+  getGearSlotLabel,
+  getGearText,
+  getHeroText,
+  getStratagemText,
+  getTerrainText,
+  localizeRuntimeText
+} from '../i18n/dataLocale';
 import { AuthStatus, fwptAuth } from '../net/fwptAuth';
-import { ConnectionStatus, MultiplayerManager } from '../net/p2p';
+import type { ConnectionStatus, MultiplayerManager } from '../net/p2p';
 import { assets } from '../render/assets';
 import {
   ArmySelectClassId,
@@ -91,6 +103,8 @@ import {
 } from '../types';
 
 const MOBILE_PREFS_KEY = 'sanguo_td_mobile_prefs_v2';
+const MOBILE_MODE_GUIDE_STORAGE_PREFIX = 'sanguo_td_v4_guide_seen_';
+type MobileCodexTabId = 'elements' | 'boss' | 'specialists' | 'hotkeys';
 const ALL_GEAR_SLOTS: readonly GearSlot[] = ['weapon', 'armor', 'relic'];
 const ERA_ROMAN = ['', 'Ⅰ 拓荒开垦', 'Ⅱ 招兵买马', 'Ⅲ 攻城略地'] as const;
 const RANDOM_LORD_TITLES_ZH = [
@@ -171,7 +185,15 @@ export class MobileHudManager {
   private siegeMatchKind: 'pvc' | 'pvp' = 'pvc';
   private armoryHeroId: HeroId = 'guanyu';
 
-  private mp = new MultiplayerManager();
+  private mp: MultiplayerManager | null = null;
+  private mpLoadPromise: Promise<MultiplayerManager> | null = null;
+  private codexTab: MobileCodexTabId = 'elements';
+  private lastUndoBuildKey = '';
+  private lastSmartUltKey = '';
+  private lastKillSpreeShown = 0;
+  private modeGuideMode: 'development' | 'siege' | null = null;
+  private modeGuideHideAtMs = 0;
+  private lastModeGuideSec = -1;
   private lastDeckKey = '';
   private lastComboKey = '';
   private lastInspKey = '';
@@ -299,6 +321,8 @@ export class MobileHudManager {
   private elCardDeck = document.getElementById('card-deck')!;
 
   // Floating Right-Thumb Cluster refs
+  private elBtnUndoBuild = document.getElementById('btn-undo-build') as HTMLButtonElement;
+  private elBtnSmartUlt = document.getElementById('btn-smart-ult') as HTMLButtonElement;
   private elBtnQuickUpgrade = document.getElementById('btn-quick-upgrade') as HTMLButtonElement;
   private elBtnAllGuard = document.getElementById('btn-all-guard') as HTMLButtonElement;
   private elBtnAllAssault = document.getElementById('btn-all-assault') as HTMLButtonElement;
@@ -405,6 +429,11 @@ export class MobileHudManager {
   private elBtnEarlyWave = document.getElementById('btn-early-wave') as HTMLButtonElement;
   private elNextWaveBrief = document.getElementById('next-wave-brief')!;
   private elStreakBadge = document.getElementById('streak-badge')!;
+  private elKillSpreeBadge = document.getElementById('kill-spree-badge')!;
+  private elModeGuideBanner = document.getElementById('mode-guide-banner')!;
+  private elModeGuideText = document.getElementById('mode-guide-text')!;
+  private elModeGuideTimer = document.getElementById('mode-guide-timer')!;
+  private elBtnModeGuideClose = document.getElementById('btn-mode-guide-close') as HTMLButtonElement;
   private elBtnQuickHeal = document.getElementById('btn-quick-heal') as HTMLButtonElement;
   private elQuickHealText = document.getElementById('quick-heal-text')!;
   private elQuickSkills = document.getElementById('quick-skills')!;
@@ -549,8 +578,13 @@ export class MobileHudManager {
   private elAchToastName = document.getElementById('ach-toast-name')!;
   private elAchToastDesc = document.getElementById('ach-toast-desc')!;
   private elModalStrat = document.getElementById('modal-stratagem')!;
+  private elStratTitle = document.getElementById('stratagem-title')!;
+  private elStratDesc = document.getElementById('stratagem-desc')!;
   private elStratChoices = document.getElementById('stratagem-choices')!;
+  private elBtnStratReroll = document.getElementById('btn-stratagem-reroll') as HTMLButtonElement;
   private elModalCodex = document.getElementById('modal-codex')!;
+  private elCodexTitle = document.getElementById('codex-title')!;
+  private elCodexTabs = document.getElementById('codex-tabs')!;
   private elCodexBody = document.getElementById('codex-body')!;
   private elModalAccount = document.getElementById('modal-account')!;
   private elBtnCloseAccount = document.getElementById('close-account') as HTMLButtonElement;
@@ -673,6 +707,7 @@ export class MobileHudManager {
       this.syncSettingsUi();
       this.buildTitleCampaignCards();
       this.buildCampaignList();
+      this.buildCodex();
       this.updateTitleRecord();
       this.syncAchievementsBadge();
       this.buildDevMapPicker();
@@ -683,7 +718,26 @@ export class MobileHudManager {
       this.lastMobileArmyKey = '__dirty__';
       this.lastInspKey = '';
       this.lastDeckKey = '';
+      this.lastComboKey = '';
+      this.lastStratKey = '';
+      this.lastStrategyKey = '__dirty__';
+      this.lastBossHudKey = '';
+      this.lastQuickKey = '__dirty__';
+      this.lastQuickHealKey = '';
+      this.lastEarlyKey = '';
+      this.lastQuickUpgradeKey = '';
+      this.lastUndoBuildKey = '';
+      this.lastSmartUltKey = '';
+      this.lastKillSpreeShown = 0;
+      this.lastStreakShown = 0;
+      this.lastModeGuideSec = -1;
       this.lastDeployHoldKey = '__dirty__';
+      if (!this.elModalArmory.classList.contains('hidden')) {
+        this.renderArmory();
+      }
+      if (!this.elModalStrat.classList.contains('hidden')) {
+        this.syncModals();
+      }
       if (!this.elModalAch.classList.contains('hidden')) {
         this.renderAchievementsModal();
       }
@@ -714,13 +768,18 @@ export class MobileHudManager {
 
     // Wire unified exit-to-lobby & multiplayer disconnect hooks
     this.game.onDisconnectMultiplayer = () => {
-      if (this.mp.status !== 'idle') {
+      if (this.mp && this.mp.status !== 'idle') {
         this.mp.disconnect(true);
         this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
       }
     };
     this.game.onExitToTitle = () => {
       this.hideAllModals();
+      this.hideModeGuide();
+      this.lastUndoBuildKey = '';
+      this.elBtnUndoBuild.classList.add('hidden');
+      this.lastKillSpreeShown = 0;
+      this.elKillSpreeBadge.classList.add('hidden');
       this.switchTab('buildings');
       this.elMinimapDock.classList.remove('expanded');
       this.elMinimapDevHeader.classList.add('hidden');
@@ -811,10 +870,74 @@ export class MobileHudManager {
     return !this.elTitleScreen.classList.contains('hidden');
   }
 
+  toggleCodex(tab?: MobileCodexTabId): void {
+    sound.unlock();
+    if (this.elModalCodex.classList.contains('hidden')) {
+      if (tab) this.codexTab = tab;
+      this.elModalPause.classList.add('hidden');
+      this.buildCodex();
+      this.elModalCodex.classList.remove('hidden');
+      this.syncSystemPause();
+    } else {
+      this.elModalCodex.classList.add('hidden');
+      this.syncSystemPause();
+    }
+    sound.sfxUiClick();
+  }
+
+  private triggerFirstMatchModeGuide(mode: 'development' | 'siege'): void {
+    const key = `${MOBILE_MODE_GUIDE_STORAGE_PREFIX}${mode}`;
+    try {
+      if (localStorage.getItem(key) === '1') return;
+      localStorage.setItem(key, '1');
+    } catch {
+      // Allow guide to show in private/restricted storage
+    }
+    this.modeGuideMode = mode;
+    this.modeGuideHideAtMs = performance.now() + 30_000;
+    this.lastModeGuideSec = -1;
+    this.updateModeGuideBanner();
+  }
+
+  private hideModeGuide(): void {
+    this.modeGuideMode = null;
+    this.modeGuideHideAtMs = 0;
+    this.lastModeGuideSec = -1;
+    this.elModeGuideBanner.classList.add('hidden');
+  }
+
+  private updateModeGuideBanner(): void {
+    if (!this.modeGuideMode || this.isTitleVisible() || this.game.outcome !== 'playing') {
+      if (!this.elModeGuideBanner.classList.contains('hidden')) {
+        this.elModeGuideBanner.classList.add('hidden');
+      }
+      return;
+    }
+    const remSec = Math.ceil((this.modeGuideHideAtMs - performance.now()) / 1000);
+    if (remSec <= 0) {
+      this.hideModeGuide();
+      return;
+    }
+    const en = getLocale() === 'en-US';
+    const sig = remSec * 2 + (en ? 1 : 0);
+    if (sig === this.lastModeGuideSec) return;
+    this.lastModeGuideSec = sig;
+    this.elModeGuideText.textContent =
+      this.modeGuideMode === 'development'
+        ? en
+          ? '🧭 Conquest Guide: Scout Fog → Build [Barracks] for Engineers/Scouts → Capture Outposts (+1 Granary) → Protect Sovereign!'
+          : '🧭 发展争霸指南：探索迷雾 → 建【行军兵营】出工程兵/斥候 → 占领据点 (+1粮仓) → 保护主公！'
+        : en
+        ? '🏯 Siege Guide: Defender tap ⚡Tactic / 🔨Fortify; Attacker pick lanes in ⚔Raids to launch full assault!'
+        : '🏯 名城攻防指南：守城点【⚡秘计】施放史实绝技/【🔨固城】加固；攻城切【⚔奇袭】选路派兵总攻！';
+    this.elModeGuideTimer.textContent = `${remSec}s`;
+    this.elModeGuideBanner.classList.remove('hidden');
+  }
+
   private showVoiceSubtitle(voice: HeroVoiceDef): void {
-    const heroName = HERO_DEFS[voice.heroId]?.name ?? voice.heroId;
+    const heroName = getHeroText(voice.heroId).name;
     this.elVsSpeaker.textContent = heroName;
-    this.elVsLine.textContent = `「${voice.line}」`;
+    this.elVsLine.textContent = `「${localizeRuntimeText(voice.line)}」`;
     this.elVoiceSubtitle.classList.remove('hidden');
     if (this.voiceSubtitleTimer !== null) {
       window.clearTimeout(this.voiceSubtitleTimer);
@@ -1180,36 +1303,40 @@ export class MobileHudManager {
   private buildTitleCampaignCards(): void {
     const base = import.meta.env.BASE_URL || './';
     const isEn = getLocale() === 'en-US';
-    const storyCamps = MAIN_STORY_CAMPAIGN_IDS.map((id) => CAMPAIGNS.find((c) => c.id === id)).filter(
+    const storyCamps = ALL_STORY_CAMPAIGN_IDS.map((id) => CAMPAIGNS.find((c) => c.id === id)).filter(
       (c): c is NonNullable<typeof c> => Boolean(c)
     );
     this.elTitleCampCards.innerHTML = '';
 
     for (const c of storyCamps) {
       const campId = c.id as CampaignId;
+      const ct = getCampaignText(c.id);
       const rec = saveStore.getRecord(c.id);
       const unlocked = saveStore.isCampaignUnlocked(campId);
       const hint = saveStore.getCampaignUnlockHint(campId);
       const hintText = isEn ? hint.en : hint.zh;
-      const ruleText = isEn ? (c.victoryRuleLabelEn || '') : (c.victoryRuleLabelZh || '');
-      const starHintText = isEn ? (c.threeStarHintEn || '') : (c.threeStarHintZh || '');
+      const ruleText = ct.victoryRuleLabel;
+      const starHintText = ct.threeStarHint;
       const theme: MapTheme = c.mapTheme ?? 'loess_pass';
       const bgUrl = `${base}${MAP_THUMB_FILES[theme]}`;
       const stars = unlocked
         ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars)
         : t('unlock.lockedBadge');
+      const shortName = isEn
+        ? ct.name.replace(/^Ch\.\d+\s*·\s*/, '')
+        : ct.name.replace(/^第.关 · /, '');
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.dataset.campaignId = c.id;
       btn.setAttribute('aria-disabled', String(!unlocked));
-      btn.title = unlocked ? `${ruleText} · ${starHintText}` : hintText;
+      btn.title = unlocked ? `${ct.name} · ${ruleText} · ${starHintText}` : hintText;
       btn.className = `lobby-camp-card${unlocked && saveStore.data.lastCampaignId === c.id ? ' current' : ''}${unlocked ? '' : ' locked-stage'}`;
       btn.style.backgroundImage = unlocked
         ? `linear-gradient(180deg, rgba(16, 11, 7, 0.38) 0%, rgba(12, 8, 5, 0.9) 100%), url('${bgUrl}')`
         : `linear-gradient(180deg, rgba(14, 12, 11, 0.72) 0%, rgba(10, 8, 7, 0.94) 100%), url('${bgUrl}')`;
       btn.innerHTML = `
         <div class="lcc-top">
-          <span class="lcc-name">${c.name.replace(/^第.关 · /, '')}</span>
+          <span class="lcc-name">${shortName}</span>
           <span class="lcc-stars${unlocked ? '' : ' locked'}">${stars}</span>
         </div>
         <span class="lcc-rule">${ruleText}</span>
@@ -1684,7 +1811,7 @@ export class MobileHudManager {
     }
     sound.unlock();
     sound.startBgm();
-    if (this.mp.status !== 'idle') {
+    if (this.mp && this.mp.status !== 'idle') {
       this.mp.disconnect(true);
       this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
     }
@@ -1727,7 +1854,7 @@ export class MobileHudManager {
     }
     sound.unlock();
     sound.startBgm();
-    if (this.mp.status !== 'idle') {
+    if (this.mp && this.mp.status !== 'idle') {
       this.mp.disconnect(true);
       this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
     }
@@ -1765,6 +1892,7 @@ export class MobileHudManager {
     this.syncSystemPause();
     this.lastDevEraKey = '';
     this.lastTutorialKey = '';
+    this.triggerFirstMatchModeGuide('development');
   }
 
   private enterPvpBattle(
@@ -1802,7 +1930,7 @@ export class MobileHudManager {
     }
     sound.unlock();
     sound.startBgm();
-    if (rival === 'ai' && this.mp.status !== 'idle') {
+    if (rival === 'ai' && this.mp && this.mp.status !== 'idle') {
       this.mp.disconnect(true);
       this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
     }
@@ -1818,6 +1946,7 @@ export class MobileHudManager {
     this.syncPvpChrome(true);
     this.syncSystemPause();
     this.lastTutorialKey = '';
+    this.triggerFirstMatchModeGuide('siege');
   }
 
   private syncRaidLaneUi(): void {
@@ -1908,29 +2037,33 @@ export class MobileHudManager {
 
   private renderArmory(): void {
     const base = import.meta.env.BASE_URL || './';
+    const en = getLocale() === 'en-US';
     const { coins, refinedIron } = saveStore.data.treasury;
     const ownedDefs = saveStore.getOwnedGearDefs();
 
     this.elArmoryCoins.textContent = String(coins);
     this.elArmoryIron.textContent = String(refinedIron);
     this.elArmoryOwnedCount.textContent = `${ownedDefs.length}/${GEAR_LIST.length}`;
-    this.elBtnArmoryForge.textContent = `🔨 锻造(${FORGE_COST_COINS}💰)`;
+    this.elBtnArmoryForge.textContent = en
+      ? `🔨 Forge(${FORGE_COST_COINS}💰)`
+      : `🔨 锻造(${FORGE_COST_COINS}💰)`;
     this.elBtnArmoryForge.disabled = coins < FORGE_COST_COINS;
     this.syncArmorySummaryBadges();
 
     // Left Pane: 12 Heroes Roster (tapping previews hero voice!)
     this.elArmoryHeroList.innerHTML = '';
     for (const h of HERO_LIST) {
+      const ht = getHeroText(h.id);
       const eq = saveStore.getHeroEquipped(h.id);
       const count = ALL_GEAR_SLOTS.filter((s) => Boolean(eq[s])).length;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `armory-hero-item${h.id === this.armoryHeroId ? ' active' : ''}`;
       btn.innerHTML = `
-        <img src="${base}assets/portraits/${h.id}.png" alt="${h.name}" />
+        <img src="${base}assets/portraits/${h.id}.png" alt="${ht.name}" />
         <div class="ahi-meta">
-          <span class="ahi-name">${h.name}</span>
-          <span class="ahi-dots">${count > 0 ? '★'.repeat(count) + '☆'.repeat(3 - count) : '未配装'}</span>
+          <span class="ahi-name">${ht.name}</span>
+          <span class="ahi-dots">${count > 0 ? '★'.repeat(count) + '☆'.repeat(3 - count) : en ? 'Empty' : '未配装'}</span>
         </div>
       `;
       btn.addEventListener('click', () => {
@@ -1943,20 +2076,24 @@ export class MobileHudManager {
     }
 
     // Right Pane: Selected Hero Header & Bonus Summary
-    const heroDef = HERO_DEFS[this.armoryHeroId];
+    const heroText = getHeroText(this.armoryHeroId);
     const bonuses = saveStore.getHeroBonuses(this.armoryHeroId);
     this.elArmoryHeroImg.src = `${base}assets/portraits/${this.armoryHeroId}.png`;
-    this.elArmoryHeroName.textContent = `${heroDef.name} · ${heroDef.title}`;
+    this.elArmoryHeroName.textContent = `${heroText.name} · ${heroText.title}`;
     const bonusChips: string[] = [];
-    if (bonuses.atkPct > 0) bonusChips.push(`攻+${Math.round(bonuses.atkPct * 100)}%`);
-    if (bonuses.hpFlat > 0) bonusChips.push(`血+${bonuses.hpFlat}`);
-    if (bonuses.blockBonus > 0) bonusChips.push(`阻挡+${bonuses.blockBonus}`);
-    if (bonuses.critBonus > 0) bonusChips.push(`暴击+${Math.round(bonuses.critBonus * 100)}%`);
-    if (bonuses.speedPct > 0) bonusChips.push(`攻速+${Math.round(bonuses.speedPct * 100)}%`);
-    if (bonuses.reactionPct > 0) bonusChips.push(`反应+${Math.round(bonuses.reactionPct * 100)}%`);
-    if (bonuses.lifestealPct > 0) bonusChips.push(`吸血${Math.round(bonuses.lifestealPct * 100)}%`);
+    if (bonuses.atkPct > 0) bonusChips.push(`${en ? 'ATK' : '攻'}+${Math.round(bonuses.atkPct * 100)}%`);
+    if (bonuses.hpFlat > 0) bonusChips.push(`${en ? 'HP' : '血'}+${bonuses.hpFlat}`);
+    if (bonuses.blockBonus > 0) bonusChips.push(`${en ? 'Block' : '阻挡'}+${bonuses.blockBonus}`);
+    if (bonuses.critBonus > 0) bonusChips.push(`${en ? 'Crit' : '暴击'}+${Math.round(bonuses.critBonus * 100)}%`);
+    if (bonuses.speedPct > 0) bonusChips.push(`${en ? 'ASPD' : '攻速'}+${Math.round(bonuses.speedPct * 100)}%`);
+    if (bonuses.reactionPct > 0) bonusChips.push(`${en ? 'React' : '反应'}+${Math.round(bonuses.reactionPct * 100)}%`);
+    if (bonuses.lifestealPct > 0) bonusChips.push(`${en ? 'Leech' : '吸血'}${Math.round(bonuses.lifestealPct * 100)}%`);
     this.elArmoryHeroBonus.textContent =
-      bonusChips.length > 0 ? bonusChips.join(' · ') : '尚未佩戴神兵（穿戴后实时刷新战场光环）';
+      bonusChips.length > 0
+        ? bonusChips.join(' · ')
+        : en
+        ? 'No relic equipped (updates deployed heroes live)'
+        : '尚未佩戴神兵（穿戴后实时刷新战场光环）';
 
     // 3 Equipment Slots (weapon / armor / relic)
     const equippedMap = saveStore.getHeroEquipped(this.armoryHeroId);
@@ -1968,12 +2105,13 @@ export class MobileHudManager {
       slotCard.type = 'button';
       slotCard.className = `armory-slot-card${gearDef ? ` filled rarity-${gearDef.rarity}` : ''}`;
       if (gearDef) {
+        const gt = getGearText(gearDef.id);
         slotCard.innerHTML = `
           <div class="slot-label-row">
-            <span>${GEAR_SLOT_LABELS[slot]}</span>
-            <span class="slot-unequip-tag">点此卸下</span>
+            <span>${getGearSlotLabel(slot)}</span>
+            <span class="slot-unequip-tag">${en ? 'Tap to unequip' : '点此卸下'}</span>
           </div>
-          <div class="slot-gear-name">${gearDef.icon} ${gearDef.name}</div>
+          <div class="slot-gear-name">${gearDef.icon} ${gt.name}</div>
         `;
         slotCard.addEventListener('click', () => {
           saveStore.unequipSlot(this.armoryHeroId, slot);
@@ -1983,8 +2121,8 @@ export class MobileHudManager {
         });
       } else {
         slotCard.innerHTML = `
-          <div class="slot-label-row"><span>${GEAR_SLOT_LABELS[slot]}</span></div>
-          <div class="slot-empty-txt">空槽 · 选下方神兵</div>
+          <div class="slot-label-row"><span>${getGearSlotLabel(slot)}</span></div>
+          <div class="slot-empty-txt">${en ? 'Empty · Pick below' : '空槽 · 选下方神兵'}</div>
         `;
       }
       this.elArmorySlots.appendChild(slotCard);
@@ -1999,27 +2137,32 @@ export class MobileHudManager {
     });
 
     for (const gear of sortedOwned) {
+      const gt = getGearText(gear.id);
       const owner = saveStore.getGearOwner(gear.id);
       const isHere = owner === this.armoryHeroId;
       const rMeta = GEAR_RARITY_META[gear.rarity];
       const card = document.createElement('div');
       card.className = `gear-inv-card rarity-${gear.rarity}`;
-      const statsText = formatGearStats(gear).slice(0, 4).join(' · ');
+      const statsText = formatLocalizedGearStats(gear).slice(0, 4).join(' · ');
       const ownerText = isHere
-        ? '当前已佩戴'
+        ? en
+          ? 'Equipped here'
+          : '当前已佩戴'
         : owner
-        ? `${HERO_DEFS[owner].name} 佩戴中`
-        : `${GEAR_SLOT_LABELS[gear.slot]} · 闲置`;
+        ? en
+          ? `On ${getHeroText(owner).name}`
+          : `${getHeroText(owner).name} 佩戴中`
+        : `${getGearSlotLabel(gear.slot)} · ${en ? 'Idle' : '闲置'}`;
       card.innerHTML = `
         <div class="gic-top">
-          <span class="gic-name">${gear.icon} ${gear.name}</span>
-          <span class="gic-rarity" style="color:${rMeta.color}">${rMeta.label}</span>
+          <span class="gic-name">${gear.icon} ${gt.name}</span>
+          <span class="gic-rarity" style="color:${rMeta.color}">${getGearRarityLabel(gear.rarity)}</span>
         </div>
         <div class="gic-stats">${statsText}</div>
         <div class="gic-foot">
           <span class="gic-owner">${ownerText}</span>
           <button type="button" class="gic-equip-btn${isHere ? ' equipped' : ''}">
-            ${isHere ? '卸下' : owner ? '换装' : '穿戴'}
+            ${isHere ? (en ? 'Unequip' : '卸下') : owner ? (en ? 'Swap' : '换装') : en ? 'Equip' : '穿戴'}
           </button>
         </div>
       `;
@@ -2062,8 +2205,9 @@ export class MobileHudManager {
     let gearHtml = '';
     if (loot.droppedGear) {
       const g: GearDef = loot.droppedGear;
+      const gt = getGearText(g.id);
       const rMeta = GEAR_RARITY_META[g.rarity];
-      const statsStr = formatGearStats(g).slice(0, 4).join(' · ');
+      const statsStr = formatLocalizedGearStats(g).slice(0, 4).join(' · ');
       const tagStr = loot.droppedGearDuplicate
         ? `♻ 已拥有，自动折算 +${loot.duplicateBonusCoins} 铜钱`
         : '✨ 新解锁三国神兵！已自动存入军库';
@@ -2071,7 +2215,7 @@ export class MobileHudManager {
         <div class="loot-gear-drop rarity-${g.rarity}">
           <span class="lgd-icon">${g.icon}</span>
           <div class="lgd-body">
-            <div class="lgd-title">[${rMeta.label}] ${g.name} · ${GEAR_SLOT_LABELS[g.slot]}</div>
+            <div class="lgd-title">[${getGearRarityLabel(g.rarity)}] ${gt.name} · ${getGearSlotLabel(g.slot)}</div>
             <div class="lgd-sub">${statsStr}</div>
             <div class="lgd-sub" style="color:${rMeta.color}">${tagStr}</div>
           </div>
@@ -2110,6 +2254,7 @@ export class MobileHudManager {
       this.elSiegeBar,
       this.elDeployHoldBar,
       this.elTutorialBar,
+      this.elModeGuideBanner,
       this.elPlacementHintBar,
       this.elMobileArmyBar,
       this.elTroopCmdBar,
@@ -2398,10 +2543,11 @@ export class MobileHudManager {
         sound.sfxUiClick();
         return;
       }
-      const rMeta = GEAR_RARITY_META[res.gear.rarity];
+      const gt = getGearText(res.gear.id);
+      const rLabel = getGearRarityLabel(res.gear.rarity);
       this.elArmoryForgeBanner.innerHTML = res.duplicate
-        ? `<span>🔨 锻造出重复【${rMeta.label}】${res.gear.icon}${res.gear.name}，已自动返还 +${res.refundCoins ?? 90} 铜钱与 12 精铁！</span>`
-        : `<span>🔥 锻造成功！获得全新【${rMeta.label}】${res.gear.icon} <b>${res.gear.name}</b>（${formatGearStats(res.gear).slice(0, 3).join(' · ')}）</span>`;
+        ? `<span>🔨 锻造出重复【${rLabel}】${res.gear.icon}${gt.name}，已自动返还 +${res.refundCoins ?? 90} 铜钱与 12 精铁！</span>`
+        : `<span>🔥 锻造成功！获得全新【${rLabel}】${res.gear.icon} <b>${gt.name}</b>（${formatLocalizedGearStats(res.gear).slice(0, 3).join(' · ')}）</span>`;
       this.elArmoryForgeBanner.classList.remove('hidden');
       this.game.refreshDeployedHeroGear();
       this.game.checkArmoryAchievements();
@@ -2654,6 +2800,48 @@ export class MobileHudManager {
         this.lastQuickUpgradeKey = '';
         this.lastInspKey = '';
       }
+    });
+    this.elBtnUndoBuild.addEventListener('click', () => {
+      sound.unlock();
+      if (this.game.undoLastBuild()) {
+        this.lastUndoBuildKey = '';
+        this.lastInspKey = '';
+        try {
+          navigator.vibrate?.(10);
+        } catch {
+          // Ignore on unsupported browsers
+        }
+      }
+    });
+    this.elBtnSmartUlt.addEventListener('click', () => {
+      sound.unlock();
+      const res = this.game.castSmartUltimate();
+      this.lastSmartUltKey = '';
+      this.lastComboKey = '';
+      if (!res.cast) {
+        sound.sfxUiClick();
+      } else {
+        try {
+          navigator.vibrate?.(16);
+        } catch {
+          // Ignore on unsupported browsers
+        }
+      }
+    });
+    this.elBtnModeGuideClose.addEventListener('click', () => {
+      sound.unlock();
+      this.hideModeGuide();
+      sound.sfxUiClick();
+    });
+    this.elBtnStratReroll.addEventListener('click', () => {
+      sound.unlock();
+      if (this.game.rerollStratagems()) {
+        this.syncModals();
+        sound.sfxUiClick();
+      }
+    });
+    document.getElementById('btn-top-codex')?.addEventListener('click', () => {
+      this.toggleCodex();
     });
     for (const laneBtn of this.elRaidLaneBtns) {
       laneBtn.addEventListener('click', () => {
@@ -2965,7 +3153,7 @@ export class MobileHudManager {
     document.getElementById('btn-pause-restart')!.addEventListener('click', () => {
       sound.unlock();
       this.elModalPause.classList.add('hidden');
-      if (isOnlinePvpMode(this.game.pvpMode) && this.mp.isConnected) {
+      if (isOnlinePvpMode(this.game.pvpMode) && this.mp?.isConnected) {
         this.mp.sendCommand({ type: 'rematch', sentAt: Date.now() });
       }
       this.game.restartCurrentMatch();
@@ -3235,11 +3423,7 @@ export class MobileHudManager {
     });
 
     document.getElementById('btn-codex')!.addEventListener('click', () => {
-      sound.unlock();
-      this.elModalPause.classList.add('hidden');
-      this.elModalCodex.classList.remove('hidden');
-      this.syncSystemPause();
-      sound.sfxUiClick();
+      this.toggleCodex();
     });
     document.getElementById('close-codex')!.addEventListener('click', () => {
       this.elModalCodex.classList.add('hidden');
@@ -3250,7 +3434,7 @@ export class MobileHudManager {
     document.getElementById('btn-retry')!.addEventListener('click', () => {
       sound.unlock();
       if (isOnlinePvpMode(this.game.pvpMode)) {
-        if (this.mp.isConnected) {
+        if (this.mp?.isConnected) {
           this.mp.sendCommand({ type: 'rematch', sentAt: Date.now() });
           this.game.restartCurrentMatch();
           this.elModalResult.classList.add('hidden');
@@ -3320,6 +3504,9 @@ export class MobileHudManager {
     this.elMpTabOnline.classList.toggle('active', tab === 'online');
     this.elMpPanelAi.classList.toggle('hidden', tab !== 'ai');
     this.elMpPanelOnline.classList.toggle('hidden', tab !== 'online');
+    if (tab === 'online') {
+      void this.ensureMultiplayerManager();
+    }
   }
 
   private buildRivalEmotes(): void {
@@ -3368,7 +3555,7 @@ export class MobileHudManager {
     this.elBtnMpDisconnect.classList.toggle('hidden', !isConnected);
     this.elMpPingBadge.classList.toggle('hidden', !isConnected);
 
-    if (this.mp.roomCode && (isWaitingOrCreating || isConnected)) {
+    if (this.mp?.roomCode && (isWaitingOrCreating || isConnected)) {
       this.elMpRoomCode.textContent = this.mp.roomCode;
       this.elMpRoomCodeBox.classList.remove('hidden');
     } else if (status === 'idle' || status === 'disconnected' || status === 'error') {
@@ -3376,28 +3563,39 @@ export class MobileHudManager {
     }
   }
 
-  private bindMultiplayer(): void {
-    this.game.onSendPvpCommand = (cmd) => {
-      this.mp.sendCommand(cmd);
-    };
-    this.game.onSyncPvpState = (state) => {
-      this.mp.sendStateThrottled(state, 180);
-    };
+  private async ensureMultiplayerManager(): Promise<MultiplayerManager> {
+    if (this.mp) return this.mp;
+    if (!this.mpLoadPromise) {
+      this.mpLoadPromise = import('../net/p2p')
+        .then(({ MultiplayerManager }) => {
+          const mgr = new MultiplayerManager();
+          this.attachMultiplayerHandlers(mgr);
+          this.mp = mgr;
+          return mgr;
+        })
+        .catch((err) => {
+          this.mpLoadPromise = null;
+          throw err;
+        });
+    }
+    return this.mpLoadPromise;
+  }
 
-    this.mp.onStatusChange = (status, msg) => {
+  private attachMultiplayerHandlers(mgr: MultiplayerManager): void {
+    mgr.onStatusChange = (status, msg) => {
       this.updateMpStatusUi(status, msg);
     };
 
-    this.mp.onPingUpdate = (pingMs) => {
+    mgr.onPingUpdate = (pingMs) => {
       this.game.pvpPingMs = pingMs;
       this.elMpPingBadge.textContent = `${pingMs} ms`;
     };
 
-    this.mp.onConnected = (info) => {
+    mgr.onConnected = (info) => {
       this.updateMpStatusUi('connected', `已直连房间 ${info.roomCode}，正在同步河山战场！`);
       const isHost = info.role === 'host';
       const rivalName = isHost ? '好友统帅 (客)' : '房主统帅 (主)';
-      this.mp.sendCommand({
+      mgr.sendCommand({
         type: 'ready',
         playerName: this.getLocalPlayerName(isHost),
         mapTheme: isHost ? this.selectedMapTheme : undefined,
@@ -3429,15 +3627,15 @@ export class MobileHudManager {
       }
     };
 
-    this.mp.onCommand = (cmd) => {
+    mgr.onCommand = (cmd) => {
       this.game.receiveRemoteCommand(cmd);
     };
 
-    this.mp.onStateSync = (sync) => {
+    mgr.onStateSync = (sync) => {
       this.game.receiveRemoteState(sync);
     };
 
-    this.mp.onDisconnected = (reason) => {
+    mgr.onDisconnected = (reason) => {
       this.game.pvpPingMs = 0;
       this.updateMpStatusUi('disconnected', reason);
       if (isOnlinePvpMode(this.game.pvpMode) && this.game.outcome === 'playing') {
@@ -3445,8 +3643,17 @@ export class MobileHudManager {
       }
     };
 
-    this.mp.onError = (message) => {
-      this.elMpStatusText.textContent = message;
+    mgr.onError = (message) => {
+      this.elMpStatusText.textContent = localizeRuntimeText(message);
+    };
+  }
+
+  private bindMultiplayer(): void {
+    this.game.onSendPvpCommand = (cmd) => {
+      this.mp?.sendCommand(cmd);
+    };
+    this.game.onSyncPvpState = (state) => {
+      this.mp?.sendStateThrottled(state, 180);
     };
 
     document.getElementById('close-multiplayer')!.addEventListener('click', () => {
@@ -3510,7 +3717,7 @@ export class MobileHudManager {
     });
 
     this.elBtnStartPvpAi.addEventListener('click', () => {
-      if (this.mp.status !== 'idle') {
+      if (this.mp && this.mp.status !== 'idle') {
         this.mp.disconnect(true);
         this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
       }
@@ -3535,7 +3742,8 @@ export class MobileHudManager {
       sound.unlock();
       sound.sfxUiClick();
       try {
-        const code = await this.mp.createRoom();
+        const mp = await this.ensureMultiplayerManager();
+        const code = await mp.createRoom();
         this.elMpRoomCode.textContent = code;
         this.elMpRoomCodeBox.classList.remove('hidden');
       } catch {
@@ -3544,13 +3752,13 @@ export class MobileHudManager {
     });
 
     this.elBtnMpCancel.addEventListener('click', () => {
-      this.mp.disconnect(true);
+      this.mp?.disconnect(true);
       this.updateMpStatusUi('idle', '已取消房间 · 可重新创建或加入好友房间');
       sound.sfxUiClick();
     });
 
     this.elBtnMpCopy.addEventListener('click', async () => {
-      const code = this.mp.roomCode || this.elMpRoomCode.textContent || '';
+      const code = this.mp?.roomCode || this.elMpRoomCode.textContent || '';
       if (!code) return;
       try {
         await navigator.clipboard.writeText(code);
@@ -3573,7 +3781,8 @@ export class MobileHudManager {
         return;
       }
       try {
-        await this.mp.joinRoom(raw);
+        const mp = await this.ensureMultiplayerManager();
+        await mp.joinRoom(raw);
       } catch {
         // Handled by onStatusChange
       }
@@ -3590,7 +3799,7 @@ export class MobileHudManager {
     });
 
     this.elBtnMpDisconnect.addEventListener('click', () => {
-      this.mp.disconnect(false);
+      this.mp?.disconnect(false);
       this.updateMpStatusUi('idle', '已断开联机连接');
       sound.sfxUiClick();
     });
@@ -3856,7 +4065,7 @@ export class MobileHudManager {
   private updateTitleRecord(): void {
     const isEn = getLocale() === 'en-US';
     const totals = saveStore.data.totals;
-    const starCampaigns = CAMPAIGNS.filter((c) => MAIN_STORY_CAMPAIGN_IDS.includes(c.id as CampaignId));
+    const starCampaigns = CAMPAIGNS.filter((c) => ALL_STORY_CAMPAIGN_IDS.includes(c.id as CampaignId));
     const totalStars = starCampaigns.reduce((acc, c) => acc + saveStore.getRecord(c.id).stars, 0);
     const maxStars = starCampaigns.length * 3;
     const bestEndless = saveStore.getBestEndlessWave();
@@ -4028,61 +4237,208 @@ export class MobileHudManager {
 
   private buildCodex(): void {
     const base = import.meta.env.BASE_URL || './';
-    const terrains: TerrainType[] = ['plain', 'mountain', 'water', 'grass_oil', 'highland'];
-    this.elCodexBody.innerHTML = `
-      <div class="codex-sec">
-        <h3>名将军医医治、第0列医馆与合力集火</h3>
-        <ul>
-          <li><b>💊 军医急救</b>：点击负伤名将或左侧【💊急治】按钮，耗少许粮钱在 2.6s 内回复 <b>55% 最大生命</b>并驱散灼烧/破甲！</li>
-          <li><b>🏥 第0列城防医馆</b>：将残血名将【📍换位】至最左侧第0列，<b>0费用持续回复 +8% HP/秒</b>；阵亡后休养 16 秒即可重返战阵。</li>
-          <li><b>⚔ 多将合力集火</b>：多名将射程重叠锁定同一敌军时自动跨路协战并触发 <b>×1.15 / ×1.25 合力增伤</b>！</li>
-          <li><b>🎯 全军集火与提前迎战</b>：点击任意存活敌军或顶部【👑Boss血条】可标记 <b>10秒全军集火目标</b>；备战期点【⚡提前迎战】立即出波并赢取额外粮钱赏金！</li>
-          <li><b>🌊 真实水域与沧海天险</b>：楼船与东吴火船仅限水域航行，无水陆地自动切换陆战统帅/烈焰火轮；环海古战大陆四周为不可逾越的【🌊 沧海天险】，沿不规则海岸半岛展开攻防！</li>
-          <li><b>⛺ 行军兵营与工程士兵/侦察体系</b>：2D 发展争霸需先建造【行军兵营】，方可解锁首位【工程士兵】升阶建筑以及招募轻骑斥候、密探与营哨军犬！</li>
-          <li><b>👑 擒王决胜与领地粮仓上限</b>：2D 发展争霸最终目标为<b>生擒敌方主公</b>（击破敌城或压低主公血量后围拢生擒）；本土粮仓上限为 3 座，每占领 1 处野外/敌方领地据点 +1 上限！</li>
-          <li><b>🌉 16×28 史诗大桥攻防与天工火鸢</b>：每张古战场设有 3~4 座可摧毁战略桥梁（集火/火鸢可炸桥断敌，工程士兵可修桥复通）；建齐【行军兵营+铁匠工坊】可打造【🦅 天工火鸢】（每方上限 3 架，飞越深水断桥绝壁，畏惧箭塔与远程名将对空齐射）！</li>
-          <li><b>📜 非对称天命与三国外交合纵</b>：三方各领不同天命（止戈和平 / 拓土占城 / 人口鼎盛 / 擒贼擒王），可随时点顶部【📜天命·外交】赠粮、停战、缔结同盟实现【🤝 盟约共赢】！</li>
-          <li><b>🎯 全模式统一指路与 24 首燃曲</b>：守塔/攻城/试炼/发展全模式均支持【⚔全军】与【⚙布阵】六系分类点选行军集火，每一关均配专属魂斗罗风高燃战曲！</li>
-        </ul>
-      </div>
-      <div class="codex-sec">
-        <h3>六大设施四阶进阶（实体工匠施工 Lv.1 → Lv.4）</h3>
-        <ul>
-          ${BUILDING_LIST.map((b) => {
-            const tiers = BUILDING_TIERS[b.id];
-            return `<li><b>${b.name}</b>：${tiers.map((t) => `Lv.${t.level} ${t.title}(${t.outputBadge})`).join(' → ')}</li>`;
-          }).join('')}
-        </ul>
-      </div>
-      <div class="codex-sec">
-        <h3>四大河山地形 × 兵种克制规则</h3>
-        <ul>
-          ${terrains
-            .map((t) => {
-              const m = TERRAIN_META[t];
-              return `<li><b>${m.icon} ${m.name}（${m.badge}）</b>：${m.rules.join('；')}</li>`;
-            })
-            .join('')}
-        </ul>
-      </div>
-      <div class="codex-sec">
-        <h3>元素反应链与八大羁绊合体技</h3>
-        <ul>
-          <li><b>风 + 火 → 烈焰燎原</b> · <b>水 + 雷 → 感电连锁</b> · <b>水 + 火 → 蒸汽破甲</b> · <b>风 + 雷 → 雷暴聚怪</b> · <b>貂蝉【魅惑】</b></li>
-        </ul>
-        <ul class="codex-combo-list">
-          ${COMBO_DEFS.map(
-            (c) => `<li>
-              <div class="codex-combo-head">
-                <span class="codex-mini-avatars">${c.heroes
-                  .map((id) => `<img src="${base}assets/portraits/${id}.png" alt="${HERO_DEFS[id].name}" />`)
-                  .join('')}</span>
-                <b>${c.name} · ${c.ultName}</b>
+    const en = getLocale() === 'en-US';
+    this.elCodexTitle.textContent = `📖 ${t('codex.title')} · ${t('codex.subtitle')}`;
+
+    const tabs: Array<{ id: MobileCodexTabId; label: string }> = [
+      { id: 'elements', label: `🔥 ${t('codex.tabElements')}` },
+      { id: 'boss', label: `💥 ${t('codex.tabBoss')}` },
+      { id: 'specialists', label: `⚔ ${t('codex.tabHeroes')}` },
+      { id: 'hotkeys', label: en ? '👆 Controls' : '👆 触控速查' }
+    ];
+    this.elCodexTabs.innerHTML = '';
+    for (const tab of tabs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `codex-tab-btn${this.codexTab === tab.id ? ' active' : ''}`;
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(this.codexTab === tab.id));
+      btn.textContent = tab.label;
+      btn.addEventListener('click', () => {
+        if (this.codexTab !== tab.id) {
+          this.codexTab = tab.id;
+          this.buildCodex();
+          sound.sfxUiClick();
+        }
+      });
+      this.elCodexTabs.appendChild(btn);
+    }
+
+    if (this.codexTab === 'elements') {
+      this.elCodexBody.innerHTML = `
+        <div class="codex-sec">
+          <h3>${t('codex.elementsTitle')}</h3>
+          <p class="codex-lead">${t('codex.elementsDesc')}</p>
+          <div class="codex-react-grid">
+            <div class="codex-react-card fire">
+              <div class="crc-head">${t('codex.elemWildfire')}</div>
+              <div class="crc-desc">${t('codex.elemWildfireDesc')}</div>
+            </div>
+            <div class="codex-react-card volt">
+              <div class="crc-head">${t('codex.elemElectro')}</div>
+              <div class="crc-desc">${t('codex.elemElectroDesc')}</div>
+            </div>
+            <div class="codex-react-card steam">
+              <div class="crc-head">${t('codex.elemSteam')}</div>
+              <div class="crc-desc">${t('codex.elemSteamDesc')}</div>
+            </div>
+            <div class="codex-react-card vortex">
+              <div class="crc-head">${t('codex.elemVortex')}</div>
+              <div class="crc-desc">${t('codex.elemVortexDesc')}</div>
+            </div>
+          </div>
+        </div>
+        <div class="codex-sec">
+          <h3>${en ? '⚡ Eight Bond Combos (12 Warlords)' : '⚡ 八大羁绊合体技（12 位写实名将）'}</h3>
+          <ul class="codex-combo-list">
+            ${COMBO_DEFS.map((c) => {
+              const ct = getComboText(c.id);
+              return `<li>
+                <div class="codex-combo-head">
+                  <span class="codex-mini-avatars">${c.heroes
+                    .map(
+                      (id) =>
+                        `<img src="${base}assets/portraits/${id}.png" alt="${getHeroText(id).name}" />`
+                    )
+                    .join('')}</span>
+                  <b>${ct.name} · ${ct.ultName}</b>
+                </div>
+                <div class="codex-combo-desc">${ct.ultDesc}</div>
+              </li>`;
+            }).join('')}
+          </ul>
+        </div>
+      `;
+      return;
+    }
+
+    if (this.codexTab === 'boss') {
+      const bossCards = [
+        {
+          img: 'boss_huaxiong',
+          name: getEnemyKindLabel('boss_huaxiong'),
+          skill: en ? 'Warm-Wine Cleave (2.4s)' : '温酒破阵斩 (蓄力2.4s)',
+          counter: en
+            ? 'Interrupt with Zhang Fei Roar, Electro-Chain stun, or Artillery!'
+            : '对策：张飞怒吼/水雷感电眩晕或统帅炮火立即破招打断！'
+        },
+        {
+          img: 'boss_xiahoudun',
+          name: getEnemyKindLabel('boss_xiahoudun'),
+          skill: en ? 'Eye-Arrow Rush (2.3s)' : '刚烈拔矢冲 (蓄力2.3s)',
+          counter: en
+            ? 'Break charge with Diaochan Charm, Steam Armor-Break, or Smart Ult!'
+            : '对策：金圈蓄力时点【⚡一键大招】或貂蝉魅惑打断护盾！'
+        },
+        {
+          img: 'boss_caoren',
+          name: getEnemyKindLabel('boss_caoren'),
+          skill: en ? 'Eight-Gates Lock (2.5s)' : '八门金锁阵 (蓄力2.5s)',
+          counter: en
+            ? 'Cancel his squad armor aura with Storm Vortex / Electro-Chain!'
+            : '对策：风雷聚怪或水雷连锁打断，防止敌军集体高额减伤！'
+        },
+        {
+          img: 'boss_caocao_ship',
+          name: getEnemyKindLabel('boss_caocao_ship'),
+          skill: en ? 'Chained-Fleet Broadside (2.4s)' : '横槊铁索炮 (蓄力2.4s)',
+          counter: en
+            ? 'Counter with Red Cliffs Combo or Artillery for +40G / +18% Energy!'
+            : '对策：火烧赤壁合体技或炮火破招反伤 +40粮/+18%战意！'
+        }
+      ];
+      this.elCodexBody.innerHTML = `
+        <div class="codex-sec codex-sec-full">
+          <h3>${t('codex.bossInterruptTitle')}</h3>
+          <p class="codex-lead">${t('codex.bossInterruptDesc')}</p>
+          <div class="codex-highlight-tip">🏆 ${t('codex.bossInterruptTip')}</div>
+          <div class="codex-boss-grid">
+            ${bossCards
+              .map(
+                (b) => `
+              <div class="codex-boss-card">
+                <img class="cbc-avatar" src="${base}assets/bosses/${b.img}.png" alt="${b.name}" />
+                <div class="cbc-info">
+                  <div class="cbc-name">${b.name}</div>
+                  <div class="cbc-skill">⚠ ${b.skill}</div>
+                  <div class="cbc-counter">💡 ${b.counter}</div>
+                </div>
               </div>
-              <div class="codex-combo-desc">${c.ultDesc}</div>
-            </li>`
-          ).join('')}
-        </ul>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (this.codexTab === 'specialists') {
+      const terrains: TerrainType[] = ['plain', 'mountain', 'water', 'grass_oil', 'highland'];
+      this.elCodexBody.innerHTML = `
+        <div class="codex-sec">
+          <h3>${t('codex.specialistTitle')}</h3>
+          <div class="codex-spec-list">
+            <div class="codex-spec-card banner">
+              <div class="csc-title">🚩 ${getEnemyKindLabel('banner_bearer')}</div>
+              <div class="csc-desc">${t('codex.specialistBanner')}</div>
+            </div>
+            <div class="codex-spec-card shield">
+              <div class="csc-title">🛡 ${getEnemyKindLabel('shield_guard')}</div>
+              <div class="csc-desc">${t('codex.specialistShield')}</div>
+            </div>
+            <div class="codex-spec-card sapper">
+              <div class="csc-title">💣 ${getEnemyKindLabel('fire_sapper')}</div>
+              <div class="csc-desc">${t('codex.specialistSapper')}</div>
+            </div>
+          </div>
+        </div>
+        <div class="codex-sec">
+          <h3>${en ? '🏛 6 Facilities (Lv.1 → Lv.4) & Terrain' : '🏛 六大设施四阶进阶与河山地形'}</h3>
+          <ul>
+            ${BUILDING_LIST.map((b) => {
+              const bt = getBuildingText(b.id);
+              const tiers = BUILDING_TIERS[b.id];
+              return `<li><b>${bt.name}</b>：${tiers
+                .map((tr, i) => `Lv.${tr.level} ${bt.tierNames[i] ?? tr.title}`)
+                .join(' → ')}</li>`;
+            }).join('')}
+            ${terrains
+              .map((tk) => {
+                const m = TERRAIN_META[tk];
+                const tl = getTerrainText(tk);
+                return `<li><b>${m.icon} ${tl.name} (${tl.badge})</b>：${tl.rules.join(en ? '; ' : '；')}</li>`;
+              })
+              .join('')}
+          </ul>
+        </div>
+      `;
+      return;
+    }
+
+    const touchTips: Array<[string, string]> = [
+      [en ? 'Pinch 2 Fingers' : '双指捏合缩放', en ? 'Smoothly zoom battlefield around midpoint (pan with 1 finger)' : '双指自由缩放战场视角，单指拖拽平移河山沙盘'],
+      [en ? '↩ Undo Pill (3s)' : '↩ 3秒撤回按钮', en ? 'Refunds 100% Grain/Iron within 3s of misplacing a tower/hero' : '误建建筑或名将后 3 秒内点击即 100% 原价返还粮铁'],
+      [en ? '⚡ Smart Ult' : '⚡ 一键智能大招', en ? 'Prioritizes ready Bond Combo Ult, else casts Full-Rage Hero Ult' : '优先释放就绪合体技，否则立即释放满怒名将绝技'],
+      [en ? 'Tap Enemy / Boss' : '点击敌军 / Boss条', en ? 'Marks 10s whole-army focus fire target' : '标记 10 秒全军集火目标，快速击杀战鼓旗手与炸桥工兵'],
+      [en ? '🏥 Col-0 Clinic' : '🏥 第0列城防医馆', en ? 'Reposition wounded hero to Col-0 for free +8% HP/s recovery' : '将残血名将换位至最左列，0 费用持续回血 +8%/秒'],
+      [en ? '⚔ Army Bar' : '⚔ 全模式军令条', en ? 'Select All / Class Filter → Tap map to Attack-Move or Assault' : '支持全选或按骑/步/弓/名将/火鸢分类点选，指哪打哪']
+    ];
+    this.elCodexBody.innerHTML = `
+      <div class="codex-sec codex-sec-full">
+        <h3>${en ? '👆 Two-Thumb Touch & Tactical Quick Guide' : '👆 双拇指触控与 v4.0 实战速查'}</h3>
+        <div class="codex-hk-list">
+          ${touchTips
+            .map(
+              ([k, desc]) => `
+            <div class="codex-hk-row">
+              <kbd class="codex-kbd">${k}</kbd>
+              <span class="codex-hk-desc">${desc}</span>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
       </div>
     `;
   }
@@ -4111,15 +4467,21 @@ export class MobileHudManager {
     }
 
     if (this.game.awaitingStratagem && this.game.stratagemChoices.length > 0) {
+      const en = getLocale() === 'en-US';
+      this.elStratTitle.textContent = t('stratagem.title');
+      this.elStratDesc.textContent = en
+        ? 'Wave cleared! Pick 1 tactical stratagem to empower your formation:'
+        : '击退本波敌军！择一奇谋强化本局阵线与组合技：';
       this.elStratChoices.innerHTML = '';
       for (const s of this.game.stratagemChoices) {
+        const st = getStratagemText(s.id);
         const card = document.createElement('button');
         card.type = 'button';
         card.className = 'strat-card';
         card.innerHTML = `
-          <div class="strat-title">${s.name}</div>
-          <span class="strat-tag">${s.tag}</span>
-          <div class="strat-desc">${s.desc}</div>
+          <div class="strat-title">${st.name}</div>
+          <span class="strat-tag">${st.tag}</span>
+          <div class="strat-desc">${st.desc}</div>
         `;
         card.addEventListener('click', () => {
           sound.unlock();
@@ -4127,6 +4489,13 @@ export class MobileHudManager {
         });
         this.elStratChoices.appendChild(card);
       }
+      const canReroll = this.game.canRerollStratagems();
+      this.elBtnStratReroll.disabled = !canReroll;
+      this.elBtnStratReroll.textContent = canReroll
+        ? en
+          ? '🎲 Free Reroll (1x)'
+          : '🎲 换一批 (免费1次)'
+        : `🎲 ${t('stratagem.rerollUsed')}`;
       this.elModalStrat.classList.remove('hidden');
     } else {
       this.elModalStrat.classList.add('hidden');
@@ -4511,6 +4880,7 @@ export class MobileHudManager {
     this.updateTroopCmdBar();
     this.updateMobileArmyBar();
     this.updateTutorialHud();
+    this.updateModeGuideBanner();
     this.updateDeployHoldBar();
     this.updatePlacementHintBar();
     this.updateQuickHealPill();
@@ -4575,6 +4945,74 @@ export class MobileHudManager {
     } else {
       this.lastStreakShown = 0;
       this.elStreakBadge.classList.add('hidden');
+    }
+
+    // v4.0 Kill Spree Badge (⚔ N连斩! / ⚔ N Kill Spree!)
+    const spree = this.game.killSpreeCount;
+    if (spree >= 3 && !this.isTitleVisible()) {
+      this.elKillSpreeBadge.classList.remove('hidden');
+      if (spree !== this.lastKillSpreeShown) {
+        this.lastKillSpreeShown = spree;
+        this.elKillSpreeBadge.textContent = isEnLocale
+          ? `⚔ ${spree} Kill Spree!`
+          : `⚔ ${spree}连斩!`;
+        this.elKillSpreeBadge.classList.toggle('tier-5', spree >= 5 && spree < 10);
+        this.elKillSpreeBadge.classList.toggle('tier-10', spree >= 10 && spree < 15);
+        this.elKillSpreeBadge.classList.toggle('tier-15', spree >= 15);
+        this.elKillSpreeBadge.classList.remove('pop');
+        void this.elKillSpreeBadge.offsetWidth;
+        this.elKillSpreeBadge.classList.add('pop');
+      }
+    } else if (this.lastKillSpreeShown !== 0 || !this.elKillSpreeBadge.classList.contains('hidden')) {
+      this.lastKillSpreeShown = 0;
+      this.elKillSpreeBadge.classList.add('hidden');
+    }
+
+    // v4.0 3-Second Free Build Undo Floating Pill
+    const undoInfo = !this.isTitleVisible() ? this.game.getUndoBuildInfo() : null;
+    const undoKey = undoInfo
+      ? `${undoInfo.uid}:${undoInfo.remainingSec.toFixed(1)}:${isEnLocale ? 'en' : 'zh'}`
+      : 'none';
+    if (undoKey !== this.lastUndoBuildKey) {
+      this.lastUndoBuildKey = undoKey;
+      if (undoInfo) {
+        const secStr = undoInfo.remainingSec.toFixed(1);
+        const unitLbl = isEnLocale ? localizeRuntimeText(undoInfo.label) : undoInfo.label;
+        this.elBtnUndoBuild.textContent = isEnLocale
+          ? `↩ Undo ${unitLbl} (${secStr}s)`
+          : `↩ 撤回${unitLbl.slice(0, 4)} (${secStr}s)`;
+        this.elBtnUndoBuild.classList.remove('hidden');
+      } else {
+        this.elBtnUndoBuild.classList.add('hidden');
+      }
+    }
+
+    // v4.0 Smart One-Tap Ultimate Pill (Combo Ult -> Full-Rage Hero Ult)
+    const readyCombo =
+      this.game.comboEnergy >= 100
+        ? this.game.getActiveCombos().find((c) => c.fullReady)
+        : undefined;
+    const readyHero = this.game.heroes.find((h) => h.hp > 0 && h.rage >= 100);
+    const smartKey = readyCombo
+      ? `combo:${readyCombo.def.id}:${isEnLocale ? 'en' : 'zh'}`
+      : readyHero
+      ? `hero:${readyHero.uid}:${isEnLocale ? 'en' : 'zh'}`
+      : `idle:${isEnLocale ? 'en' : 'zh'}`;
+    if (smartKey !== this.lastSmartUltKey) {
+      this.lastSmartUltKey = smartKey;
+      if (readyCombo) {
+        this.elBtnSmartUlt.classList.add('ready');
+        this.elBtnSmartUlt.textContent = isEnLocale
+          ? `⚡ ${getComboText(readyCombo.def.id).name}`
+          : `⚡ ${readyCombo.def.name}`;
+      } else if (readyHero) {
+        const hn = getHeroText(readyHero.defId).name;
+        this.elBtnSmartUlt.classList.add('ready');
+        this.elBtnSmartUlt.textContent = isEnLocale ? `⚡ ${hn} Ult!` : `⚡ ${hn}绝技`;
+      } else {
+        this.elBtnSmartUlt.classList.remove('ready');
+        this.elBtnSmartUlt.textContent = isEnLocale ? '⚡ Smart Ult' : '⚡ 一键大招';
+      }
     }
 
     // Global Stance active indicator

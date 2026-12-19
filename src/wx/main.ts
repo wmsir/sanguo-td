@@ -1,3 +1,4 @@
+import { ALL_STORY_CAMPAIGN_IDS } from '../data/campaigns';
 import { sound } from '../engine/audio';
 import { GameEngine } from '../engine/game';
 import { saveStore } from '../engine/storage';
@@ -5,6 +6,7 @@ import { platformEnv, TouchEventLike, TouchPoint } from '../platform/env';
 import { wxAdManager } from '../platform/wxAdManager';
 import { wxBridge } from '../platform/wxBridge';
 import { assets, CORE_WX_ASSET_KEYS } from '../render/assets';
+import type { CampaignId } from '../types';
 import { WxCanvasHud } from './wxCanvasHud';
 
 export interface StartWxOptions {
@@ -91,11 +93,11 @@ export function startWxMiniGame(options?: StartWxOptions): void {
     return;
   }
 
-  const initialStage =
-    saveStore.data.lastCampaignId === 'bowang' ||
-    saveStore.data.lastCampaignId === 'changban' ||
-    saveStore.data.lastCampaignId === 'chibi'
-      ? saveStore.data.lastCampaignId
+  const rawLastStage = saveStore.data.lastCampaignId;
+  const initialStage: CampaignId =
+    (ALL_STORY_CAMPAIGN_IDS as readonly string[]).includes(rawLastStage) &&
+    saveStore.isCampaignUnlocked(rawLastStage as CampaignId)
+      ? (rawLastStage as CampaignId)
       : 'hulao';
 
   const game = new GameEngine(initialStage);

@@ -41,13 +41,22 @@ sanguo-td/
 | **Web 在线/离线版** | Vite 多页 + PWA | `npm run build` | `dist/` | `SanguoTD-Web-AllInOne-*.zip` + GitHub Pages (`/` & `/mobile.html`) |
 | **Android 手机端** | Capacitor 6 (横屏锁定) | `npm run build:mobile` + `cap sync` | `dist-mobile/` | `SanguoTD-Android-Mobile-*.apk` |
 | **iOS 手机端** | Capacitor 6 (arm64 横屏) | `npm run build:mobile` + `cap sync` | `dist-mobile/` | `SanguoTD-iOS-Mobile-*.ipa` |
-| **微信小游戏（纯 IAA 竖屏版）** | Vite Library + 零 DOM Canvas 2D + `wx.*` | `npm run build:wx` | `dist-wx/` | 主包 ~2.15 MB（≤ 4 MB）+ `pkg_voices` / `pkg_extra_modes` 双分包 |
+| **微信小游戏（纯 IAA 竖屏版）** | Vite Library + 零 DOM Canvas 2D + `wx.*` | `npm run build:wx` | `dist-wx/` | `SanguoTD-WeChat-MiniGame-*.zip`（主包 ~2.28 MB ≤ 4 MB + `pkg_voices` / `pkg_extra_modes` 双分包） |
 
 ---
 
-## ✨ v3.8.0 主线四关递进漏斗 × 斩将锁血星级对齐 × 战前冻结部署 × 九州大战略全端典藏版
+## ✨ v4.0.0 全端旗舰大版本：六大主线战役 × 三大精英敌军 × 18 奇谋 × 微信完整闭环 × 完整双语 × 端到端质量跃升
 
-### 🏆 v3.8.0 核心循环、星级对齐与首小时体验全面精磨 (NEW in v3.8.0!)
+### 🔥 v4.0.0 核心玩法与内容深度 (NEW in v4.0.0!)
+
+- **⚔ 主线战役扩充至 6 关（新增第 5 关「官渡粮道」& 第 6 关「夷陵连营」）**：通关赤壁后平滑解锁官渡劫粮与夷陵火攻连营，新增 **🚩 战鼓旗手**（光环增速增攻）、**🛡 陷阵重盾兵**（正面格挡、惧风火破甲）与 **💣 炸桥工兵**（专袭工事与古桥）三大精英敌军，全面深化战前克制与集火微操！
+- **📜 18 张机械联动奇谋 + 免费换一批 × 6 大爆款残局试炼**：奇谋池扩充至 18 张（新增风箭附魔、拒马荆棘震荡、名将换位冲击波、伏兵先锋、斩将重赏、元素连锁增幅）并开放每波 **1× 免费重掷**；残局试炼扩充至 **6 大名场面**（博望百粮、虎牢丝血吕布、长坂赵云单骑、赤壁借东风、官渡奇袭粮道、西城空城计）！
+- **↩ 3 秒无损撤回 × Boss 破招打断 × 压倒性优势 2× 发展加速**：误放建筑或名将 3 秒内可按 `Backspace` / 按钮 **100% 原价免费撤回**；Boss 蓄力金圈可被大招/炮火/感电打断并赏粮战意；发展模式取得绝对优势自动激活 **2× 霸业加速时钟**（仍严格坚守 ≥10:00 霸业大限）！
+- **🌧 四大河山动态天气 × 音频主压限防爆音 × 36 句轮换台词**：新增零 GC 落雪/江雨/沙尘/火烬四大战场天气与合体技 Cut-In 立绘切入；Web Audio 接入主控 `DynamicsCompressorNode` 混音压限防破音，12 位名将拓展 36 句轮换典故语音字幕！
+- **📱 微信小游戏完整纯 IAA 闭环（主包 2.28 MB / 4.00 MB）**：零 DOM 竖屏大厅补全 **12 件神兵军库 / 24 项功勋成就 / 设置导出 / 兵法图鉴 / 每日免氪补给 / 屏幕外敌军红箭预警 / 3 秒撤回 / 连建锁定**，并内置 5:4 高清分享封面（`share_cover.jpg`, 30.5 KB）与独立合规 `openDataContext` 好友榜！
+- **🌐 完整中英双语数据层 × P2P 断线重连 × Steamworks SDK 原生钩子 × 真实浏览器/微信 E2E**：新增 367 条 UI 键 + 全量数据双语词典（12 将/6 建筑/9 关/12 神兵/18 奇谋/8 合体/6 残局），P2P 新增国内 STUN、运行时可配中继与自动重连，Tauri 集成特性开关 `steam-sdk` 原生命令，配套 **25/25 回归测试 + Headless Chrome / 无 DOM 微信 E2E + 12/12 离线数值平衡模拟器**！
+
+### 🏆 v3.8.0 核心循环、星级对齐与首小时体验全面精磨 (v3.8.0)
 
 - **🛡 明确主线四关规则与 20% 斩将锁血**：完整呈现 **虎牢关 → 博望坡 → 长坂坡 → 赤壁** 四大主线名战与旧档无损逐关解锁；前两关敌营设 20% 斩将铁壁锁血（先斩华雄/夏侯惇），后两关开放斩将三星或速推敌营两星险胜！
 - **⭐ 星级对齐结算 & 同构筑下一关 & 智能续战**：结算页逐项拆解 `我城≥80%`、`斩杀本关主将`、合体/元素战绩与两星速推说明，提供 **⚔ 同构筑再开下一关**、**🔄 重打补三星**、大厅智能 **▶ 继续征程 + 🔄 重打上关** 及无双试炼 **🔥 战前简报**！
@@ -212,12 +221,14 @@ npm run dev
 npm run build          # 统一 Web 多页包 -> dist/ (index.html + mobile.html)
 npm run build:desktop  # PC 端游专用包 -> dist-desktop/ (供 Tauri v2 打包)
 npm run build:mobile   # 手机端专用包 -> dist-mobile/ (mobile.html 自动提升为 index.html，供 Capacitor 打包)
-npm run build:wx       # 微信小游戏纯 IAA 竖屏包 -> dist-wx/ (主包 ~2.15 MB + 双分包 + 零残留审计)
+npm run build:wx       # 微信小游戏纯 IAA 竖屏包 -> dist-wx/ (主包 ~2.28 MB + 双分包 + 零残留审计)
 
-# 4. 全端完整校验（TS 类型检查 + 引擎回归测试 + 多端构建与资产校验）
+# 4. 全端完整校验（TS 类型检查 + 25 项引擎回归测试 + 多端构建 + 真浏览器/微信 E2E + 数值平衡模拟）
 npm run typecheck
 npm test
 npm run verify
+npm run e2e
+npm run balance
 
 # 5. 本地启动或打包原生 PC 桌面端（需本机安装 Rust 工具链）
 npm run desktop:dev
@@ -226,7 +237,7 @@ npm run desktop:build
 
 ### 📱 微信小游戏（纯 IAA 竖屏版 × 视频号 CPS）构建与调试说明
 
-1. **一键出包与体积校验**：执行 `npm run build:wx` 生成 `dist-wx/`，自动完成 36 项核心 5 路阵防素材压缩（主包 ~2.15 MB，远低于 4 MB 红线）、双分包打包（`subpackages/pkg_voices` 12 位名将语音 + `subpackages/pkg_extra_modes` 扩展地形）与零 `peerjs` / `document.` / `window.localStorage` / `RTCPeerConnection` / IAP 残留审计。
+1. **一键出包与体积校验**：执行 `npm run build:wx` 生成 `dist-wx/`，自动完成 36 项核心 5 路阵防素材压缩（主包 ~2.28 MB，远低于 4 MB 红线）、5:4 分享封面（`share_cover.jpg`）、`openDataContext` 好友榜、双分包打包（`subpackages/pkg_voices` 12 位名将语音 + `subpackages/pkg_extra_modes` 扩展地形）与零 `peerjs` / `document.` / `window.localStorage` / `RTCPeerConnection` / IAP 残留审计。
 2. **微信开发者工具导入**：直接打开 `dist-wx/` 目录即可真机/模拟器运行；提审前请替换两处生产占位配置：
    - `wx/project.config.json` 中的 `"appid"`（当前为 `"touristappid"`）；
    - `src/platform/wxAdManager.ts` 中的 `AD_UNIT_IDS`（激励视频 / 插屏 / Banner 占位 ID，未填真实 ID 前自动启用 1.5 秒 Mock 演示模式）。
@@ -235,11 +246,11 @@ npm run desktop:build
    - 直达博望坡火攻：`stage=bowang`
    - 直达 15 秒残局试炼：`challenge=bowang_100grain&creator=kol_demo` 或 `challenge=hulao_lubu_clutch`
 
-### 自动触发五端 GitHub Release（全部云端构建，无需本机原生打包）
-所有 Windows / macOS / Android / iOS / Web 安装包均由 GitHub Actions 云端自动构建发布，本地仅需执行轻量 `npm run verify`（纯 Web 校验），推送 `v*` 标签即可全端出包：
+### 自动触发六端 GitHub Release（全部云端构建，无需本机原生打包）
+所有 Windows / macOS / Android / iOS / Web / 微信小游戏 安装包均由 GitHub Actions 云端自动构建发布，本地仅需执行轻量 `npm run verify`（纯 Web 校验），推送 `v*` 标签即可全端出包：
 ```bash
-git tag v3.8.0
-git push origin v3.8.0
+git tag v4.0.0
+git push origin v4.0.0
 ```
 
 ---

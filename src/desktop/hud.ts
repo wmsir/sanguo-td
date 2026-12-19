@@ -12,8 +12,8 @@ import {
 } from '../data/buildings';
 import {
   ALL_HERO_IDS,
+  ALL_STORY_CAMPAIGN_IDS,
   CAMPAIGNS,
-  MAIN_STORY_CAMPAIGN_IDS,
   MAP_THEME_LIST,
   TERRAIN_META
 } from '../data/campaigns';
@@ -31,7 +31,6 @@ import {
   formatGearStats,
   GEAR_LIST,
   GEAR_RARITY_META,
-  GEAR_SLOT_LABELS,
   GearSlot
 } from '../data/equipment';
 import { HERO_DEFS, HERO_LIST } from '../data/heroes';
@@ -76,8 +75,22 @@ import {
   saveStore
 } from '../engine/storage';
 import { applyI18nToDocument, getLocale, Locale, setLocale, t } from '../i18n';
+import {
+  formatLocalizedGearStats,
+  getBuildingText,
+  getCampaignText,
+  getComboText,
+  getEnemyKindLabel,
+  getGearRarityLabel,
+  getGearSlotLabel,
+  getGearText,
+  getHeroText,
+  getStratagemText,
+  getTerrainText,
+  localizeRuntimeText
+} from '../i18n/dataLocale';
 import { AuthStatus, fwptAuth } from '../net/fwptAuth';
-import { ConnectionStatus, MultiplayerManager } from '../net/p2p';
+import type { ConnectionStatus, MultiplayerManager } from '../net/p2p';
 import { steamBridge } from '../platform/steamBridge';
 import { assets } from '../render/assets';
 import {
@@ -126,6 +139,24 @@ const ELEMENT_LABELS: Record<string, string> = {
   physical: '破甲'
 };
 
+const ELEMENT_LABELS_EN: Record<string, string> = {
+  wind: 'Wind',
+  fire: 'Fire',
+  water: 'Water',
+  lightning: 'Volt',
+  support: 'Support',
+  physical: 'Break'
+};
+
+function getElementLabel(element: string): string {
+  return getLocale() === 'en-US'
+    ? ELEMENT_LABELS_EN[element] ?? element
+    : ELEMENT_LABELS[element] ?? element;
+}
+
+const MODE_GUIDE_STORAGE_PREFIX = 'sanguo_td_v4_guide_seen_';
+type CodexTabId = 'elements' | 'boss' | 'specialists' | 'hotkeys';
+
 function formatMinSec(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const mm = String(Math.floor(s / 60)).padStart(2, '0');
@@ -142,7 +173,14 @@ export class HudManager {
   private devMapSeed: number | null = null;
   private armoryHeroId: HeroId = 'guanyu';
   private armoryFilter: 'all' | GearSlot = 'all';
-  private mp = new MultiplayerManager();
+  private mp: MultiplayerManager | null = null;
+  private mpLoadPromise: Promise<MultiplayerManager> | null = null;
+  private codexTab: CodexTabId = 'elements';
+  private lastUndoBuildKey = '';
+  private lastKillSpreeShown = 0;
+  private modeGuideMode: 'development' | 'siege' | null = null;
+  private modeGuideHideAtMs = 0;
+  private lastModeGuideSec = -1;
   private lastDeckKey = '';
   private lastComboKey = '';
   private lastInspKey = '';
@@ -465,6 +503,12 @@ export class HudManager {
   private elStratStrip = document.getElementById('stratagem-strip')!;
   private elBtnEarlyWave = document.getElementById('btn-early-wave') as HTMLButtonElement;
   private elStreakBadge = document.getElementById('streak-badge')!;
+  private elKillSpreeBadge = document.getElementById('kill-spree-badge')!;
+  private elBtnUndoBuild = document.getElementById('btn-undo-build') as HTMLButtonElement;
+  private elModeGuideBanner = document.getElementById('mode-guide-banner')!;
+  private elModeGuideText = document.getElementById('mode-guide-text')!;
+  private elModeGuideTimer = document.getElementById('mode-guide-timer')!;
+  private elBtnModeGuideClose = document.getElementById('btn-mode-guide-close') as HTMLButtonElement;
   private elBtnArtillery = document.getElementById('btn-cmd-artillery') as HTMLButtonElement;
   private elCdArtillery = document.getElementById('cd-artillery')!;
   private elBtnReinforce = document.getElementById('btn-cmd-reinforce') as HTMLButtonElement;
@@ -618,8 +662,13 @@ export class HudManager {
   private elModalCredits = document.getElementById('modal-credits')!;
   private elCreditsPlatformInfo = document.getElementById('credits-platform-info')!;
   private elModalStrat = document.getElementById('modal-stratagem')!;
+  private elStratTitle = document.getElementById('stratagem-title')!;
+  private elStratDesc = document.getElementById('stratagem-desc')!;
   private elStratChoices = document.getElementById('stratagem-choices')!;
+  private elBtnStratReroll = document.getElementById('btn-stratagem-reroll') as HTMLButtonElement;
   private elModalCodex = document.getElementById('modal-codex')!;
+  private elCodexTitle = document.getElementById('codex-title')!;
+  private elCodexTabs = document.getElementById('codex-tabs')!;
   private elCodexBody = document.getElementById('codex-body')!;
   private elModalResult = document.getElementById('modal-result')!;
   private elResultStars = document.getElementById('result-stars')!;
@@ -649,7 +698,7 @@ export class HudManager {
     this.updateTitleRecord();
     this.syncSystemPause();
     this.game.onDisconnectMultiplayer = () => {
-      if (this.mp.status !== 'idle') {
+      if (this.mp && this.mp.status !== 'idle') {
         this.mp.disconnect(true);
         this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
       }
@@ -657,6 +706,11 @@ export class HudManager {
     this.game.onExitToTitle = () => {
       this.hideAllOverlaysForBattle();
       this.hideVoiceSubtitle();
+      this.hideModeGuide();
+      this.lastUndoBuildKey = '';
+      this.elBtnUndoBuild.classList.add('hidden');
+      this.lastKillSpreeShown = 0;
+      this.elKillSpreeBadge.classList.add('hidden');
       this.lastQuickKey = '__dirty__';
       this.elQuickSkills.innerHTML = '';
       this.lastQuickHealKey = '__dirty__';
@@ -705,13 +759,77 @@ export class HudManager {
     sound.playClick();
   }
 
+  toggleCodex(tab?: CodexTabId): void {
+    sound.unlock();
+    if (this.elModalCodex.classList.contains('hidden')) {
+      if (tab) this.codexTab = tab;
+      this.buildCodex();
+      this.elModalCodex.classList.remove('hidden');
+      this.syncSystemPause();
+    } else {
+      this.elModalCodex.classList.add('hidden');
+      this.syncSystemPause();
+    }
+    sound.playClick();
+  }
+
+  private triggerFirstMatchModeGuide(mode: 'development' | 'siege'): void {
+    const key = `${MODE_GUIDE_STORAGE_PREFIX}${mode}`;
+    try {
+      if (localStorage.getItem(key) === '1') return;
+      localStorage.setItem(key, '1');
+    } catch {
+      // Allow guide to display even in restricted storage
+    }
+    this.modeGuideMode = mode;
+    this.modeGuideHideAtMs = performance.now() + 30_000;
+    this.lastModeGuideSec = -1;
+    this.updateModeGuideBanner();
+  }
+
+  private hideModeGuide(): void {
+    this.modeGuideMode = null;
+    this.modeGuideHideAtMs = 0;
+    this.lastModeGuideSec = -1;
+    this.elModeGuideBanner.classList.add('hidden');
+  }
+
+  private updateModeGuideBanner(): void {
+    if (!this.modeGuideMode || this.isTitleVisible() || this.game.outcome !== 'playing') {
+      if (!this.elModeGuideBanner.classList.contains('hidden')) {
+        this.elModeGuideBanner.classList.add('hidden');
+      }
+      return;
+    }
+    const remSec = Math.ceil((this.modeGuideHideAtMs - performance.now()) / 1000);
+    if (remSec <= 0) {
+      this.hideModeGuide();
+      return;
+    }
+    const en = getLocale() === 'en-US';
+    const sig = remSec * 2 + (en ? 1 : 0);
+    if (sig === this.lastModeGuideSec) return;
+    this.lastModeGuideSec = sig;
+    this.elModeGuideText.textContent =
+      this.modeGuideMode === 'development'
+        ? en
+          ? '🧭 Conquest Guide: Scout Fog → Build [Barracks] for Engineers/Scouts → Capture Outposts (+1 Granary Cap) → Protect Your Sovereign!'
+          : '🧭 发展争霸速通指南：探索迷雾 → 建【行军兵营】出工程兵/斥候 → 占领据点 (+1粮仓) → 保护主公！'
+        : en
+        ? '🏯 Siege Guide: Defender press [V] for Historical Tactic / Artisan Fortify; Attacker pick lanes & launch full assault!'
+        : '🏯 名城攻防速通指南：守城按 [V] 施放史实秘计 / 工匠固城；攻城选路派兵总攻！';
+    this.elModeGuideTimer.textContent = `${remSec}s`;
+    this.elModeGuideBanner.classList.remove('hidden');
+  }
+
   private showVoiceSubtitle(voice: HeroVoiceDef): void {
     const def = HERO_DEFS[voice.heroId];
     if (!def) return;
+    const ht = getHeroText(voice.heroId);
     const base = import.meta.env.BASE_URL || './';
     this.elVoiceSubAvatar.src = `${base}assets/portraits/${voice.heroId}.png`;
-    this.elVoiceSubName.textContent = `🎙 ${def.name}：`;
-    this.elVoiceSubLine.textContent = `「${voice.line}」`;
+    this.elVoiceSubName.textContent = `🎙 ${ht.name}：`;
+    this.elVoiceSubLine.textContent = `「${localizeRuntimeText(voice.line)}」`;
     this.elVoiceSub.classList.remove('hidden');
     if (this.voiceSubTimer !== null) {
       window.clearTimeout(this.voiceSubTimer);
@@ -1017,17 +1135,42 @@ export class HudManager {
         this.showTooltipAt(clientX, clientY, html, 'field');
       } else if (tile && (tile.wasteland || tile.fertile || tile.terrain !== 'plain')) {
         const meta = TERRAIN_META[tile.terrain];
+        const tLoc = getTerrainText(tile.terrain);
         const extraHtml = tile.wasteland
-          ? `<div class="tt-synergy">🌱 荒地待开垦：左键直接点击免费开垦，立即获得 +45粮/+15铁 并化为【沃土良田 (+35%产)】！</div>`
+          ? en
+            ? `<div class="tt-synergy">🌱 Wasteland: Left-click to reclaim for free (+45 Grain/+15 Iron) and convert to Fertile Farmland (+35% output)!</div>`
+            : `<div class="tt-synergy">🌱 荒地待开垦：左键直接点击免费开垦，立即获得 +45粮/+15铁 并化为【沃土良田 (+35%产)】！</div>`
           : tile.fertile
-          ? `<div class="tt-synergy">🌾 沃土良田：建造【屯田粮仓】或【铁匠工坊】在此处产速永久 +35%！</div>`
+          ? en
+            ? `<div class="tt-synergy">🌾 Fertile Farmland: Granaries and Foundries built here gain +35% output permanently!</div>`
+            : `<div class="tt-synergy">🌾 沃土良田：建造【屯田粮仓】或【铁匠工坊】在此处产速永久 +35%！</div>`
           : '';
         const html = `
           <div class="tt-head">
-            <span class="tt-title">${tile.wasteland ? '🌱 荒地待开垦' : tile.fertile ? '🌾 沃土良田' : `${meta.icon} ${meta.name}`}</span>
-            <span class="tt-tag">${tile.wasteland ? '发展开垦' : tile.fertile ? '+35%产出' : meta.badge}</span>
+            <span class="tt-title">${
+              tile.wasteland
+                ? en
+                  ? '🌱 Unreclaimed Wasteland'
+                  : '🌱 荒地待开垦'
+                : tile.fertile
+                ? en
+                  ? '🌾 Fertile Farmland'
+                  : '🌾 沃土良田'
+                : `${meta.icon} ${tLoc.name}`
+            }</span>
+            <span class="tt-tag">${
+              tile.wasteland
+                ? en
+                  ? 'Reclaimable'
+                  : '发展开垦'
+                : tile.fertile
+                ? en
+                  ? '+35% Output'
+                  : '+35%产出'
+                : tLoc.badge
+            }</span>
           </div>
-          ${meta.rules.map((r) => `<div class="tt-desc">· ${r}</div>`).join('')}
+          ${tLoc.rules.map((r) => `<div class="tt-desc">· ${r}</div>`).join('')}
           ${extraHtml}
         `;
         this.showTooltipAt(clientX, clientY, html, 'field');
@@ -1037,164 +1180,205 @@ export class HudManager {
       return;
     }
 
+    const en = getLocale() === 'en-US';
     if (hit.kind === 'hero') {
       const h = hit.hero;
-      const def = HERO_DEFS[h.defId];
+      const ht = getHeroText(h.defId);
       const aliveSec = Math.max(1, this.game.getElapsedSec() - h.deployTime);
       const dps = Math.round(h.damageDealt / aliveSec);
-      const stanceLabel = h.stance === 'guard' ? '🛡 固守' : '⚔ 突击';
+      const stanceLabel = h.stance === 'guard' ? (en ? '🛡 Hold' : '🛡 固守') : en ? '⚔ Assault' : '⚔ 突击';
       const html = `
         <div class="tt-head">
-          <span class="tt-title">${def.name} · ${def.title}</span>
+          <span class="tt-title">${ht.name} · ${ht.title}</span>
           <span class="tt-tag">${stanceLabel}</span>
         </div>
         <div class="tt-stats">
-          <span>耐久 <b>${Math.round(h.hp)}/${h.maxHp}</b></span>
-          <span>怒气 <b>${Math.floor(h.rage)}/100</b></span>
-          <span>攻击 <b>${h.atk}</b></span>
-          <span>秒伤 <b>${dps}/s</b></span>
-          <span>累计伤害 <b>${Math.round(h.damageDealt)}</b></span>
-          <span>歼敌 <b>${h.kills}</b></span>
+          <span>${en ? 'HP' : '耐久'} <b>${Math.round(h.hp)}/${h.maxHp}</b></span>
+          <span>${en ? 'Rage' : '怒气'} <b>${Math.floor(h.rage)}/100</b></span>
+          <span>${en ? 'ATK' : '攻击'} <b>${h.atk}</b></span>
+          <span>${en ? 'DPS' : '秒伤'} <b>${dps}/s</b></span>
+          <span>${en ? 'Total DMG' : '累计伤害'} <b>${Math.round(h.damageDealt)}</b></span>
+          <span>${en ? 'Kills' : '歼敌'} <b>${h.kills}</b></span>
         </div>
-        <div class="tt-desc">右键单击可秒切【固守/突击】；左键拖拽可框选编队。</div>
+        <div class="tt-desc">${
+          en
+            ? 'Right-click to toggle [Hold/Assault]; Left-drag to marquee-select squads.'
+            : '右键单击可秒切【固守/突击】；左键拖拽可框选编队。'
+        }</div>
       `;
       this.showTooltipAt(clientX, clientY, html, 'field');
     } else if (hit.kind === 'enemy') {
       const e = hit.enemy;
       const statuses: string[] = [];
-      if (e.statuses.fire > 0) statuses.push(`🔥灼烧(${e.statuses.fire.toFixed(1)}s)`);
-      if (e.statuses.water > 0) statuses.push(`💧潮湿(${e.statuses.water.toFixed(1)}s)`);
-      if (e.statuses.wind > 0) statuses.push(`🌪附风(${e.statuses.wind.toFixed(1)}s)`);
-      if (e.statuses.lightning > 0) statuses.push(`⚡感电(${e.statuses.lightning.toFixed(1)}s)`);
-      if (e.statuses.armorBreak > 0) statuses.push(`🛡破甲(${e.statuses.armorBreak.toFixed(1)}s)`);
-      if (e.statuses.charm > 0) statuses.push(`🌸魅惑(${e.statuses.charm.toFixed(1)}s)`);
+      if (e.statuses.fire > 0) statuses.push(`${en ? '🔥Burn' : '🔥灼烧'}(${e.statuses.fire.toFixed(1)}s)`);
+      if (e.statuses.water > 0) statuses.push(`${en ? '💧Wet' : '💧潮湿'}(${e.statuses.water.toFixed(1)}s)`);
+      if (e.statuses.wind > 0) statuses.push(`${en ? '🌪Wind' : '🌪附风'}(${e.statuses.wind.toFixed(1)}s)`);
+      if (e.statuses.lightning > 0) statuses.push(`${en ? '⚡Shock' : '⚡感电'}(${e.statuses.lightning.toFixed(1)}s)`);
+      if (e.statuses.armorBreak > 0) statuses.push(`${en ? '🛡Break' : '🛡破甲'}(${e.statuses.armorBreak.toFixed(1)}s)`);
+      if (e.statuses.charm > 0) statuses.push(`${en ? '🌸Charm' : '🌸魅惑'}(${e.statuses.charm.toFixed(1)}s)`);
+      const enemyTitle = en ? getEnemyKindLabel(e.kind) : e.name;
       const html = `
         <div class="tt-head">
-          <span class="tt-title">${e.name}</span>
-          <span class="tt-tag">${e.isBoss ? '强敌 Boss' : '敌军单位'}</span>
+          <span class="tt-title">${enemyTitle}</span>
+          <span class="tt-tag">${e.isBoss ? (en ? 'Warlord Boss' : '强敌 Boss') : en ? 'Enemy Unit' : '敌军单位'}</span>
         </div>
         <div class="tt-stats">
-          <span>生命 <b>${Math.round(e.hp)}/${e.maxHp}</b></span>
-          <span>攻击 <b>${e.atk}</b></span>
-          <span>移速 <b>${Math.round(e.speed)}</b></span>
-          <span>悬赏 <b>${e.grainReward}粮/${e.ironReward}铁</b></span>
+          <span>${en ? 'HP' : '生命'} <b>${Math.round(e.hp)}/${e.maxHp}</b></span>
+          <span>${en ? 'ATK' : '攻击'} <b>${e.atk}</b></span>
+          <span>${en ? 'SPD' : '移速'} <b>${Math.round(e.speed)}</b></span>
+          <span>${en ? 'Bounty' : '悬赏'} <b>${en ? `${e.grainReward}G/${e.ironReward}I` : `${e.grainReward}粮/${e.ironReward}铁`}</b></span>
         </div>
-        <div class="tt-desc">${statuses.length > 0 ? `当前状态：${statuses.join(' · ')}` : '当前无异常状态（可附着风/火/水/雷触发反应）'}</div>
+        <div class="tt-desc">${
+          statuses.length > 0
+            ? `${en ? 'Active Statuses: ' : '当前状态：'}${statuses.join(' · ')}`
+            : en
+            ? 'No active status (apply Wind/Fire/Water/Lightning for combos)'
+            : '当前无异常状态（可附着风/火/水/雷触发反应）'
+        }</div>
       `;
       this.showTooltipAt(clientX, clientY, html, 'field');
     } else if (hit.kind === 'building') {
       const b = hit.building;
-      const def = BUILDING_DEFS[b.defId];
+      const bt = getBuildingText(b.defId);
       const spec = getBuildingTierSpec(b.defId, b.level);
+      const tierTitle = bt.tierNames[Math.max(0, Math.min(3, b.level - 1))] ?? bt.name;
       const html = `
         <div class="tt-head">
-          <span class="tt-title">${spec.title}</span>
-          <span class="tt-tag">Lv.${b.level}/4 · ${def.roleTag}</span>
+          <span class="tt-title">${tierTitle}</span>
+          <span class="tt-tag">Lv.${b.level}/4 · ${bt.roleTag}</span>
         </div>
         <div class="tt-stats">
-          <span>耐久 <b>${Math.round(b.hp)}/${b.maxHp}</b></span>
-          <span>当前产出 <b>${spec.outputBadge}</b></span>
+          <span>${en ? 'HP' : '耐久'} <b>${Math.round(b.hp)}/${b.maxHp}</b></span>
+          <span>${en ? 'Output' : '当前产出'} <b>${localizeRuntimeText(spec.outputBadge)}</b></span>
         </div>
-        <div class="tt-desc">${spec.outputDetail}${spec.auraDetail ? ` · ${spec.auraDetail}` : ''}</div>
+        <div class="tt-desc">${localizeRuntimeText(spec.outputDetail)}${spec.auraDetail ? ` · ${localizeRuntimeText(spec.auraDetail)}` : ''}</div>
       `;
       this.showTooltipAt(clientX, clientY, html, 'field');
     } else {
       const op = hit.outpost;
-      const ownerTxt = op.owner === 'player' ? '汉军已占领 (+4粮/+1.5铁/s)' : op.owner === 'enemy' ? '敌军占据中' : '中立待争夺';
+      const ownerTxt =
+        op.owner === 'player'
+          ? en
+            ? 'Allied Outpost (+4G/+1.5I/s)'
+            : '汉军已占领 (+4粮/+1.5铁/s)'
+          : op.owner === 'enemy'
+          ? en
+            ? 'Enemy Controlled'
+            : '敌军占据中'
+          : en
+          ? 'Neutral Stronghold'
+          : '中立待争夺';
       const pct = Math.round(Math.abs(op.progress) * 100);
       const html = `
         <div class="tt-head">
-          <span class="tt-title">🚩 ${op.label}</span>
-          <span class="tt-tag">战略据点</span>
+          <span class="tt-title">🚩 ${localizeRuntimeText(op.label)}</span>
+          <span class="tt-tag">${en ? 'Strategic Outpost' : '战略据点'}</span>
         </div>
         <div class="tt-stats">
-          <span>控制权 <b>${ownerTxt}</b></span>
-          <span>进度 <b>${pct}%</b></span>
+          <span>${en ? 'Control' : '控制权'} <b>${ownerTxt}</b></span>
+          <span>${en ? 'Progress' : '进度'} <b>${pct}%</b></span>
         </div>
-        <div class="tt-desc">派遣突击名将或兵营士卒前压至据点范围即可夺取，持续提供屯田粮铁产速！</div>
+        <div class="tt-desc">${
+          en
+            ? 'Send Assault Heroes or Barracks troops into range to capture for ongoing Grain/Iron income (+1 Granary Cap)!'
+            : '派遣突击名将或兵营士卒前压至据点范围即可夺取，持续提供屯田粮铁产速！'
+        }</div>
       `;
       this.showTooltipAt(clientX, clientY, html, 'field');
     }
   }
 
   private buildBuildingTooltipHtml(id: BuildingId, hotkeyIdx: number): string {
+    const en = getLocale() === 'en-US';
     const b = BUILDING_DEFS[id];
+    const bt = getBuildingText(id);
     const t1 = getBuildingTierSpec(id, 1);
     const t4 = getBuildingTierSpec(id, 4);
-    const keyHint = hotkeyIdx < 9 ? `快捷键 ${hotkeyIdx + 1}` : `T${b.tier}`;
+    const keyHint = hotkeyIdx < 9 ? (en ? `Key ${hotkeyIdx + 1}` : `快捷键 ${hotkeyIdx + 1}`) : `T${b.tier}`;
     return `
       <div class="tt-head">
-        <span class="tt-title">${b.name}</span>
-        <span class="tt-tag">${b.roleTag} · ${keyHint}</span>
+        <span class="tt-title">${bt.name}</span>
+        <span class="tt-tag">${bt.roleTag} · ${keyHint}</span>
       </div>
       <div class="tt-stats">
-        <span>造价 <b>${b.grainCost}粮${b.ironCost > 0 ? ` / ${b.ironCost}铁` : ''}</b></span>
-        <span>需主营 <b>T${b.tier}</b></span>
-        <span>1阶 <b>${t1.title}</b></span>
-        <span>终阶4级 <b>${t4.title}</b></span>
+        <span>${en ? 'Cost' : '造价'} <b>${
+          en
+            ? `${b.grainCost}G${b.ironCost > 0 ? ` / ${b.ironCost}I` : ''}`
+            : `${b.grainCost}粮${b.ironCost > 0 ? ` / ${b.ironCost}铁` : ''}`
+        }</b></span>
+        <span>${en ? 'Req' : '需主营'} <b>T${b.tier}</b></span>
+        <span>${en ? 'Lv.1' : '1阶'} <b>${bt.tierNames[0]}</b></span>
+        <span>${en ? 'Max Lv.4' : '终阶4级'} <b>${bt.tierNames[3]}</b></span>
       </div>
-      <div class="tt-desc">${b.desc}</div>
-      <div class="tt-synergy">✨ 4阶进阶：${t1.outputBadge} → ${t4.outputBadge}</div>
+      <div class="tt-desc">${bt.desc}</div>
+      <div class="tt-synergy">✨ ${en ? '4-Tier Growth' : '4阶进阶'}：${localizeRuntimeText(t1.outputBadge)} → ${localizeRuntimeText(t4.outputBadge)}</div>
       ${
         id === 'granary' && this.game.isRts2DMap()
           ? (() => {
               const gCap = this.game.getGranaryCapInfo();
-              return `<div class="tt-synergy">🌾 领地粮仓上限：<b>${gCap.current}/${gCap.maxCap}</b>（本土上限 ${gCap.baseCap} · 已占领地 ${gCap.capturedTerritories}/${gCap.totalTerritories}，每占领 1 处中立领地 +1 粮仓上限！）</div>`;
+              return en
+                ? `<div class="tt-synergy">🌾 Territory Granary Cap: <b>${gCap.current}/${gCap.maxCap}</b> (Base ${gCap.baseCap} · Outposts ${gCap.capturedTerritories}/${gCap.totalTerritories}, +1 cap per captured outpost!)</div>`
+                : `<div class="tt-synergy">🌾 领地粮仓上限：<b>${gCap.current}/${gCap.maxCap}</b>（本土上限 ${gCap.baseCap} · 已占领地 ${gCap.capturedTerritories}/${gCap.totalTerritories}，每占领 1 处中立领地 +1 粮仓上限！）</div>`;
             })()
           : ''
       }
       ${
         id === 'barracks'
-          ? '<div class="tt-synergy">👷 发展模式核心：建成自动出营首位【工程士兵】，并解锁轻骑斥候 [C]、密探步兵 [I]、营哨军犬 [B] 与全图建筑升阶！</div>'
+          ? en
+            ? '<div class="tt-synergy">👷 Conquest Core: Automatically trains your first [Engineer Soldier] and unlocks Scouts [C], Spies [I], Guard Hounds [B] & building upgrades!</div>'
+            : '<div class="tt-synergy">👷 发展模式核心：建成自动出营首位【工程士兵】，并解锁轻骑斥候 [C]、密探步兵 [I]、营哨军犬 [B] 与全图建筑升阶！</div>'
           : ''
       }
     `;
   }
 
   private buildHeroTooltipHtml(id: HeroId, hotkeyIdx: number): string {
+    const en = getLocale() === 'en-US';
     const h = HERO_DEFS[id];
-    const elem = ELEMENT_LABELS[h.element] ?? h.element;
+    const ht = getHeroText(id);
+    const elem = getElementLabel(h.element);
     const combos = COMBO_DEFS.filter((c) => c.heroes.includes(id));
     const synHtml =
       combos.length > 0
-        ? `<div class="tt-synergy">⚡ 羁绊合体：${combos
-            .map((c) => `${c.name}(${c.heroes.map((hid) => HERO_DEFS[hid].name).join('+')})`)
+        ? `<div class="tt-synergy">⚡ ${en ? 'Bond Combos: ' : '羁绊合体：'}${combos
+            .map((c) => `${getComboText(c.id).name}(${c.heroes.map((hid) => getHeroText(hid).name).join('+')})`)
             .join(' · ')}</div>`
         : '';
-    const keyHint = hotkeyIdx < 9 ? `快捷键 ${hotkeyIdx + 1}` : `T${h.tier}`;
+    const keyHint = hotkeyIdx < 9 ? (en ? `Key ${hotkeyIdx + 1}` : `快捷键 ${hotkeyIdx + 1}`) : `T${h.tier}`;
     return `
       <div class="tt-head">
-        <span class="tt-title">${h.name} · ${h.title}</span>
+        <span class="tt-title">${ht.name} · ${ht.title}</span>
         <span class="tt-tag">T${h.tier}·${elem} · ${keyHint}</span>
       </div>
       <div class="tt-stats">
-        <span>消耗 <b>${h.grainCost}粮 / ${h.ironCost}铁</b></span>
-        <span>生命 <b>${h.maxHp}</b></span>
-        <span>攻击 <b>${h.atk}</b> (${h.attackInterval}s)</span>
-        <span>射程/阻挡 <b>${h.rangeTiles}格 / ${h.blockCount}人</b></span>
+        <span>${en ? 'Cost' : '消耗'} <b>${en ? `${h.grainCost}G / ${h.ironCost}I` : `${h.grainCost}粮 / ${h.ironCost}铁`}</b></span>
+        <span>${en ? 'HP' : '生命'} <b>${h.maxHp}</b></span>
+        <span>${en ? 'ATK' : '攻击'} <b>${h.atk}</b> (${h.attackInterval}s)</span>
+        <span>${en ? 'Range/Block' : '射程/阻挡'} <b>${h.rangeTiles}${en ? 't' : '格'} / ${h.blockCount}</b></span>
       </div>
-      <div class="tt-stance">🛡 ${h.guardDesc}</div>
-      <div class="tt-stance assault">⚔ ${h.assaultDesc}</div>
-      <div class="tt-desc"><b>绝技「${h.skillName}」：</b>${h.skillDesc}</div>
+      <div class="tt-stance">🛡 ${ht.guardDesc}</div>
+      <div class="tt-stance assault">⚔ ${ht.assaultDesc}</div>
+      <div class="tt-desc"><b>${en ? `Ult [${ht.skillName}]: ` : `绝技「${ht.skillName}」：`}</b>${ht.skillDesc}</div>
       ${synHtml}
     `;
   }
 
   private buildRaidTooltipHtml(raidIdx: number): string {
+    const en = getLocale() === 'en-US';
     const r = RAID_LIST[raidIdx];
-    const keyHint = raidIdx < 9 ? `快捷键 ${raidIdx + 1}` : '奇袭';
+    const keyHint = raidIdx < 9 ? (en ? `Key ${raidIdx + 1}` : `快捷键 ${raidIdx + 1}`) : en ? 'Raid' : '奇袭';
     return `
       <div class="tt-head">
-        <span class="tt-title">⚔ ${r.name}</span>
-        <span class="tt-tag">${r.incomeBadge} · ${keyHint}</span>
+        <span class="tt-title">⚔ ${localizeRuntimeText(r.name)}</span>
+        <span class="tt-tag">${localizeRuntimeText(r.incomeBadge)} · ${keyHint}</span>
       </div>
       <div class="tt-stats">
-        <span>消耗 <b>${r.grainCost}粮 / ${r.ironCost}铁</b></span>
-        <span>冷却 <b>${r.cooldownSec}s</b></span>
-        <span>永久产粮 <b>+${r.incomeGrainBonus}/s</b></span>
-        <span>永久产铁 <b>+${r.incomeIronBonus}/s</b></span>
+        <span>${en ? 'Cost' : '消耗'} <b>${en ? `${r.grainCost}G / ${r.ironCost}I` : `${r.grainCost}粮 / ${r.ironCost}铁`}</b></span>
+        <span>${en ? 'CD' : '冷却'} <b>${r.cooldownSec}s</b></span>
+        <span>${en ? '+Grain/s' : '永久产粮'} <b>+${r.incomeGrainBonus}/s</b></span>
+        <span>${en ? '+Iron/s' : '永久产铁'} <b>+${r.incomeIronBonus}/s</b></span>
       </div>
-      <div class="tt-desc">${r.desc}</div>
+      <div class="tt-desc">${localizeRuntimeText(r.desc)}</div>
     `;
   }
 
@@ -1269,11 +1453,12 @@ export class HudManager {
   private enterBattle(campaignId?: string): void {
     sound.unlock();
     sound.startBgm();
-    if (this.mp.status !== 'idle') {
+    if (this.mp && this.mp.status !== 'idle') {
       this.mp.disconnect(true);
       this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
     }
     this.hideAllOverlaysForBattle();
+    this.hideModeGuide();
     if (campaignId) {
       const camp = CAMPAIGNS.find((c) => c.id === campaignId);
       if (camp) this.game.startCampaign(camp, true);
@@ -1288,11 +1473,12 @@ export class HudManager {
   private enterTrialBattle(mapTheme?: MapTheme): void {
     sound.unlock();
     sound.startBgm();
-    if (this.mp.status !== 'idle') {
+    if (this.mp && this.mp.status !== 'idle') {
       this.mp.disconnect(true);
       this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
     }
     this.hideAllOverlaysForBattle();
+    this.hideModeGuide();
     this.game.startTrialMode(mapTheme ?? this.mpMapTheme);
     this.syncPvpChrome();
     this.syncSystemPause();
@@ -1330,6 +1516,7 @@ export class HudManager {
     this.syncOpeningCharterModal();
     this.syncSystemPause();
     this.syncTutorialBanner();
+    this.triggerFirstMatchModeGuide('development');
   }
 
   private restartDevWithFreshMap(): void {
@@ -1358,6 +1545,7 @@ export class HudManager {
     sound.unlock();
     sound.startBgm();
     this.hideAllOverlaysForBattle();
+    this.hideModeGuide();
     this.game.startPvpMatch(mode, { ...opts, mapTheme: opts?.mapTheme ?? this.mpMapTheme });
     this.syncPvpChrome();
     this.syncSystemPause();
@@ -1375,7 +1563,7 @@ export class HudManager {
   ): void {
     sound.unlock();
     sound.startBgm();
-    if (opts.rival === 'ai' && this.mp.status !== 'idle') {
+    if (opts.rival === 'ai' && this.mp && this.mp.status !== 'idle') {
       this.mp.disconnect(true);
       this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
     }
@@ -1396,6 +1584,7 @@ export class HudManager {
     }
     this.syncSystemPause();
     this.syncTutorialBanner();
+    this.triggerFirstMatchModeGuide('siege');
   }
 
   private syncPvpChrome(): void {
@@ -2024,10 +2213,7 @@ export class HudManager {
       sound.playClick();
     });
     document.getElementById('btn-title-codex')!.addEventListener('click', () => {
-      sound.unlock();
-      this.elModalCodex.classList.remove('hidden');
-      this.syncSystemPause();
-      sound.playClick();
+      this.toggleCodex();
     });
 
     // Top HUD Menu / Pause-Exit Modal Controls
@@ -2423,6 +2609,9 @@ export class HudManager {
         this.syncSettingsUi();
         this.updateTitleRecord();
         this.buildDevMapPickers();
+        this.buildTitleHeroStrip();
+        this.buildCampaignList();
+        this.buildCodex();
         this.renderTitleShowcase();
         this.lastDevEraKey = '';
         this.lastRadarMetaKey = '';
@@ -2432,9 +2621,30 @@ export class HudManager {
         this.lastDiplomacyKey = '';
         this.lastWorldEventKey = '';
         this.lastRaidLaneKey = '';
+        this.lastDeckKey = '';
+        this.lastComboKey = '';
+        this.lastInspKey = '';
+        this.lastBattleLogKey = '';
+        this.lastStratKey = '__dirty__';
+        this.lastStrategyKey = '';
+        this.lastBossHudKey = '';
+        this.lastQuickKey = '__dirty__';
+        this.lastQuickHealKey = '__dirty__';
+        this.lastEarlyKey = '';
+        this.lastAutoUpKey = '';
+        this.lastUndoBuildKey = '';
+        this.lastKillSpreeShown = 0;
+        this.lastStreakShown = 0;
+        this.lastModeGuideSec = -1;
         this.syncLordNameInputs();
         this.lastSquadKey = '';
         this.lastArtisanKey = '';
+        if (!this.elModalArmory.classList.contains('hidden')) {
+          this.renderArmory();
+        }
+        if (!this.elModalStrat.classList.contains('hidden')) {
+          this.syncModals();
+        }
         if (!this.elModalAchievements.classList.contains('hidden')) {
           this.renderAchievementsModal();
         }
@@ -2600,11 +2810,29 @@ export class HudManager {
       this.syncSystemPause();
     });
 
-    document.getElementById('btn-codex')!.addEventListener('click', () => {
+    this.elBtnUndoBuild.addEventListener('click', () => {
       sound.unlock();
-      this.elModalCodex.classList.remove('hidden');
-      this.syncSystemPause();
+      if (this.game.getUndoBuildInfo()) {
+        this.game.undoLastBuild();
+        this.lastUndoBuildKey = '';
+        this.lastDeckKey = '';
+      }
+    });
+
+    this.elBtnModeGuideClose.addEventListener('click', () => {
+      this.hideModeGuide();
       sound.playClick();
+    });
+
+    this.elBtnStratReroll.addEventListener('click', () => {
+      sound.unlock();
+      if (this.game.canRerollStratagems() && this.game.rerollStratagems()) {
+        this.syncModals();
+      }
+    });
+
+    document.getElementById('btn-codex')!.addEventListener('click', () => {
+      this.toggleCodex();
     });
     document.getElementById('close-codex')!.addEventListener('click', () => {
       this.elModalCodex.classList.add('hidden');
@@ -2622,7 +2850,7 @@ export class HudManager {
             difficulty: this.game.pvpDifficulty
           });
         } else if (this.game.pvpMode === 'pvp_host' || this.game.pvpMode === 'pvp_guest') {
-          if (this.mp.isConnected) {
+          if (this.mp?.isConnected) {
             this.mp.sendCommand({ type: 'rematch', sentAt: Date.now() });
             this.enterSiegeBattle(this.game.siegeScenarioId, {
               rival: this.game.pvpMode === 'pvp_host' ? 'p2p_host' : 'p2p_guest',
@@ -2640,7 +2868,7 @@ export class HudManager {
             mapTheme: this.game.selectedMapTheme
           });
         } else if (this.game.pvpMode === 'pvp_host' || this.game.pvpMode === 'pvp_guest') {
-          if (this.mp.isConnected) {
+          if (this.mp?.isConnected) {
             this.mp.sendCommand({ type: 'rematch', sentAt: Date.now() });
             this.enterDevelopmentBattle(this.game.pvpMode === 'pvp_host' ? 'p2p_host' : 'p2p_guest', {
               rivalName: this.game.rivalState.commanderName,
@@ -2657,7 +2885,7 @@ export class HudManager {
           mapTheme: this.game.selectedMapTheme
         });
       } else if (this.game.pvpMode === 'pvp_host' || this.game.pvpMode === 'pvp_guest') {
-        if (this.mp.isConnected) {
+        if (this.mp?.isConnected) {
           this.mp.sendCommand({ type: 'rematch', sentAt: Date.now() });
           this.enterPvpBattle(this.game.pvpMode, {
             rivalName: this.game.rivalState.commanderName,
@@ -2756,6 +2984,9 @@ export class HudManager {
     this.elModalMp.classList.remove('hidden');
     if (initialTab) {
       this.switchMpTab(initialTab);
+    }
+    if (initialTab === 'online') {
+      void this.ensureMultiplayerManager();
     }
     this.syncSystemPause();
     sound.playClick();
@@ -2957,18 +3188,22 @@ export class HudManager {
 
   private renderArmory(): void {
     const base = import.meta.env.BASE_URL || './';
+    const en = getLocale() === 'en-US';
     const { coins, refinedIron } = saveStore.data.treasury;
     const ownedDefs = saveStore.getOwnedGearDefs();
 
     this.elArmoryCoins.textContent = String(coins);
     this.elArmoryRefined.textContent = String(refinedIron);
     this.elArmoryOwnedCnt.textContent = `${ownedDefs.length}/${GEAR_LIST.length}`;
-    this.elBtnArmoryForge.textContent = `🔨 锻造神兵 (${FORGE_COST_COINS}铜钱)`;
+    this.elBtnArmoryForge.textContent = en
+      ? `🔨 Forge Relic (${FORGE_COST_COINS}C)`
+      : `🔨 锻造神兵 (${FORGE_COST_COINS}铜钱)`;
     this.elBtnArmoryForge.disabled = coins < FORGE_COST_COINS;
 
     // 1. Left 12-Hero Roster
     this.elArmoryHeroList.innerHTML = '';
     for (const h of HERO_LIST) {
+      const ht = getHeroText(h.id);
       const eq = saveStore.getHeroEquipped(h.id);
       const slots: GearSlot[] = ['weapon', 'armor', 'relic'];
       const dots = slots
@@ -2982,8 +3217,8 @@ export class HudManager {
       btn.className = `arm-hero-btn${this.armoryHeroId === h.id ? ' active' : ''}`;
       btn.innerHTML = `
         <div class="arm-hero-ident">
-          <img src="${base}assets/portraits/${h.id}.png" alt="${h.name}" />
-          <span>${h.name}</span>
+          <img src="${base}assets/portraits/${h.id}.png" alt="${ht.name}" />
+          <span>${ht.name}</span>
         </div>
         <div class="arm-hero-dots">${dots}</div>
       `;
@@ -2998,23 +3233,28 @@ export class HudManager {
 
     // 2. Selected Hero Header & Stat Summary
     const selDef = HERO_DEFS[this.armoryHeroId];
+    const selHt = getHeroText(this.armoryHeroId);
     const bonuses = saveStore.getHeroBonuses(this.armoryHeroId);
     this.elArmorySelAvatar.src = `${base}assets/portraits/${selDef.id}.png`;
-    this.elArmorySelName.textContent = `${selDef.name} · ${selDef.title}`;
+    this.elArmorySelName.textContent = `${selHt.name} · ${selHt.title}`;
 
     const parts: string[] = [];
-    if (bonuses.atkPct > 0) parts.push(`攻击 +${Math.round(bonuses.atkPct * 100)}%`);
-    if (bonuses.hpFlat > 0) parts.push(`生命 +${bonuses.hpFlat}`);
-    if (bonuses.blockBonus > 0) parts.push(`阻挡 +${bonuses.blockBonus}`);
-    if (bonuses.critBonus > 0) parts.push(`暴击 +${Math.round(bonuses.critBonus * 100)}%`);
-    if (bonuses.speedPct > 0) parts.push(`攻速 +${Math.round(bonuses.speedPct * 100)}%`);
-    if (bonuses.ragePct > 0) parts.push(`蓄怒 +${Math.round(bonuses.ragePct * 100)}%`);
-    if (bonuses.reactionPct > 0) parts.push(`元素反应 +${Math.round(bonuses.reactionPct * 100)}%`);
-    if (bonuses.lifestealPct > 0) parts.push(`吸血 ${Math.round(bonuses.lifestealPct * 100)}%`);
-    if (bonuses.comboChargePct > 0) parts.push(`战意 +${Math.round(bonuses.comboChargePct * 100)}%`);
+    if (bonuses.atkPct > 0) parts.push(`${en ? 'ATK' : '攻击'} +${Math.round(bonuses.atkPct * 100)}%`);
+    if (bonuses.hpFlat > 0) parts.push(`${en ? 'HP' : '生命'} +${bonuses.hpFlat}`);
+    if (bonuses.blockBonus > 0) parts.push(`${en ? 'Block' : '阻挡'} +${bonuses.blockBonus}`);
+    if (bonuses.critBonus > 0) parts.push(`${en ? 'Crit' : '暴击'} +${Math.round(bonuses.critBonus * 100)}%`);
+    if (bonuses.speedPct > 0) parts.push(`${en ? 'ASPD' : '攻速'} +${Math.round(bonuses.speedPct * 100)}%`);
+    if (bonuses.ragePct > 0) parts.push(`${en ? 'Rage' : '蓄怒'} +${Math.round(bonuses.ragePct * 100)}%`);
+    if (bonuses.reactionPct > 0) parts.push(`${en ? 'Reaction' : '元素反应'} +${Math.round(bonuses.reactionPct * 100)}%`);
+    if (bonuses.lifestealPct > 0) parts.push(`${en ? 'Lifesteal' : '吸血'} ${Math.round(bonuses.lifestealPct * 100)}%`);
+    if (bonuses.comboChargePct > 0) parts.push(`${en ? 'Combo' : '战意'} +${Math.round(bonuses.comboChargePct * 100)}%`);
     this.elArmorySelBonuses.textContent =
       parts.length > 0
-        ? `当前神兵加成：${parts.join(' · ')}`
+        ? en
+          ? `Active Relic Bonuses: ${parts.join(' · ')}`
+          : `当前神兵加成：${parts.join(' · ')}`
+        : en
+        ? 'Active Relic Bonuses: None equipped (click a relic below or click Auto-Equip)'
         : '当前神兵加成：未佩戴装备（点击下方宝库装备或点右上【一键配装】）';
 
     // 3. Three Equipment Slots
@@ -3024,18 +3264,21 @@ export class HudManager {
     for (const slot of slotOrder) {
       const gid = equippedMap[slot];
       const def = gid ? ownedDefs.find((x) => x.id === gid) : undefined;
+      const gt = def ? getGearText(def.id) : null;
+      const slotLbl = getGearSlotLabel(slot);
       const card = document.createElement('button');
       card.className = `arm-slot-card${def ? ` filled ${def.rarity}` : ''}`;
-      card.innerHTML = def
-        ? `
-          <div class="arm-slot-label"><span>${GEAR_SLOT_LABELS[slot]}</span><span>点击卸下</span></div>
-          <div class="arm-slot-name">${def.icon} ${def.name}</div>
-          <div class="arm-slot-desc">${formatGearStats(def).join(' · ')}</div>
+      card.innerHTML =
+        def && gt
+          ? `
+          <div class="arm-slot-label"><span>${slotLbl}</span><span>${en ? 'Click to unequip' : '点击卸下'}</span></div>
+          <div class="arm-slot-name">${def.icon} ${gt.name}</div>
+          <div class="arm-slot-desc">${formatLocalizedGearStats(def).join(' · ')}</div>
         `
-        : `
-          <div class="arm-slot-label"><span>${GEAR_SLOT_LABELS[slot]}</span><span>空槽位</span></div>
-          <div class="arm-slot-name" style="opacity:0.55">未佩戴</div>
-          <div class="arm-slot-desc">在下方点击同类藏品装备</div>
+          : `
+          <div class="arm-slot-label"><span>${slotLbl}</span><span>${en ? 'Empty' : '空槽位'}</span></div>
+          <div class="arm-slot-name" style="opacity:0.55">${en ? 'Unequipped' : '未佩戴'}</div>
+          <div class="arm-slot-desc">${en ? 'Click a matching relic below to equip' : '在下方点击同类藏品装备'}</div>
         `;
       if (def) {
         card.addEventListener('click', () => {
@@ -3054,27 +3297,37 @@ export class HudManager {
       (g) => this.armoryFilter === 'all' || g.slot === this.armoryFilter
     );
     if (filtered.length === 0) {
-      this.elArmoryInventory.innerHTML = `<div class="dps-empty">该槽位暂无藏品，通关、玩【神兵无双试炼】或点击上方【锻造神兵】获取！</div>`;
+      this.elArmoryInventory.innerHTML = `<div class="dps-empty">${
+        en
+          ? 'No relics in this slot yet. Clear campaigns, play Warlord Trial, or click Forge Relic above!'
+          : '该槽位暂无藏品，通关、玩【神兵无双试炼】或点击上方【锻造神兵】获取！'
+      }</div>`;
       return;
     }
     for (const g of filtered) {
+      const gt = getGearText(g.id);
       const owner = saveStore.getGearOwner(g.id);
       const isHere = owner === this.armoryHeroId;
-      const rMeta = GEAR_RARITY_META[g.rarity];
       const card = document.createElement('button');
       card.className = `arm-gear-card ${g.rarity}${isHere ? ' equipped-here' : ''}`;
       card.innerHTML = `
         <div class="arm-gear-top">
-          <span>${g.icon} ${g.name}</span>
-          <span class="arm-rarity-tag ${g.rarity}">${rMeta.label}·${GEAR_SLOT_LABELS[g.slot]}</span>
+          <span>${g.icon} ${gt.name}</span>
+          <span class="arm-rarity-tag ${g.rarity}">${getGearRarityLabel(g.rarity)}·${getGearSlotLabel(g.slot)}</span>
         </div>
-        <div class="arm-gear-desc">${formatGearStats(g).join(' · ')}</div>
-        <div class="arm-gear-desc" style="opacity:0.85">${g.desc}</div>
+        <div class="arm-gear-desc">${formatLocalizedGearStats(g).join(' · ')}</div>
+        <div class="arm-gear-desc" style="opacity:0.85">${gt.desc}</div>
         <div class="arm-gear-owner">${
           isHere
-            ? '✓ 当前名将佩戴中（点击卸下）'
+            ? en
+              ? '✓ Equipped on this Hero (click to unequip)'
+              : '✓ 当前名将佩戴中（点击卸下）'
             : owner
-            ? `⚡ ${HERO_DEFS[owner].name} 佩戴中（点击换给${selDef.name}）`
+            ? en
+              ? `⚡ Equipped by ${getHeroText(owner).name} (click to swap to ${selHt.name})`
+              : `⚡ ${HERO_DEFS[owner].name} 佩戴中（点击换给${selDef.name}）`
+            : en
+            ? `Available · Click to equip on ${selHt.name}`
             : `空闲 · 点击装备给 ${selDef.name}`
         }</div>
       `;
@@ -3373,7 +3626,7 @@ export class HudManager {
 
   private updateMpStatusUi(status: ConnectionStatus, message: string): void {
     this.elMpStatusDot.className = `mp-dot ${status}`;
-    this.elMpStatusText.textContent = message;
+    this.elMpStatusText.textContent = localizeRuntimeText(message);
 
     const isWaitingOrCreating = status === 'creating' || status === 'waiting';
     const isConnected = status === 'connected';
@@ -3385,32 +3638,44 @@ export class HudManager {
     this.elBtnMpDisconnect.classList.toggle('hidden', !isConnected);
     this.elMpPingBadge.classList.toggle('hidden', !isConnected);
 
-    if (this.mp.roomCode && (isWaitingOrCreating || isConnected)) {
-      this.elMpRoomCode.textContent = this.mp.roomCode;
+    const roomCode = this.mp?.roomCode ?? '';
+    if (roomCode && (isWaitingOrCreating || isConnected)) {
+      this.elMpRoomCode.textContent = roomCode;
       this.elMpRoomCodeBox.classList.remove('hidden');
     } else if (status === 'idle' || status === 'disconnected' || status === 'error') {
       this.elMpRoomCodeBox.classList.add('hidden');
     }
   }
 
-  private bindMultiplayer(): void {
-    this.game.onSendPvpCommand = (cmd) => {
-      this.mp.sendCommand(cmd);
-    };
-    this.game.onSyncPvpState = (state) => {
-      this.mp.sendStateThrottled(state, 180);
-    };
+  private async ensureMultiplayerManager(): Promise<MultiplayerManager> {
+    if (this.mp) return this.mp;
+    if (!this.mpLoadPromise) {
+      this.mpLoadPromise = import('../net/p2p')
+        .then(({ MultiplayerManager }) => {
+          const mgr = new MultiplayerManager();
+          this.attachMultiplayerHandlers(mgr);
+          this.mp = mgr;
+          return mgr;
+        })
+        .catch((err) => {
+          this.mpLoadPromise = null;
+          throw err;
+        });
+    }
+    return this.mpLoadPromise;
+  }
 
-    this.mp.onStatusChange = (status, msg) => {
+  private attachMultiplayerHandlers(mgr: MultiplayerManager): void {
+    mgr.onStatusChange = (status, msg) => {
       this.updateMpStatusUi(status, msg);
     };
 
-    this.mp.onPingUpdate = (pingMs) => {
+    mgr.onPingUpdate = (pingMs) => {
       this.game.pvpPingMs = pingMs;
       this.elMpPingBadge.textContent = `${pingMs} ms`;
     };
 
-    this.mp.onConnected = (info) => {
+    mgr.onConnected = (info) => {
       this.updateMpStatusUi('connected', `已直连房间 ${info.roomCode}，正在进入战场！`);
       const isHost = info.role === 'host';
       const rivalName = isHost ? '好友统帅 (客)' : '房主统帅 (主)';
@@ -3419,7 +3684,7 @@ export class HudManager {
         this.mpVariant === 'development' && isHost
           ? this.devMapSeed ?? randomDevMapSeed()
           : this.devMapSeed;
-      this.mp.sendCommand({
+      mgr.sendCommand({
         type: 'ready',
         playerName: this.game.localCommanderName || (isHost ? '房主统帅' : '好友统帅'),
         modeVariant: this.mpVariant,
@@ -3464,15 +3729,15 @@ export class HudManager {
       }
     };
 
-    this.mp.onCommand = (cmd) => {
+    mgr.onCommand = (cmd) => {
       this.game.receiveRemoteCommand(cmd);
     };
 
-    this.mp.onStateSync = (sync) => {
+    mgr.onStateSync = (sync) => {
       this.game.receiveRemoteState(sync);
     };
 
-    this.mp.onDisconnected = (reason) => {
+    mgr.onDisconnected = (reason) => {
       this.game.pvpPingMs = 0;
       this.updateMpStatusUi('disconnected', reason);
       if (isOnlinePvpMode(this.game.pvpMode) && this.game.outcome === 'playing') {
@@ -3480,8 +3745,17 @@ export class HudManager {
       }
     };
 
-    this.mp.onError = (message) => {
-      this.elMpStatusText.textContent = message;
+    mgr.onError = (message) => {
+      this.elMpStatusText.textContent = localizeRuntimeText(message);
+    };
+  }
+
+  private bindMultiplayer(): void {
+    this.game.onSendPvpCommand = (cmd) => {
+      this.mp?.sendCommand(cmd);
+    };
+    this.game.onSyncPvpState = (state) => {
+      this.mp?.sendStateThrottled(state, 180);
     };
 
     document.getElementById('close-multiplayer')!.addEventListener('click', () => {
@@ -3497,6 +3771,7 @@ export class HudManager {
 
     this.elMpTabOnline.addEventListener('click', () => {
       this.switchMpTab('online');
+      void this.ensureMultiplayerManager();
       sound.playClick();
     });
 
@@ -3538,7 +3813,7 @@ export class HudManager {
     });
 
     this.elBtnStartPvpAi.addEventListener('click', () => {
-      if (this.mp.status !== 'idle') {
+      if (this.mp && this.mp.status !== 'idle') {
         this.mp.disconnect(true);
         this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
       }
@@ -3565,7 +3840,9 @@ export class HudManager {
       sound.unlock();
       sound.playClick();
       try {
-        const code = await this.mp.createRoom();
+        this.updateMpStatusUi('creating', getLocale() === 'en-US' ? 'Loading P2P engine...' : '正在加载联机模块并创建房间...');
+        const mp = await this.ensureMultiplayerManager();
+        const code = await mp.createRoom();
         this.elMpRoomCode.textContent = code;
         this.elMpRoomCodeBox.classList.remove('hidden');
       } catch {
@@ -3574,13 +3851,13 @@ export class HudManager {
     });
 
     this.elBtnMpCancel.addEventListener('click', () => {
-      this.mp.disconnect(true);
+      this.mp?.disconnect(true);
       this.updateMpStatusUi('idle', '已取消房间 · 可重新创建或加入好友房间');
       sound.playClick();
     });
 
     this.elBtnMpCopy.addEventListener('click', async () => {
-      const code = this.mp.roomCode || this.elMpRoomCode.textContent || '';
+      const code = this.mp?.roomCode || this.elMpRoomCode.textContent || '';
       if (!code) return;
       try {
         await navigator.clipboard.writeText(code);
@@ -3603,7 +3880,9 @@ export class HudManager {
         return;
       }
       try {
-        await this.mp.joinRoom(raw);
+        this.updateMpStatusUi('joining', getLocale() === 'en-US' ? 'Loading P2P engine...' : '正在加载联机模块并加入房间...');
+        const mp = await this.ensureMultiplayerManager();
+        await mp.joinRoom(raw);
       } catch {
         // Error surfaced cleanly via onStatusChange / onError
       }
@@ -3620,7 +3899,7 @@ export class HudManager {
     });
 
     this.elBtnMpDisconnect.addEventListener('click', () => {
-      this.mp.disconnect(false);
+      this.mp?.disconnect(false);
       this.updateMpStatusUi('idle', '已断开联机连接');
       sound.playClick();
     });
@@ -3915,7 +4194,10 @@ export class HudManager {
     });
 
     this.elShowcaseGrid.innerHTML = '';
-    this.elShowcaseGrid.classList.toggle('dev-6col', this.showcaseMode === 'development');
+    this.elShowcaseGrid.classList.toggle(
+      'dev-6col',
+      this.showcaseMode === 'development' || this.showcaseMode === 'defense'
+    );
     this.elSiegeShowcaseBar.classList.toggle('hidden', this.showcaseMode !== 'siege');
     this.elDevMapPicker.classList.toggle('hidden', this.showcaseMode !== 'development');
 
@@ -4012,11 +4294,12 @@ export class HudManager {
     if (this.showcaseMode === 'defense') {
       const en = getLocale() === 'en-US';
       this.elShowcaseBgmHint.textContent = en
-        ? '🏰 4-Stage Main Story: Hulao → Bowang → Changban → Chibi — Slay Stage Boss + ≥80% Citadel HP for ★★★!'
-        : '🏰 四大主线名战：虎牢关 → 博望坡 → 长坂坡 → 赤壁（前两关守到斩将，后两关斩将三星或速推两星）';
-      for (const cid of MAIN_STORY_CAMPAIGN_IDS) {
+        ? '🏰 6-Stage Main Story: Hulao → Bowang → Changban → Chibi → Guandu → Yiling — Slay Boss + ≥80% Citadel HP for ★★★!'
+        : '🏰 六大主线名战：虎牢关 → 博望坡 → 长坂坡 → 赤壁 → 官渡粮道 → 夷陵连营（斩将三星，速推两星）';
+      for (const cid of ALL_STORY_CAMPAIGN_IDS) {
         const c = CAMPAIGNS.find((x) => x.id === cid);
         if (!c) continue;
+        const ct = getCampaignText(c.id);
         const unlocked = saveStore.isCampaignUnlocked(c.id as CampaignId);
         const unlockHint = saveStore.getCampaignUnlockHint(c.id as CampaignId);
         const rec = saveStore.getRecord(c.id);
@@ -4034,21 +4317,21 @@ export class HudManager {
           BGM_THEME_LABELS[stageTheme] ??
           BGM_THEME_LABELS[c.mapTheme as BgmTheme] ??
           BGM_THEME_LABELS.loess_pass;
-        const ruleLbl = en ? c.victoryRuleLabelEn ?? '' : c.victoryRuleLabelZh ?? '';
-        const starHint = en ? c.threeStarHintEn ?? '' : c.threeStarHintZh ?? '';
+        const ruleLbl = ct.victoryRuleLabel;
+        const starHint = ct.threeStarHint;
         const card = document.createElement('button');
         card.className = `sc-map-card${unlocked ? '' : ' locked'}`;
         card.title = unlocked
-          ? `${c.name} · ${ruleLbl} · ${starHint} · 🎵 ${bgmLabel}`
+          ? `${ct.name} · ${ruleLbl} · ${starHint} · 🎵 ${bgmLabel}`
           : `🔒 ${en ? unlockHint.en : unlockHint.zh}`;
         card.innerHTML = `
           <div class="sc-thumb-wrap">
-            <img src="${base}assets/map/${mapFile(c.mapTheme)}" alt="${c.name}" loading="lazy" />
-            <span class="sc-badge">${c.difficulty}</span>
+            <img src="${base}assets/map/${mapFile(c.mapTheme)}" alt="${ct.name}" loading="lazy" />
+            <span class="sc-badge">${ct.difficulty}</span>
             <span class="sc-stars${unlocked ? '' : ' locked'}">${stars}</span>
           </div>
           <div class="sc-body">
-            <div class="sc-title">${c.name}</div>
+            <div class="sc-title">${ct.name}</div>
             ${
               unlocked
                 ? `<div class="sc-rule-pill">${ruleLbl}</div><div class="sc-star-hint">${starHint}</div>`
@@ -4116,14 +4399,15 @@ export class HudManager {
     if (backdrop) {
       backdrop.style.backgroundImage = `linear-gradient(180deg, rgba(14, 9, 6, 0.72) 0%, rgba(16, 10, 7, 0.88) 100%), url('${base}assets/map/battlefield_base.jpg')`;
     }
-    this.elTitleHeroes.innerHTML = HERO_LIST.map(
-      (h) => `
-      <div class="title-hero-chip" title="${h.name} · ${h.title}">
-        <img src="${base}assets/portraits/${h.id}.png" alt="${h.name}" />
-        <span>${h.name}</span>
+    this.elTitleHeroes.innerHTML = HERO_LIST.map((h) => {
+      const ht = getHeroText(h.id);
+      return `
+      <div class="title-hero-chip" title="${ht.name} · ${ht.title}">
+        <img src="${base}assets/portraits/${h.id}.png" alt="${ht.name}" />
+        <span>${ht.name}</span>
       </div>
-    `
-    ).join('');
+    `;
+    }).join('');
   }
 
   private updateTitleRecord(): void {
@@ -4172,21 +4456,26 @@ export class HudManager {
     this.elBtnTitleReplayLast.classList.toggle('hidden', !showReplayLast);
     if (showReplayLast && reco.replayLastCampaignId) {
       const lastCamp = CAMPAIGNS.find((c) => c.id === reco.replayLastCampaignId);
+      const lastCampName = lastCamp ? getCampaignText(lastCamp.id).name : '';
       this.elBtnTitleReplayLast.textContent = en ? '🔄 Replay Last' : '🔄 重打上关';
       this.elBtnTitleReplayLast.title = lastCamp
         ? en
-          ? `Replay previous stage: ${lastCamp.name}`
-          : `重打上一关：${lastCamp.name}`
+          ? `Replay previous stage: ${lastCampName}`
+          : `重打上一关：${lastCampName}`
         : en
         ? 'Replay previous stage'
         : '重打上一局战役';
     }
 
     if (!hasHistory) {
-      this.elTitleRecord.textContent =
-        getLocale() === 'en-US'
-          ? 'First sortie · Try Campaign Defense or Dual-Base Conquest, and equip relics in Divine Armory!'
-          : '首次出征 · 推荐【🛡 战役守关】或【🌾 发展争霸】，随时进【⚔ 神兵宝库】为名将配装！';
+      this.elTitleRecord.textContent = en
+        ? 'First sortie · Try Campaign Defense or Dual-Base Conquest, and equip relics in Divine Armory!'
+        : '首次出征 · 推荐【🛡 战役守关】或【🌾 发展争霸】，随时进【⚔ 神兵宝库】为名将配装！';
+    } else if (en) {
+      const endlessTag = bestEndless > 0 ? ` · <span>Endless W${bestEndless}</span>` : '';
+      const trialTag = bestTrial !== null ? ` · <span>Trial ${formatMinSec(bestTrial)}</span>` : '';
+      const devTag = saveStore.data.devWins > 0 ? ` · <span>Conquest ${saveStore.data.devWins}W</span>` : '';
+      this.elTitleRecord.innerHTML = `Record: <span>⭐ ${totalStars}/${maxStars}</span>${endlessTag}${trialTag}${devTag} · <span>🏆 ${achProg.unlockedCount}/${achProg.totalCount}</span> · <span>Wins ${totals.wins}</span> · <span>Kills ${totals.kills}</span> · <span>💰 ${coins}C</span>`;
     } else {
       const endlessTag = bestEndless > 0 ? ` · <span>无尽 第${bestEndless}波</span>` : '';
       const trialTag = bestTrial !== null ? ` · <span>试炼最快 ${formatMinSec(bestTrial)}</span>` : '';
@@ -4200,6 +4489,7 @@ export class HudManager {
     const en = getLocale() === 'en-US';
     for (const c of CAMPAIGNS) {
       const cid = c.id as CampaignId;
+      const ct = getCampaignText(c.id);
       const unlocked = saveStore.isCampaignUnlocked(cid);
       const unlockHint = saveStore.getCampaignUnlockHint(cid);
       const rec = saveStore.getRecord(c.id);
@@ -4208,36 +4498,48 @@ export class HudManager {
           ? '🔒 Locked'
           : '🔒 未解锁'
         : c.isEndless
-        ? `🏆 第${saveStore.data.bestEndlessWave}波`
+        ? en
+          ? `🏆 Wave ${saveStore.data.bestEndlessWave}`
+          : `🏆 第${saveStore.data.bestEndlessWave}波`
         : '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars);
-      const timeStr = rec.bestTimeSec !== null ? ` · 最快 ${rec.bestTimeSec}s` : '';
+      const timeStr =
+        rec.bestTimeSec !== null
+          ? en
+            ? ` · Best ${rec.bestTimeSec}s`
+            : ` · 最快 ${rec.bestTimeSec}s`
+          : '';
       const badgeText = c.isEndless
-        ? `${c.difficulty} · 全12名将 · 无限波次`
-        : `${c.difficulty} · 敌营 ${c.enemyFortressHp} 耐久${timeStr}`;
-      const ruleText = en ? c.victoryRuleLabelEn ?? '' : c.victoryRuleLabelZh ?? '';
-      const starHint = en ? c.threeStarHintEn ?? '' : c.threeStarHintZh ?? '';
-      const ruleHtml = unlocked && ruleText
-        ? `<div class="camp-rule-row"><span class="camp-rule-pill">${ruleText}</span>${
-            starHint ? `<span class="camp-star-hint">${starHint}</span>` : ''
-          }</div>`
-        : !unlocked
-        ? `<div class="camp-lock-row">🔒 ${en ? unlockHint.en : unlockHint.zh}</div>`
-        : '';
-      const stratHtml = c.strategyName
-        ? `<div class="camp-strategy"><span class="camp-strat-name">${c.strategyName}</span>${
-            c.counterTip ? `<span class="camp-strat-tip">💡 ${c.counterTip}</span>` : ''
+        ? en
+          ? `${ct.difficulty} · All 12 Heroes · Infinite Waves`
+          : `${ct.difficulty} · 全12名将 · 无限波次`
+        : en
+        ? `${ct.difficulty} · Enemy Camp ${c.enemyFortressHp} HP${timeStr}`
+        : `${ct.difficulty} · 敌营 ${c.enemyFortressHp} 耐久${timeStr}`;
+      const ruleText = ct.victoryRuleLabel;
+      const starHint = ct.threeStarHint;
+      const ruleHtml =
+        unlocked && ruleText
+          ? `<div class="camp-rule-row"><span class="camp-rule-pill">${ruleText}</span>${
+              starHint ? `<span class="camp-star-hint">${starHint}</span>` : ''
+            }</div>`
+          : !unlocked
+          ? `<div class="camp-lock-row">🔒 ${en ? unlockHint.en : unlockHint.zh}</div>`
+          : '';
+      const stratHtml = ct.strategyName
+        ? `<div class="camp-strategy"><span class="camp-strat-name">${ct.strategyName}</span>${
+            ct.counterTip ? `<span class="camp-strat-tip">💡 ${ct.counterTip}</span>` : ''
           }</div>`
         : '';
       const btn = document.createElement('button');
       btn.className = `camp-card${this.game.campaign.id === c.id ? ' current' : ''}${unlocked ? '' : ' locked'}`;
       btn.innerHTML = `
         <div class="camp-head-row">
-          <div class="camp-title">${c.name}</div>
+          <div class="camp-title">${ct.name}</div>
           <span class="camp-stars${unlocked ? '' : ' locked'}">${starStr}</span>
         </div>
         <span class="camp-badge">${badgeText}</span>
         ${ruleHtml}
-        <div class="camp-sub">${c.subtitle}</div>
+        <div class="camp-sub">${ct.subtitle}</div>
         ${stratHtml}
       `;
       btn.addEventListener('click', () => {
@@ -4249,63 +4551,260 @@ export class HudManager {
 
   private buildCodex(): void {
     const base = import.meta.env.BASE_URL || './';
-    this.elCodexBody.innerHTML = `
-      <div class="codex-sec">
-        <h3>元素反应链与【魅惑】控制</h3>
-        <ul>
-          <li><b>风 + 火 → 烈焰燎原</b>：3×3爆燃并引燃荒草/火油地，风吹可扩散火海。</li>
-          <li><b>水 + 雷 → 感电连锁</b>：跨路线弹跳闪电（4~6次）并附加眩晕。</li>
-          <li><b>水 + 火 → 滚烫蒸汽</b>：无视防御高伤并施加【破甲】(+35%受伤害)。</li>
-          <li><b>风 + 雷 → 雷暴聚怪</b>：震退并聚拢敌军，配合AoE收割。</li>
-          <li><b>貂蝉【魅惑】</b>：敌军移速 -75%、伤害 -60%、受到伤害 +25%！</li>
-          <li><b>破甲 + 【突击】→ 斩将破阵</b>：突击武将命中破甲目标造成 +45% 斩杀暴击！</li>
-        </ul>
-      </div>
-      <div class="codex-sec">
-        <h3>八大名将羁绊与合体技（12 位名将）</h3>
-        <ul class="codex-combo-list">
-          ${COMBO_DEFS.map(
-            (c) => `<li>
-              <div class="codex-combo-head">
-                <span class="codex-mini-avatars">${c.heroes
-                  .map((id) => `<img src="${base}assets/portraits/${id}.png" alt="${HERO_DEFS[id].name}" />`)
-                  .join('')}</span>
-                <b>${c.name} · ${c.ultName}</b>
+    const en = getLocale() === 'en-US';
+    this.elCodexTitle.textContent = en
+      ? `📖 ${t('codex.title')} · ${t('codex.subtitle')} [?]`
+      : `📖 ${t('codex.title')} · ${t('codex.subtitle')} [?]`;
+
+    const tabs: Array<{ id: CodexTabId; label: string }> = [
+      { id: 'elements', label: `🔥 ${t('codex.tabElements')}` },
+      { id: 'boss', label: `💥 ${t('codex.tabBoss')}` },
+      { id: 'specialists', label: `⚔ ${t('codex.tabHeroes')}` },
+      { id: 'hotkeys', label: `⌨ ${t('codex.tabHotkeys')}` }
+    ];
+    this.elCodexTabs.innerHTML = '';
+    for (const tab of tabs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `codex-tab-btn${this.codexTab === tab.id ? ' active' : ''}`;
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(this.codexTab === tab.id));
+      btn.textContent = tab.label;
+      btn.addEventListener('click', () => {
+        if (this.codexTab !== tab.id) {
+          this.codexTab = tab.id;
+          this.buildCodex();
+          sound.playClick();
+        }
+      });
+      this.elCodexTabs.appendChild(btn);
+    }
+
+    if (this.codexTab === 'elements') {
+      this.elCodexBody.innerHTML = `
+        <div class="codex-sec">
+          <h3>${t('codex.elementsTitle')}</h3>
+          <p class="codex-lead">${t('codex.elementsDesc')}</p>
+          <div class="codex-react-grid">
+            <div class="codex-react-card fire">
+              <div class="crc-head">${t('codex.elemWildfire')}</div>
+              <div class="crc-desc">${t('codex.elemWildfireDesc')}</div>
+            </div>
+            <div class="codex-react-card volt">
+              <div class="crc-head">${t('codex.elemElectro')}</div>
+              <div class="crc-desc">${t('codex.elemElectroDesc')}</div>
+            </div>
+            <div class="codex-react-card steam">
+              <div class="crc-head">${t('codex.elemSteam')}</div>
+              <div class="crc-desc">${t('codex.elemSteamDesc')}</div>
+            </div>
+            <div class="codex-react-card vortex">
+              <div class="crc-head">${t('codex.elemVortex')}</div>
+              <div class="crc-desc">${t('codex.elemVortexDesc')}</div>
+            </div>
+          </div>
+          <ul class="codex-extra-list">
+            <li>${
+              en
+                ? '<b>🌸 Diaochan [Charm]</b>: Enemy Move Speed -75%, ATK -60%, Damage Taken +25%!'
+                : '<b>🌸 貂蝉【魅惑】</b>：敌军移速 -75%、伤害 -60%、受到伤害 +25%！'
+            }</li>
+            <li>${
+              en
+                ? '<b>💥 Armor Break + [Assault] → Execution Crit</b>: Assault Heroes hitting Armor-Broken foes deal +45% bonus critical burst!'
+                : '<b>💥 破甲 + 【突击】→ 斩将破阵</b>：突击武将命中破甲目标造成 +45% 斩杀暴击！'
+            }</li>
+          </ul>
+        </div>
+        <div class="codex-sec">
+          <h3>${en ? '⚡ Eight Hero Bond Combos (12 Warlords)' : '⚡ 八大名将羁绊与合体技（12 位名将）'}</h3>
+          <ul class="codex-combo-list">
+            ${COMBO_DEFS.map((c) => {
+              const ct = getComboText(c.id);
+              return `<li>
+                <div class="codex-combo-head">
+                  <span class="codex-mini-avatars">${c.heroes
+                    .map(
+                      (id) =>
+                        `<img src="${base}assets/portraits/${id}.png" alt="${getHeroText(id).name}" />`
+                    )
+                    .join('')}</span>
+                  <b>${ct.name} · ${ct.ultName}</b>
+                </div>
+                <div class="codex-combo-desc">${ct.ultDesc}</div>
+              </li>`;
+            }).join('')}
+          </ul>
+        </div>
+      `;
+      return;
+    }
+
+    if (this.codexTab === 'boss') {
+      const bossCards = [
+        {
+          img: 'boss_huaxiong',
+          name: getEnemyKindLabel('boss_huaxiong'),
+          skill: en ? 'Warm-Wine Cleave (2.4s charge, R145)' : '温酒破阵斩（蓄力 2.4s · 半径145）',
+          effect: en
+            ? 'Massive melee shockwave dealing 68 Hero / 95 Building AoE damage.'
+            : '猛烈破阵斩击，对周围名将造成 68 伤、建筑造成 95 重伤。',
+          counter: en
+            ? 'Interrupt with Zhang Fei Roar, Guan Yu Slash, Electro-Chain stun, or Artillery [E]!'
+            : '对策：张飞怒吼/水雷感电眩晕、蒸汽破甲或统帅炮火 [E] 立即破招打断！'
+        },
+        {
+          img: 'boss_xiahoudun',
+          name: getEnemyKindLabel('boss_xiahoudun'),
+          skill: en ? 'Fierce Eye-Arrow Rush (2.3s charge, R155)' : '刚烈拔矢冲（蓄力 2.3s · 半径155）',
+          effect: en
+            ? 'Heavy slam + grants himself a 3.5s damage-mitigating shield.'
+            : '刚烈重撞并激活 3.5 秒护体坚盾，大幅拖延输出节奏。',
+          counter: en
+            ? 'Break charge early with Diaochan Charm, Water+Fire Steam Break, or Hero Ult!'
+            : '对策：蓄力金圈出现时即刻用貂蝉魅惑、水火破甲或满怒大招打断！'
+        },
+        {
+          img: 'boss_caoren',
+          name: getEnemyKindLabel('boss_caoren'),
+          skill: en ? 'Eight-Gates Golden Lock (2.5s charge, R175)' : '八门金锁阵（蓄力 2.5s · 半径175）',
+          effect: en
+            ? 'Shockwave + fortifies nearby enemy squad within R195 with heavy armor.'
+            : '大范围震荡并强化半径 195 内敌军护甲，极易形成推进铁桶阵。',
+          counter: en
+            ? 'Tap [`] Smart Ult or Storm Vortex / Electro-Chain to cancel the aura & expose Cao Ren!'
+            : '对策：按 [`] 一键绝技、风雷聚怪或水雷感电打断，防止敌军集体减伤！'
+        },
+        {
+          img: 'boss_caocao_ship',
+          name: getEnemyKindLabel('boss_caocao_ship'),
+          skill: en ? 'Chained-Fleet Broadside (2.4s charge, R220)' : '横槊铁索炮（蓄力 2.4s · 半径220）',
+          effect: en
+            ? 'Devastating 220-radius naval bombardment dealing 105 building siege damage!'
+            : '超广域舰炮齐射（105 建筑重伤），瞬间轰毁前排工事与拒马！',
+          counter: en
+            ? 'Counter with Red Cliffs Fire Combo, Artillery Volley [E], or Zhuge+Zhou Yu burst!'
+            : '对策：火烧赤壁合体技、统帅炮火 [E] 或水雷链破招反伤 +40粮/+18%战意！'
+        }
+      ];
+      this.elCodexBody.innerHTML = `
+        <div class="codex-sec codex-sec-full">
+          <h3>${t('codex.bossInterruptTitle')}</h3>
+          <p class="codex-lead">${t('codex.bossInterruptDesc')}</p>
+          <div class="codex-highlight-tip">🏆 ${t('codex.bossInterruptTip')}</div>
+          <div class="codex-boss-grid">
+            ${bossCards
+              .map(
+                (b) => `
+              <div class="codex-boss-card">
+                <img class="cbc-avatar" src="${base}assets/bosses/${b.img}.png" alt="${b.name}" />
+                <div class="cbc-info">
+                  <div class="cbc-name">${b.name}</div>
+                  <div class="cbc-skill">⚠ ${b.skill}</div>
+                  <div class="cbc-desc">${b.effect}</div>
+                  <div class="cbc-counter">💡 ${b.counter}</div>
+                </div>
               </div>
-              <div class="codex-combo-desc">${c.ultDesc}</div>
-            </li>`
-          ).join('')}
-        </ul>
-      </div>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (this.codexTab === 'specialists') {
+      const terrainKeys = ['plain', 'mountain', 'water', 'grass_oil', 'highland'] as const;
+      this.elCodexBody.innerHTML = `
+        <div class="codex-sec">
+          <h3>${t('codex.specialistTitle')}</h3>
+          <div class="codex-spec-list">
+            <div class="codex-spec-card banner">
+              <div class="csc-title">🚩 ${getEnemyKindLabel('banner_bearer')}</div>
+              <div class="csc-desc">${t('codex.specialistBanner')}</div>
+            </div>
+            <div class="codex-spec-card shield">
+              <div class="csc-title">🛡 ${getEnemyKindLabel('shield_guard')}</div>
+              <div class="csc-desc">${t('codex.specialistShield')}</div>
+            </div>
+            <div class="codex-spec-card sapper">
+              <div class="csc-title">💣 ${getEnemyKindLabel('fire_sapper')}</div>
+              <div class="csc-desc">${t('codex.specialistSapper')}</div>
+            </div>
+          </div>
+        </div>
+        <div class="codex-sec">
+          <h3>${en ? '🗺 Terrain & Building Tactics' : '🗺 河山地形 × 设施进阶规则'}</h3>
+          <ul>
+            ${terrainKeys
+              .map((tk) => {
+                const tm = TERRAIN_META[tk];
+                const tl = getTerrainText(tk);
+                return `<li><b>${tm.icon} ${tl.name} (${tl.badge})</b>：${tl.rules.join(en ? '; ' : '；')}</li>`;
+              })
+              .join('')}
+            <li>${
+              en
+                ? '<b>🌊 Vast Ocean & Bridges</b>: 16×28 Conquest maps feature destructible/repairable bridges & 🦅 Sky War Kites (Alt+5, max 3, countered by Arrow Towers/ranged).'
+                : '<b>🌊 浩瀚沧海与可炸桥梁</b>：16×28 发展古战图设有可炸可修古渡桥与 🦅 天工火鸢（Alt+5，上限3架，惧箭塔/弓将防空）。'
+            }</li>
+          </ul>
+        </div>
+      `;
+      return;
+    }
+
+    // Interactive PC Hotkeys Reference Tab
+    const hkGroups: Array<{ title: string; items: Array<[string, string]> }> = [
+      {
+        title: en ? '⚡ Core Combat & v4.0 Quick Actions' : '⚡ 核心战斗与 v4.0 快捷操作',
+        items: [
+          ['`', en ? 'Smart Ultimate (Combo Ult → Full-Rage Hero Ult)' : '一键智能绝技（优先合体技 / 满怒名将大招）'],
+          ['Backspace', en ? '3-Second Free Build Undo (100% Grain/Iron refund)' : '3秒免费无损撤回刚建建筑/名将（100% 返粮铁）'],
+          ['Space / Enter', en ? 'Start Pre-Battle Hold / Toggle Pause' : '解除战前冻结立即开战 / 暂停与继续'],
+          ['?', en ? 'Toggle Quick-Reference Codex & Hotkey Guide' : '打开 / 关闭兵法图鉴与快捷键速查'],
+          ['E / R', en ? 'Commander Artillery Volley / Reinforce Vanguard' : '统帅炮火齐射 [E] / 急援先锋 [R]'],
+          ['U / N / V', en ? 'Quick Upgrade [U] · Early Wave [N] · Siege Tactic [V]' : '快捷升阶 [U] · 提前迎战 [N] · 史实秘计/姿态 [V]'],
+          ['F / Tab / Esc', en ? 'Speed 1x-3x [F] · Live DPS [Tab] · Cancel/Menu [Esc]' : '切倍速 [F] · 实时DPS战报 [Tab] · 取消/菜单 [Esc]']
+        ]
+      },
+      {
+        title: en ? '🗺 Camera, Cards & RTS Army Control' : '🗺 视野镜头、卡槽与全模式 RTS 军令',
+        items: [
+          ['WASD / ↑↓←→', en ? 'Smooth 2D Battlefield Camera Pan' : '平滑移动 2D 河山战场视角（亦支持右键拖拽）'],
+          ['Wheel / + - 0 M', en ? 'Cursor Zoom · Reset 100% [0] · Grand Overview [M]' : '滚轮缩放 · 恢复100% [0] · 一键全景沙盘 [M]'],
+          ['1~9 / Q', en ? 'Select Deck Card [1-9] · Cycle Build/Hero/Raid Tab [Q]' : '快选建筑/名将/奇袭卡槽 [1~9] · 切页签 [Q]'],
+          ['Ctrl+A', en ? 'Select All Field Army (Heroes + Soldiers)' : '全选场上全部野战大军（名将 + 士兵）'],
+          ['Alt+1~5', en ? 'Select Class: 1 Cav · 2 Inf · 3 Rng · 4 Heroes · 5 Kites' : '分兵全选：1骑 · 2步 · 3弓 · 4名将 · 5天工火鸢'],
+          ['F1~F3 / Shift+F1~F3', en ? 'Recall / Assign Mixed Squad Control Groups 1-3' : '召唤 / 编入混合野战编队 1~3（亦支持 Ctrl+1~3）'],
+          ['F4~F6 / P', en ? 'Custom Troop Hotkeys [F4-F6] · Cycle Formation [P]' : '自定义兵种热键 [F4~F6] · 循环切换古阵 [P]'],
+          ['Shift+A / G / X / Shift+D', en ? 'Attack-Move · Hold [G] · Assault [X] · Defend Base [Shift+D]' : '进军强攻 [Shift+A] · 固守 [G] · 攻敌 [X] · 回防 [Shift+D]'],
+          ['C / I / B / H / J / K', en ? 'Scout [C] · Spy [I] · Hound [B] · Heal/Home [H] · Front [J] · Enemy [K]' : '斥候 [C] · 密探 [I] · 军犬 [B] · 急治/回城 [H] · 前线 [J] · 敌营 [K]']
+        ]
+      }
+    ];
+    this.elCodexBody.innerHTML = hkGroups
+      .map(
+        (grp) => `
       <div class="codex-sec">
-        <h3>🗺 河山地形 × 兵种 × 兵器克制总表</h3>
-        <ul>
-          <li><b>🐎 开阔平原</b>：骑兵、突击赵云/吕布 <b>移速 +25%、冲锋伤害 +20%</b>！</li>
-          <li><b>⛰ 崇山险峰</b>：仅限远程名将/箭塔/抛石车驻守（<b>射程 +2.0格、伤害 +20%、免疫近战</b>），敌军无法直行被迫绕道形成天然卡口！</li>
-          <li><b>🌊 江水浅滩（真实水域规则）</b>：硬克制骑兵（<b>移速 -65%、攻速 -45%、攻击 -40%</b>，骑将不可直接水中布阵），冲车移速 -45%；<b>水/雷兵器 +30% 伤</b>；普通火攻 -25%，唯独<b>周瑜火船顺水 +25% 速/伤</b>！<b>楼船与火船仅能在水域航行</b>：无水陆地自动切换陆战统帅/烈焰火轮，曹操旗舰抵岸自动锚泊炮击并分批派水师登陆！</li>
-          <li><b>🔥 密林油草</b>：火系伤害 <b>+35%</b> 并引燃扩散火海，骑兵林间移速 -20%。</li>
-          <li><b>▲ 石砌高台</b>：远程 <b>+1.8格射程/+20%伤</b>；近战守将高地 <b>-15% 承伤</b>。</li>
-          <li><b>🌱 发展沃土</b>：发展模式点击开垦荒地得 +45粮/+15铁 并化为沃土，粮仓/工坊产速 <b>+35%</b>！</li>
-          <li><b>🌊 浩瀚沧海</b>：12×20 环海古战图四面环绕天然天险海域，不可逾越亦不可建造，构筑真实半岛关隘！</li>
-        </ul>
+        <h3>${grp.title}</h3>
+        <div class="codex-hk-list">
+          ${grp.items
+            .map(
+              ([k, desc]) => `
+            <div class="codex-hk-row">
+              <kbd class="codex-kbd">${k}</kbd>
+              <span class="codex-hk-desc">${desc}</span>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
       </div>
-      <div class="codex-sec">
-        <h3>⚔ 全选 / 分类选兵 / 攻防编队快捷键速查 &amp; 工程士兵体系</h3>
-        <ul>
-          <li><b>全选与分类选兵 (Ctrl+A / Alt+1~5)</b>：<code>Ctrl+A</code> 全选野战大军 · <code>Alt+1</code> 骑兵 · <code>Alt+2</code> 步兵 · <code>Alt+3</code> 弓弩 · <code>Alt+4</code> 名将 · <code>Alt+5</code> 🦅 天工火鸢 · <b>双击士兵/飞鸢</b> 同选同兵种！</li>
-          <li><b>16×28 断桥修桥 &amp; 🦅 天工火鸢空军</b>：六大古战图均设 3~4 座可炸可修古渡桥（右键集火/飞鸢炸桥断路，点击断桥派工程兵 40粮/20铁 修复）；建成<b>兵营+工坊</b>可招最多 3 架 🦅 天工火鸢越河投弹（受箭塔/弓将防空克制）！</li>
-          <li><b>📜 非对称天命 &amp; 🤝 三国外交结盟</b>：汉/魏/吴三方各持不同天命（止戈和平/攻城略地/人口鼎盛/擒贼擒王），可向魏/吴赠粮、停战65s 或好感≥60缔结同盟共赢天下！</li>
-          <li><b>攻防编队与右键微操</b>：<code>左键框选</code> 混合选定名将与士兵 · <code>右键地图/舆图</code> 率军进军/集火 · <code>Shift+A</code> 进军强攻 · <code>X</code> 攻敌/探雾 · <code>G</code> 原地固守 · <code>Shift+D</code> 回防主城 · <code>Shift+F1~F3 / F1~F3</code> 存/唤混合编队 · <code>K</code> 跳敌营 · <code>V</code> 秘计！</li>
-          <li><b>行军兵营解锁工程士兵</b>：2D 发展模式开局需先修建 <b>⛺ 行军兵营</b> 免费出营首位 <b>👷 工程士兵</b>，方可升阶全图建筑并招募更多工程兵；若兵营全毁，重建后立即恢复！</li>
-          <li><b>12 件传世神兵</b>：每局自动清扫战场宝箱/粮包结算铜钱、精铁与神兵掉落，在【⚔ 军库】佩戴可激活专属特效与战场发光护体特效！</li>
-          <li><b>未知出生方位与对称迷雾侦察</b>：12×20 古战图每局随机未知出生方位，开局前 28 秒安心发育，实体敌斥候踏入视野时速派军犬/箭塔拦截可保我营隐蔽！</li>
-          <li><b>舒适缩放与实景舆图</b>：鼠标滚轮缩放 <b>82%~145%（经典战役 100%~145%）</b>，右键拖拽或 <code>WASD</code> 滚屏，<code>M</code> 一键切换最大视野，<code>Tab</code> 看实时 DPS！</li>
-          <li><b>诸侯谍战与反间</b>：双营发展模式支持 <code>C</code> 轻骑斥候（快马绕犬、易中疑兵）、<code>I</code> 密探步兵（隐身识疑兵窃粮、畏敌犬）、<code>B</code> 营哨军犬（嗅探擒获敌细作）！</li>
-          <li><b>分兵种排兵布阵 (T/Y/O &amp; P)</b>：双营发展模式支持 <code>T / Y / O</code>（可在设置中自定义安全热键与快捷动作）分别号令 🐎骑兵 / 🛡步兵 / 🏹弓弩，按 <code>P</code> 一键循环切换四大经典三国阵型，并可点 🚩 在战场竖旗集结！</li>
-          <li><b>四大玩法模式</b>：守塔战役、从0发展模式（AI/联机）、1v1 极速联机、神兵无双试炼！</li>
-        </ul>
-      </div>
-    `;
+    `
+      )
+      .join('');
   }
 
   syncModals(): void {
@@ -4319,14 +4818,20 @@ export class HudManager {
     this.syncOpeningCharterModal();
 
     if (this.game.awaitingStratagem && this.game.stratagemChoices.length > 0) {
+      const en = getLocale() === 'en-US';
+      this.elStratTitle.textContent = t('stratagem.title');
+      this.elStratDesc.textContent = en
+        ? 'Wave cleared! Pick 1 tactical stratagem to empower your formation & combos:'
+        : '击退本波敌军！择一奇谋强化本局阵线与组合技：';
       this.elStratChoices.innerHTML = '';
       for (const s of this.game.stratagemChoices) {
+        const st = getStratagemText(s.id);
         const card = document.createElement('button');
         card.className = 'strat-card';
         card.innerHTML = `
-          <div class="strat-title">${s.name}</div>
-          <span class="strat-tag">${s.tag}</span>
-          <div class="strat-desc">${s.desc}</div>
+          <div class="strat-title">${st.name}</div>
+          <span class="strat-tag">${st.tag}</span>
+          <div class="strat-desc">${st.desc}</div>
         `;
         card.addEventListener('click', () => {
           sound.unlock();
@@ -4334,6 +4839,15 @@ export class HudManager {
         });
         this.elStratChoices.appendChild(card);
       }
+      const canReroll = this.game.canRerollStratagems();
+      this.elBtnStratReroll.disabled = !canReroll;
+      this.elBtnStratReroll.textContent = canReroll
+        ? en
+          ? '🎲 Free Reroll (1x)'
+          : '🎲 换一批 (免费1次)'
+        : en
+        ? `🎲 ${t('stratagem.rerollUsed')}`
+        : `🎲 ${t('stratagem.rerollUsed')}`;
       this.elModalStrat.classList.remove('hidden');
     } else {
       this.elModalStrat.classList.add('hidden');
@@ -4729,20 +5243,30 @@ export class HudManager {
       if (!this.elBtnTech.disabled) this.elBtnTech.disabled = true;
     }
 
-    if (this.elCampName.textContent !== this.game.campaign.name) {
-      this.elCampName.textContent = this.game.campaign.name;
+    const enLoc = getLocale() === 'en-US';
+    const campLocName = getCampaignText(this.game.campaign.id).name;
+    if (this.elCampName.textContent !== campLocName) {
+      this.elCampName.textContent = campLocName;
     }
     const remEnemies = this.game.getRemainingWaveEnemies();
     let waveTxt: string;
     if (this.game.gameMode === 'siege') {
       const sc = getSiegeScenario(this.game.siegeScenarioId);
-      waveTxt = `${sc.cityBadge}·${this.game.siegeRole === 'defender' ? '守' : '攻'} ${formatMinSec(this.game.siegeTimeRemaining)}`;
+      waveTxt = enLoc
+        ? `${localizeRuntimeText(sc.cityBadge)}·${this.game.siegeRole === 'defender' ? 'DEF' : 'ATK'} ${formatMinSec(this.game.siegeTimeRemaining)}`
+        : `${sc.cityBadge}·${this.game.siegeRole === 'defender' ? '守' : '攻'} ${formatMinSec(this.game.siegeTimeRemaining)}`;
     } else if (isPvpMode(this.game.pvpMode)) {
-      waveTxt = `第${this.game.pvpWaveNumber}波·袭${this.game.raidsSent}`;
+      waveTxt = enLoc
+        ? `W${this.game.pvpWaveNumber}·Raids ${this.game.raidsSent}`
+        : `第${this.game.pvpWaveNumber}波·袭${this.game.raidsSent}`;
     } else if (this.game.campaign.isEndless) {
-      waveTxt = `无尽${this.game.endlessWaveNum}波·剩${remEnemies}`;
+      waveTxt = enLoc
+        ? `Endless W${this.game.endlessWaveNum}·${remEnemies}`
+        : `无尽${this.game.endlessWaveNum}波·剩${remEnemies}`;
     } else {
-      waveTxt = `${this.game.currentWaveIdx + 1}/${this.game.campaign.waves.length}波·剩${remEnemies}`;
+      waveTxt = enLoc
+        ? `W${this.game.currentWaveIdx + 1}/${this.game.campaign.waves.length}·${remEnemies}`
+        : `${this.game.currentWaveIdx + 1}/${this.game.campaign.waves.length}波·剩${remEnemies}`;
     }
     if (this.elWave.textContent !== waveTxt) this.elWave.textContent = waveTxt;
 
@@ -4758,13 +5282,18 @@ export class HudManager {
     // Trial Mode Speedrun Timer Pill (⏱ MM:SS · Boss X/4)
     const showTrialTimer = !this.isTitleVisible() && this.game.gameMode === 'trial';
     const trialSecInt = Math.floor(this.game.trialElapsedSec);
-    const trialKey = showTrialTimer ? `${trialSecInt}|${this.game.bossesKilled}` : 'hidden';
+    const trialKey = showTrialTimer ? `${trialSecInt}|${this.game.bossesKilled}|${enLoc ? 'en' : 'zh'}` : 'hidden';
     if (trialKey !== this.lastTrialKey) {
       this.lastTrialKey = trialKey;
       this.elTrialTimerPill.classList.toggle('hidden', !showTrialTimer);
       if (showTrialTimer) {
         const bestSec = saveStore.getBestTrialTimeSec();
-        const bestSuffix = bestSec !== null ? ` · 最佳 ${formatMinSec(bestSec)}` : '';
+        const bestSuffix =
+          bestSec !== null
+            ? enLoc
+              ? ` · Best ${formatMinSec(bestSec)}`
+              : ` · 最佳 ${formatMinSec(bestSec)}`
+            : '';
         this.elTrialTimerPill.textContent = `⏱ ${formatMinSec(trialSecInt)} · Boss ${this.game.bossesKilled}/${this.game.trialBossesTotal}${bestSuffix}`;
       }
     }
@@ -4774,19 +5303,23 @@ export class HudManager {
     const showEarly = !this.isTitleVisible() && early.ok;
     const preview = showEarly ? this.game.getNextWavePreview() : null;
     const earlyKey = showEarly
-      ? `1|${early.bonusGrain}|${early.bonusCoins}|${preview?.waveNum ?? 0}|${preview?.summary ?? ''}`
+      ? `1|${early.bonusGrain}|${early.bonusCoins}|${preview?.waveNum ?? 0}|${preview?.summary ?? ''}|${enLoc ? 'en' : 'zh'}`
       : '0';
     if (earlyKey !== this.lastEarlyKey) {
       this.lastEarlyKey = earlyKey;
       this.elBtnEarlyWave.classList.toggle('hidden', !showEarly);
       if (showEarly) {
-        this.elBtnEarlyWave.textContent = `⚡ 提前迎战 (+${early.bonusGrain}粮/+${early.bonusCoins}钱) [N]`;
+        this.elBtnEarlyWave.textContent = enLoc
+          ? `⚡ Call Wave (+${early.bonusGrain}G/+${early.bonusCoins}C) [N]`
+          : `⚡ 提前迎战 (+${early.bonusGrain}粮/+${early.bonusCoins}钱) [N]`;
       }
       if (showEarly && preview) {
         this.elWavePreviewPill.classList.remove('hidden');
         this.elWavePreviewPill.classList.toggle('has-boss', preview.hasBoss);
-        this.elWavePreviewHead.textContent = `🔭 第${preview.waveNum}波：${preview.summary}`;
-        this.elWavePreviewTip.textContent = `💡 ${preview.tip}`;
+        this.elWavePreviewHead.textContent = enLoc
+          ? `🔭 Wave ${preview.waveNum}: ${localizeRuntimeText(preview.summary)}`
+          : `🔭 第${preview.waveNum}波：${preview.summary}`;
+        this.elWavePreviewTip.textContent = `💡 ${localizeRuntimeText(preview.tip)}`;
       } else {
         this.elWavePreviewPill.classList.add('hidden');
       }
@@ -4794,25 +5327,28 @@ export class HudManager {
 
     // Smart Auto-Upgrade Best Building Button (⬆ 快捷升阶 [U])
     const upCand = !this.isTitleVisible() ? this.game.getBestAutoUpgradeCandidate() : null;
-    const autoUpKey = upCand ? `${upCand.building.uid}:${upCand.building.level}` : 'none';
+    const autoUpKey = upCand
+      ? `${upCand.building.uid}:${upCand.building.level}:${enLoc ? 'en' : 'zh'}`
+      : `none:${enLoc ? 'en' : 'zh'}`;
     if (autoUpKey !== this.lastAutoUpKey) {
       this.lastAutoUpKey = autoUpKey;
       if (upCand) {
-        const bDef = BUILDING_DEFS[upCand.building.defId];
+        const bt = getBuildingText(upCand.building.defId);
         this.elBtnAutoUpgrade.disabled = false;
         this.elBtnAutoUpgrade.classList.add('ready');
-        this.elBtnAutoUpgrade.textContent = `⬆ 升阶 ${bDef.name}→Lv.${upCand.building.level + 1} [U]`;
+        this.elBtnAutoUpgrade.textContent = enLoc
+          ? `⬆ Upgrade ${bt.name}→Lv.${upCand.building.level + 1} [U]`
+          : `⬆ 升阶 ${bt.name}→Lv.${upCand.building.level + 1} [U]`;
       } else {
         this.elBtnAutoUpgrade.disabled = true;
         this.elBtnAutoUpgrade.classList.remove('ready');
-        this.elBtnAutoUpgrade.textContent = '⬆ 快捷升阶 [U]';
+        this.elBtnAutoUpgrade.textContent = enLoc ? '⬆ Quick Upgrade [U]' : '⬆ 快捷升阶 [U]';
       }
     }
 
     // PvP Exact Lane Selector Active State & 2D RTS Fog Discovery Raid Lock Notice
     const showRaidBar = isPvpMode(this.game.pvpMode) && this.activeTab === 'raids';
     const isRts2D = this.game.isRts2DMap();
-    const enLoc = getLocale() === 'en-US';
     const raidFogLocked = showRaidBar && isRts2D && !this.game.enemyBaseDiscovered;
     const raidLaneKey = showRaidBar
       ? `${this.game.pvpRaidLane}|${raidFogLocked ? 1 : 0}|${enLoc ? 'en' : 'zh'}`
@@ -4839,8 +5375,13 @@ export class HudManager {
       if (streak !== this.lastStreakShown) {
         this.lastStreakShown = streak;
         const bonusPct = getStreakDamageBonusPct(this.game);
-        this.elStreakBadge.textContent =
-          bonusPct > 0 ? `🔥 连携 ×${streak} · 元素+${bonusPct}%` : `🔥 连携 ×${streak}`;
+        this.elStreakBadge.textContent = enLoc
+          ? bonusPct > 0
+            ? `🔥 Chain ×${streak} · Elem+${bonusPct}%`
+            : `🔥 Chain ×${streak}`
+          : bonusPct > 0
+          ? `🔥 连携 ×${streak} · 元素+${bonusPct}%`
+          : `🔥 连携 ×${streak}`;
         this.elStreakBadge.classList.remove('pop');
         void this.elStreakBadge.offsetWidth;
         this.elStreakBadge.classList.add('pop');
@@ -4850,15 +5391,53 @@ export class HudManager {
       this.elStreakBadge.classList.add('hidden');
     }
 
+    // v4.0 Kill Spree Badge (⚔ N连斩! / ⚔ N Kill Spree!)
+    const spree = this.game.killSpreeCount;
+    if (spree >= 3 && !this.isTitleVisible()) {
+      this.elKillSpreeBadge.classList.remove('hidden');
+      if (spree !== this.lastKillSpreeShown) {
+        this.lastKillSpreeShown = spree;
+        this.elKillSpreeBadge.textContent = enLoc ? `⚔ ${spree} Kill Spree!` : `⚔ ${spree}连斩!`;
+        this.elKillSpreeBadge.classList.toggle('tier-5', spree >= 5 && spree < 10);
+        this.elKillSpreeBadge.classList.toggle('tier-10', spree >= 10 && spree < 15);
+        this.elKillSpreeBadge.classList.toggle('tier-15', spree >= 15);
+        this.elKillSpreeBadge.classList.remove('pop');
+        void this.elKillSpreeBadge.offsetWidth;
+        this.elKillSpreeBadge.classList.add('pop');
+      }
+    } else if (this.lastKillSpreeShown !== 0 || !this.elKillSpreeBadge.classList.contains('hidden')) {
+      this.lastKillSpreeShown = 0;
+      this.elKillSpreeBadge.classList.add('hidden');
+    }
+
+    // v4.0 3-Second Free Build Undo Floating Pill (Backspace)
+    const undoInfo = !this.isTitleVisible() ? this.game.getUndoBuildInfo() : null;
+    const undoKey = undoInfo
+      ? `${undoInfo.uid}:${undoInfo.remainingSec.toFixed(1)}:${enLoc ? 'en' : 'zh'}`
+      : 'none';
+    if (undoKey !== this.lastUndoBuildKey) {
+      this.lastUndoBuildKey = undoKey;
+      if (undoInfo) {
+        const secStr = undoInfo.remainingSec.toFixed(1);
+        const unitLbl = enLoc ? localizeRuntimeText(undoInfo.label) : undoInfo.label;
+        this.elBtnUndoBuild.textContent = enLoc
+          ? `↩ Free Undo ${unitLbl} (${secStr}s) [Backspace]`
+          : `↩ 免费撤回 ${unitLbl} (${secStr}s) [Backspace]`;
+        this.elBtnUndoBuild.classList.remove('hidden');
+      } else {
+        this.elBtnUndoBuild.classList.add('hidden');
+      }
+    }
+
     // Commander Skills (dirty-checked to avoid redundant 60Hz textContent/class writes)
     const artCd = this.game.commanderCooldowns.artillery;
-    const artTxt = artCd > 0.05 ? `${Math.ceil(artCd)}s` : '就绪';
+    const artTxt = artCd > 0.05 ? `${Math.ceil(artCd)}s` : enLoc ? 'Ready' : '就绪';
     if (this.elCdArtillery.textContent !== artTxt) this.elCdArtillery.textContent = artTxt;
     this.elBtnArtillery.classList.toggle('cooling', artCd > 0.05);
     this.elBtnArtillery.classList.toggle('armed', this.game.activeCommanderSkill === 'artillery');
 
     const reinCd = this.game.commanderCooldowns.reinforce;
-    const reinTxt = reinCd > 0.05 ? `${Math.ceil(reinCd)}s` : '就绪';
+    const reinTxt = reinCd > 0.05 ? `${Math.ceil(reinCd)}s` : enLoc ? 'Ready' : '就绪';
     if (this.elCdReinforce.textContent !== reinTxt) this.elCdReinforce.textContent = reinTxt;
     this.elBtnReinforce.classList.toggle('cooling', reinCd > 0.05);
     this.elBtnReinforce.classList.toggle('armed', this.game.activeCommanderSkill === 'reinforce');
@@ -5043,11 +5622,14 @@ export class HudManager {
 
     // Toast
     if (this.game.toastTimer > 0 && !this.isTitleVisible()) {
-      this.elToast.textContent = this.game.toastText;
+      this.elToast.textContent = localizeRuntimeText(this.game.toastText);
       this.elToast.classList.remove('hidden');
     } else {
       this.elToast.classList.add('hidden');
     }
+
+    // 30s Dev/Siege First-Match Guide Banner
+    this.updateModeGuideBanner();
 
     // Combo Energy
     const pct = Math.floor(this.game.comboEnergy);
@@ -5863,20 +6445,25 @@ export class HudManager {
     }
 
     const st = this.game.getActiveStrategy();
+    const en = getLocale() === 'en-US';
     const hasAlert = st.activeAlertTimer > 0 && st.activeAlertText.length > 0;
-    const key = `${st.id}|${st.name}|${st.difficultyLabel}|${st.stagePowerMult}|${hasAlert ? st.activeAlertText : ''}`;
+    const key = `${st.id}|${st.name}|${st.difficultyLabel}|${st.stagePowerMult}|${hasAlert ? st.activeAlertText : ''}|${en ? 'en' : 'zh'}`;
     if (key === this.lastStrategyKey) return;
     this.lastStrategyKey = key;
 
+    const stName = en ? localizeRuntimeText(st.name) : st.name;
+    const stDiff = en ? localizeRuntimeText(st.difficultyLabel) : st.difficultyLabel;
     this.elStrategyPill.classList.remove('hidden');
     this.elStrategyPill.classList.toggle('alert', hasAlert);
-    this.elStrategyPillName.textContent = st.name;
-    this.elStrategyPillMult.textContent = `${st.difficultyLabel} ×${st.stagePowerMult.toFixed(2)}`;
+    this.elStrategyPillName.textContent = stName;
+    this.elStrategyPillMult.textContent = `${stDiff} ×${st.stagePowerMult.toFixed(2)}`;
     this.elStrategyPillAlert.classList.toggle('hidden', !hasAlert);
     if (hasAlert) {
-      this.elStrategyPillAlert.textContent = `⚡ ${st.activeAlertText}`;
+      this.elStrategyPillAlert.textContent = `⚡ ${localizeRuntimeText(st.activeAlertText)}`;
     }
-    this.elStrategyPill.title = `${st.name}（${st.difficultyLabel} ×${st.stagePowerMult.toFixed(2)}）：${st.desc}｜破阵要诀：${st.counterTip}`;
+    this.elStrategyPill.title = en
+      ? `${stName} (${stDiff} ×${st.stagePowerMult.toFixed(2)}): ${localizeRuntimeText(st.desc)} | Counter: ${localizeRuntimeText(st.counterTip)}`
+      : `${st.name}（${st.difficultyLabel} ×${st.stagePowerMult.toFixed(2)}）：${st.desc}｜破阵要诀：${st.counterTip}`;
   }
 
   private updateTroopCommandBar(): void {
@@ -6393,12 +6980,20 @@ export class HudManager {
     const anchored = Boolean(boss.anchoredAtShore);
     const chargingName =
       boss.bossChargeTimer && boss.bossChargeTimer > 0 ? boss.bossChargeSkillName ?? '蓄力绝技' : '';
+    const en = getLocale() === 'en-US';
+    const bossTitle = en ? getEnemyKindLabel(boss.kind) : boss.name;
     const subtitle = chargingName
-      ? ` · ⚠ 蓄力【${chargingName}】可打断!`
+      ? en
+        ? ` · ⚠ Charging [${localizeRuntimeText(chargingName)}] INTERRUPT!`
+        : ` · ⚠ 蓄力【${chargingName}】可打断!`
       : this.game.campaign.isEndless
-      ? ` · 无尽第${this.game.endlessWaveNum}波`
+      ? en
+        ? ` · Endless W${this.game.endlessWaveNum}`
+        : ` · 无尽第${this.game.endlessWaveNum}波`
       : this.game.gameMode === 'trial'
-      ? ` · 试炼 ${Math.min(this.game.trialBossesTotal, this.game.bossesKilled + 1)}/${this.game.trialBossesTotal}`
+      ? en
+        ? ` · Trial ${Math.min(this.game.trialBossesTotal, this.game.bossesKilled + 1)}/${this.game.trialBossesTotal}`
+        : ` · 试炼 ${Math.min(this.game.trialBossesTotal, this.game.bossesKilled + 1)}/${this.game.trialBossesTotal}`
       : '';
 
     let statusIcons = '';
@@ -6409,13 +7004,13 @@ export class HudManager {
     if (boss.statuses.armorBreak > 0.1) statusIcons += '🛡';
     if (boss.statuses.charm > 0.1) statusIcons += '💖';
 
-    const key = `${boss.uid}|${boss.name}|${hpCur}|${hpMax}|${anchored}|${enraged}|${statusIcons}|${subtitle}`;
+    const key = `${boss.uid}|${bossTitle}|${hpCur}|${hpMax}|${anchored}|${enraged}|${statusIcons}|${subtitle}`;
     if (key === this.lastBossHudKey) return;
     this.lastBossHudKey = key;
 
     this.elBossHudBar.classList.remove('hidden');
     this.elBossHudBar.classList.toggle('enraged', enraged);
-    this.elBhbName.textContent = `${boss.name}${subtitle}`;
+    this.elBhbName.textContent = `${bossTitle}${subtitle}`;
     this.elBhbAnchor.classList.toggle('hidden', !anchored);
     this.elBhbFill.style.width = `${hpPct.toFixed(1)}%`;
     this.elBhbHp.textContent = `${hpCur}/${hpMax}`;
@@ -6583,7 +7178,8 @@ export class HudManager {
   private updateBattleLog(): void {
     const entries = this.game.battleLog;
     const lastId = entries.length > 0 ? entries[entries.length - 1].id : 0;
-    const sig = `${entries.length}:${lastId}`;
+    const loc = getLocale();
+    const sig = `${entries.length}:${lastId}:${loc}`;
     if (sig === this.lastBattleLogKey) return;
     this.lastBattleLogKey = sig;
 
@@ -6591,7 +7187,7 @@ export class HudManager {
     this.elBattleLog.innerHTML = recent
       .map(
         (e) =>
-          `<div class="log-row ${e.kind}"><span class="log-time">[${e.timeStr}]</span><span class="log-msg">${e.text}</span></div>`
+          `<div class="log-row ${e.kind}"><span class="log-time">[${e.timeStr}]</span><span class="log-msg">${localizeRuntimeText(e.text)}</span></div>`
       )
       .join('');
     this.elBattleLog.scrollTop = this.elBattleLog.scrollHeight;
@@ -6604,15 +7200,20 @@ export class HudManager {
     this.lastDpsRenderMs = now;
 
     const base = import.meta.env.BASE_URL || './';
+    const en = getLocale() === 'en-US';
     const sorted = [...this.game.heroes].sort((a, b) => b.damageDealt - a.damageDealt);
     const maxDmg = Math.max(1, sorted[0]?.damageDealt ?? 1);
 
     if (sorted.length === 0) {
-      this.elDpsHeroList.innerHTML = `<div class="dps-empty">当前场上暂无名将，请从右侧【三国名将】派遣出战。</div>`;
+      this.elDpsHeroList.innerHTML = `<div class="dps-empty">${
+        en
+          ? 'No heroes deployed yet — deploy heroes from the right [Heroes] tab.'
+          : '当前场上暂无名将，请从右侧【三国名将】派遣出战。'
+      }</div>`;
     } else {
       this.elDpsHeroList.innerHTML = sorted
         .map((h) => {
-          const def = HERO_DEFS[h.defId];
+          const ht = getHeroText(h.defId);
           const dur = Math.max(1, this.game.getElapsedSec() - h.deployTime);
           const dps = Math.round(h.damageDealt / dur);
           const dmgPct = Math.max(3, Math.round((h.damageDealt / maxDmg) * 100));
@@ -6620,10 +7221,14 @@ export class HudManager {
             <div class="dps-row">
               <div class="dps-row-top">
                 <span class="dps-hero-ident">
-                  <img src="${base}assets/portraits/${h.defId}.png" alt="${def.name}" />
-                  <span>${def.name}</span>
+                  <img src="${base}assets/portraits/${h.defId}.png" alt="${ht.name}" />
+                  <span>${ht.name}</span>
                 </span>
-                <span class="dps-nums">${dps}/s · ${Math.round(h.damageDealt)}伤 · ${h.kills}斩</span>
+                <span class="dps-nums">${
+                  en
+                    ? `${dps}/s · ${Math.round(h.damageDealt)} DMG · ${h.kills}K`
+                    : `${dps}/s · ${Math.round(h.damageDealt)}伤 · ${h.kills}斩`
+                }</span>
               </div>
               <div class="dps-bar-track"><div class="dps-bar-fill" style="width:${dmgPct}%"></div></div>
             </div>
@@ -6634,10 +7239,10 @@ export class HudManager {
 
     const rc = this.game.reactionCounts;
     this.elDpsReactions.innerHTML = `
-      <div class="dps-react-chip"><span>🔥 烈焰燎原</span><b>${rc.wildfire}</b></div>
-      <div class="dps-react-chip"><span>⚡ 感电连锁</span><b>${rc.electro}</b></div>
-      <div class="dps-react-chip"><span>💨 滚烫蒸汽</span><b>${rc.steam}</b></div>
-      <div class="dps-react-chip"><span>🌪 雷暴聚怪</span><b>${rc.vortex}</b></div>
+      <div class="dps-react-chip"><span>${en ? '🔥 Wildfire' : '🔥 烈焰燎原'}</span><b>${rc.wildfire}</b></div>
+      <div class="dps-react-chip"><span>${en ? '⚡ Electro-Chain' : '⚡ 感电连锁'}</span><b>${rc.electro}</b></div>
+      <div class="dps-react-chip"><span>${en ? '💨 Scalding Steam' : '💨 滚烫蒸汽'}</span><b>${rc.steam}</b></div>
+      <div class="dps-react-chip"><span>${en ? '🌪 Storm Vortex' : '🌪 雷暴聚怪'}</span><b>${rc.vortex}</b></div>
     `;
   }
 
@@ -6650,47 +7255,53 @@ export class HudManager {
       }
       return;
     }
+    const en = getLocale() === 'en-US';
     const info = this.game.getHeroHealInfo(wounded.uid);
     const hpPct = Math.max(1, Math.round((wounded.hp / Math.max(1, wounded.maxHp)) * 100));
     const cdSec = info ? Math.ceil(info.cooldown) : 0;
-    const key = `${wounded.uid}:${hpPct}:${info?.isHealing ? 1 : 0}:${info?.canHeal ? 1 : 0}:${cdSec}`;
+    const key = `${wounded.uid}:${hpPct}:${info?.isHealing ? 1 : 0}:${info?.canHeal ? 1 : 0}:${cdSec}:${en ? 'en' : 'zh'}`;
     if (key === this.lastQuickHealKey) return;
     this.lastQuickHealKey = key;
 
-    const def = HERO_DEFS[wounded.defId];
+    const ht = getHeroText(wounded.defId);
     const base = import.meta.env.BASE_URL || './';
     this.elBtnQuickHeal.classList.remove('hidden');
     this.elBtnQuickHeal.classList.toggle('ready', Boolean(info?.canHeal));
     this.elQuickHealAvatar.src = `${base}assets/portraits/${wounded.defId}.png`;
-    this.elQuickHealName.textContent = `💊 急治 ${def.name} (${hpPct}%)`;
+    this.elQuickHealName.textContent = en ? `💊 Heal ${ht.name} (${hpPct}%)` : `💊 急治 ${ht.name} (${hpPct}%)`;
     this.elQuickHealSub.textContent = info?.isHealing
-      ? '💚 军医救治中...'
+      ? en
+        ? '💚 Healing...'
+        : '💚 军医救治中...'
       : info?.canHeal
-      ? `${info.grainCost}粮/${info.coinsCost}钱 · 一键急救`
-      : info?.reason ?? '点击查看';
+      ? en
+        ? `${info.grainCost}G/${info.coinsCost}C · 1-Click Heal`
+        : `${info.grainCost}粮/${info.coinsCost}钱 · 一键急救`
+      : localizeRuntimeText(info?.reason ?? (en ? 'Click to inspect' : '点击查看'));
   }
 
   private updateQuickSkills(): void {
+    const en = getLocale() === 'en-US';
     const readyHeroes =
       this.isTitleVisible() || this.game.outcome !== 'playing'
         ? []
         : this.game.heroes.filter((h) => h.rage >= 100);
-    const sig = readyHeroes.map((h) => `${h.uid}:${h.defId}`).join('|');
+    const sig = `${en ? 'en' : 'zh'}|${readyHeroes.map((h) => `${h.uid}:${h.defId}`).join('|')}`;
     if (sig === this.lastQuickKey) return;
     this.lastQuickKey = sig;
 
     this.elQuickSkills.innerHTML = '';
     const base = import.meta.env.BASE_URL || './';
     for (const h of readyHeroes) {
-      const def = HERO_DEFS[h.defId];
+      const ht = getHeroText(h.defId);
       const btn = document.createElement('button');
       btn.className = 'quick-skill-btn';
-      btn.title = `一键释放 ${def.name} · ${def.skillName}`;
+      btn.title = en ? `Cast ${ht.name} · ${ht.skillName}` : `一键释放 ${ht.name} · ${ht.skillName}`;
       btn.innerHTML = `
-        <img src="${base}assets/portraits/${h.defId}.png" alt="${def.name}" />
+        <img src="${base}assets/portraits/${h.defId}.png" alt="${ht.name}" />
         <div class="qs-text">
-          <b>${def.name}</b>
-          <span>${def.skillName}</span>
+          <b>${ht.name}</b>
+          <span>${ht.skillName}</span>
         </div>
       `;
       btn.addEventListener('click', () => {
@@ -6705,7 +7316,8 @@ export class HudManager {
 
   private updateStratagemStrip(): void {
     const ids = this.isTitleVisible() ? [] : Array.from(this.game.pickedStratagems);
-    const sig = ids.join('|');
+    const loc = getLocale();
+    const sig = `${loc}|${ids.join('|')}`;
     if (sig === this.lastStratKey) return;
     this.lastStratKey = sig;
 
@@ -6718,12 +7330,15 @@ export class HudManager {
     this.elStratStrip.innerHTML = ids
       .map((id) => {
         const s = STRATAGEM_POOL.find((x) => x.id === id);
-        return s ? `<span class="strat-pill" title="${s.desc}">✦ ${s.name}</span>` : '';
+        if (!s) return '';
+        const st = getStratagemText(id);
+        return `<span class="strat-pill" title="${st.desc}">✦ ${st.name}</span>`;
       })
       .join('');
   }
 
   private updateDeck(): void {
+    const en = getLocale() === 'en-US';
     const selKey = this.game.selection
       ? `${this.game.selection.kind}:${this.game.selection.id}`
       : 'none';
@@ -6747,7 +7362,7 @@ export class HudManager {
             return `${r.id}:${chk.ok ? 1 : chk.reason}`;
           }).join('|');
 
-    const fullKey = `${this.activeTab}|${selKey}|${stateSig}`;
+    const fullKey = `${this.activeTab}|${en ? 'en' : 'zh'}|${selKey}|${stateSig}`;
     if (fullKey === this.lastDeckKey) return;
     this.lastDeckKey = fullKey;
 
@@ -6756,18 +7371,22 @@ export class HudManager {
 
     if (this.activeTab === 'buildings') {
       BUILDING_LIST.forEach((b, idx) => {
+        const bt = getBuildingText(b.id);
         const check = this.game.canPlaceBuilding(b.id);
         const isSel = this.game.selection?.kind === 'building' && this.game.selection.id === b.id;
         const cardTag =
-          b.id === 'granary' && gCap ? `🌾 ${gCap.current}/${gCap.maxCap}` : b.roleTag;
+          b.id === 'granary' && gCap ? `🌾 ${gCap.current}/${gCap.maxCap}` : bt.roleTag;
+        const costStr = en
+          ? `${b.grainCost}G${b.ironCost > 0 ? `/${b.ironCost}I` : ''}`
+          : `${b.grainCost}粮${b.ironCost > 0 ? `/${b.ironCost}铁` : ''}`;
         const card = this.createCardElement(
           `${base}assets/portraits/bld_${b.id}.png`,
-          b.name,
+          bt.name,
           cardTag,
-          `${b.grainCost}粮${b.ironCost > 0 ? `/${b.ironCost}铁` : ''}`,
+          costStr,
           idx < 9 ? String(idx + 1) : undefined,
           isSel,
-          check.ok ? undefined : check.reason,
+          check.ok ? undefined : check.reason ? localizeRuntimeText(check.reason) : undefined,
           () => this.selectBuildingCard(b.id),
           (ev) => {
             if (check.ok) this.onStartCardDrag?.(ev, 'building', b.id);
@@ -6778,17 +7397,18 @@ export class HudManager {
       });
     } else if (this.activeTab === 'heroes') {
       HERO_LIST.forEach((h, idx) => {
+        const ht = getHeroText(h.id);
         const check = this.game.canPlaceHero(h.id);
         const isSel = this.game.selection?.kind === 'hero' && this.game.selection.id === h.id;
-        const elemTag = ELEMENT_LABELS[h.element] ?? h.element;
+        const elemTag = getElementLabel(h.element);
         const card = this.createCardElement(
           `${base}assets/portraits/${h.id}.png`,
-          h.name,
+          ht.name,
           `T${h.tier}·${elemTag}`,
           `${h.grainCost}/${h.ironCost}`,
           idx < 9 ? String(idx + 1) : undefined,
           isSel,
-          check.ok ? undefined : check.reason,
+          check.ok ? undefined : check.reason ? localizeRuntimeText(check.reason) : undefined,
           () => this.selectHeroCard(h.id),
           (ev) => {
             if (check.ok) this.onStartCardDrag?.(ev, 'hero', h.id);
@@ -6805,12 +7425,12 @@ export class HudManager {
           : `${base}assets/units/${r.iconKey}.png`;
         const card = this.createCardElement(
           imgPath,
-          r.shortName,
-          r.incomeBadge,
+          en ? localizeRuntimeText(r.shortName) : r.shortName,
+          en ? localizeRuntimeText(r.incomeBadge) : r.incomeBadge,
           `${r.grainCost}/${r.ironCost}`,
           idx < 9 ? String(idx + 1) : undefined,
           false,
-          check.ok ? undefined : check.reason,
+          check.ok ? undefined : check.reason ? localizeRuntimeText(check.reason) : undefined,
           () => {
             this.game.sendRaid(r.id);
             this.lastDeckKey = '';
@@ -6909,31 +7529,35 @@ export class HudManager {
   }
 
   private updateComboSlots(): void {
+    const en = getLocale() === 'en-US';
     const combos = this.game.getActiveCombos();
     const readyEnergy = this.game.comboEnergy >= 100;
-    const sig = combos
+    const sig = `${en ? 'en' : 'zh'}|${combos
       .map((c) => `${c.def.id}:${c.activeCount}/${c.def.heroes.length}:${readyEnergy && c.fullReady ? 'R' : 'W'}`)
-      .join('|');
+      .join('|')}`;
     if (sig === this.lastComboKey) return;
     this.lastComboKey = sig;
 
     this.elComboSlots.innerHTML = '';
     for (const item of combos) {
+      const ct = getComboText(item.def.id);
       const btn = document.createElement('button');
       const isReady = readyEnergy && item.fullReady;
       const reqFull = item.def.minCountForFull ?? item.def.heroes.length;
       btn.className = `combo-btn${item.fullReady ? ' linked' : ''}${isReady ? ' ready' : ''}`;
       btn.textContent = item.fullReady
-        ? `${item.def.name}`
-        : `${item.def.name}(${item.activeCount}/${reqFull})`;
+        ? `${ct.name}`
+        : `${ct.name}(${item.activeCount}/${reqFull})`;
       const tipHtml = `
         <div class="tt-head">
-          <span class="tt-title">⚡ ${item.def.name} · ${item.def.ultName}</span>
-          <span class="tt-tag">${item.activeCount}/${reqFull} 名将在场</span>
+          <span class="tt-title">⚡ ${ct.name} · ${ct.ultName}</span>
+          <span class="tt-tag">${item.activeCount}/${reqFull} ${en ? 'Deployed' : '名将在场'}</span>
         </div>
-        <div class="tt-desc"><b>所需名将：</b>${item.def.heroes.map((id) => HERO_DEFS[id].name).join(' + ')}</div>
-        <div class="tt-desc"><b>羁绊被动：</b>${item.def.passiveDesc}</div>
-        <div class="tt-synergy"><b>合体大招：</b>${item.def.ultDesc}</div>
+        <div class="tt-desc"><b>${en ? 'Heroes: ' : '所需名将：'}</b>${item.def.heroes
+          .map((id) => getHeroText(id).name)
+          .join(' + ')}</div>
+        <div class="tt-desc"><b>${en ? 'Bond Passive: ' : '羁绊被动：'}</b>${ct.passiveDesc}</div>
+        <div class="tt-synergy"><b>${en ? 'Grand Combo: ' : '合体大招：'}</b>${ct.ultDesc}</div>
       `;
       btn.addEventListener('pointerenter', (ev) => {
         if (ev.pointerType === 'mouse') this.showTooltipAt(ev.clientX, ev.clientY, tipHtml, 'ui');
@@ -6968,14 +7592,20 @@ export class HudManager {
       }
       const b = info.building;
       const curSpec = info.currentSpec;
+      const en = getLocale() === 'en-US';
+      const bt = getBuildingText(b.defId);
+      const curTierTitle = bt.tierNames[Math.max(0, Math.min(3, b.level - 1))] ?? curSpec.title;
+      const nextTierTitle = info.nextSpec
+        ? bt.tierNames[Math.max(0, Math.min(3, info.nextSpec.level - 1))] ?? info.nextSpec.title
+        : '';
       const base = import.meta.env.BASE_URL || './';
       this.elInspector.classList.remove('hidden');
       this.elInspAvatar.src = `${base}assets/portraits/bld_${b.defId}.png`;
-      this.elInspTitle.textContent = curSpec.title;
+      this.elInspTitle.textContent = curTierTitle;
       this.elInspBadge.textContent = `Lv.${b.level}/4`;
       this.elInspSub.textContent = curSpec.auraDetail
-        ? `${curSpec.outputDetail} · ${curSpec.auraDetail}`
-        : curSpec.outputDetail;
+        ? `${localizeRuntimeText(curSpec.outputDetail)} · ${localizeRuntimeText(curSpec.auraDetail)}`
+        : localizeRuntimeText(curSpec.outputDetail);
       this.elInspHpFill.style.width = `${Math.max(0, (b.hp / b.maxHp) * 100)}%`;
       this.elInspHpTxt.textContent = `${Math.round(b.hp)}/${b.maxHp}`;
       this.elInspRageRow.classList.add('hidden');
@@ -6984,12 +7614,14 @@ export class HudManager {
       if (info.isUpgrading) {
         const pct = Math.min(100, Math.round(info.progress * 100));
         this.elInspUpgradeProg.classList.remove('hidden');
-        this.elInspUpLabel.textContent = `🔨 工匠扩建 → Lv.${b.upgradeTargetLevel} ${info.nextSpec?.title ?? ''}`;
+        this.elInspUpLabel.textContent = en
+          ? `🔨 Upgrading → Lv.${b.upgradeTargetLevel} ${nextTierTitle}`
+          : `🔨 工匠扩建 → Lv.${b.upgradeTargetLevel} ${info.nextSpec?.title ?? ''}`;
         this.elInspUpPct.textContent = `${pct}%`;
         this.elInspUpFill.style.width = `${pct}%`;
         const upBtnLive = this.elInspActions.querySelector<HTMLButtonElement>('[data-role="upgrade"]');
         if (upBtnLive) {
-          upBtnLive.textContent = `🔨 工匠施工中 ${pct}%`;
+          upBtnLive.textContent = en ? `🔨 Building ${pct}%` : `🔨 工匠施工中 ${pct}%`;
         }
       } else {
         this.elInspUpgradeProg.classList.add('hidden');
@@ -7011,7 +7643,7 @@ export class HudManager {
       // Update repair cost text in-place when damaged so DOM buttons never churn!
       const repBtnLive = this.elInspActions.querySelector<HTMLButtonElement>('[data-role="repair"]');
       if (repBtnLive && needsRepair) {
-        const nextRepTxt = `修理 (${repairCost}粮)`;
+        const nextRepTxt = en ? `Repair (${repairCost}G)` : `修理 (${repairCost}粮)`;
         if (repBtnLive.textContent !== nextRepTxt) repBtnLive.textContent = nextRepTxt;
         repBtnLive.disabled = !canRepair;
       }
@@ -7021,8 +7653,8 @@ export class HudManager {
       const showBarracksPref = b.defId === 'barracks' && this.game.isDualBaseMode();
       const reqBarracks = this.game.isBarracksRequiredForEngineers();
       const needsBarracks = reqBarracks && !this.game.hasPlayerBarracks();
-      const artRoleName = reqBarracks ? '工程兵' : '工匠';
-      const key = `b:${b.uid}:${b.level}:${showBarracksPref ? trainPref : ''}:${needsBarracks ? 1 : 0}:${info.isUpgrading ? 1 : 0}:${info.canUpgrade ? 1 : 0}:${info.needsArtisan ? 1 : 0}:${gOk ? 1 : 0}:${iOk ? 1 : 0}:${cOk ? 1 : 0}:${aOk ? 1 : 0}:${techOk ? 1 : 0}:${needsRepair ? 1 : 0}:${canRepair ? 1 : 0}:${hireInfo.canHire ? 1 : 0}:${hireInfo.affordable ? 1 : 0}`;
+      const artRoleName = reqBarracks ? (en ? 'Engineer' : '工程兵') : en ? 'Artisan' : '工匠';
+      const key = `b:${b.uid}:${b.level}:${en ? 'en' : 'zh'}:${showBarracksPref ? trainPref : ''}:${needsBarracks ? 1 : 0}:${info.isUpgrading ? 1 : 0}:${info.canUpgrade ? 1 : 0}:${info.needsArtisan ? 1 : 0}:${gOk ? 1 : 0}:${iOk ? 1 : 0}:${cOk ? 1 : 0}:${aOk ? 1 : 0}:${techOk ? 1 : 0}:${needsRepair ? 1 : 0}:${canRepair ? 1 : 0}:${hireInfo.canHire ? 1 : 0}:${hireInfo.affordable ? 1 : 0}`;
       if (key === this.lastInspKey) return;
       this.lastInspKey = key;
 
@@ -7033,34 +7665,44 @@ export class HudManager {
         const iCls = iOk ? 'ok' : 'lack';
         const cCls = cOk ? 'ok' : 'lack';
         const aCls = aOk && !needsBarracks ? 'ok' : 'lack';
-        const techLock = !techOk ? `<span class="lack">🔒需主营T${info.requiredTech}</span>` : '';
+        const techLock = !techOk
+          ? `<span class="lack">${en ? `🔒Req T${info.requiredTech}` : `🔒需主营T${info.requiredTech}`}</span>`
+          : '';
         const artCostHtml = needsBarracks
-          ? `<span class="lack">🔒需建行军兵营(工程兵)</span>`
-          : `<span class="${aCls}">👷1${artRoleName} (${c.craftTimeSec}s)</span>`;
+          ? `<span class="lack">${en ? '🔒Need Barracks (Eng.)' : '🔒需建行军兵营(工程兵)'}</span>`
+          : `<span class="${aCls}">👷1${en ? ` ${artRoleName}` : artRoleName} (${c.craftTimeSec}s)</span>`;
         this.elInspTierCompare.innerHTML = `
           <div class="tier-cmp-row">
             <div class="tier-box cur">
-              <span class="tier-lv">Lv.${curSpec.level} ${curSpec.title}</span>
-              <span class="tier-out">${curSpec.outputBadge}</span>
+              <span class="tier-lv">Lv.${curSpec.level} ${curTierTitle}</span>
+              <span class="tier-out">${localizeRuntimeText(curSpec.outputBadge)}</span>
             </div>
             <span class="tier-arrow">➔</span>
             <div class="tier-box nxt">
-              <span class="tier-lv">Lv.${info.nextSpec.level} ${info.nextSpec.title}</span>
-              <span class="tier-out">${info.nextSpec.outputBadge}</span>
+              <span class="tier-lv">Lv.${info.nextSpec.level} ${nextTierTitle}</span>
+              <span class="tier-out">${localizeRuntimeText(info.nextSpec.outputBadge)}</span>
             </div>
           </div>
-          ${info.nextSpec.auraDetail ? `<div class="tier-cmp-aura">✨ 进阶光环：${info.nextSpec.auraDetail}</div>` : ''}
+          ${
+            info.nextSpec.auraDetail
+              ? `<div class="tier-cmp-aura">✨ ${en ? 'Tier Aura: ' : '进阶光环：'}${localizeRuntimeText(info.nextSpec.auraDetail)}</div>`
+              : ''
+          }
           <div class="tier-cmp-cost">
             <span class="${gCls}">🌾${c.grain}</span>
             ${c.iron > 0 ? `<span class="${iCls}">⚒${c.iron}</span>` : ''}
-            ${c.coins > 0 ? `<span class="${cCls}">💰${c.coins}</span>` : '<span class="ok">💰免钱</span>'}
+            ${
+              c.coins > 0
+                ? `<span class="${cCls}">💰${c.coins}</span>`
+                : `<span class="ok">${en ? '💰Free' : '💰免钱'}</span>`
+            }
             ${artCostHtml}
             ${techLock}
           </div>
         `;
       } else {
         this.elInspTierCompare.innerHTML = `
-          <div class="tier-max-card">👑 终阶满级 · ${curSpec.title}（${curSpec.outputBadge}）</div>
+          <div class="tier-max-card">👑 ${en ? 'Max Tier' : '终阶满级'} · ${curTierTitle} (${localizeRuntimeText(curSpec.outputBadge)})</div>
         `;
       }
 
@@ -7070,13 +7712,31 @@ export class HudManager {
         trainRow.className = 'insp-train-row';
         const lbl = document.createElement('span');
         lbl.className = 'insp-train-lbl';
-        lbl.textContent = '训练兵种';
+        lbl.textContent = en ? 'Train' : '训练兵种';
         trainRow.appendChild(lbl);
 
         const prefs: Array<{ id: 'auto' | 'infantry' | 'cavalry'; text: string; tip: string }> = [
-          { id: 'auto', text: '自动', tip: '按兵营阶位自动训练对应兵种（1–2阶步兵，3–4阶铁骑）' },
-          { id: 'infantry', text: '🛡 步兵', tip: '专注训练步兵方阵（适配步兵固守/推进军令）' },
-          { id: 'cavalry', text: '🐎 骑兵', tip: '专注训练铁骑兵（1–2阶亦可立即出轻骑兵绕袭！）' }
+          {
+            id: 'auto',
+            text: en ? 'Auto' : '自动',
+            tip: en
+              ? 'Auto-train unit by barracks tier (Lv.1-2 Infantry, Lv.3-4 Cavalry)'
+              : '按兵营阶位自动训练对应兵种（1–2阶步兵，3–4阶铁骑）'
+          },
+          {
+            id: 'infantry',
+            text: en ? '🛡 Inf.' : '🛡 步兵',
+            tip: en
+              ? 'Focus on Infantry squads (ideal for Hold/Frontline)'
+              : '专注训练步兵方阵（适配步兵固守/推进军令）'
+          },
+          {
+            id: 'cavalry',
+            text: en ? '🐎 Cav.' : '🐎 骑兵',
+            tip: en
+              ? 'Focus on Cavalry raiders (trains light cavalry even at Lv.1-2)'
+              : '专注训练铁骑兵（1–2阶亦可立即出轻骑兵绕袭！）'
+          }
         ];
         for (const p of prefs) {
           const btn = document.createElement('button');
@@ -7101,12 +7761,18 @@ export class HudManager {
         // Keep clickable when blocked by missing Barracks so clicking displays the clear Barracks guidance toast!
         upBtn.disabled = needsBarracks && !info.isUpgrading ? false : !info.canUpgrade;
         upBtn.textContent = info.isUpgrading
-          ? `🔨 ${artRoleName}施工中 ${Math.round(info.progress * 100)}%`
+          ? en
+            ? `🔨 Building ${Math.round(info.progress * 100)}%`
+            : `🔨 ${artRoleName}施工中 ${Math.round(info.progress * 100)}%`
           : needsBarracks
-          ? '🔒 需建行军兵营'
+          ? en
+            ? '🔒 Build Barracks First'
+            : '🔒 需建行军兵营'
           : info.canUpgrade
-          ? `⬆ 派遣${artRoleName}进阶 Lv.${c.toLevel}`
-          : `⬆ ${info.reason ?? '暂不可进阶'}`;
+          ? en
+            ? `⬆ Upgrade to Lv.${c.toLevel}`
+            : `⬆ 派遣${artRoleName}进阶 Lv.${c.toLevel}`
+          : `⬆ ${localizeRuntimeText(info.reason ?? (en ? 'Unavailable' : '暂不可进阶'))}`;
         if (needsBarracks) {
           upBtn.title = t('barracks.needForUpgrade');
         }
@@ -7122,7 +7788,9 @@ export class HudManager {
           const hireBtn = document.createElement('button');
           hireBtn.className = 'insp-btn cyan full';
           hireBtn.disabled = !hireInfo.affordable;
-          hireBtn.textContent = `+👷 招募${artRoleName} (${hireInfo.grain}粮/${hireInfo.coins}钱)`;
+          hireBtn.textContent = en
+            ? `+👷 Hire ${artRoleName} (${hireInfo.grain}G/${hireInfo.coins}C)`
+            : `+👷 招募${artRoleName} (${hireInfo.grain}粮/${hireInfo.coins}钱)`;
           hireBtn.addEventListener('click', () => {
             this.game.hireArtisan();
             this.lastInspKey = '';
@@ -7136,7 +7804,13 @@ export class HudManager {
       repBtn.className = 'insp-btn';
       repBtn.dataset.role = 'repair';
       repBtn.disabled = !canRepair;
-      repBtn.textContent = !needsRepair ? '满耐久' : `修理 (${repairCost}粮)`;
+      repBtn.textContent = !needsRepair
+        ? en
+          ? 'Full HP'
+          : '满耐久'
+        : en
+        ? `Repair (${repairCost}G)`
+        : `修理 (${repairCost}粮)`;
       repBtn.addEventListener('click', () => {
         this.game.repairBuilding(b.uid);
         this.lastInspKey = '';
@@ -7145,7 +7819,7 @@ export class HudManager {
 
       const sellBtn = document.createElement('button');
       sellBtn.className = 'insp-btn primary';
-      sellBtn.textContent = '变卖 (返70%)';
+      sellBtn.textContent = en ? 'Sell (70%)' : '变卖 (返70%)';
       sellBtn.addEventListener('click', () => {
         this.game.sellBuilding(b.uid);
       });
@@ -7268,24 +7942,37 @@ export class HudManager {
         this.elInspector.classList.add('hidden');
         return;
       }
-      const def = HERO_DEFS[h.defId];
+      const ht = getHeroText(h.defId);
+      const en = getLocale() === 'en-US';
       const healInfo = this.game.getHeroHealInfo(h.uid);
       const hpRatio = h.hp / Math.max(1, h.maxHp);
       const healthTag = healInfo?.inMedicalCamp
-        ? '🏥 医馆休整'
+        ? en
+          ? '🏥 Medical Camp'
+          : '🏥 医馆休整'
         : healInfo?.isHealing
-        ? '💚 救治中'
+        ? en
+          ? '💚 Healing'
+          : '💚 救治中'
         : hpRatio <= 0.45
-        ? '🚨 危急'
+        ? en
+          ? '🚨 Critical'
+          : '🚨 危急'
         : hpRatio < 0.8
-        ? '🟠 负伤'
+        ? en
+          ? '🟠 Wounded'
+          : '🟠 负伤'
+        : en
+        ? '💚 Healthy'
         : '💚 健康';
       const base = import.meta.env.BASE_URL || './';
       this.elInspector.classList.remove('hidden');
       this.elInspAvatar.src = `${base}assets/portraits/${h.defId}.png`;
-      this.elInspTitle.textContent = `${def.name} · ${def.title}`;
-      this.elInspBadge.textContent = `${h.stance === 'guard' ? '【固守】' : '【突击】'} · ${healthTag}`;
-      this.elInspSub.textContent = h.stance === 'guard' ? def.guardDesc : def.assaultDesc;
+      this.elInspTitle.textContent = `${ht.name} · ${ht.title}`;
+      this.elInspBadge.textContent = `${
+        h.stance === 'guard' ? (en ? '[Hold]' : '【固守】') : en ? '[Assault]' : '【突击】'
+      } · ${healthTag}`;
+      this.elInspSub.textContent = h.stance === 'guard' ? ht.guardDesc : ht.assaultDesc;
       this.elInspHpFill.style.width = `${Math.max(0, hpRatio * 100)}%`;
       this.elInspHpTxt.textContent = `${Math.round(h.hp)}/${h.maxHp}`;
       this.elInspRageRow.classList.remove('hidden');
@@ -7296,7 +7983,7 @@ export class HudManager {
       const moveCd = Math.ceil(this.game.heroMoveCooldowns[h.uid] ?? 0);
       const isMoving = this.game.repositionHeroUid === h.uid;
       const healCd = Math.ceil(healInfo?.cooldown ?? 0);
-      const key = `h:${h.uid}:${h.stance}:${ready}:${h.autoSkill}:${moveCd}:${isMoving}:${healInfo?.canHeal}:${healInfo?.isHealing}:${healInfo?.needsHeal}:${healInfo?.inMedicalCamp}:${healCd}`;
+      const key = `h:${h.uid}:${h.stance}:${ready}:${h.autoSkill}:${moveCd}:${isMoving}:${healInfo?.canHeal}:${healInfo?.isHealing}:${healInfo?.needsHeal}:${healInfo?.inMedicalCamp}:${healCd}:${en ? 'en' : 'zh'}`;
       if (key === this.lastInspKey) return;
       this.lastInspKey = key;
 
@@ -7307,12 +7994,18 @@ export class HudManager {
         const healBtn = document.createElement('button');
         healBtn.className = `insp-btn heal full${healInfo.isCritical && healInfo.canHeal ? ' critical-pulse' : ''}`;
         healBtn.disabled = !healInfo.canHeal;
-        healBtn.title = `消耗 ${healInfo.grainCost} 粮草 / ${healInfo.coinsCost} 钱财，2.6秒内恢复 ${healInfo.healAmount} 生命（快捷键 H）`;
+        healBtn.title = en
+          ? `Costs ${healInfo.grainCost}G / ${healInfo.coinsCost}C — restores ${healInfo.healAmount} HP over 2.6s (Hotkey H)`
+          : `消耗 ${healInfo.grainCost} 粮草 / ${healInfo.coinsCost} 钱财，2.6秒内恢复 ${healInfo.healAmount} 生命（快捷键 H）`;
         healBtn.textContent = healInfo.isHealing
-          ? '💚 军医救治中...'
+          ? en
+            ? '💚 Medic Healing...'
+            : '💚 军医救治中...'
           : healInfo.canHeal
-          ? `💊 军医医治 [H] (${healInfo.grainCost}粮/${healInfo.coinsCost}钱)`
-          : `💊 ${healInfo.reason ?? '血量充足'}`;
+          ? en
+            ? `💊 Field Heal [H] (${healInfo.grainCost}G/${healInfo.coinsCost}C)`
+            : `💊 军医医治 [H] (${healInfo.grainCost}粮/${healInfo.coinsCost}钱)`
+          : `💊 ${localizeRuntimeText(healInfo.reason ?? (en ? 'Full HP' : '血量充足'))}`;
         healBtn.addEventListener('click', () => {
           this.game.healHero(h.uid);
           this.lastInspKey = '';
@@ -7323,7 +8016,14 @@ export class HudManager {
 
       const stanceBtn = document.createElement('button');
       stanceBtn.className = 'insp-btn gold';
-      stanceBtn.textContent = h.stance === 'guard' ? '切为【突击】' : '切为【固守】';
+      stanceBtn.textContent =
+        h.stance === 'guard'
+          ? en
+            ? 'Switch to [Assault]'
+            : '切为【突击】'
+          : en
+          ? 'Switch to [Hold]'
+          : '切为【固守】';
       stanceBtn.addEventListener('click', () => {
         this.game.toggleHeroStance(h.uid);
         this.lastInspKey = '';
@@ -7333,7 +8033,13 @@ export class HudManager {
       const skillBtn = document.createElement('button');
       skillBtn.className = 'insp-btn primary';
       skillBtn.disabled = !ready;
-      skillBtn.textContent = ready ? `释放: ${def.skillName}` : `${def.skillName} (蓄怒中)`;
+      skillBtn.textContent = ready
+        ? en
+          ? `Cast: ${ht.skillName}`
+          : `释放: ${ht.skillName}`
+        : en
+        ? `${ht.skillName} (Charging)`
+        : `${ht.skillName} (蓄怒中)`;
       skillBtn.addEventListener('click', () => {
         this.game.triggerHeroSkill(h.uid);
         this.lastInspKey = '';
@@ -7343,11 +8049,19 @@ export class HudManager {
       const moveBtn = document.createElement('button');
       moveBtn.className = `insp-btn cyan${isMoving ? ' active' : ''}`;
       moveBtn.disabled = moveCd > 0;
-      moveBtn.title = '零消耗移动至空地，或点击另一位友方名将互换阵位 (快捷键 M)';
+      moveBtn.title = en
+        ? 'Reposition free to an open tile, or swap places with another hero (Shift+M)'
+        : '零消耗移动至空地，或点击另一位友方名将互换阵位 (快捷键 M)';
       moveBtn.textContent = isMoving
-        ? '📍 点选目标格...'
+        ? en
+          ? '📍 Pick Target Tile...'
+          : '📍 点选目标格...'
         : moveCd > 0
-        ? `📍 移位 (${moveCd}s)`
+        ? en
+          ? `📍 Reposition (${moveCd}s)`
+          : `📍 移位 (${moveCd}s)`
+        : en
+        ? '📍 Reposition / Swap'
         : '📍 移形换位';
       moveBtn.addEventListener('click', () => {
         this.game.startRepositionHero(h.uid);
@@ -7357,7 +8071,9 @@ export class HudManager {
 
       const autoBtn = document.createElement('button');
       autoBtn.className = 'insp-btn';
-      autoBtn.textContent = `自动放技: ${h.autoSkill ? '开' : '关'}`;
+      autoBtn.textContent = en
+        ? `Auto Ult: ${h.autoSkill ? 'ON' : 'OFF'}`
+        : `自动放技: ${h.autoSkill ? '开' : '关'}`;
       autoBtn.addEventListener('click', () => {
         this.game.toggleHeroAutoSkill(h.uid);
         this.lastInspKey = '';
@@ -7366,7 +8082,7 @@ export class HudManager {
 
       const retBtn = document.createElement('button');
       retBtn.className = 'insp-btn';
-      retBtn.textContent = '撤退整备 (返50%)';
+      retBtn.textContent = en ? 'Retreat (50% Refund)' : '撤退整备 (返50%)';
       retBtn.addEventListener('click', () => {
         this.game.retreatHero(h.uid);
       });

@@ -23,6 +23,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -216,6 +217,16 @@ function buildEngineBundle() {
     export * from './src/platform/wxAdManager.ts';
     export * from './src/platform/wxBridge.ts';
     export * from './src/data/endgameChallenges.ts';
+    export * from './src/data/stratagems.ts';
+    export * from './src/data/heroes.ts';
+    export * from './src/data/buildings.ts';
+    export * from './src/data/equipment.ts';
+    export * from './src/data/combos.ts';
+    export * from './src/data/heroVoices.ts';
+    export * from './src/i18n/dataLocale.ts';
+    export * from './src/net/runtimeConfig.ts';
+    export * from './src/render/weatherFx.ts';
+    export * from './src/engine/systems/bossMechanics.ts';
     export * from './src/engine/systems/settlement.ts';
     export * from './src/engine/systems/waveSpawner.ts';
     export * from './src/engine/systems/projectilePool.ts';
@@ -256,6 +267,34 @@ function readPngDimensions(filePath) {
     height: buf.readUInt32BE(20),
     bytes: buf.length
   };
+}
+
+function readJpegDimensions(filePath) {
+  const buf = fs.readFileSync(filePath);
+  assert.ok(buf.length >= 12, `JPEG too small: ${filePath}`);
+  assert.ok(buf[0] === 0xff && buf[1] === 0xd8, `Invalid JPEG SOI signature in ${filePath}`);
+  let offset = 2;
+  const sofMarkers = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb]);
+  while (offset < buf.length - 1) {
+    while (offset < buf.length && buf[offset] === 0xff) offset++;
+    if (offset >= buf.length) break;
+    const marker = buf[offset++];
+    if (marker === 0xd9 || marker === 0xda) break;
+    if ((marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) continue;
+    if (offset + 2 > buf.length) break;
+    const segLen = buf.readUInt16BE(offset);
+    if (sofMarkers.has(marker)) {
+      assert.ok(offset + 7 <= buf.length, `Truncated SOF segment in ${filePath}`);
+      return {
+        height: buf.readUInt16BE(offset + 3),
+        width: buf.readUInt16BE(offset + 5),
+        bytes: buf.length
+      };
+    }
+    if (segLen < 2) break;
+    offset += segLen;
+  }
+  assert.fail(`Missing JPEG SOF marker in ${filePath}`);
 }
 
 function assertFiniteEntityList(list, label) {
@@ -355,7 +394,7 @@ async function main() {
     }
   }
 
-  console.log('\n=== Sanguo Frontline TD v3.8.0 — Studio Automated Regression Suite ===\n');
+  console.log('\n=== Sanguo Frontline TD v4.0.0 — Studio Automated Regression Suite ===\n');
 
   try {
     const mod = await import(pathToFileURL(tmpBundle).href);
@@ -4634,6 +4673,1367 @@ async function main() {
 
         mod.saveStore.resetAll();
         return 'Boss telegraph/interrupt (Ult + Artillery) + 5/10-kill spree rewards + Smart Ult priority + Shift-chain build & bestUpgradeHint verified';
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // Suite 22: v4.0.0 Chapters 5-6 (Guandu & Yiling), 3 Specialist Enemies & 6 Endgame Challenges
+    // ------------------------------------------------------------------
+    await runCheck(
+      '22. v4.0.0 Chapters 5-6 (Guandu & Yiling), 3 Specialist Enemies & 6 Viral Endgame Challenges',
+      async () => {
+        // 22a. Chapters 5-6 definitions, unlock chain (chibi -> guandu -> yiling) & headless simulation
+        const guandu = mod.CAMPAIGNS.find((c) => c.id === 'guandu');
+        const yiling = mod.CAMPAIGNS.find((c) => c.id === 'yiling');
+        assert.ok(guandu && guandu.index === 5, '22a: guandu must exist at index 5');
+        assert.ok(yiling && yiling.index === 6, '22a: yiling must exist at index 6');
+        assert.equal(guandu.mapTheme, 'loess_pass');
+        assert.equal(yiling.mapTheme, 'mountain_valley');
+        assert.equal(guandu.victoryRule, 'slay_boss_or_siege');
+        assert.equal(yiling.victoryRule, 'slay_boss_or_siege');
+        assert.equal(guandu.waves.length, 4);
+        assert.equal(yiling.waves.length, 4);
+        assert.deepEqual([...mod.EXTENDED_STORY_CAMPAIGN_IDS], ['guandu', 'yiling']);
+        assert.deepEqual([...mod.ALL_STORY_CAMPAIGN_IDS], [
+          'hulao',
+          'bowang',
+          'changban',
+          'chibi',
+          'guandu',
+          'yiling'
+        ]);
+
+        // Verify both chapters feature all 3 specialist enemy kinds
+        for (const ch of [guandu, yiling]) {
+          const kinds = new Set(ch.waves.flatMap((w) => w.spawns.map((s) => s.kind)));
+          for (const specKind of ['banner_bearer', 'shield_guard', 'fire_sapper']) {
+            assert.ok(kinds.has(specKind), `22a: ${ch.id} must spawn specialist enemy ${specKind}`);
+          }
+        }
+
+        // Verify unlock chain: chibi -> guandu -> yiling
+        mod.saveStore.resetAll();
+        mod.saveStore.markTutorialDone();
+        assert.equal(mod.isCampaignUnlocked('guandu'), false, '22a: guandu locked on fresh save');
+        assert.equal(mod.isCampaignUnlocked('yiling'), false, '22a: yiling locked on fresh save');
+        mod.saveStore.recordCampaignVictory('hulao', 3, 90, 60, 5, 1);
+        mod.saveStore.recordCampaignVictory('bowang', 3, 100, 70, 6, 1);
+        mod.saveStore.recordCampaignVictory('changban', 3, 110, 80, 7, 1);
+        assert.equal(mod.isCampaignUnlocked('guandu'), false, '22a: guandu stays locked before chibi clear');
+        assert.equal(mod.isCampaignUnlocked('yiling'), false, '22a: yiling stays locked before guandu clear');
+        mod.saveStore.recordCampaignVictory('chibi', 2, 130, 95, 8, 2);
+        assert.equal(mod.isCampaignUnlocked('guandu'), true, '22a: chibi clear unlocks guandu');
+        assert.equal(mod.isCampaignUnlocked('yiling'), false, '22a: yiling stays locked until guandu clear');
+        mod.saveStore.recordCampaignVictory('guandu', 2, 140, 110, 10, 2);
+        assert.equal(mod.isCampaignUnlocked('yiling'), true, '22a: guandu clear unlocks yiling');
+
+        // Headless simulation of Chapters 5 & 6
+        const eng = new mod.GameEngine('guandu');
+        for (const ch of [guandu, yiling]) {
+          eng.startCampaign(ch, false);
+          assert.equal(eng.gameMode, 'defense');
+          assert.equal(eng.campaign.id, ch.id);
+          stepAndAssertHealthy(eng, `chapter:${ch.id}`, 30, 0.05);
+        }
+
+        // Helper for clean specialist enemy test instances
+        const makeTestEnemy = (uid, kind, row, x, y, overrides = {}) => ({
+          uid,
+          kind,
+          name: kind,
+          isBoss: false,
+          row,
+          x,
+          y,
+          hp: 600,
+          maxHp: 600,
+          atk: 25,
+          speed: 40,
+          rangePx: 38,
+          attackTimer: 0.9,
+          attackInterval: 1.0,
+          statuses: { fire: 0, water: 0, wind: 0, lightning: 0, armorBreak: 0, charm: 0 },
+          stunTimer: 0,
+          hitFlash: 0,
+          grainReward: 20,
+          ironReward: 8,
+          fortressDmg: 80,
+          blockedByUid: null,
+          bossSkillTimer: 0,
+          ...overrides
+        });
+
+        // 22b-1. Specialist Enemy: banner_bearer aura (+18% speed & +20% atk within 170px; disabled when stunned)
+        eng.startCampaign(guandu, false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.pendingSpawns = [];
+        eng.enemies = [];
+        eng.heroes = [];
+        eng.buildings = [];
+        eng.allies = [];
+        const lane2Pos = eng.cellCenter(2, 8);
+        const runner = makeTestEnemy(98001, 'infantry', 2, lane2Pos.x, lane2Pos.y, {
+          speed: 50,
+          atk: 30
+        });
+        eng.enemies.push(runner);
+        const xBeforeBase = runner.x;
+        eng.update(0.1);
+        const dxBase = xBeforeBase - runner.x;
+        assert.equal(Boolean(runner.bannerBuffed), false, '22b: infantry alone has no banner buff');
+        assert.ok(dxBase > 1, '22b: infantry advances cleanly without banner bearer');
+
+        runner.x = lane2Pos.x;
+        const bearer = makeTestEnemy(98002, 'banner_bearer', 2, lane2Pos.x + 90, lane2Pos.y, {
+          speed: 33
+        });
+        eng.enemies.push(bearer);
+        const xBeforeBuff = runner.x;
+        eng.update(0.1);
+        const dxBuffed = xBeforeBuff - runner.x;
+        assert.equal(runner.bannerBuffed, true, '22b: banner_bearer within 170px must apply bannerBuffed');
+        assert.ok(
+          dxBuffed > dxBase * 1.12,
+          `22b: banner_bearer aura must boost speed +18% (base=${dxBase.toFixed(2)}, buffed=${dxBuffed.toFixed(2)})`
+        );
+
+        // Verify +20% atk boost on barricade melee hit
+        eng.grain = 600;
+        eng.iron = 300;
+        eng.selection = { kind: 'building', id: 'barricade' };
+        assert.equal(eng.placeOnTile(2, 4), true);
+        eng.selection = null;
+        const barAtk = eng.buildings[0];
+        eng.enemies = [];
+        const hitterBase = makeTestEnemy(98003, 'infantry', 2, barAtk.x + 28, barAtk.y, {
+          atk: 50,
+          attackTimer: 0.01,
+          attackInterval: 5.0
+        });
+        eng.enemies.push(hitterBase);
+        const hp0 = barAtk.hp;
+        eng.update(0.05);
+        const meleeDmgBase = hp0 - barAtk.hp;
+        assert.ok(meleeDmgBase > 0, '22b: baseline melee hit dealt damage');
+
+        barAtk.hp = barAtk.maxHp;
+        eng.enemies = [];
+        const hitterBuffed = makeTestEnemy(98004, 'infantry', 2, barAtk.x + 28, barAtk.y, {
+          atk: 50,
+          attackTimer: 0.01,
+          attackInterval: 5.0
+        });
+        const atkBearer = makeTestEnemy(98005, 'banner_bearer', 2, barAtk.x + 110, barAtk.y, {
+          speed: 0
+        });
+        eng.enemies.push(hitterBuffed, atkBearer);
+        const hp1 = barAtk.hp;
+        eng.update(0.05);
+        const meleeDmgBuffed = hp1 - barAtk.hp;
+        assert.ok(
+          meleeDmgBuffed >= Math.round(meleeDmgBase * 1.15),
+          `22b: banner_bearer must boost atk +20% (base=${meleeDmgBase}, buffed=${meleeDmgBuffed})`
+        );
+
+        // Stunning banner_bearer disables aura
+        atkBearer.stunTimer = 2.0;
+        eng.update(0.05);
+        assert.equal(Boolean(hitterBuffed.bannerBuffed), false, '22b: stunned banner_bearer must not grant aura');
+
+        // 22b-2. Specialist Enemy: shield_guard (-55% physical arrow resist vs armorBreak / elemental bypass)
+        eng.enemies = [];
+        eng.buildings = [];
+        eng.projectiles = [];
+        // Ensure target cells are plain terrain so terrain multipliers are 1.0x
+        const sgCell = eng.cellCenter(0, 7);
+        eng.tiles[0][7].terrain = 'plain';
+        eng.tiles[1][7].terrain = 'plain';
+        eng.tiles[2][7].terrain = 'plain';
+        const sgPhys = makeTestEnemy(98010, 'shield_guard', 0, sgCell.x, eng.cellCenter(0, 7).y, {
+          hp: 1000,
+          maxHp: 1000,
+          speed: 0
+        });
+        const sgBreak = makeTestEnemy(98011, 'shield_guard', 1, sgCell.x, eng.cellCenter(1, 7).y, {
+          hp: 1000,
+          maxHp: 1000,
+          speed: 0,
+          statuses: { fire: 0, water: 0, wind: 0, lightning: 0, armorBreak: 5.0, charm: 0 }
+        });
+        const sgElem = makeTestEnemy(98012, 'shield_guard', 2, sgCell.x, eng.cellCenter(2, 7).y, {
+          hp: 1000,
+          maxHp: 1000,
+          speed: 0
+        });
+        eng.enemies.push(sgPhys, sgBreak, sgElem);
+        eng.spawnProjectile({
+          uid: 98101,
+          fromEnemy: false,
+          kind: 'arrow',
+          row: 0,
+          x: sgPhys.x - 10,
+          y: sgPhys.y,
+          vx: 500,
+          vy: 0,
+          dmg: 100,
+          splashRadius: 0,
+          pierce: 1,
+          siegeMult: 1,
+          life: 0.5,
+          color: '#ffd166'
+        });
+        eng.spawnProjectile({
+          uid: 98102,
+          fromEnemy: false,
+          kind: 'arrow',
+          row: 1,
+          x: sgBreak.x - 10,
+          y: sgBreak.y,
+          vx: 500,
+          vy: 0,
+          dmg: 100,
+          splashRadius: 0,
+          pierce: 1,
+          siegeMult: 1,
+          life: 0.5,
+          color: '#ffd166'
+        });
+        eng.spawnProjectile({
+          uid: 98103,
+          fromEnemy: false,
+          kind: 'fire_arrow',
+          row: 2,
+          x: sgElem.x - 10,
+          y: sgElem.y,
+          vx: 500,
+          vy: 0,
+          dmg: 100,
+          splashRadius: 0,
+          pierce: 1,
+          applyStatus: 'fire',
+          siegeMult: 1,
+          life: 0.5,
+          color: '#ff6d3b'
+        });
+        eng.update(0.05);
+        const dmgPhys = 1000 - sgPhys.hp;
+        const dmgBreak = 1000 - sgBreak.hp;
+        const dmgElem = 1000 - sgElem.hp;
+        assert.ok(
+          dmgPhys > 0 && dmgPhys <= 50,
+          `22b: shield_guard must resist physical arrows by 55% (got dmg=${dmgPhys})`
+        );
+        assert.ok(
+          dmgBreak >= 120 && dmgBreak > dmgPhys * 2,
+          `22b: armorBreak must bypass shield_guard resist (got dmg=${dmgBreak} vs phys=${dmgPhys})`
+        );
+        assert.ok(
+          dmgElem >= 95 && dmgElem > dmgPhys * 1.8,
+          `22b: elemental hit must bypass shield_guard resist (got dmg=${dmgElem} vs phys=${dmgPhys})`
+        );
+
+        // 22b-3. Specialist Enemy: fire_sapper detonation (+ oil ignition) vs water/stun defuse (+25 grain)
+        eng.enemies = [];
+        eng.buildings = [];
+        eng.projectiles = [];
+        eng.tiles[2][5].terrain = 'plain';
+        eng.tiles[2][6].terrain = 'grass_oil';
+        eng.tiles[2][6].burningTimer = 0;
+        eng.grain = 600;
+        eng.iron = 300;
+        eng.selection = { kind: 'building', id: 'barricade' };
+        assert.equal(eng.placeOnTile(2, 5), true);
+        eng.selection = null;
+        const sapTarget = eng.buildings[0];
+        const sapHp0 = sapTarget.hp;
+        const sapperBoom = makeTestEnemy(98020, 'fire_sapper', 2, sapTarget.x + 26, sapTarget.y, {
+          hp: 145,
+          maxHp: 145,
+          atk: 20,
+          attackTimer: 0.01
+        });
+        eng.enemies.push(sapperBoom);
+        eng.update(0.05);
+        assert.ok(
+          sapHp0 - sapTarget.hp >= 95,
+          `22b: fire_sapper detonation must deal heavy AoE damage to barricade (lost=${sapHp0 - sapTarget.hp})`
+        );
+        assert.ok(
+          eng.tiles[2][6].burningTimer > 0,
+          '22b: fire_sapper detonation must ignite adjacent grass_oil tile'
+        );
+
+        // Water defuse awards +25 grain & prevents detonation on death
+        sapTarget.hp = sapTarget.maxHp;
+        eng.enemies = [];
+        const sapperWater = makeTestEnemy(98021, 'fire_sapper', 2, sapTarget.x + 40, sapTarget.y, {
+          hp: 100,
+          maxHp: 100,
+          statuses: { fire: 0, water: 3.0, wind: 0, lightning: 0, armorBreak: 0, charm: 0 }
+        });
+        eng.enemies.push(sapperWater);
+        const grainBeforeWaterDefuse = eng.grain;
+        eng.update(0.05);
+        assert.ok(
+          eng.grain >= grainBeforeWaterDefuse + 25,
+          '22b: water-doused fire_sapper must defuse and award +25 grain'
+        );
+        const barHpBeforeDefusedDeath = sapTarget.hp;
+        sapperWater.hp = 1;
+        eng.spawnProjectile({
+          uid: 98109,
+          fromEnemy: false,
+          kind: 'arrow',
+          row: 2,
+          x: sapperWater.x - 8,
+          y: sapperWater.y,
+          vx: 450,
+          vy: 0,
+          dmg: 30,
+          splashRadius: 0,
+          pierce: 1,
+          siegeMult: 1,
+          life: 0.4,
+          color: '#ffd166'
+        });
+        eng.update(0.05);
+        assert.equal(
+          sapTarget.hp,
+          barHpBeforeDefusedDeath,
+          '22b: defused fire_sapper must NOT detonate upon death next to barricade'
+        );
+
+        // Stun defuse awards +25 grain
+        eng.enemies = [];
+        const sapperStun = makeTestEnemy(98022, 'fire_sapper', 1, 740, eng.cellCenter(1, 8).y, {
+          hp: 145,
+          maxHp: 145,
+          stunTimer: 1.5
+        });
+        eng.enemies.push(sapperStun);
+        const grainBeforeStunDefuse = eng.grain;
+        eng.update(0.05);
+        assert.ok(
+          eng.grain >= grainBeforeStunDefuse + 25,
+          '22b: stunned fire_sapper must defuse and award +25 grain'
+        );
+
+        // 22c. ALL 6 Viral Endgame Challenges
+        assert.equal(mod.ENDGAME_CHALLENGES.length, 6, '22c: expected exactly 6 viral endgame challenges');
+        const expectedEgIds = [
+          'bowang_100grain',
+          'hulao_lubu_clutch',
+          'changban_zhaoyun_solo',
+          'chibi_east_wind',
+          'guandu_supply_raid',
+          'xicheng_empty_fort_clutch'
+        ];
+        for (const egId of expectedEgIds) {
+          const eg = mod.ENDGAME_CHALLENGES.find((x) => x.id === egId);
+          assert.ok(eg, `22c: missing endgame challenge ${egId}`);
+          eng.startEndgameChallenge(eg.id, false);
+          assert.equal(eng.activeEndgameChallengeId, eg.id);
+          assert.ok(eng.heroes.length >= 2, `22c (${eg.id}): >=2 pre-deployed heroes`);
+          assert.ok(eng.enemies.length >= 5, `22c (${eg.id}): >=5 pressure enemies`);
+          assert.ok(eng.ownHp < eng.ownMaxHp * 0.5, `22c (${eg.id}): low-HP clutch tension`);
+          assert.ok(eng.comboEnergy >= 90, `22c (${eg.id}): combo energy >=90%`);
+          stepAndAssertHealthy(eng, `endgame:${eg.id}`, 20, 0.05);
+        }
+
+        mod.saveStore.resetAll();
+        return 'Chapters 5-6 (chibi->guandu->yiling + headless sim), 3 specialist enemies (banner/shield/sapper) & 6/6 viral endgame challenges verified';
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // Suite 23: v4.0.0 6 Mechanical Stratagems, 1x Free Reroll, 3s Build Undo & Non-IAP Daily Supply
+    // ------------------------------------------------------------------
+    await runCheck(
+      '23. v4.0.0 6 Mechanical Stratagems, 1x Free Reroll, 3s Build Undo & Non-IAP Daily Supply',
+      async () => {
+        mod.saveStore.resetAll();
+        mod.saveStore.markTutorialDone();
+        assert.equal(mod.STRATAGEM_POOL.length, 18, '23a: STRATAGEM_POOL must contain 18 stratagems');
+        const newStratIds = [
+          'arrow_wind_infuse',
+          'barricade_thorns_blast',
+          'hero_swap_shockwave',
+          'ambush_vanguard',
+          'boss_hunter_bounty',
+          'elemental_chain_amp'
+        ];
+        for (const sid of newStratIds) {
+          assert.ok(
+            mod.STRATAGEM_POOL.some((s) => s.id === sid),
+            `23a: missing v4.0.0 stratagem ${sid}`
+          );
+        }
+
+        const eng = new mod.GameEngine('bowang');
+        const makeDummyEnemy = (uid, row, x, y, overrides = {}) => ({
+          uid,
+          kind: 'infantry',
+          name: '敌卒',
+          isBoss: false,
+          row,
+          x,
+          y,
+          hp: 1200,
+          maxHp: 1200,
+          atk: 24,
+          speed: 0,
+          rangePx: 40,
+          attackTimer: 1.0,
+          attackInterval: 1.2,
+          statuses: { fire: 0, water: 0, wind: 0, lightning: 0, armorBreak: 0, charm: 0 },
+          stunTimer: 0,
+          hitFlash: 0,
+          grainReward: 15,
+          ironReward: 5,
+          fortressDmg: 40,
+          blockedByUid: null,
+          bossSkillTimer: 0,
+          ...overrides
+        });
+
+        // 23a-1. arrow_wind_infuse: Arrow Tower applies 'wind' on every 2nd shot
+        eng.startCampaign('bowang', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.pendingSpawns = [];
+        eng.enemies = [];
+        eng.grain = 800;
+        eng.iron = 400;
+        eng.pickedStratagems.add('arrow_wind_infuse');
+        eng.tiles[2][2].terrain = 'plain';
+        eng.selection = { kind: 'building', id: 'arrow_tower' };
+        assert.equal(eng.placeOnTile(2, 2), true);
+        eng.selection = null;
+        const tower = eng.buildings[0];
+        const targetPos = eng.cellCenter(2, 5);
+        const windDummy = makeDummyEnemy(98201, 2, targetPos.x, targetPos.y);
+        eng.enemies.push(windDummy);
+        // Fire shot 1
+        eng.projectiles = [];
+        tower.actionTimer = 0.01;
+        eng.update(0.05);
+        assert.equal(eng.projectiles.length, 1, '23a-1: arrow tower shot 1 spawned');
+        assert.equal(eng.projectiles[0].applyStatus, undefined, '23a-1: shot 1 must not be wind-infused');
+        // Fire shot 2
+        eng.projectiles = [];
+        tower.actionTimer = 0.01;
+        eng.update(0.05);
+        assert.equal(eng.projectiles.length, 1, '23a-1: arrow tower shot 2 spawned');
+        assert.equal(eng.projectiles[0].applyStatus, 'wind', '23a-1: shot 2 must apply wind status');
+
+        // 23a-2. barricade_thorns_blast: AoE shockwave + stun under attack and on break
+        eng.buildings = [];
+        eng.enemies = [];
+        eng.projectiles = [];
+        eng.pickedStratagems.add('barricade_thorns_blast');
+        eng.tiles[2][4].terrain = 'plain';
+        eng.selection = { kind: 'building', id: 'barricade' };
+        assert.equal(eng.placeOnTile(2, 4), true);
+        eng.selection = null;
+        const thornsBar = eng.buildings[0];
+        const attacker = makeDummyEnemy(98202, 2, thornsBar.x + 28, thornsBar.y, {
+          hp: 800,
+          maxHp: 800,
+          atk: 25,
+          attackTimer: 0.01
+        });
+        eng.enemies.push(attacker);
+        eng.update(0.05);
+        assert.ok(attacker.stunTimer >= 1.0, '23a-2: barricade_thorns_blast must stun attacker under attack');
+        assert.ok(attacker.hp < 760, '23a-2: barricade_thorns_blast must deal shockwave damage');
+        // Test on-break blast
+        const bystander = makeDummyEnemy(98203, 2, thornsBar.x + 70, thornsBar.y, { hp: 800, maxHp: 800 });
+        eng.enemies.push(bystander);
+        thornsBar.hp = 0;
+        eng.update(0.05);
+        assert.ok(bystander.stunTimer >= 1.0, '23a-2: barricade break must emit shockwave + stun');
+        assert.ok(bystander.hp < 800, '23a-2: barricade break shockwave must damage nearby enemies');
+
+        // 23a-3. hero_swap_shockwave: -65% reposition CD (1.75s) + AoE knockback & armorBreak
+        eng.enemies = [];
+        eng.heroes = [];
+        eng.buildings = [];
+        eng.pickedStratagems.add('hero_swap_shockwave');
+        eng.tiles[2][3].terrain = 'plain';
+        eng.tiles[2][5].terrain = 'plain';
+        eng.selection = { kind: 'hero', id: 'zhangfei' };
+        assert.equal(eng.placeOnTile(2, 3), true);
+        eng.selection = null;
+        const zf = eng.heroes[0];
+        const dstPos = eng.cellCenter(2, 5);
+        const swapVictim = makeDummyEnemy(98204, 2, dstPos.x + 40, dstPos.y, { hp: 900, maxHp: 900 });
+        eng.enemies.push(swapVictim);
+        const victimX0 = swapVictim.x;
+        assert.equal(eng.startRepositionHero(zf.uid), true);
+        assert.equal(eng.executeReposition(2, 5), true);
+        assert.ok(
+          eng.heroMoveCooldowns[zf.uid] <= 1.8 && eng.heroMoveCooldowns[zf.uid] >= 1.7,
+          `23a-3: reposition CD must drop by 65% to ~1.75s (got ${eng.heroMoveCooldowns[zf.uid]})`
+        );
+        assert.ok(swapVictim.x > victimX0, '23a-3: landing shockwave must knock back nearby enemy');
+        assert.ok(swapVictim.statuses.armorBreak >= 4.5, '23a-3: landing shockwave must apply armorBreak');
+        assert.ok(swapVictim.hp < 900, '23a-3: landing shockwave must damage nearby enemy');
+
+        // 23a-4. ambush_vanguard: wave start spawns 2 elite vanguard allies on enemy lanes
+        eng.allies = [];
+        eng.awaitingStratagem = true;
+        eng.pickStratagem('ambush_vanguard');
+        assert.ok(
+          eng.allies.length >= 2 && eng.allies.filter((a) => a.kind === 'elite').length >= 2,
+          `23a-4: ambush_vanguard must spawn 2 elite vanguard allies on wave start (got ${eng.allies.length})`
+        );
+
+        // 23a-5. boss_hunter_bounty: +25% Boss dmg & doubled Boss interrupt rewards
+        eng.startCampaign('bowang', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.pendingSpawns = [];
+        eng.enemies = [];
+        eng.heroes = [];
+        eng.buildings = [];
+        eng.tiles[2][7].terrain = 'plain';
+        const bPos = eng.cellCenter(2, 7);
+        const bossNoBounty = makeDummyEnemy(98210, 2, bPos.x, bPos.y, {
+          kind: 'boss_huaxiong',
+          name: '猛将华雄',
+          isBoss: true,
+          hp: 2000,
+          maxHp: 2000,
+          bossSkillTimer: 99
+        });
+        eng.enemies.push(bossNoBounty);
+        eng.spawnProjectile({
+          uid: 98211,
+          fromEnemy: false,
+          kind: 'arrow',
+          row: 2,
+          x: bPos.x - 10,
+          y: bPos.y,
+          vx: 500,
+          vy: 0,
+          dmg: 100,
+          splashRadius: 0,
+          pierce: 1,
+          siegeMult: 1,
+          life: 0.4,
+          color: '#ffd166'
+        });
+        eng.update(0.05);
+        const bossDmgBase = 2000 - bossNoBounty.hp;
+
+        eng.pickedStratagems.add('boss_hunter_bounty');
+        bossNoBounty.hp = 2000;
+        eng.spawnProjectile({
+          uid: 98212,
+          fromEnemy: false,
+          kind: 'arrow',
+          row: 2,
+          x: bPos.x - 10,
+          y: bPos.y,
+          vx: 500,
+          vy: 0,
+          dmg: 100,
+          splashRadius: 0,
+          pierce: 1,
+          siegeMult: 1,
+          life: 0.4,
+          color: '#ffd166'
+        });
+        eng.update(0.05);
+        const bossDmgBounty = 2000 - bossNoBounty.hp;
+        assert.ok(
+          bossDmgBounty >= Math.round(bossDmgBase * 1.22),
+          `23a-5: boss_hunter_bounty must boost Boss dmg +25% (base=${bossDmgBase}, bounty=${bossDmgBounty})`
+        );
+
+        // Verify doubled interrupt rewards (+80 grain & +36% combo energy)
+        bossNoBounty.bossSkillTimer = 0.01;
+        eng.update(0.05);
+        assert.ok((bossNoBounty.bossChargeTimer ?? 0) > 1.5, '23a-5: Boss entered charge telegraph');
+        eng.comboEnergy = 10;
+        const grainPreInt = eng.grain;
+        eng.commanderCooldowns.artillery = 0;
+        eng.armCommanderSkill('artillery');
+        eng.castCommanderSkillAt(bossNoBounty.x, bossNoBounty.y);
+        assert.equal(bossNoBounty.bossChargeTimer, 0, '23a-5: Boss interrupted');
+        assert.ok(
+          eng.grain >= grainPreInt + 80,
+          `23a-5: boss_hunter_bounty must double interrupt grain (+80, got +${eng.grain - grainPreInt})`
+        );
+        assert.ok(
+          eng.comboEnergy >= 10 + 36,
+          `23a-5: boss_hunter_bounty must double interrupt combo energy (+36%, got ${eng.comboEnergy})`
+        );
+
+        // 23a-6. elemental_chain_amp: bonus AoE splash + extra +6% combo energy on reaction
+        const runReactionTrial = (withAmp) => {
+          const e2 = new mod.GameEngine('bowang');
+          e2.startCampaign('bowang', false);
+          e2.systemPaused = false;
+          e2.paused = false;
+          e2.pendingSpawns = [];
+          e2.enemies = [];
+          e2.heroes = [];
+          e2.buildings = [];
+          if (withAmp) e2.pickedStratagems.add('elemental_chain_amp');
+          e2.comboEnergy = 10;
+          e2.tiles[2][7].terrain = 'plain';
+          const p0 = e2.cellCenter(2, 7);
+          const primary = makeDummyEnemy(98220, 2, p0.x, p0.y, {
+            hp: 1500,
+            maxHp: 1500,
+            statuses: { fire: 0, water: 0, wind: 5.0, lightning: 0, armorBreak: 0, charm: 0 }
+          });
+          const nearby = makeDummyEnemy(98221, 2, p0.x + 85, p0.y, { hp: 1500, maxHp: 1500 });
+          e2.enemies.push(primary, nearby);
+          e2.spawnProjectile({
+            uid: 98222,
+            fromEnemy: false,
+            kind: 'fire_arrow',
+            row: 2,
+            x: primary.x - 10,
+            y: primary.y,
+            vx: 500,
+            vy: 0,
+            dmg: 40,
+            splashRadius: 0,
+            pierce: 1,
+            applyStatus: 'fire',
+            siegeMult: 1,
+            life: 0.4,
+            color: '#ff6d3b'
+          });
+          e2.update(0.05);
+          return { comboEnergy: e2.comboEnergy, nearbyLostHp: 1500 - nearby.hp };
+        };
+        const reactBase = runReactionTrial(false);
+        const reactAmp = runReactionTrial(true);
+        assert.ok(
+          reactAmp.comboEnergy >= reactBase.comboEnergy + 5.5,
+          `23a-6: elemental_chain_amp must grant extra +6% combo energy (base=${reactBase.comboEnergy}, amp=${reactAmp.comboEnergy})`
+        );
+        assert.ok(
+          reactAmp.nearbyLostHp > reactBase.nearbyLostHp + 40,
+          `23a-6: elemental_chain_amp must trigger bonus AoE splash (base=${reactBase.nearbyLostHp}, amp=${reactAmp.nearbyLostHp})`
+        );
+
+        // 23b. 1x Free Stratagem Reroll (natural wave clear -> canReroll -> reroll -> 2nd blocked)
+        eng.startCampaign('bowang', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.deploymentHoldActive = false;
+        eng.pendingSpawns = [];
+        eng.enemies = [];
+        for (let step = 0; step < 15; step++) eng.update(0.1);
+        assert.equal(eng.awaitingStratagem, true, '23b: clearing wave 0 opens stratagem picker');
+        assert.equal(eng.canRerollStratagems(), true, '23b: 1 free reroll available');
+        assert.equal(mod.buildBattleHudSnapshot(eng).canRerollStratagems, true);
+        const firstChoiceIds = eng.stratagemChoices.map((s) => s.id);
+        assert.equal(firstChoiceIds.length, 3);
+        assert.equal(eng.rerollStratagems(), true, '23b: first reroll succeeds');
+        const secondChoiceIds = eng.stratagemChoices.map((s) => s.id);
+        assert.equal(secondChoiceIds.length, 3);
+        assert.ok(
+          secondChoiceIds.every((id) => !firstChoiceIds.includes(id)),
+          '23b: rerolled choices must be 3 fresh stratagems'
+        );
+        assert.equal(eng.canRerollStratagems(), false, '23b: canRerollStratagems becomes false after 1st use');
+        assert.equal(mod.buildBattleHudSnapshot(eng).canRerollStratagems, false);
+        assert.equal(eng.rerollStratagems(), false, '23b: second reroll attempt must be blocked');
+
+        // 23c. 3-Second Free Build Undo (100% refund + tile freed + expiry after >3s)
+        eng.startCampaign('hulao', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.pendingSpawns = [];
+        eng.enemies = [];
+        eng.grain = 500;
+        eng.iron = 200;
+        eng.tiles[2][3].terrain = 'plain';
+        eng.tiles[2][4].terrain = 'plain';
+        eng.selection = { kind: 'building', id: 'arrow_tower' };
+        assert.equal(eng.placeOnTile(2, 3), true);
+        eng.selection = null;
+        const atDef = mod.BUILDING_DEFS.arrow_tower;
+        assert.equal(eng.grain, 500 - atDef.grainCost);
+        assert.equal(eng.iron, 200 - atDef.ironCost);
+        const undoInfo = eng.getUndoBuildInfo();
+        assert.ok(undoInfo && undoInfo.kind === 'building' && undoInfo.remainingSec > 2.9, '23c: undo window active');
+        assert.ok(mod.buildBattleHudSnapshot(eng).undoBuildInfo !== null, '23c: viewModel exposes undoBuildInfo');
+        assert.equal(eng.tiles[2][3].occupantKind, 'building');
+        assert.equal(eng.undoLastBuild(), true, '23c: undoLastBuild succeeds within 3s');
+        assert.equal(eng.grain, 500, '23c: 100% grain refunded');
+        assert.equal(eng.iron, 200, '23c: 100% iron refunded');
+        assert.equal(eng.tiles[2][3].occupantKind, 'none', '23c: tile occupant freed');
+        assert.equal(eng.tiles[2][3].occupantId, null);
+        assert.equal(eng.buildings.length, 0, '23c: building removed cleanly');
+        assert.equal(eng.getUndoBuildInfo(), null, '23c: undo cleared after use');
+
+        // Hero undo + expiry after >3.0s (keep a pending spawn far out so wave stays active past 3.0s)
+        eng.pendingSpawns = [{ triggerTime: 99, row: 2, kind: 'infantry' }];
+        eng.selection = { kind: 'hero', id: 'guanyu' };
+        assert.equal(eng.placeOnTile(2, 4), true);
+        eng.selection = null;
+        assert.equal(eng.getUndoBuildInfo()?.kind, 'hero');
+        for (let step = 0; step < 32; step++) eng.update(0.1);
+        assert.equal(eng.getUndoBuildInfo(), null, '23c: undo window must expire after >3.0s');
+        assert.equal(eng.undoLastBuild(), false, '23c: undoLastBuild blocked after expiry');
+
+        // 23d. Non-IAP Daily Supply (once per day, normal vs IAA 2x doubled, zero IAP)
+        mod.saveStore.resetAll();
+        assert.equal(mod.WX_PRIVACY_COMPLIANCE_MANIFEST.usesVirtualPaymentOrIAP, false, '23d: zero IAP invariant');
+        assert.equal(mod.canClaimDailySupply('2026-12-20'), true);
+        const coinsDay0 = mod.saveStore.data.treasury.coins;
+        const ironDay0 = mod.saveStore.data.treasury.refinedIron;
+        const claim1 = mod.claimDailySupply(false, '2026-12-20');
+        assert.equal(claim1.claimed, true);
+        assert.equal(claim1.doubled, false);
+        assert.ok(claim1.coinsGranted > 0 && claim1.refinedIronGranted > 0);
+        assert.equal(mod.saveStore.data.treasury.coins, coinsDay0 + claim1.coinsGranted);
+        assert.equal(mod.saveStore.data.treasury.refinedIron, ironDay0 + claim1.refinedIronGranted);
+        assert.equal(mod.canClaimDailySupply('2026-12-20'), false, '23d: already claimed today');
+        const claimDup = mod.claimDailySupply(true, '2026-12-20');
+        assert.equal(claimDup.claimed, false, '23d: second claim same day must be rejected');
+        assert.equal(claimDup.coinsGranted, 0);
+
+        // Next calendar day allows IAA 2x doubled claim
+        assert.equal(mod.canClaimDailySupply('2026-12-21'), true);
+        const claim2 = mod.claimDailySupply(true, '2026-12-21');
+        assert.equal(claim2.claimed, true);
+        assert.equal(claim2.doubled, true);
+        assert.equal(claim2.coinsGranted, claim1.coinsGranted * 2);
+        assert.equal(claim2.refinedIronGranted, claim1.refinedIronGranted * 2);
+        assert.equal(mod.canClaimDailySupply('2026-12-21'), false);
+
+        mod.saveStore.resetAll();
+        return '6/6 mechanical stratagems + 1x free reroll + 3s free build undo (refund/free/expiry) + non-IAP daily supply verified';
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // Suite 24: v4.0.0 Full Bilingual Localization, Audio Compressor/SFX/Voices & Runtime P2P Config
+    // ------------------------------------------------------------------
+    await runCheck(
+      '24. v4.0.0 Bilingual Data Localization, Audio Compressor + Multi-Line Voices & Runtime P2P Config',
+      async () => {
+        const HAS_CJK = /[\u4e00-\u9fff]/;
+        const assertCleanEn = (val, label) => {
+          assert.ok(typeof val === 'string' && val.trim().length > 0, `24a: empty en-US ${label}`);
+          assert.ok(!HAS_CJK.test(val), `24a: CJK leaked in en-US ${label}: "${val}"`);
+        };
+        const assertIntactZh = (val, label) => {
+          assert.ok(typeof val === 'string' && val.trim().length > 0, `24a: empty zh-CN ${label}`);
+          assert.ok(HAS_CJK.test(val), `24a: missing Chinese text in zh-CN ${label}: "${val}"`);
+        };
+
+        // 24a. Full dataLocale.ts coverage across 12 heroes, 6 buildings, 9 campaigns, 12 gears, 18 stratagems, 8 combos, 6 endgames
+        const heroIds = Object.keys(mod.HERO_DEFS);
+        assert.equal(heroIds.length, 12, '24a: expected 12 heroes');
+        for (const id of heroIds) {
+          const en = mod.getHeroText(id, 'en-US');
+          const zh = mod.getHeroText(id, 'zh-CN');
+          for (const k of ['name', 'title', 'guardDesc', 'assaultDesc', 'skillName', 'skillDesc']) {
+            assertCleanEn(en[k], `hero.${id}.${k}`);
+            assertIntactZh(zh[k], `hero.${id}.${k}`);
+          }
+          assert.equal(zh.name, mod.HERO_DEFS[id].name);
+        }
+
+        const buildingIds = Object.keys(mod.BUILDING_DEFS);
+        assert.equal(buildingIds.length, 6, '24a: expected 6 buildings');
+        for (const id of buildingIds) {
+          const en = mod.getBuildingText(id, 'en-US');
+          const zh = mod.getBuildingText(id, 'zh-CN');
+          for (const k of ['name', 'roleTag', 'desc']) {
+            assertCleanEn(en[k], `building.${id}.${k}`);
+            assertIntactZh(zh[k], `building.${id}.${k}`);
+          }
+          assert.equal(en.tierNames.length, 4);
+          assert.equal(zh.tierNames.length, 4);
+          for (let ti = 0; ti < 4; ti++) {
+            assertCleanEn(en.tierNames[ti], `building.${id}.tierNames[${ti}]`);
+            assertIntactZh(zh.tierNames[ti], `building.${id}.tierNames[${ti}]`);
+          }
+        }
+
+        const campaignIds = [
+          'hulao',
+          'bowang',
+          'changban',
+          'chibi',
+          'guandu',
+          'yiling',
+          'sandbox',
+          'endless',
+          'trial'
+        ];
+        assert.equal(campaignIds.length, 9);
+        for (const id of campaignIds) {
+          const en = mod.getCampaignText(id, 'en-US');
+          const zh = mod.getCampaignText(id, 'zh-CN');
+          for (const k of [
+            'name',
+            'subtitle',
+            'difficulty',
+            'strategyName',
+            'strategyDesc',
+            'counterTip',
+            'victoryRuleLabel',
+            'threeStarHint'
+          ]) {
+            assertCleanEn(en[k], `campaign.${id}.${k}`);
+            assertIntactZh(zh[k], `campaign.${id}.${k}`);
+          }
+        }
+
+        const gearIds = Object.keys(mod.GEAR_DEFS);
+        assert.equal(gearIds.length, 12, '24a: expected 12 gears');
+        for (const id of gearIds) {
+          const en = mod.getGearText(id, 'en-US');
+          const zh = mod.getGearText(id, 'zh-CN');
+          assertCleanEn(en.name, `gear.${id}.name`);
+          assertCleanEn(en.desc, `gear.${id}.desc`);
+          if (en.specialDesc) assertCleanEn(en.specialDesc, `gear.${id}.specialDesc`);
+          assertIntactZh(zh.name, `gear.${id}.name`);
+          assertIntactZh(zh.desc, `gear.${id}.desc`);
+        }
+
+        assert.equal(mod.STRATAGEM_POOL.length, 18, '24a: expected 18 stratagems');
+        for (const s of mod.STRATAGEM_POOL) {
+          const en = mod.getStratagemText(s.id, 'en-US');
+          const zh = mod.getStratagemText(s.id, 'zh-CN');
+          for (const k of ['name', 'tag', 'desc']) {
+            assertCleanEn(en[k], `stratagem.${s.id}.${k}`);
+            assertIntactZh(zh[k], `stratagem.${s.id}.${k}`);
+          }
+        }
+
+        assert.equal(mod.COMBO_DEFS.length, 8, '24a: expected 8 combos');
+        for (const c of mod.COMBO_DEFS) {
+          const en = mod.getComboText(c.id, 'en-US');
+          const zh = mod.getComboText(c.id, 'zh-CN');
+          for (const k of ['name', 'ultName', 'minorDesc', 'passiveDesc', 'ultDesc']) {
+            assertCleanEn(en[k], `combo.${c.id}.${k}`);
+            assertIntactZh(zh[k], `combo.${c.id}.${k}`);
+          }
+        }
+
+        assert.equal(mod.ENDGAME_CHALLENGES.length, 6, '24a: expected 6 endgames');
+        for (const eg of mod.ENDGAME_CHALLENGES) {
+          const en = mod.getEndgameText(eg.id, 'en-US');
+          const zh = mod.getEndgameText(eg.id, 'zh-CN');
+          for (const k of ['title', 'shortTitle', 'hookLine']) {
+            assertCleanEn(en[k], `endgame.${eg.id}.${k}`);
+            assertIntactZh(zh[k], `endgame.${eg.id}.${k}`);
+          }
+        }
+
+        // Verify localizeRuntimeText O(1) passthrough in zh-CN & rich English translation in en-US
+        const runtimeSamples = [
+          { src: '烈焰燎原', expectSub: 'Wildfire' },
+          { src: '感电连锁', expectSub: 'Electro-Chain' },
+          { src: '滚烫蒸汽', expectSub: 'Scalding Steam' },
+          { src: '雷暴聚怪', expectSub: 'Storm Vortex' },
+          { src: '破招打断', expectSub: 'Counter-Interrupt' },
+          { src: '五连斩', expectSub: '5-Kill Spree' },
+          { src: '十连无双', expectSub: '10-Kill Rampage' },
+          { src: '+40粮 +20铁 +50铜钱', expectSub: '40G' }
+        ];
+        mod.setLocale('zh-CN');
+        for (const item of runtimeSamples) {
+          assert.strictEqual(
+            mod.localizeRuntimeText(item.src),
+            item.src,
+            `24a: zh-CN localizeRuntimeText must be strict O(1) passthrough for "${item.src}"`
+          );
+        }
+        mod.setLocale('en-US');
+        for (const item of runtimeSamples) {
+          const tr = mod.localizeRuntimeText(item.src);
+          assertCleanEn(tr, `runtime("${item.src}")`);
+          assert.ok(
+            tr.includes(item.expectSub),
+            `24a: expected "${item.src}" -> "${tr}" to contain "${item.expectSub}"`
+          );
+        }
+        mod.setLocale('zh-CN');
+
+        // 24b. Audio Master DynamicsCompressorNode + playBossInterrupt / playUndoRefund + HERO_VOICES.altLines
+        const prevAudioCtx = globalThis.window.AudioContext;
+        const connections = [];
+        let compressorsCreated = 0;
+        let oscillatorsStarted = 0;
+        let buffersStarted = 0;
+        const makeParam = (init = 0) => ({
+          value: init,
+          setValueAtTime: () => {},
+          linearRampToValueAtTime: () => {},
+          exponentialRampToValueAtTime: () => {},
+          setTargetAtTime: () => {},
+          cancelScheduledValues: () => {}
+        });
+        const makeNode = (kind) => ({
+          _kind: kind,
+          gain: makeParam(1),
+          threshold: makeParam(-10),
+          knee: makeParam(12),
+          ratio: makeParam(4),
+          attack: makeParam(0.003),
+          release: makeParam(0.12),
+          frequency: makeParam(440),
+          Q: makeParam(1),
+          type: 'sine',
+          buffer: null,
+          connect(dest) {
+            connections.push([kind, dest?._kind ?? 'unknown']);
+            return dest;
+          },
+          disconnect() {},
+          start() {
+            if (kind === 'osc') oscillatorsStarted++;
+            if (kind === 'bufsrc') buffersStarted++;
+          },
+          stop() {}
+        });
+
+        class MockWebAudioContext {
+          constructor() {
+            this.state = 'running';
+            this.currentTime = 1.0;
+            this.sampleRate = 44100;
+            this.destination = { _kind: 'destination' };
+          }
+          resume() {
+            return Promise.resolve();
+          }
+          createGain() {
+            return makeNode('gain');
+          }
+          createDynamicsCompressor() {
+            compressorsCreated++;
+            return makeNode(compressorsCreated === 1 ? 'masterCompressor' : 'bgmCompressor');
+          }
+          createBiquadFilter() {
+            return makeNode('biquad');
+          }
+          createOscillator() {
+            return makeNode('osc');
+          }
+          createBufferSource() {
+            return makeNode('bufsrc');
+          }
+          createBuffer(_ch, len) {
+            return { getChannelData: () => new Float32Array(len) };
+          }
+        }
+
+        try {
+          globalThis.window.AudioContext = MockWebAudioContext;
+          mod.sound.unlock();
+          assert.equal(mod.sound.hasMasterCompressor(), true, '24b: master DynamicsCompressorNode must be active');
+          assert.ok(compressorsCreated >= 1, '24b: createDynamicsCompressor called');
+          assert.ok(
+            connections.some(([a, b]) => a === 'gain' && b === 'masterCompressor') &&
+              connections.some(([a, b]) => a === 'masterCompressor' && b === 'destination'),
+            '24b: masterGain must route through masterCompressor -> destination'
+          );
+
+          mod.sound.applyAudioSettings({ sfxMuted: false, volume: 0.8, sfxVolume: 0.9 }, false);
+          const osc0 = oscillatorsStarted;
+          const buf0 = buffersStarted;
+          mod.sound.playBossInterrupt();
+          assert.ok(oscillatorsStarted > osc0 && buffersStarted > buf0, '24b: playBossInterrupt emits gong + chord');
+          const osc1 = oscillatorsStarted;
+          mod.sound.playUndoRefund();
+          assert.ok(oscillatorsStarted > osc1, '24b: playUndoRefund emits refund chime');
+        } finally {
+          if (prevAudioCtx === undefined) delete globalThis.window.AudioContext;
+          else globalThis.window.AudioContext = prevAudioCtx;
+        }
+
+        // Verify all 12 heroes have >=2 altLines & playHeroVoice rotates lines without mutating HERO_VOICES
+        for (const hid of heroIds) {
+          const hv = mod.HERO_VOICES[hid];
+          assert.ok(hv, `24b: missing HERO_VOICES[${hid}]`);
+          assert.ok(
+            Array.isArray(hv.altLines) && hv.altLines.length >= 2,
+            `24b: HERO_VOICES[${hid}].altLines must have >=2 battle lines`
+          );
+          const uniq = new Set([hv.line, ...hv.altLines]);
+          assert.equal(uniq.size, 1 + hv.altLines.length, `24b: duplicate voice lines on ${hid}`);
+        }
+        const origGyLine = mod.HERO_VOICES.guanyu.line;
+        mod.sound.playHeroVoice('zhangfei'); // clear any prior guanyu debounce from earlier suites
+        const gyLinesSeen = [];
+        for (let tIdx = 0; tIdx < 3; tIdx++) {
+          const ev = mod.sound.playHeroVoice('guanyu');
+          assert.ok(ev && ev.line, '24b: playHeroVoice returns voice event');
+          gyLinesSeen.push(ev.line);
+          mod.sound.playHeroVoice('liubei'); // alternate hero to bypass 2s same-hero debounce
+        }
+        assert.equal(new Set(gyLinesSeen).size, 3, '24b: repeated hero voice triggers must rotate across 3 lines');
+        assert.equal(mod.HERO_VOICES.guanyu.line, origGyLine, '24b: HERO_VOICES definition must not be mutated');
+
+        // 24c. runtimeConfig.ts P2P config parsing
+        const prevFetch = globalThis.fetch;
+        try {
+          const diskConfigJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'public', 'config.json'), 'utf8'));
+          globalThis.fetch = async () => ({ ok: true, json: async () => diskConfigJson });
+          await mod.loadRuntimeConfig();
+          assert.equal(
+            mod.getRuntimeP2pConfig(),
+            undefined,
+            '24c: empty default public/config.json p2p must normalize to undefined (zero extra requests)'
+          );
+
+          const customConfig = {
+            ...diskConfigJson,
+            p2p: {
+              peerServer: { host: 'signal.sanguo.cn', port: 9000, path: '/peer', secure: true },
+              iceServers: [
+                { urls: 'stun:stun.qq.com:3478' },
+                { urls: ['turns:turn.sanguo.cn:5349', 'invalid://dropme'], username: 'sg', credential: 'pw' },
+                { urls: 'http://not-ice-url.example' }
+              ]
+            }
+          };
+          globalThis.fetch = async () => ({ ok: true, json: async () => customConfig });
+          await mod.loadRuntimeConfig();
+          const parsedP2p = mod.getRuntimeP2pConfig();
+          assert.ok(parsedP2p, '24c: custom P2P config parsed');
+          assert.equal(parsedP2p.peerServer?.host, 'signal.sanguo.cn');
+          assert.equal(parsedP2p.peerServer?.port, 9000);
+          assert.equal(parsedP2p.peerServer?.path, '/peer');
+          assert.equal(parsedP2p.peerServer?.secure, true);
+          assert.equal(parsedP2p.iceServers?.length, 2, '24c: invalid ICE URLs must be filtered out');
+          assert.equal(parsedP2p.iceServers[0].urls, 'stun:stun.qq.com:3478');
+          assert.deepEqual(parsedP2p.iceServers[1].urls, ['turns:turn.sanguo.cn:5349']);
+          assert.equal(parsedP2p.iceServers[1].username, 'sg');
+          // Verify defensive cloning
+          parsedP2p.peerServer.host = 'mutated';
+          assert.equal(mod.getRuntimeP2pConfig()?.peerServer?.host, 'signal.sanguo.cn');
+
+          // Restore default empty runtime config
+          globalThis.fetch = async () => ({ ok: true, json: async () => diskConfigJson });
+          await mod.loadRuntimeConfig();
+        } finally {
+          globalThis.fetch = prevFetch;
+        }
+
+        return 'Full bilingual dataLocale (12H/6B/9C/12G/18S/8Combo/6EG + O(1) runtime), Audio master compressor + 36 rotated voice lines & runtimeConfig P2P parsing verified';
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // Suite 25: v4.0.0 2x Overwhelming Clock, bossMechanics, Zero-GC Compact, WeatherFx & WX Share/OpenData
+    // ------------------------------------------------------------------
+    await runCheck(
+      '25. v4.0.0 Overwhelming 2x Dev Clock, bossMechanics, Zero-GC Compact, WeatherFx & WX Share/OpenData',
+      async () => {
+        // 25a. 2D RTS Overwhelming Advantage 2x clock acceleration (strictly preserving >=600s Victory Gate!)
+        assert.equal(mod.computeDevClockRate(2, 4, 2), 1.0, '25a: 50% outposts stays 1.0x');
+        assert.equal(mod.computeDevClockRate(3, 4, 1), 1.0, '25a: <2 Sovereign breaches stays 1.0x');
+        assert.equal(mod.computeDevClockRate(3, 4, 2), 2.0, '25a: >=75% outposts & >=2 breaches -> 2.0x');
+        assert.equal(mod.computeDevClockRate(4, 4, 3), 2.0);
+        assert.equal(mod.computeDevClockRate(0, 0, 5), 1.0, '25a: zero outposts safe guard');
+
+        const devEng = new mod.GameEngine('hulao');
+        devEng.startDevelopmentMode('ai', 'normal', { mapTheme: 'frontier_bastion' });
+        devEng.systemPaused = false;
+        devEng.paused = false;
+        devEng.devMatchElapsedSec = 100;
+        devEng.enemySovereignBreachCount = 0;
+        for (const op of devEng.outposts) op.owner = 'neutral';
+        const tBeforeBase = devEng.devMatchElapsedSec;
+        devEng.update(0.1);
+        const dtBase = devEng.devMatchElapsedSec - tBeforeBase;
+        assert.ok(Math.abs(dtBase - 0.1) < 0.015, `25a: normal dev clock should advance 1.0x (got ${dtBase})`);
+
+        for (const op of devEng.outposts) op.owner = 'player';
+        devEng.enemySovereignBreachCount = 2;
+        const tBeforeAccel = devEng.devMatchElapsedSec;
+        devEng.update(0.1);
+        const dtAccel = devEng.devMatchElapsedSec - tBeforeAccel;
+        assert.ok(
+          Math.abs(dtAccel - 0.2) < 0.015,
+          `25a: overwhelming advantage must accelerate dev clock to 2.0x (got ${dtAccel})`
+        );
+
+        // Strictly preserve >= 600s Victory Gate even under 2.0x acceleration
+        devEng.devMatchElapsedSec = 550;
+        devEng.update(0.1);
+        assert.equal(
+          devEng.outcome,
+          'playing',
+          '25a: >=600s Victory Gate must remain locked even under 2.0x overwhelming acceleration'
+        );
+
+        // Smarter AI threatened bridge helper sanity check
+        const brThreat = mod.evaluateThreatenedBridge(
+          [
+            { id: 'br_north', x: 1000, y: 300, hp: 900, maxHp: 900, state: 'intact' },
+            { id: 'br_mid', x: 1200, y: 800, hp: 520, maxHp: 900, state: 'damaged' }
+          ],
+          [{ x: 1180, y: 810 }],
+          { x: 2600, y: 800 }
+        );
+        assert.equal(brThreat?.id, 'br_mid', '25a: evaluateThreatenedBridge picks assaulted damaged bridge');
+
+        // 25b. bossMechanics.ts extracted specs
+        for (const bk of ['boss_huaxiong', 'boss_xiahoudun', 'boss_caoren', 'boss_caocao_ship']) {
+          assert.ok(mod.BOSS_SIGNATURE_SPECS[bk], `25b: missing BOSS_SIGNATURE_SPECS[${bk}]`);
+          const spec = mod.getBossChargeSkillSpec(bk);
+          assert.ok(spec.name && spec.chargeSec >= 2.0 && spec.radius >= 130);
+        }
+        assert.equal(mod.getBossChargeSkillSpec('infantry').name, mod.DEFAULT_BOSS_SIGNATURE_SPEC.name);
+        const rStd = mod.computeBossInterruptRewards(2000, false);
+        const rBounty = mod.computeBossInterruptRewards(2000, true);
+        assert.equal(rStd.grainReward, 40);
+        assert.equal(rStd.comboEnergyReward, 18);
+        assert.equal(rBounty.grainReward, 80);
+        assert.equal(rBounty.comboEnergyReward, 36);
+        assert.ok(rStd.counterDmg >= 60 && rStd.counterDmg <= 260);
+
+        // 25c. Zero-GC compactDeadInPlace (array references stay identical across frames)
+        const gcEng = new mod.GameEngine('hulao');
+        gcEng.startCampaign('hulao', false);
+        gcEng.systemPaused = false;
+        gcEng.paused = false;
+        gcEng.pendingSpawns = [];
+        const enemiesRef = gcEng.enemies;
+        const alliesRef = gcEng.allies;
+        gcEng.enemies.push(
+          {
+            uid: 98301,
+            kind: 'infantry',
+            name: '敌卒A',
+            isBoss: false,
+            row: 2,
+            x: 800,
+            y: 260,
+            hp: 0,
+            maxHp: 100,
+            atk: 10,
+            speed: 30,
+            rangePx: 30,
+            attackTimer: 1,
+            attackInterval: 1,
+            statuses: { fire: 0, water: 0, wind: 0, lightning: 0, armorBreak: 0, charm: 0 },
+            stunTimer: 0,
+            hitFlash: 0,
+            grainReward: 5,
+            ironReward: 0,
+            fortressDmg: 20,
+            blockedByUid: null,
+            bossSkillTimer: 0
+          },
+          {
+            uid: 98302,
+            kind: 'infantry',
+            name: '敌卒B',
+            isBoss: false,
+            row: 2,
+            x: 820,
+            y: 260,
+            hp: 100,
+            maxHp: 100,
+            atk: 10,
+            speed: 30,
+            rangePx: 30,
+            attackTimer: 1,
+            attackInterval: 1,
+            statuses: { fire: 0, water: 0, wind: 0, lightning: 0, armorBreak: 0, charm: 0 },
+            stunTimer: 0,
+            hitFlash: 0,
+            grainReward: 5,
+            ironReward: 0,
+            fortressDmg: 20,
+            blockedByUid: null,
+            bossSkillTimer: 0
+          }
+        );
+        gcEng.allies.push(
+          {
+            uid: 98303,
+            kind: 'footman',
+            row: 1,
+            x: 350,
+            y: 180,
+            hp: 0,
+            maxHp: 100,
+            atk: 15,
+            speed: 45,
+            attackTimer: 0.5,
+            hitFlash: 0
+          },
+          {
+            uid: 98304,
+            kind: 'footman',
+            row: 1,
+            x: 380,
+            y: 180,
+            hp: 100,
+            maxHp: 100,
+            atk: 15,
+            speed: 45,
+            attackTimer: 0.5,
+            hitFlash: 0
+          }
+        );
+        gcEng.update(0.05);
+        assert.strictEqual(gcEng.enemies, enemiesRef, '25c: enemies array must be compacted in-place (zero allocation)');
+        assert.strictEqual(gcEng.allies, alliesRef, '25c: allies array must be compacted in-place (zero allocation)');
+        assert.equal(gcEng.enemies.length, 1);
+        assert.equal(gcEng.enemies[0].uid, 98302);
+        assert.equal(gcEng.allies.length, 1);
+        assert.equal(gcEng.allies[0].uid, 98304);
+
+        // 25d. weatherFx.ts lowPower rendering safety across all 4 biomes
+        const createWeatherMockCtx = () => {
+          const stats = { save: 0, restore: 0, drawOps: 0 };
+          const ctx = {
+            fillStyle: '',
+            strokeStyle: '',
+            lineWidth: 1,
+            lineCap: 'butt',
+            globalAlpha: 1,
+            globalCompositeOperation: 'source-over',
+            save: () => { stats.save++; },
+            restore: () => { stats.restore++; },
+            beginPath: () => {},
+            moveTo: () => {},
+            lineTo: () => {},
+            quadraticCurveTo: () => {},
+            arc: () => { stats.drawOps++; },
+            ellipse: () => { stats.drawOps++; },
+            fill: () => { stats.drawOps++; },
+            stroke: () => { stats.drawOps++; }
+          };
+          return { ctx, stats };
+        };
+
+        for (const theme of ['yangtze_river', 'mountain_valley', 'loess_pass', 'frontier_bastion']) {
+          const hi = createWeatherMockCtx();
+          mod.drawBiomeWeather(hi.ctx, theme, 1280, 720, 4.2, false, 120, 40);
+          assert.equal(hi.stats.save, hi.stats.restore, `25d (${theme}): save/restore balanced`);
+          assert.ok(hi.stats.drawOps > 0, `25d (${theme}): normal drawOps > 0`);
+
+          const lo = createWeatherMockCtx();
+          mod.drawBiomeWeather(lo.ctx, theme, 1280, 720, 4.2, true, 120, 40);
+          assert.equal(lo.stats.save, lo.stats.restore, `25d (${theme} lowPower): save/restore balanced`);
+          assert.ok(
+            lo.stats.drawOps > 0 && lo.stats.drawOps < hi.stats.drawOps,
+            `25d (${theme}): lowPower must strictly reduce drawOps (${lo.stats.drawOps} < ${hi.stats.drawOps})`
+          );
+        }
+        const zeroCtx = createWeatherMockCtx();
+        mod.drawBiomeWeather(zeroCtx.ctx, 'yangtze_river', 0, 0, 1.0, false);
+        assert.equal(zeroCtx.stats.drawOps, 0, '25d: zero viewport exits cleanly');
+
+        // 25e. dist-wx/assets/share_cover.jpg 500x400 + wx/openDataContext/index.js integrity
+        const shareCoverPath = path.join(ROOT, 'dist-wx', 'assets', 'share_cover.jpg');
+        assert.ok(fs.existsSync(shareCoverPath), '25e: dist-wx/assets/share_cover.jpg must exist');
+        const coverDims = readJpegDimensions(shareCoverPath);
+        assert.equal(coverDims.width, 500, `25e: share_cover.jpg width must be 500 (got ${coverDims.width})`);
+        assert.equal(coverDims.height, 400, `25e: share_cover.jpg height must be 400 (got ${coverDims.height})`);
+        assert.ok(
+          coverDims.bytes > 4000 && coverDims.bytes < 45 * 1024,
+          `25e: share_cover.jpg size (${coverDims.bytes}B) must be between 4KB and 45KB`
+        );
+        assert.equal(mod.WX_SHARE_COVER_PATH, 'assets/share_cover.jpg');
+        const repShare = mod.wxBridge.buildBattleReportShare({
+          stageId: 'guandu',
+          stageShortName: '官渡粮道',
+          citadelHpPct: 86,
+          won: true,
+          stars: 3
+        });
+        assert.equal(repShare.imageUrl, 'assets/share_cover.jpg');
+
+        // Verify wx/openDataContext/index.js hygiene + sandboxed zero-DOM Canvas 2D execution
+        const openDataPath = path.join(ROOT, 'wx', 'openDataContext', 'index.js');
+        assert.ok(fs.existsSync(openDataPath), '25e: wx/openDataContext/index.js must exist');
+        const openDataSrc = fs.readFileSync(openDataPath, 'utf8');
+        assert.ok(!/\bdocument\./.test(openDataSrc), '25e: openDataContext must contain ZERO document. calls');
+        assert.ok(!/\bwindow\.localStorage\b/.test(openDataSrc), '25e: openDataContext must contain ZERO localStorage');
+        assert.ok(!/\bpeerjs\b/i.test(openDataSrc), '25e: openDataContext must contain ZERO peerjs');
+        for (const fp of FORBIDDEN_PATTERNS) {
+          assert.ok(!fp.regex.test(openDataSrc), `25e: openDataContext matched forbidden ${fp.label}`);
+        }
+
+        let onMessageHandler = null;
+        let openDataDrawTexts = [];
+        const mockSharedCanvas = {
+          width: 560,
+          height: 640,
+          getContext: () => ({
+            clearRect: () => {},
+            createLinearGradient: () => ({ addColorStop: () => {} }),
+            beginPath: () => {},
+            moveTo: () => {},
+            lineTo: () => {},
+            quadraticCurveTo: () => {},
+            closePath: () => {},
+            arc: () => {},
+            fill: () => {},
+            stroke: () => {},
+            save: () => {},
+            restore: () => {},
+            clip: () => {},
+            drawImage: () => {},
+            fillText: (txt) => { openDataDrawTexts.push(String(txt)); }
+          })
+        };
+        const openDataSandbox = {
+          console,
+          Math,
+          Date,
+          JSON,
+          Number,
+          String,
+          Array,
+          Object,
+          isFinite,
+          wx: {
+            getSharedCanvas: () => mockSharedCanvas,
+            onMessage: (cb) => { onMessageHandler = cb; },
+            getFriendCloudStorage: ({ success }) => {
+              success?.({
+                data: [
+                  {
+                    nickname: '常山赵云',
+                    avatarUrl: '',
+                    KVDataList: [{ key: 'sanguo_endless_wave', value: JSON.stringify({ wxgame: { score: 18 } }) }]
+                  },
+                  {
+                    nickname: '江东周瑜',
+                    avatarUrl: '',
+                    KVDataList: [{ key: 'sanguo_endless_wave', value: JSON.stringify({ wxgame: { score: 12 } }) }]
+                  }
+                ]
+              });
+            }
+          }
+        };
+        vm.runInNewContext(openDataSrc, openDataSandbox, { filename: 'openDataContext/index.js' });
+        assert.equal(typeof onMessageHandler, 'function', '25e: openDataContext registers wx.onMessage');
+        onMessageHandler({ type: 'UPDATE_SCORE_HINT', endlessWave: 15, trialBestSec: 96 });
+        onMessageHandler({ type: 'RENDER_FRIEND_RANK', mode: 'endless', width: 560, height: 640, maxRows: 5 });
+        assert.ok(
+          openDataDrawTexts.some((t) => t.includes('常山赵云')) &&
+            openDataDrawTexts.some((t) => t.includes('18')),
+          '25e: openDataContext renders friend rankings onto sharedCanvas cleanly'
+        );
+        onMessageHandler({ type: 'CLEAR_RANK' });
+
+        mod.saveStore.resetAll();
+        return `2.0x overwhelming clock (600s gate intact) + bossMechanics + zero-GC compact + 4-biome weatherFx lowPower + share_cover.jpg (${coverDims.width}x${coverDims.height}, ${(coverDims.bytes / 1024).toFixed(1)}KB) + openDataContext verified`;
       }
     );
   } finally {
