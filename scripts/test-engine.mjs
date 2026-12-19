@@ -18,6 +18,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -5938,6 +5939,12 @@ async function main() {
 
         // 25e. dist-wx/assets/share_cover.jpg 500x400 + wx/openDataContext/index.js integrity
         const shareCoverPath = path.join(ROOT, 'dist-wx', 'assets', 'share_cover.jpg');
+        if (!fs.existsSync(shareCoverPath)) {
+          execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'build-wx.mjs')], {
+            cwd: ROOT,
+            stdio: 'pipe'
+          });
+        }
         assert.ok(fs.existsSync(shareCoverPath), '25e: dist-wx/assets/share_cover.jpg must exist');
         const coverDims = readJpegDimensions(shareCoverPath);
         assert.equal(coverDims.width, 500, `25e: share_cover.jpg width must be 500 (got ${coverDims.width})`);

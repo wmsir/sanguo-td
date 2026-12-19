@@ -27,6 +27,7 @@ jobs:
       - name: Install & Verify all build targets & regression suite
         run: |
           npm ci --no-audit --no-fund
+          npm run build:wx
           npm test
           npm run verify
 
