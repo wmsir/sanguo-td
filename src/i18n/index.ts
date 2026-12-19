@@ -1,4 +1,5 @@
 import { saveStore } from '../engine/storage';
+import { platformEnv } from '../platform/env';
 
 export type Locale = 'zh-CN' | 'en-US';
 
@@ -728,10 +729,7 @@ export function onLocaleChange(fn: (loc: Locale) => void): () => void {
 export function setLocale(loc: Locale): Locale {
   const normalized: Locale = loc === 'en-US' ? 'en-US' : 'zh-CN';
   saveStore.saveDisplaySettings({ language: normalized });
-  if (typeof document !== 'undefined') {
-    document.documentElement.lang = normalized;
-    applyI18nToDocument(document);
-  }
+  platformEnv.syncDocumentLocale(normalized, t);
   for (const fn of localeListeners) {
     try {
       fn(normalized);
@@ -752,83 +750,12 @@ export function t(key: string, vars?: Record<string, string | number>): string {
   });
 }
 
-function setElementTextPreservingSpans(el: Element, text: string): void {
-  if (el.childElementCount === 0) {
-    el.textContent = text;
-    return;
-  }
-
-  // Prefer an explicit dedicated text slot if present
-  for (let i = 0; i < el.children.length; i++) {
-    const child = el.children[i];
-    if (child.hasAttribute('data-i18n-text')) {
-      child.textContent = text;
-      return;
-    }
-  }
-
-  // Otherwise update the first meaningful direct text node without removing dynamic child elements
-  for (let i = 0; i < el.childNodes.length; i++) {
-    const node = el.childNodes[i];
-    if (node.nodeType === 3 && (node.nodeValue ?? '').trim().length > 0) {
-      node.nodeValue = text;
-      return;
-    }
-  }
-
-  if (typeof document !== 'undefined') {
-    el.insertBefore(document.createTextNode(text), el.firstChild);
-  }
-}
-
 /**
  * Hydrates `[data-i18n]`, `[data-i18n-title]`, `[data-i18n-placeholder]`, and `[data-i18n-aria]`
  * attributes cleanly without clobbering dynamic child spans/badges.
  */
 export function applyI18nToDocument(root?: ParentNode): void {
-  const target: ParentNode | null =
-    root ?? (typeof document !== 'undefined' ? document : null);
-  if (!target) return;
-
-  if (typeof document !== 'undefined' && target === document) {
-    document.documentElement.lang = getLocale();
-  }
-
-  const textEls = target.querySelectorAll('[data-i18n]');
-  for (let i = 0; i < textEls.length; i++) {
-    const el = textEls[i];
-    const key = el.getAttribute('data-i18n');
-    if (key) {
-      setElementTextPreservingSpans(el, t(key));
-    }
-  }
-
-  const titleEls = target.querySelectorAll('[data-i18n-title]');
-  for (let i = 0; i < titleEls.length; i++) {
-    const el = titleEls[i];
-    const key = el.getAttribute('data-i18n-title');
-    if (key) {
-      el.setAttribute('title', t(key));
-    }
-  }
-
-  const placeholderEls = target.querySelectorAll('[data-i18n-placeholder]');
-  for (let i = 0; i < placeholderEls.length; i++) {
-    const el = placeholderEls[i];
-    const key = el.getAttribute('data-i18n-placeholder');
-    if (key) {
-      el.setAttribute('placeholder', t(key));
-    }
-  }
-
-  const ariaEls = target.querySelectorAll('[data-i18n-aria]');
-  for (let i = 0; i < ariaEls.length; i++) {
-    const el = ariaEls[i];
-    const key = el.getAttribute('data-i18n-aria');
-    if (key) {
-      el.setAttribute('aria-label', t(key));
-    }
-  }
+  platformEnv.syncDocumentLocale(getLocale(), t, root);
 }
 
 export { DICTIONARY as I18N_DICTIONARY };

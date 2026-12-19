@@ -938,7 +938,10 @@ function loop(ts: number): void {
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    renderGame(ctx, game, ts / 1000, { lowPower: hud.prefs.powerSave });
+    renderGame(ctx, game, ts / 1000, {
+      lowPower: hud.prefs.powerSave,
+      speakingHeroId: sound.getSpeakingHeroId()
+    });
     ctx.restore();
 
     minimap.render(ts / 1000);

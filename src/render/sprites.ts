@@ -818,7 +818,9 @@ function drawBottomAnchoredSprite(
   scaleY = 1,
   tilt = 0
 ): { drawW: number; drawH: number } {
-  const aspect = img.naturalWidth / img.naturalHeight;
+  const iw = img.naturalWidth || img.width || 1;
+  const ih = img.naturalHeight || img.height || 1;
+  const aspect = iw / ih;
   let drawH = targetH;
   let drawW = drawH * aspect;
   if (drawW > maxW) {

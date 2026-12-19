@@ -19,16 +19,20 @@ sanguo-td/
 ├── src/
 │   ├── desktop/           # PC 端专属：三国右侧指挥栏、鼠标滚轮超宽缩放、左键拉框多选编队、悬停卡片、Tab DPS 统计、军库弹窗
 │   ├── mobile/            # 手机端专属：拇指优先布局、防遮挡拖拽、滑屏收粮、自动前线跟焦、就近操作胶囊、省电模式、手游军库
-│   ├── engine/            # 100% 共享战斗核心引擎、四大模式、斥候/军犬/疑兵反间谍、地形克制、自动战利品结算、PvP 联机协议与持久存档
-│   ├── data/              # 100% 共享 12 位名将、12 件三国神兵、6 类建筑、4 套河山地图、8 大合体技与战役配置
+│   ├── wx/                # 微信小游戏专属：零 DOM 竖屏单手 Canvas HUD、安全区/胶囊避让、残局试炼入口与纯 IAA 交互闭环
+│   ├── hud/               # 跨端共享状态快照层（viewModel.ts），统一波次/连携/Boss/合体/IAA 状态派生
+│   ├── platform/          # 平台抽象层（Web/Tauri/Capacitor 与微信 wx.* 适配、wxAdManager 纯 IAA、wxBridge CPS 路由）
+│   ├── engine/            # 100% 共享战斗核心引擎、systems（结算/波次/投射物对象池）、粒子对象池、四大模式与持久存档
+│   ├── data/              # 100% 共享 12 位名将、12 件三国神兵、6 类建筑、4 套河山地图、8 大合体技、残局试炼与战役配置
 │   ├── render/            # 100% 共享 2.5D 战场渲染、写实多面体飞石/弹道、士兵摆腿持械、奔腾战马、攻城车轮转动与实景航空沙盘舆图
-│   └── net/               # 100% 共享 WebRTC P2P 直连（PC 与手机共用 SG-XXXX 房间互通，自动同步地图与模式）
+│   └── net/               # WebRTC P2P 直连（PC 与手机共用 SG-XXXX 房间互通；微信构建自动切至无 WebRTC 空桩）
+├── wx/                    # 微信小游戏工程模板（game.json 竖屏与双分包、project.config.json、game.js 入口）
 ├── src-tauri/             # Tauri v2 原生桌面端壳（Windows NSIS/Portable + macOS arm64 DMG）
 ├── capacitor.config.json  # Capacitor 原生移动端打包配置（webDir: dist-mobile）
-└── public/                # 100% 共享写实美术资源（含 4 套河山背景与山峰地形）、PWA Manifest 与全端图标
+└── public/                # 100% 共享写实美术资源（含 4 套河山背景与山峰地形）、12 位名将语音、PWA Manifest 与全端图标
 ```
 
-### 五大目标平台与构建产出
+### 六大目标平台与构建产出
 
 | 平台 | 技术栈 | 构建命令 | 构建目录 | Release 产物 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -37,6 +41,7 @@ sanguo-td/
 | **Web 在线/离线版** | Vite 多页 + PWA | `npm run build` | `dist/` | `SanguoTD-Web-AllInOne-*.zip` + GitHub Pages (`/` & `/mobile.html`) |
 | **Android 手机端** | Capacitor 6 (横屏锁定) | `npm run build:mobile` + `cap sync` | `dist-mobile/` | `SanguoTD-Android-Mobile-*.apk` |
 | **iOS 手机端** | Capacitor 6 (arm64 横屏) | `npm run build:mobile` + `cap sync` | `dist-mobile/` | `SanguoTD-iOS-Mobile-*.ipa` |
+| **微信小游戏（纯 IAA 竖屏版）** | Vite Library + 零 DOM Canvas 2D + `wx.*` | `npm run build:wx` | `dist-wx/` | 主包 ~2.15 MB（≤ 4 MB）+ `pkg_voices` / `pkg_extra_modes` 双分包 |
 
 ---
 
@@ -161,7 +166,7 @@ sanguo-td/
 - **🏛 初始四大模式展示大厅 × 局内完整退出/重开闭环**：开屏即现四大模式卡片与关卡地图缩略图/配乐预览，局内支持随时暂停、重开、切换音律、撤军返回大厅以及 Tauri 桌面端原生退出；战场叠加左上丁达尔阳光光束、电影级暗角、河道水纹反光与名将暗金景深轮廓高光！
 
 ### 1. 四大游戏模式（守塔 × 发展开荒 × 1v1 联机 × 无双试炼）
-- **🛡 守塔战役 (`defense`)**：4 大经典三国战役（虎牢关、官渡、博望坡、赤壁）+ **♾ 无尽烽火守关** + **🔥 自由演武场**。
+- **🛡 守塔战役 (`defense`)**：4 大经典三国战役（虎牢关、博望坡、长坂坡、赤壁）+ **♾ 无尽烽火守关** + **🔥 自由演武场**。
 - **🌾 发展模式 (`development` · 支持 AI 对决 & 跨端 WebRTC P2P 联机)**：26 格双营从零开荒对抗，搭载战争迷雾、轻骑斥候/密探步兵侦察、营哨军犬反间与疑兵草人假营博弈！初始 `120 粮 / 20 铁` 经历三大时代推进：
   - **Ⅰ 拓荒开垦**：点击开垦 8 块荒地立刻获赠粮铁并转化为 **沃土良田（粮仓/工坊产出 +35%）**，前期仅有轻骑斥候骚扰。
   - **Ⅱ 招兵买马**：开垦荒地并升级主营科技解锁中线烽火据点争夺、名将登场与敌我摩擦。
@@ -207,8 +212,11 @@ npm run dev
 npm run build          # 统一 Web 多页包 -> dist/ (index.html + mobile.html)
 npm run build:desktop  # PC 端游专用包 -> dist-desktop/ (供 Tauri v2 打包)
 npm run build:mobile   # 手机端专用包 -> dist-mobile/ (mobile.html 自动提升为 index.html，供 Capacitor 打包)
+npm run build:wx       # 微信小游戏纯 IAA 竖屏包 -> dist-wx/ (主包 ~2.15 MB + 双分包 + 零残留审计)
 
-# 4. 全端完整校验（TS 类型检查 + 三目标构建 + v2.1 河山资产/双端钩子 + Tauri/Capacitor 配置校验）
+# 4. 全端完整校验（TS 类型检查 + 引擎回归测试 + 多端构建与资产校验）
+npm run typecheck
+npm test
 npm run verify
 
 # 5. 本地启动或打包原生 PC 桌面端（需本机安装 Rust 工具链）
@@ -216,11 +224,22 @@ npm run desktop:dev
 npm run desktop:build
 ```
 
+### 📱 微信小游戏（纯 IAA 竖屏版 × 视频号 CPS）构建与调试说明
+
+1. **一键出包与体积校验**：执行 `npm run build:wx` 生成 `dist-wx/`，自动完成 36 项核心 5 路阵防素材压缩（主包 ~2.15 MB，远低于 4 MB 红线）、双分包打包（`subpackages/pkg_voices` 12 位名将语音 + `subpackages/pkg_extra_modes` 扩展地形）与零 `peerjs` / `document.` / `window.localStorage` / `RTCPeerConnection` / IAP 残留审计。
+2. **微信开发者工具导入**：直接打开 `dist-wx/` 目录即可真机/模拟器运行；提审前请替换两处生产占位配置：
+   - `wx/project.config.json` 中的 `"appid"`（当前为 `"touristappid"`）；
+   - `src/platform/wxAdManager.ts` 中的 `AD_UNIT_IDS`（激励视频 / 插屏 / Banner 占位 ID，未填真实 ID 前自动启用 1.5 秒 Mock 演示模式）。
+3. **纯 IAA 合规与克制策略**：个人主体纯广告变现，零内购、零虚拟支付、零未声明隐私接口；内置 5 处激励视频埋点（`REVIVE` 绝境复活、`SPEED_3X` 三倍速、`REFRESH_HERO` 急调军饷、`FREE_ULTIMATE` 无双合体、`DOUBLE_REWARD` 双倍结算），Banner 战斗中严格隐藏，插屏新手前 2 局免打扰且最小冷却 90 秒。
+4. **视频号 CPS 启动参数调试（适配 2026-12-16 新政）**：在微信开发者工具「添加编译模式」中配置启动参数即可测试短视频卡片直达与残局回流：
+   - 直达博望坡火攻：`stage=bowang`
+   - 直达 15 秒残局试炼：`challenge=bowang_100grain&creator=kol_demo` 或 `challenge=hulao_lubu_clutch`
+
 ### 自动触发五端 GitHub Release（全部云端构建，无需本机原生打包）
 所有 Windows / macOS / Android / iOS / Web 安装包均由 GitHub Actions 云端自动构建发布，本地仅需执行轻量 `npm run verify`（纯 Web 校验），推送 `v*` 标签即可全端出包：
 ```bash
-git tag v2.6.0
-git push origin v2.6.0
+git tag v3.8.0
+git push origin v3.8.0
 ```
 
 ---

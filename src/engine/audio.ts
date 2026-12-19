@@ -1,4 +1,5 @@
 import { HERO_VOICES, HeroVoiceDef } from '../data/heroVoices';
+import { InnerAudioHandle, platformEnv } from '../platform/env';
 import type { HeroId } from '../types';
 import { AudioSettings, saveStore } from './storage';
 
@@ -836,7 +837,7 @@ class SoundEngine {
   private sfxVolume = saveStore.data.audio.sfxVolume ?? 0.85;
   private voiceVolume = saveStore.data.audio.voiceVolume ?? 0.95;
 
-  private bgmTimer: number | null = null;
+  private bgmTimer: ReturnType<typeof setInterval> | null = null;
   private nextStepTime = 0;
   private bgmStep = 0;
   private bgmPass = 0;
@@ -846,14 +847,88 @@ class SoundEngine {
   private activeBgm = false;
   private bgmDuckMult = 1;
 
-  private voiceCache = new Map<HeroId, HTMLAudioElement>();
-  private activeVoiceAudio: HTMLAudioElement | null = null;
+  private voicePool = new Map<HeroId, InnerAudioHandle>();
+  private activeVoiceAudio: InnerAudioHandle | null = null;
   private speakingHeroId: HeroId | null = null;
-  private speakingTimer: number | null = null;
+  private speakingTimer: ReturnType<typeof setTimeout> | null = null;
   private lastVoiceHeroId: HeroId | null = null;
   private lastVoiceAtMs = 0;
+  private voiceAudioEnabled = !platformEnv.isWeChatMiniGame;
+  private lifecycleBound = false;
+  private hiddenByLifecycle = false;
 
   onHeroVoiceStart?: (voice: HeroVoiceDef) => void;
+
+  /**
+   * Enables or disables local MP3 voice playback (used by WeChat subpackage voice loader).
+   */
+  setVoiceAudioEnabled(enabled: boolean): void {
+    this.voiceAudioEnabled = Boolean(enabled);
+    if (!this.voiceAudioEnabled) {
+      this.stopHeroVoice();
+    }
+  }
+
+  private bindAppLifecycleOnce(): void {
+    if (this.lifecycleBound) return;
+    this.lifecycleBound = true;
+    platformEnv.audio.onAppHide(() => {
+      this.hiddenByLifecycle = true;
+      this.stopBgmLoop();
+      this.suspend();
+      if (this.activeVoiceAudio) {
+        try {
+          this.activeVoiceAudio.pause();
+        } catch {
+          // Ignore pause race on backgrounding
+        }
+      }
+    });
+    platformEnv.audio.onAppShow(() => {
+      if (!this.hiddenByLifecycle) return;
+      this.hiddenByLifecycle = false;
+      this.resumeIfUnlocked();
+      if (this.activeBgm && !this.bgmMuted && this.ctx && this.bgmTimer === null) {
+        this.startBgmLoop();
+      }
+    });
+  }
+
+  private acquireVoiceHandle(heroId: HeroId, src: string): InnerAudioHandle | null {
+    const existing = this.voicePool.get(heroId);
+    if (existing) {
+      // Refresh LRU recency
+      this.voicePool.delete(heroId);
+      this.voicePool.set(heroId, existing);
+      existing.src = src;
+      return existing;
+    }
+
+    const maxPool = Math.max(1, platformEnv.audio.maxInnerAudioPool);
+    while (this.voicePool.size >= maxPool) {
+      const oldestKey = this.voicePool.keys().next().value as HeroId | undefined;
+      if (!oldestKey) break;
+      const oldest = this.voicePool.get(oldestKey);
+      this.voicePool.delete(oldestKey);
+      if (oldest && oldest !== this.activeVoiceAudio) {
+        oldest.destroy();
+      }
+    }
+
+    const created = platformEnv.audio.createInnerAudio(src);
+    if (!created) return null;
+    this.voicePool.set(heroId, created);
+    return created;
+  }
+
+  /** Releases all pooled inner audio instances cleanly (useful when tearing down mini-game scenes). */
+  disposeVoicePool(): void {
+    this.stopHeroVoice();
+    for (const handle of this.voicePool.values()) {
+      handle.destroy();
+    }
+    this.voicePool.clear();
+  }
 
   private initNoiseBuffers(ctx: AudioContext): void {
     try {
@@ -896,13 +971,11 @@ class SoundEngine {
 
   unlock(): void {
     try {
-      if (typeof window === 'undefined') return;
+      this.bindAppLifecycleOnce();
       if (!this.ctx) {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          this.ctx = new AudioCtx();
+        const createdCtx = platformEnv.audio.createWebAudioContext();
+        if (createdCtx) {
+          this.ctx = createdCtx;
           this.masterGain = this.ctx.createGain();
           this.masterGain.gain.value = this.volume;
           this.masterGain.connect(this.ctx.destination);
@@ -911,24 +984,39 @@ class SoundEngine {
           this.bgmGain.gain.value = this.bgmVolume * this.bgmDuckMult;
           this.bgmGain.connect(this.masterGain);
 
-          // Warm polish lowpass + gentle soft-limiting compressor keeps 5-channel BGM fat & non-clipping
-          this.bgmCompressor = this.ctx.createDynamicsCompressor();
-          this.bgmCompressor.threshold.value = -14;
-          this.bgmCompressor.knee.value = 12;
-          this.bgmCompressor.ratio.value = 4.5;
-          this.bgmCompressor.attack.value = 0.004;
-          this.bgmCompressor.release.value = 0.14;
-          this.bgmCompressor.connect(this.bgmGain);
+          // Warm polish lowpass + optional soft-limiting compressor (graceful fallback on mini-game runtimes without compressor)
+          let bgmTarget: AudioNode = this.bgmGain;
+          if (typeof this.ctx.createDynamicsCompressor === 'function') {
+            try {
+              this.bgmCompressor = this.ctx.createDynamicsCompressor();
+              this.bgmCompressor.threshold.value = -14;
+              this.bgmCompressor.knee.value = 12;
+              this.bgmCompressor.ratio.value = 4.5;
+              this.bgmCompressor.attack.value = 0.004;
+              this.bgmCompressor.release.value = 0.14;
+              this.bgmCompressor.connect(this.bgmGain);
+              bgmTarget = this.bgmCompressor;
+            } catch {
+              this.bgmCompressor = null;
+            }
+          }
 
-          this.bgmWarmFilter = this.ctx.createBiquadFilter();
-          this.bgmWarmFilter.type = 'lowpass';
-          this.bgmWarmFilter.frequency.value = 8800;
-          this.bgmWarmFilter.Q.value = 0.45;
-          this.bgmWarmFilter.connect(this.bgmCompressor);
+          if (typeof this.ctx.createBiquadFilter === 'function') {
+            try {
+              this.bgmWarmFilter = this.ctx.createBiquadFilter();
+              this.bgmWarmFilter.type = 'lowpass';
+              this.bgmWarmFilter.frequency.value = 8800;
+              this.bgmWarmFilter.Q.value = 0.45;
+              this.bgmWarmFilter.connect(bgmTarget);
+              bgmTarget = this.bgmWarmFilter;
+            } catch {
+              this.bgmWarmFilter = null;
+            }
+          }
 
           this.bgmBus = this.ctx.createGain();
           this.bgmBus.gain.value = 1.0;
-          this.bgmBus.connect(this.bgmWarmFilter);
+          this.bgmBus.connect(bgmTarget);
 
           this.sfxGain = this.ctx.createGain();
           this.sfxGain.gain.value = this.sfxVolume;
@@ -940,7 +1028,7 @@ class SoundEngine {
       if (this.ctx && this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
-      if (this.activeBgm && !this.bgmMuted && this.bgmTimer === null) {
+      if (this.activeBgm && !this.bgmMuted && this.bgmTimer === null && !this.hiddenByLifecycle) {
         this.startBgmLoop();
       }
     } catch {
@@ -1183,11 +1271,11 @@ class SoundEngine {
   // ==================== 5-Channel Lookahead BGM Sequencer ====================
 
   private startBgmLoop(): void {
-    if (this.bgmTimer !== null || !this.ctx || typeof window === 'undefined') return;
+    if (this.bgmTimer !== null || !this.ctx || this.hiddenByLifecycle) return;
     this.nextStepTime = this.ctx.currentTime + 0.04;
 
     // 25ms precision lookahead ticker schedules notes 95ms ahead on the hardware audio clock
-    this.bgmTimer = window.setInterval(() => {
+    this.bgmTimer = setInterval(() => {
       if (this.bgmMuted || !this.ctx || !this.bgmBus || this.ctx.state !== 'running') return;
 
       const now = this.ctx.currentTime;
@@ -1215,8 +1303,8 @@ class SoundEngine {
   }
 
   private stopBgmLoop(): void {
-    if (this.bgmTimer !== null && typeof window !== 'undefined') {
-      window.clearInterval(this.bgmTimer);
+    if (this.bgmTimer !== null) {
+      clearInterval(this.bgmTimer);
       this.bgmTimer = null;
     }
   }
@@ -2495,16 +2583,15 @@ class SoundEngine {
   }
 
   stopHeroVoice(): void {
-    if (this.speakingTimer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(this.speakingTimer);
+    if (this.speakingTimer !== null) {
+      clearTimeout(this.speakingTimer);
       this.speakingTimer = null;
     }
     if (this.activeVoiceAudio) {
       try {
-        this.activeVoiceAudio.onended = null;
-        this.activeVoiceAudio.onerror = null;
-        this.activeVoiceAudio.pause();
-        this.activeVoiceAudio.currentTime = 0;
+        this.activeVoiceAudio.onEnded(null);
+        this.activeVoiceAudio.onError(null);
+        this.activeVoiceAudio.stop();
       } catch {
         // Ignore audio reset issues
       }
@@ -2531,14 +2618,16 @@ class SoundEngine {
     this.onHeroVoiceStart?.(def);
 
     const effectiveVoiceVol = Math.min(1, Math.max(0, this.volume * this.voiceVolume * 1.15));
+    const hasInteractiveRuntime = typeof window !== 'undefined' || platformEnv.isWeChatMiniGame;
     if (
+      !this.voiceAudioEnabled ||
       this.voiceMuted ||
+      this.hiddenByLifecycle ||
       effectiveVoiceVol <= 0.005 ||
-      typeof Audio === 'undefined' ||
-      typeof window === 'undefined'
+      !hasInteractiveRuntime
     ) {
-      if (typeof window !== 'undefined') {
-        this.speakingTimer = window.setTimeout(() => {
+      if (hasInteractiveRuntime) {
+        this.speakingTimer = setTimeout(() => {
           this.speakingHeroId = null;
           this.speakingTimer = null;
         }, 3200);
@@ -2549,14 +2638,21 @@ class SoundEngine {
     }
 
     try {
-      let audio = this.voiceCache.get(heroId);
+      const src = platformEnv.isWeChatMiniGame
+        ? `subpackages/pkg_voices/${def.file}`
+        : `${platformEnv.assetBasePath}${def.file}`;
+      const audio = this.acquireVoiceHandle(heroId, src);
       if (!audio) {
-        const base = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || './';
-        audio = new Audio(`${base}${def.file}`);
-        audio.preload = 'auto';
-        this.voiceCache.set(heroId, audio);
+        this.speakingTimer = setTimeout(() => {
+          if (this.speakingHeroId === heroId) {
+            this.speakingHeroId = null;
+          }
+          this.speakingTimer = null;
+        }, 3200);
+        return def;
       }
-      audio.currentTime = 0;
+
+      audio.seek(0);
       audio.volume = effectiveVoiceVol;
       this.activeVoiceAudio = audio;
       this.setBgmDucking(true);
@@ -2568,25 +2664,25 @@ class SoundEngine {
           this.setBgmDucking(false);
         }
         if (this.speakingTimer !== null) {
-          window.clearTimeout(this.speakingTimer);
+          clearTimeout(this.speakingTimer);
           this.speakingTimer = null;
         }
       };
 
-      audio.onended = finish;
-      audio.onerror = finish;
-      // Fallback timer in case browser autoplay policy suppresses playback without firing onended
-      this.speakingTimer = window.setTimeout(finish, 4800);
+      audio.onEnded(finish);
+      audio.onError(finish);
+      // Fallback timer in case autoplay policy suppresses playback without firing onEnded
+      this.speakingTimer = setTimeout(finish, 4800);
 
       const playRes = audio.play();
-      if (playRes && typeof playRes.catch === 'function') {
-        playRes.catch(() => {
-          // Swallow browser autoplay restriction gracefully; keep visual speaking badge for 3.2s
+      if (playRes && typeof (playRes as Promise<void>).catch === 'function') {
+        (playRes as Promise<void>).catch(() => {
+          // Swallow autoplay restriction gracefully; keep visual speaking badge for 3.2s
           this.setBgmDucking(false);
           if (this.speakingTimer !== null) {
-            window.clearTimeout(this.speakingTimer);
+            clearTimeout(this.speakingTimer);
           }
-          this.speakingTimer = window.setTimeout(() => {
+          this.speakingTimer = setTimeout(() => {
             if (this.speakingHeroId === heroId) {
               this.speakingHeroId = null;
             }
@@ -2596,7 +2692,7 @@ class SoundEngine {
       }
     } catch {
       this.setBgmDucking(false);
-      this.speakingTimer = window.setTimeout(() => {
+      this.speakingTimer = setTimeout(() => {
         if (this.speakingHeroId === heroId) {
           this.speakingHeroId = null;
         }

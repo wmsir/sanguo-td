@@ -1,3 +1,5 @@
+import { platformEnv } from '../platform/env';
+
 export type AssetKey =
   | 'map_base'
   | 'map_mountain_valley'
@@ -105,25 +107,75 @@ const ASSET_PATHS: Record<AssetKey, string> = {
   boss_caocao_ship: 'assets/bosses/boss_caocao_ship.png'
 };
 
+/**
+ * Core 5-lane defense asset whitelist bundled into the WeChat MiniGame main package (<= 4MB).
+ * Excludes portraits, high-bitrate voices, and 2D RTS continent textures (deferred to subpackages).
+ */
+export const CORE_WX_ASSET_KEYS: readonly AssetKey[] = [
+  'map_base',
+  'map_mountain_valley',
+  'map_yangtze_river',
+  'terrain_water',
+  'terrain_oilgrass',
+  'terrain_highland',
+  'terrain_mountain',
+  'bld_granary',
+  'bld_foundry',
+  'bld_barricade',
+  'bld_arrow_tower',
+  'bld_barracks',
+  'bld_trebuchet',
+  'hero_liubei',
+  'hero_guanyu',
+  'hero_zhangfei',
+  'hero_zhugeliang',
+  'hero_zhouyu',
+  'hero_zhaoyun',
+  'hero_caocao',
+  'hero_guojia',
+  'hero_lubu',
+  'hero_diaochan',
+  'hero_huangzhong',
+  'hero_sunshangxiang',
+  'ally_footman',
+  'ally_elite',
+  'ally_cavalry',
+  'enemy_infantry',
+  'enemy_archer',
+  'enemy_cavalry',
+  'enemy_ram',
+  'boss_huaxiong',
+  'boss_xiahoudun',
+  'boss_caoren',
+  'boss_caocao_ship'
+] as const;
+
 class AssetRegistry {
   private images = new Map<AssetKey, HTMLImageElement>();
+  private loadedKeys = new Set<AssetKey>();
   private loadedCount = 0;
   private totalCount = 0;
 
-  preloadAll(): void {
-    const base = import.meta.env.BASE_URL || './';
-    const entries = Object.entries(ASSET_PATHS) as Array<[AssetKey, string]>;
-    this.totalCount = entries.length;
+  preloadAll(onlyKeys?: readonly AssetKey[]): void {
+    const base = platformEnv.assetBasePath;
+    const keys: AssetKey[] = onlyKeys
+      ? [...onlyKeys]
+      : (Object.keys(ASSET_PATHS) as AssetKey[]);
+    this.totalCount = keys.length;
 
-    for (const [key, relPath] of entries) {
-      if (this.images.has(key)) continue;
-      const img = new Image();
-      img.decoding = 'async';
-      const done = () => {
+    for (const key of keys) {
+      const relPath = ASSET_PATHS[key];
+      if (!relPath || this.images.has(key)) continue;
+      const img = platformEnv.canvas.createImage();
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (ok) this.loadedKeys.add(key);
         this.loadedCount++;
       };
-      img.onload = done;
-      img.onerror = done;
+      img.onload = () => finish(true);
+      img.onerror = () => finish(false);
       img.src = `${base}${relPath}`;
       this.images.set(key, img);
     }
@@ -131,14 +183,16 @@ class AssetRegistry {
 
   get(key: AssetKey): HTMLImageElement | null {
     const img = this.images.get(key);
-    if (img && img.complete && img.naturalWidth > 0) {
+    if (!img) return null;
+    const w = img.naturalWidth || img.width || 0;
+    if ((this.loadedKeys.has(key) || img.complete) && w > 0) {
       return img;
     }
     return null;
   }
 
   getProgress(): number {
-    return this.totalCount === 0 ? 1 : this.loadedCount / this.totalCount;
+    return this.totalCount === 0 ? 1 : Math.min(1, this.loadedCount / this.totalCount);
   }
 }
 

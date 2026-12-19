@@ -19,6 +19,7 @@ import {
   TERRAIN_META
 } from '../data/campaigns';
 import { COMBO_DEFS } from '../data/combos';
+import { getStreakDamageBonusPct } from '../hud/viewModel';
 import { DEV_MAP_ARCHETYPE_MAP, DEV_MAP_ARCHETYPES } from '../data/devMapGenerator';
 import {
   FORGE_COST_COINS,
@@ -4412,10 +4413,13 @@ export class MobileHudManager {
       this.elBtnPause.classList.toggle('active', this.game.paused);
     }
 
-    // Resources, Coins & Artisans
-    this.elGrain.textContent = String(Math.floor(this.game.grain));
-    this.elIron.textContent = String(Math.floor(this.game.iron));
-    this.elCoins.textContent = String(Math.floor(this.game.getAvailableCoins()));
+    // Resources, Coins & Artisans (dirty-checked to eliminate redundant 60Hz mobile DOM writes)
+    const grainTxt = String(Math.floor(this.game.grain));
+    if (this.elGrain.textContent !== grainTxt) this.elGrain.textContent = grainTxt;
+    const ironTxt = String(Math.floor(this.game.iron));
+    if (this.elIron.textContent !== ironTxt) this.elIron.textContent = ironTxt;
+    const coinsTxt = String(Math.floor(this.game.getAvailableCoins()));
+    if (this.elCoins.textContent !== coinsTxt) this.elCoins.textContent = coinsTxt;
 
     const idleArt = this.game.getIdleArtisanCount();
     const maxArt = this.game.maxArtisans;
@@ -4455,36 +4459,46 @@ export class MobileHudManager {
     }
 
     const techCost = this.game.getTechUpgradeCost();
-    this.elTechLabel.textContent = `T${this.game.techLevel}${techCost ? '⬆' : ''}`;
+    const techLbl = `T${this.game.techLevel}${techCost ? '⬆' : ''}`;
+    if (this.elTechLabel.textContent !== techLbl) this.elTechLabel.textContent = techLbl;
     if (techCost) {
-      this.elTechCost.textContent = `${techCost.grain}/${techCost.iron}`;
-      this.elBtnTech.disabled = this.game.grain < techCost.grain || this.game.iron < techCost.iron;
+      const tcTxt = `${techCost.grain}/${techCost.iron}`;
+      if (this.elTechCost.textContent !== tcTxt) this.elTechCost.textContent = tcTxt;
+      const dis = this.game.grain < techCost.grain || this.game.iron < techCost.iron;
+      if (this.elBtnTech.disabled !== dis) this.elBtnTech.disabled = dis;
     } else {
-      this.elTechCost.textContent = '满';
-      this.elBtnTech.disabled = true;
+      if (this.elTechCost.textContent !== '满') this.elTechCost.textContent = '满';
+      if (!this.elBtnTech.disabled) this.elBtnTech.disabled = true;
     }
 
-    this.elCampName.textContent = this.game.campaign.name.slice(0, 4);
+    const campShort = this.game.campaign.name.slice(0, 4);
+    if (this.elCampName.textContent !== campShort) this.elCampName.textContent = campShort;
     const remEnemies = this.game.getRemainingWaveEnemies();
+    let waveTxt: string;
     if (this.game.gameMode === 'siege') {
       const sInfo = this.game.getSiegeHudInfo();
-      this.elWave.textContent = `🏯${sInfo.scenario.cityBadge}·${formatClock(sInfo.timeRemaining)}`;
+      waveTxt = `🏯${sInfo.scenario.cityBadge}·${formatClock(sInfo.timeRemaining)}`;
     } else if (this.game.gameMode === 'development') {
-      this.elWave.textContent = `阶段${this.game.developmentEra}/3`;
+      waveTxt = `阶段${this.game.developmentEra}/3`;
     } else if (isPvpMode(this.game.pvpMode)) {
-      this.elWave.textContent = `对决W${this.game.pvpWaveNumber}`;
+      waveTxt = `对决W${this.game.pvpWaveNumber}`;
     } else if (this.game.gameMode === 'trial') {
-      this.elWave.textContent = `⏱${formatClock(this.game.trialElapsedSec)}·${this.game.currentWaveIdx + 1}/3`;
+      waveTxt = `⏱${formatClock(this.game.trialElapsedSec)}·${this.game.currentWaveIdx + 1}/3`;
     } else if (this.game.campaign.isEndless) {
-      this.elWave.textContent = `无尽${this.game.endlessWaveNum}波·${remEnemies}`;
+      waveTxt = `无尽${this.game.endlessWaveNum}波·${remEnemies}`;
     } else {
-      this.elWave.textContent = `${this.game.currentWaveIdx + 1}/${this.game.campaign.waves.length}波·${remEnemies}`;
+      waveTxt = `${this.game.currentWaveIdx + 1}/${this.game.campaign.waves.length}波·${remEnemies}`;
     }
+    if (this.elWave.textContent !== waveTxt) this.elWave.textContent = waveTxt;
 
-    this.elOwnBar.style.width = `${Math.max(0, (this.game.ownHp / this.game.ownMaxHp) * 100)}%`;
-    this.elOwnTxt.textContent = String(Math.round(this.game.ownHp));
-    this.elEnemyBar.style.width = `${Math.max(0, (this.game.enemyFortressHp / this.game.enemyFortressMaxHp) * 100)}%`;
-    this.elEnemyTxt.textContent = String(Math.round(this.game.enemyFortressHp));
+    const ownW = `${Math.max(0, Math.round((this.game.ownHp / this.game.ownMaxHp) * 1000) / 10)}%`;
+    if (this.elOwnBar.style.width !== ownW) this.elOwnBar.style.width = ownW;
+    const ownTxt = String(Math.round(this.game.ownHp));
+    if (this.elOwnTxt.textContent !== ownTxt) this.elOwnTxt.textContent = ownTxt;
+    const enemyW = `${Math.max(0, Math.round((this.game.enemyFortressHp / this.game.enemyFortressMaxHp) * 1000) / 10)}%`;
+    if (this.elEnemyBar.style.width !== enemyW) this.elEnemyBar.style.width = enemyW;
+    const enemyTxt = String(Math.round(this.game.enemyFortressHp));
+    if (this.elEnemyTxt.textContent !== enemyTxt) this.elEnemyTxt.textContent = enemyTxt;
 
     // Development Mode Era HUD, Historical Siege HUD, Non-Occluding Top Boss HUD, Zoom/Strategy/Spy & Quick Heal
     this.updateDevelopmentEraHud();
@@ -4551,7 +4565,9 @@ export class MobileHudManager {
       this.elStreakBadge.classList.remove('hidden');
       if (streak !== this.lastStreakShown) {
         this.lastStreakShown = streak;
-        this.elStreakBadge.textContent = `🔥 连携 ×${streak}`;
+        const bonusPct = getStreakDamageBonusPct(this.game);
+        this.elStreakBadge.textContent =
+          bonusPct > 0 ? `🔥 连携 ×${streak} +${bonusPct}%` : `🔥 连携 ×${streak}`;
         this.elStreakBadge.classList.remove('pop');
         void this.elStreakBadge.offsetWidth;
         this.elStreakBadge.classList.add('pop');
@@ -6177,6 +6193,8 @@ export class MobileHudManager {
     const hpPct = Math.max(0, Math.min(100, (boss.hp / hpMax) * 100));
     const anchored = Boolean(boss.anchoredAtShore && !boss.isLandVariant);
     const focused = this.game.focusEnemyUid === boss.uid;
+    const chargingName =
+      boss.bossChargeTimer && boss.bossChargeTimer > 0 ? boss.bossChargeSkillName ?? '蓄力绝技' : '';
 
     let statusIcons = '';
     if (boss.statuses.fire > 0.05) statusIcons += '🔥';
@@ -6187,13 +6205,15 @@ export class MobileHudManager {
     if (boss.stunTimer > 0.05) statusIcons += '💫';
     if (boss.statuses.charm > 0.05) statusIcons += '💕';
 
-    const key = `${boss.uid}|${boss.name}|${hpCur}|${hpMax}|${anchored ? 1 : 0}|${focused ? 1 : 0}|${statusIcons}`;
+    const key = `${boss.uid}|${boss.name}|${hpCur}|${hpMax}|${anchored ? 1 : 0}|${focused ? 1 : 0}|${chargingName}|${statusIcons}`;
     if (key === this.lastBossHudKey) return;
     this.lastBossHudKey = key;
 
     this.elBossHudBar.classList.remove('hidden');
-    this.elBossHudBar.classList.toggle('focused', focused);
-    this.elBhbName.textContent = boss.name;
+    this.elBossHudBar.classList.toggle('focused', focused || Boolean(chargingName));
+    this.elBhbName.textContent = chargingName
+      ? `⚠ ${boss.name}·蓄力【${chargingName}】可打断!`
+      : boss.name;
     this.elBhbAnchor.classList.toggle('hidden', !anchored);
     this.elBhbFocus.classList.toggle('hidden', !focused);
     this.elBhbFill.style.width = `${hpPct.toFixed(1)}%`;

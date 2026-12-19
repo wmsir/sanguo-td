@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "build:desktop": "tsc --noEmit && node scripts/build-target.mjs desktop",
     "build:mobile": "tsc --noEmit && node scripts/build-target.mjs mobile",
+    "build:wx": "tsc --noEmit && node scripts/build-wx.mjs",
     "desktop:dev": "npx --yes @tauri-apps/cli@^2 dev",
     "desktop:build": "npx --yes @tauri-apps/cli@^2 build",
     "preview": "vite preview",

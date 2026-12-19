@@ -8,6 +8,8 @@ import {
   ROWS
 } from '../engine/game';
 import { getLocale } from '../i18n';
+import { ensureRoundRectPolyfill } from '../platform/canvasPolyfill';
+import { platformEnv } from '../platform/env';
 import {
   BridgeInstance,
   BridgeState,
@@ -229,14 +231,12 @@ export class MinimapController {
     const hit = this.baseCache.get(key);
     if (hit) return hit;
 
-    const off = document.createElement('canvas');
-    off.width = cw;
-    off.height = ch;
+    const off = platformEnv.canvas.createOffscreenCanvas(cw, ch)!;
     const octx = off.getContext('2d')!;
     const msx = cw / worldW;
 
-    const iw = mapImg.naturalWidth;
-    const ih = mapImg.naturalHeight;
+    const iw = mapImg.naturalWidth || mapImg.width;
+    const ih = mapImg.naturalHeight || mapImg.height;
 
     // 1. 中央旷野镜像无缝拼接（2D RTS 大陆全铺旷野，不绘固定左右城墙带）
     const srcMidX = Math.round(iw * 0.22);
@@ -276,9 +276,7 @@ export class MinimapController {
       // 2. 西侧汉军城垣羽化融合
       const leftDstW = Math.max(18, Math.round(232 * msx));
       const srcLeftW = Math.round(iw * 0.19);
-      const leftTmp = document.createElement('canvas');
-      leftTmp.width = leftDstW;
-      leftTmp.height = ch;
+      const leftTmp = platformEnv.canvas.createOffscreenCanvas(leftDstW, ch)!;
       const lctx = leftTmp.getContext('2d')!;
       lctx.drawImage(mapImg, 0, 0, srcLeftW, ih, 0, 0, leftDstW, ch);
       lctx.globalCompositeOperation = 'destination-in';
@@ -294,9 +292,7 @@ export class MinimapController {
       const rightDstX = Math.max(leftDstW, Math.floor((enemyFortressX - 24) * msx));
       const rightDstW = Math.max(18, cw - rightDstX);
       const srcRightX = Math.round(iw * 0.785);
-      const rightTmp = document.createElement('canvas');
-      rightTmp.width = rightDstW;
-      rightTmp.height = ch;
+      const rightTmp = platformEnv.canvas.createOffscreenCanvas(rightDstW, ch)!;
       const rctx = rightTmp.getContext('2d')!;
       rctx.drawImage(mapImg, srcRightX, 0, iw - srcRightX, ih, 0, 0, rightDstW, ch);
       rctx.globalCompositeOperation = 'destination-in';
@@ -318,9 +314,16 @@ export class MinimapController {
     octx.fillStyle = vignette;
     octx.fillRect(0, 0, cw, ch);
 
-    if (this.baseCache.size >= 8) {
+    if (this.baseCache.size >= 4) {
       const oldestKey = this.baseCache.keys().next().value;
-      if (oldestKey) this.baseCache.delete(oldestKey);
+      if (oldestKey) {
+        const old = this.baseCache.get(oldestKey);
+        if (old) {
+          old.width = 0;
+          old.height = 0;
+        }
+        this.baseCache.delete(oldestKey);
+      }
     }
     this.baseCache.set(key, off);
     return off;
@@ -359,18 +362,15 @@ export class MinimapController {
     const hit = this.carvedCache.get(key);
     if (hit) return hit;
 
-    const off = document.createElement('canvas');
-    off.width = cw;
-    off.height = ch;
+    const off = platformEnv.canvas.createOffscreenCanvas(cw, ch)!;
     const octx = off.getContext('2d')!;
     octx.save();
     octx.scale(this.dpr, this.dpr);
 
     const makeMiniPattern = (img: HTMLImageElement | null, tilePx: number): CanvasPattern | null => {
       if (!img) return null;
-      const tc = document.createElement('canvas');
-      tc.width = tilePx;
-      tc.height = tilePx;
+      const tc = platformEnv.canvas.createOffscreenCanvas(tilePx, tilePx);
+      if (!tc) return null;
       const tctx = tc.getContext('2d');
       if (!tctx) return null;
       tctx.drawImage(img, 0, 0, tilePx, tilePx);
@@ -805,9 +805,16 @@ export class MinimapController {
 
     octx.restore();
 
-    if (this.carvedCache.size >= 6) {
+    if (this.carvedCache.size >= 4) {
       const oldestKey = this.carvedCache.keys().next().value;
-      if (oldestKey) this.carvedCache.delete(oldestKey);
+      if (oldestKey) {
+        const old = this.carvedCache.get(oldestKey);
+        if (old) {
+          old.width = 0;
+          old.height = 0;
+        }
+        this.carvedCache.delete(oldestKey);
+      }
     }
     this.carvedCache.set(key, off);
     return off;
@@ -1740,6 +1747,7 @@ export class MinimapController {
   render(timeSec: number): void {
     const { w, h } = this.ensureSize();
     const ctx = this.ctx;
+    ensureRoundRectPolyfill(ctx);
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 

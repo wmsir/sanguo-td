@@ -27,7 +27,9 @@ import {
   swapDevMapSpawnsForGuest
 } from '../data/devMapGenerator';
 import { COMBO_DEFS } from '../data/combos';
+import { getEndgameChallenge } from '../data/endgameChallenges';
 import { HERO_DEFS } from '../data/heroes';
+import type { EndgameChallengeId } from '../platform/wxBridge';
 import {
   getSiegeScenario,
   isSiegeRole,
@@ -37,6 +39,7 @@ import {
   SiegeTacticKind
 } from '../data/siegeScenarios';
 import { STRATAGEM_POOL } from '../data/stratagems';
+import { platformEnv } from '../platform/env';
 import {
   AchievementDef,
   ActiveStrategyInfo,
@@ -196,6 +199,20 @@ import {
   saveStore,
   unlockAchievement
 } from './storage';
+import {
+  computeCampaignStarBreakdown,
+  computeFoundryDropBonusPct,
+  computeSettlementDifficultyTier,
+  computeTrialScore,
+  sweepBattlefieldSpoils
+} from './systems/settlement';
+import {
+  buildNextWavePreview,
+  buildWavePendingSpawns,
+  computeWaveDelayShift,
+  generateEndlessWaveDef
+} from './systems/waveSpawner';
+import { ProjectilePool, ProjectileSpawnSpec } from './systems/projectilePool';
 
 const RANGED_HERO_IDS = new Set<HeroId>([
   'zhugeliang',
@@ -514,8 +531,7 @@ function createDefaultTroopConfigs(): Record<TroopClassId, TroopClassQuickConfig
 function loadPersistedTroopConfigs(): Record<TroopClassId, TroopClassQuickConfig> {
   const defaults = createDefaultTroopConfigs();
   try {
-    if (typeof localStorage === 'undefined') return defaults;
-    const raw = localStorage.getItem(TROOP_CFG_STORAGE_KEY);
+    const raw = platformEnv.storage.getItem(TROOP_CFG_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<Record<TroopClassId, Partial<TroopClassQuickConfig>>>;
     for (const cls of ['cavalry', 'infantry', 'ranged'] as TroopClassId[]) {
@@ -551,8 +567,7 @@ function loadPersistedTroopConfigs(): Record<TroopClassId, TroopClassQuickConfig
 
 function persistTroopConfigs(cfgs: Record<TroopClassId, TroopClassQuickConfig>): void {
   try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(TROOP_CFG_STORAGE_KEY, JSON.stringify(cfgs));
+    platformEnv.storage.setItem(TROOP_CFG_STORAGE_KEY, JSON.stringify(cfgs));
   } catch {
     // Ignore storage quota / privacy errors
   }
@@ -587,6 +602,8 @@ interface PendingSpawn {
 export class GameEngine {
   campaign: CampaignDef = CAMPAIGNS[0];
   tiles: TileState[][] = [];
+  /** Monotonic terrain signature counter bumped only when tiles/bridges/wastelands mutate (O(1) render cache key) */
+  terrainCacheVersion = 1;
 
   grain = 240;
   iron = 100;
@@ -623,13 +640,41 @@ export class GameEngine {
   deploymentHoldActive = false;
   private bossGateLockToastShown = false;
 
+  // WeChat Pure-IAA & Viral Endgame Challenge Runtime State (zero IAP)
+  activeEndgameChallengeId: EndgameChallengeId | null = null;
+  reviveUsedThisMatch = false;
+  speed3xUnlockedThisMatch = false;
+  doubleRewardClaimedThisMatch = false;
+  private reviveInvulnTimer = 0;
+  bossInterruptsCount = 0;
+  killSpreeCount = 0;
+  killSpreeTimer = 0;
+  private killSpreeHighestTier = 0;
+
   buildings: BuildingInstance[] = [];
   heroes: HeroInstance[] = [];
   allies: AllyUnit[] = [];
   enemies: EnemyInstance[] = [];
-  projectiles: Projectile[] = [];
+  readonly projectilePool = new ProjectilePool();
   orbs: GrainOrb[] = [];
   vfx = new VfxPool();
+
+  get projectiles(): Projectile[] {
+    return this.projectilePool.active;
+  }
+
+  set projectiles(list: Projectile[]) {
+    this.projectilePool.clear();
+    if (list && list.length > 0) {
+      for (const p of list) {
+        this.projectilePool.active.push(p);
+      }
+    }
+  }
+
+  spawnProjectile(spec: ProjectileSpawnSpec): Projectile {
+    return this.projectilePool.spawn(spec);
+  }
 
   heroCooldowns: Partial<Record<HeroId, number>> = {};
   arrowShotCounter = new Map<number, number>();
@@ -1837,6 +1882,406 @@ export class GameEngine {
     this.stageElementalReactions = 0;
     this.deploymentHoldActive = false;
     this.bossGateLockToastShown = false;
+    this.activeEndgameChallengeId = null;
+    this.reviveUsedThisMatch = false;
+    this.speed3xUnlockedThisMatch = false;
+    this.doubleRewardClaimedThisMatch = false;
+    this.reviveInvulnTimer = 0;
+    this.bossInterruptsCount = 0;
+    this.killSpreeCount = 0;
+    this.killSpreeTimer = 0;
+    this.killSpreeHighestTier = 0;
+    this.trickleGrainAccum = 0;
+    this.trickleIronAccum = 0;
+  }
+
+  /**
+   * 1-Tap Smart Ultimate: unleashes a ready Combo Ultimate first, otherwise triggers the
+   * highest-priority ready Hero Ultimate (prioritizing heroes closest to a charging Boss).
+   */
+  castSmartUltimate(): { cast: boolean; kind?: 'combo' | 'hero'; label?: string } {
+    if (this.outcome !== 'playing' || this.awaitingStratagem) {
+      return { cast: false };
+    }
+    if (this.comboEnergy >= 100) {
+      for (const c of COMBO_DEFS) {
+        if (this.isComboFullActive(c.id)) {
+          if (this.triggerComboUltimate(c.id)) {
+            return { cast: true, kind: 'combo', label: c.ultName };
+          }
+        }
+      }
+    }
+    const readyHeroes = this.heroes.filter((h) => h.hp > 0 && h.rage >= 100);
+    if (readyHeroes.length > 0) {
+      const chargingBoss =
+        this.enemies.find((e) => e.isBoss && e.hp > 0 && (e.bossChargeTimer ?? 0) > 0) ??
+        this.getActiveBoss();
+      let chosen = readyHeroes[0];
+      if (chargingBoss) {
+        let bestDist = Infinity;
+        for (const h of readyHeroes) {
+          const d = Math.hypot(h.x - chargingBoss.x, h.y - chargingBoss.y);
+          if (d < bestDist) {
+            bestDist = d;
+            chosen = h;
+          }
+        }
+      } else {
+        for (const h of readyHeroes) {
+          if (h.atk > chosen.atk) chosen = h;
+        }
+      }
+      if (this.triggerHeroSkill(chosen.uid)) {
+        return { cast: true, kind: 'hero', label: HERO_DEFS[chosen.defId].skillName };
+      }
+    }
+    this.showToast('⚡ 合体战意与名将怒气尚未攒满，继续交锋蓄力！', 1.8);
+    return { cast: false };
+  }
+
+  private getBossChargeSkillSpec(kind: EnemyKind): {
+    name: string;
+    chargeSec: number;
+    radius: number;
+    heroDmg: number;
+    bldDmg: number;
+    shieldSec?: number;
+    fortifyRadius?: number;
+    color: string;
+  } {
+    switch (kind) {
+      case 'boss_huaxiong':
+        return {
+          name: '温酒破阵斩',
+          chargeSec: 2.4,
+          radius: 145,
+          heroDmg: 68,
+          bldDmg: 95,
+          color: '#ff4d4d'
+        };
+      case 'boss_xiahoudun':
+        return {
+          name: '刚烈拔矢冲',
+          chargeSec: 2.3,
+          radius: 155,
+          heroDmg: 64,
+          bldDmg: 85,
+          shieldSec: 3.5,
+          color: '#ff6b35'
+        };
+      case 'boss_caoren':
+        return {
+          name: '八门金锁阵',
+          chargeSec: 2.5,
+          radius: 175,
+          heroDmg: 56,
+          bldDmg: 75,
+          fortifyRadius: 195,
+          color: '#fbbf24'
+        };
+      case 'boss_caocao_ship':
+        return {
+          name: '横槊铁索炮',
+          chargeSec: 2.4,
+          radius: 220,
+          heroDmg: 68,
+          bldDmg: 105,
+          color: '#f43f5e'
+        };
+      default:
+        return {
+          name: '猛将破阵吼',
+          chargeSec: 2.3,
+          radius: 135,
+          heroDmg: 55,
+          bldDmg: 70,
+          color: '#ff4d4d'
+        };
+    }
+  }
+
+  /**
+   * Tactical Counterplay: Interrupting a telegraphed Boss charge with Stun, ArmorBreak, Charm,
+   * Artillery, Hero Ult, or Combo Ult cancels the Boss nuke and awards burst damage + grain + combo energy!
+   */
+  tryInterruptChargingBoss(enemy: EnemyInstance, sourceLabel = '破招打断'): boolean {
+    if (!enemy.isBoss || enemy.hp <= 0 || !(enemy.bossChargeTimer && enemy.bossChargeTimer > 0)) {
+      return false;
+    }
+    const canceledSkill = enemy.bossChargeSkillName ?? '蓄力绝技';
+    enemy.bossChargeTimer = 0;
+    enemy.bossChargeMax = 0;
+    enemy.bossChargeSkillName = undefined;
+    enemy.bossSkillTimer = 9.0;
+    enemy.stunTimer = Math.max(enemy.stunTimer, 1.6);
+    enemy.statuses.armorBreak = Math.max(enemy.statuses.armorBreak, 5.5);
+
+    this.bossInterruptsCount++;
+    const counterDmg = Math.min(260, Math.max(60, Math.round(enemy.maxHp * 0.08)));
+    this.grain += 40;
+    this.gainComboEnergy(18);
+    this.bumpStreak(2);
+    this.triggerHitStop(0.055);
+    this.vfx.triggerShake(5.5, 0.24);
+    this.vfx.addWave(enemy.x, enemy.y, 132, '#fde047', 0.45);
+    this.vfx.burst(enemy.x, enemy.y, '#fef08a', 22, 160, 4.5);
+    this.vfx.addText(enemy.x, enemy.y - 48, `💥 ${sourceLabel}！+40粮 +18%战意`, '#fde047', 17);
+    sound.playCombo();
+    this.haptic(26);
+    this.showToast(
+      `💥 ${sourceLabel}！成功击破【${enemy.name}】蓄力【${canceledSkill}】，眩晕破甲并赏 +40粮/+18%战意！`,
+      3.0
+    );
+    this.logEvent(
+      'boss',
+      `💥 ${sourceLabel}！打断【${enemy.name}】蓄力【${canceledSkill}】，破甲 5.5s 并赏 +40粮/+18%战意！`
+    );
+    this.damageEnemy(enemy, counterDmg, true, `破招 -${counterDmg}`, '#fde047');
+    return true;
+  }
+
+  private executeBossSignatureSkill(e: EnemyInstance): void {
+    const spec = this.getBossChargeSkillSpec(e.kind);
+    e.bossChargeTimer = 0;
+    e.bossChargeMax = 0;
+    e.bossChargeSkillName = undefined;
+    e.bossSkillTimer = 8.0;
+
+    this.vfx.addWave(e.x, e.y, spec.radius, spec.color, 0.48);
+    this.vfx.burst(e.x, e.y, spec.color, 18, 145, 4.4);
+    this.vfx.triggerShake(5.2, 0.26);
+    this.vfx.addText(e.x, e.y - 40, `⚠ ${e.name} · ${spec.name}!`, spec.color, 16);
+    sound.playExplosion();
+
+    for (const h of this.heroes) {
+      if (h.hp > 0 && Math.hypot(h.x - e.x, h.y - e.y) <= spec.radius) {
+        this.damageHero(h, spec.heroDmg);
+      }
+    }
+    for (const b of this.buildings) {
+      if (b.hp > 0 && Math.hypot(b.x - e.x, b.y - e.y) <= spec.radius) {
+        b.hp -= spec.bldDmg;
+        b.hitFlash = 0.16;
+      }
+    }
+    if (spec.shieldSec) {
+      e.shieldTimer = Math.max(e.shieldTimer ?? 0, spec.shieldSec);
+    }
+    if (spec.fortifyRadius) {
+      for (const allyE of this.enemies) {
+        if (allyE.hp > 0 && Math.hypot(allyE.x - e.x, allyE.y - e.y) <= spec.fortifyRadius) {
+          allyE.shieldTimer = Math.max(allyE.shieldTimer ?? 0, 4.0);
+        }
+      }
+    }
+  }
+
+  private recordKillSpree(enemy: EnemyInstance): void {
+    this.killSpreeCount++;
+    this.killSpreeTimer = 3.2;
+    if (this.killSpreeCount >= 15 && this.killSpreeHighestTier < 15) {
+      this.killSpreeHighestTier = 15;
+      this.grain += 75;
+      this.gainComboEnergy(22);
+      this.vfx.triggerFlash('#fde047', 0.22);
+      this.vfx.addText(enemy.x, enemy.y - 52, '👑 十五连破阵无双! +75粮 +22%战意', '#fde047', 18);
+      sound.playCombo();
+      this.showToast('👑 十五连斩无双清场！赏赐 +75 粮草 / +22% 合体战意！', 2.4);
+    } else if (this.killSpreeCount >= 10 && this.killSpreeHighestTier < 10) {
+      this.killSpreeHighestTier = 10;
+      this.grain += 45;
+      this.gainComboEnergy(15);
+      this.vfx.addWave(enemy.x, enemy.y, 105, '#fb923c', 0.36);
+      this.vfx.addText(enemy.x, enemy.y - 46, '🔥 十连无双! +45粮 +15%战意', '#fb923c', 17);
+      sound.playCombo();
+    } else if (this.killSpreeCount >= 5 && this.killSpreeHighestTier < 5) {
+      this.killSpreeHighestTier = 5;
+      this.grain += 20;
+      this.gainComboEnergy(8);
+      this.vfx.addText(enemy.x, enemy.y - 40, '⚔ 五连斩! +20粮 +8%战意', '#fde68a', 15);
+      sound.playGrain();
+    }
+  }
+
+  // ==================== Pure-IAA Rewarded Video & Endgame Challenge Hooks ====================
+
+  canOfferRevive(): boolean {
+    if (this.reviveUsedThisMatch) return false;
+    if (this.outcome === 'lost') return true;
+    return this.outcome === 'playing' && this.ownHp > 0 && this.ownHp / Math.max(1, this.ownMaxHp) <= 0.25;
+  }
+
+  /**
+   * Pure-IAA REVIVE reward (max 1 per match):
+   * Restores 50% Citadel HP, knocks back & stuns advancing enemies, and resumes battle if just defeated.
+   */
+  applyIaaRevive(): boolean {
+    if (this.reviveUsedThisMatch) return false;
+    this.reviveUsedThisMatch = true;
+    const healAmt = Math.round(this.ownMaxHp * 0.5);
+    this.ownHp = Math.min(this.ownMaxHp, Math.max(0, this.ownHp) + healAmt);
+    this.reviveInvulnTimer = 2.8;
+    if (this.outcome === 'lost') {
+      this.outcome = 'playing';
+      this.lastBattleLoot = null;
+      this.doubleRewardClaimedThisMatch = false;
+    }
+    this.paused = false;
+    this.systemPaused = false;
+
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      e.x = Math.min(this.enemyFortressX - 24, e.x + (e.isBoss ? 120 : 260));
+      e.stunTimer = Math.max(e.stunTimer, e.isBoss ? 1.1 : 1.8);
+      e.chargeBuffTimer = 0;
+    }
+    this.vfx.triggerFlash('#ffd166', 0.35);
+    this.vfx.triggerShake(7.5, 0.36);
+    this.vfx.addWave(PLAYER_CITADEL_X + 60, STAGE_H * 0.5, 340, '#ffd166', 0.55);
+    this.vfx.burst(PLAYER_CITADEL_X + 80, STAGE_H * 0.5, '#ffe066', 24, 180, 4.8);
+    this.vfx.showBanner('绝境逢生 · 城防复苏！', `城防恢复 +${healAmt} 耐久并震退前方敌军！`, '#ffd166', 2.2);
+    sound.playCombo();
+    this.showToast(`🔥 绝境复活生效！城防恢复 +${healAmt} 并震退敌军！`, 2.8);
+    this.onModalStateChange?.();
+    return true;
+  }
+
+  /** Pure-IAA SPEED_3X reward: unlocks 3x turbo battle speed for the remainder of the current match. */
+  applyIaaSpeed3xUnlock(): boolean {
+    this.speed3xUnlockedThisMatch = true;
+    this.timeScale = 3;
+    this.showToast('⚡ 已解锁本局 3 倍速畅爽推关！', 2.4);
+    sound.playFocusLock();
+    return true;
+  }
+
+  /** Pure-IAA REFRESH_HERO reward: grants emergency supply (+120 Grain / +50 Iron) & resets hero cooldowns. */
+  applyIaaSupplyRefresh(): boolean {
+    this.grain += 120;
+    this.iron += 50;
+    for (const key in this.heroCooldowns) {
+      this.heroCooldowns[key as HeroId] = 0;
+    }
+    this.heroRecoveryTimers.clear();
+    this.vfx.addWave(this.getFrontlineWorldX(), STAGE_H * 0.5, 160, '#4ade80', 0.42);
+    this.vfx.burst(this.getFrontlineWorldX(), STAGE_H * 0.5, '#fde047', 16, 120, 4);
+    this.showToast('💰 急调军饷到位：+120粮 / +50铁，全体名将整备清零！', 2.8);
+    sound.playGrain();
+    sound.playCoin();
+    return true;
+  }
+
+  /** Pure-IAA FREE_ULTIMATE reward: charges comboEnergy & all live heroes to 100% and triggers ready combo! */
+  applyIaaFreeUltimate(): boolean {
+    this.comboEnergy = 100;
+    for (const h of this.heroes) {
+      if (h.hp > 0) h.rage = 100;
+    }
+    for (const c of COMBO_DEFS) {
+      if (this.isComboFullActive(c.id)) {
+        return this.triggerComboUltimate(c.id);
+      }
+    }
+    const lead = this.heroes.find((h) => h.hp > 0);
+    if (lead) {
+      this.triggerHeroSkill(lead.uid);
+    } else {
+      this.showToast('🌟 合体战意已满 100%！部署名将即可释放无双大招！', 2.6);
+      sound.playCombo();
+    }
+    return true;
+  }
+
+  /** Pure-IAA DOUBLE_REWARD reward (max 1 per settled match): doubles coins & refined iron into treasury. */
+  applyIaaDoubleReward(): { ok: boolean; bonusCoins: number; bonusIron: number } {
+    if (this.doubleRewardClaimedThisMatch || !this.lastBattleLoot) {
+      return { ok: false, bonusCoins: 0, bonusIron: 0 };
+    }
+    this.doubleRewardClaimedThisMatch = true;
+    const bonusCoins = Math.max(15, this.lastBattleLoot.coinsEarned);
+    const bonusIron = Math.max(5, this.lastBattleLoot.refinedIronEarned);
+    saveStore.data.treasury.coins += bonusCoins;
+    saveStore.data.treasury.refinedIron += bonusIron;
+    saveStore.save();
+    this.lastBattleLoot = {
+      ...this.lastBattleLoot,
+      coinsEarned: this.lastBattleLoot.coinsEarned + bonusCoins,
+      refinedIronEarned: this.lastBattleLoot.refinedIronEarned + bonusIron,
+      totalCoinsAfter: saveStore.data.treasury.coins,
+      totalRefinedIronAfter: saveStore.data.treasury.refinedIron
+    };
+    sound.playCoin();
+    this.showToast(`🎁 双倍结算领取成功：额外 +${bonusCoins} 铜钱 / +${bonusIron} 精铁！`, 2.8);
+    return { ok: true, bonusCoins, bonusIron };
+  }
+
+  /**
+   * Launches a preset Video Channels CPS "Clutch Comeback" Endgame Challenge (Phase 3.4).
+   */
+  startEndgameChallenge(challengeId: EndgameChallengeId, playIntroSound = true): void {
+    const def = getEndgameChallenge(challengeId);
+    this.startCampaign(def.baseCampaignId, playIntroSound);
+    this.activeEndgameChallengeId = def.id;
+    this.deploymentHoldActive = false;
+    this.tutorialStep = null;
+
+    this.techLevel = def.techLevel;
+    this.grain = 9999;
+    this.iron = 9999;
+
+    // Place clutch board presets cleanly
+    for (const preset of def.presets) {
+      this.selection =
+        preset.kind === 'building'
+          ? { kind: 'building', id: preset.id as BuildingId }
+          : { kind: 'hero', id: preset.id as HeroId };
+      this.placeOnTile(preset.row, preset.col, false);
+      if (preset.kind === 'building') {
+        const b = this.buildings[this.buildings.length - 1];
+        if (b && preset.hpRatio !== undefined) {
+          b.hp = Math.max(20, Math.round(b.maxHp * preset.hpRatio));
+        }
+      } else {
+        const h = this.heroes[this.heroes.length - 1];
+        if (h) {
+          if (preset.rage !== undefined) h.rage = preset.rage;
+          if (preset.stance) h.stance = preset.stance;
+        }
+      }
+    }
+    this.selection = null;
+
+    // Set authentic clutch resources, low Citadel HP & near-full Combo Energy
+    this.grain = def.startGrain;
+    this.iron = def.startIron;
+    this.ownHp = Math.max(50, Math.round(this.ownMaxHp * def.citadelHpRatio));
+    this.enemyFortressHp = Math.max(
+      Math.ceil(this.enemyFortressMaxHp * 0.25),
+      Math.round(this.enemyFortressMaxHp * def.enemyFortressHpRatio)
+    );
+    this.comboEnergy = def.startComboEnergy;
+
+    // Spawn immediate pressure wave so action erupts within 1 second!
+    this.currentWaveIdx = Math.max(0, this.campaign.waves.length - 1);
+    this.pendingSpawns = [];
+    this.enemies = [];
+    for (const pe of def.initialEnemies) {
+      this.spawnEnemy(pe.kind, pe.row);
+      const spawned = this.enemies[this.enemies.length - 1];
+      if (spawned) {
+        spawned.x = pe.x;
+        if (pe.hpRatio !== undefined) {
+          spawned.hp = Math.max(40, Math.round(spawned.maxHp * pe.hpRatio));
+        }
+        if (pe.chargeBuffSec) {
+          spawned.chargeBuffTimer = pe.chargeBuffSec;
+        }
+      }
+    }
+
+    this.vfx.showBanner(def.shortTitle, def.cpsHookLine, '#fbbf24', 2.4);
+    this.showToast(def.subtitle, 3.4);
   }
 
   isEnemyFortressBossLocked(): boolean {
@@ -1854,55 +2299,17 @@ export class GameEngine {
   }
 
   getStarBreakdown(): CampaignStarBreakdown {
-    const citadelHpRatio = Math.max(0, Math.min(1, this.ownHp / Math.max(1, this.ownMaxHp)));
-    const citadelOk80 = citadelHpRatio >= 0.8;
-    const stageBossNameZh = this.campaign.stageBossNameZh ?? '';
-    const stageBossNameEn = this.campaign.stageBossNameEn ?? '';
-    const hasStageBoss =
-      this.pvpMode === 'campaign' &&
-      (this.gameMode === 'defense' || this.gameMode === 'trial') &&
-      Boolean(stageBossNameZh) &&
-      this.campaign.victoryRule !== 'sandbox' &&
-      this.campaign.victoryRule !== 'endless';
-
-    let stars: 1 | 2 | 3;
-    let capReasonZh: string | undefined;
-    let capReasonEn: string | undefined;
-
-    if (hasStageBoss) {
-      if (this.tacticalSiegeWin) {
-        stars = citadelHpRatio >= 0.45 ? 2 : 1;
-        capReasonZh = `⚡ 速推敌营战术大捷（未斩杀【${stageBossNameZh}】，最高评定 ★★）`;
-        capReasonEn = `⚡ Tactical Camp Rush Victory (Boss [${stageBossNameEn || stageBossNameZh}] unslain — capped at ★★)`;
-      } else if (citadelOk80 && this.stageBossSlain) {
-        stars = 3;
-      } else if (citadelHpRatio >= 0.45) {
-        stars = 2;
-        if (citadelOk80 && !this.stageBossSlain) {
-          capReasonZh = `未正面斩杀本关主将【${stageBossNameZh}】，暂评 ★★（斩将可补 ★★★）`;
-          capReasonEn = `Stage Boss [${stageBossNameEn || stageBossNameZh}] not slain — capped at ★★ (slay Boss for ★★★)`;
-        }
-      } else {
-        stars = 1;
-      }
-    } else {
-      stars = citadelOk80 ? 3 : citadelHpRatio >= 0.45 ? 2 : 1;
-    }
-
-    return {
-      stars,
-      citadelHpRatio,
-      citadelOk80,
-      hasStageBoss,
-      stageBossNameZh,
-      stageBossNameEn,
+    return computeCampaignStarBreakdown({
+      ownHp: this.ownHp,
+      ownMaxHp: this.ownMaxHp,
+      pvpMode: this.pvpMode,
+      gameMode: this.gameMode,
+      campaign: this.campaign,
       stageBossSlain: this.stageBossSlain,
       tacticalSiegeWin: this.tacticalSiegeWin,
-      combosTriggered: this.stageCombosTriggered,
-      elementalReactions: this.stageElementalReactions,
-      capReasonZh,
-      capReasonEn
-    };
+      stageCombosTriggered: this.stageCombosTriggered,
+      stageElementalReactions: this.stageElementalReactions
+    });
   }
 
   releaseDeploymentHold(): boolean {
@@ -3336,9 +3743,50 @@ export class GameEngine {
     this.attackMoveArmed = false;
   }
 
+  /** Momentum damage multiplier earned from chaining elemental reactions (`reactionStreak`) */
+  getStreakDamageMult(): number {
+    if (this.reactionStreak >= 8) return 1.45;
+    if (this.reactionStreak >= 5) return 1.3;
+    if (this.reactionStreak >= 3) return 1.15;
+    return 1.0;
+  }
+
   private bumpStreak(amount = 1): void {
+    const prev = this.reactionStreak;
     this.reactionStreak += amount;
     this.reactionStreakTimer = 5.5;
+    const cur = this.reactionStreak;
+    if (this.outcome !== 'playing') return;
+
+    // Reward high elemental combo streaks with tangible tactical momentum!
+    const fxX = this.getFrontlineWorldX();
+    const fxY = GRID_Y + CELL_H * 1.4;
+    if (prev < 3 && cur >= 3) {
+      this.gainComboEnergy(4);
+      this.vfx.addText(fxX, fxY, '⚡ 三连奇谋 · 元素伤+15%!', '#7ae8ff', 17);
+      this.vfx.triggerShake(2.4, 0.16);
+    } else if (prev < 5 && cur >= 5) {
+      this.grain += 10;
+      for (const h of this.heroes) {
+        if (h.hp > 0) h.rage = Math.min(100, h.rage + 8);
+      }
+      this.vfx.addWave(fxX, fxY + 24, 96, '#ff9f43', 0.36);
+      this.vfx.addText(fxX, fxY, '🔥 五连破阵 · 元素+30% 全将增怒!', '#ffb347', 18);
+      this.vfx.triggerShake(3.6, 0.22);
+      sound.playFocusLock();
+    } else if ((prev < 8 && cur >= 8) || (cur > 8 && Math.floor(prev / 4) < Math.floor(cur / 4))) {
+      this.grain += 18;
+      this.iron += 8;
+      this.gainComboEnergy(10);
+      for (const h of this.heroes) {
+        if (h.hp > 0) h.rage = Math.min(100, h.rage + 12);
+      }
+      this.vfx.addWave(fxX, fxY + 24, 130, '#ffd166', 0.44);
+      this.vfx.burst(fxX, fxY + 24, '#ffd166', 18, 140, 4.2);
+      this.vfx.addText(fxX, fxY, `🌟 无双连携 ×${cur} · 元素+45% +18粮!`, '#ffe066', 19);
+      this.vfx.triggerShake(4.8, 0.26);
+      sound.playCombo();
+    }
   }
 
   private initOutposts(): void {
@@ -4455,6 +4903,7 @@ export class GameEngine {
       const tile = this.tiles[br.row]?.[br.col];
       if (tile) {
         tile.hasBridge = false;
+        this.terrainCacheVersion++;
       }
       // Clear ground pathfinding caches immediately so land armies cannot cross!
       this.rebuildTerrainFlowFields();
@@ -4583,6 +5032,7 @@ export class GameEngine {
     const tile = this.tiles[br.row]?.[br.col];
     if (tile) {
       tile.hasBridge = true;
+      this.terrainCacheVersion++;
     }
     this.rebuildTerrainFlowFields();
     this.vfx.addWave(br.x, br.y, 96, side === 'player' ? '#64df85' : '#ff9f43', 0.45);
@@ -6321,7 +6771,7 @@ export class GameEngine {
         const baseDmg = (rb.defId === 'trebuchet' ? 42 : 20) * (hittingAir ? 1.25 : 1);
         const dmg = Math.round(baseDmg * (1 + (rb.level - 1) * 0.25) * hardMult);
         const isTreb = rb.defId === 'trebuchet';
-        this.projectiles.push({
+        this.spawnProjectile({
           uid: this.nextUid++,
           fromEnemy: true,
           kind: isTreb ? 'boulder' : 'arrow',
@@ -6340,7 +6790,6 @@ export class GameEngine {
           dmg,
           splashRadius: isTreb ? 58 : 0,
           pierce: 1,
-          hitIds: new Set(),
           siegeMult: 1,
           life: isTreb ? 2.4 : 1.5,
           color: isTreb ? '#8b7e70' : '#ff5d6c'
@@ -6379,7 +6828,7 @@ export class GameEngine {
           this.playAntiAirSfxThrottled();
         }
         const ang = Math.atan2(target.y - rh.y, target.x - rh.x);
-        this.projectiles.push({
+        this.spawnProjectile({
           uid: this.nextUid++,
           fromEnemy: true,
           kind: 'arrow',
@@ -6391,7 +6840,6 @@ export class GameEngine {
           dmg: rh.atk,
           splashRadius: 0,
           pierce: 1,
-          hitIds: new Set(),
           siegeMult: 1,
           life: 1.4,
           color: '#ff4d94'
@@ -7966,13 +8414,7 @@ export class GameEngine {
   }
 
   private haptic(ms: number): void {
-    try {
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(ms);
-      }
-    } catch {
-      // Ignore unsupported environments
-    }
+    platformEnv.vibrateShort(ms);
   }
 
   setAllHeroesStance(stance: 'guard' | 'assault'): number {
@@ -8168,6 +8610,7 @@ export class GameEngine {
     if (!tile || tile.playable === false || !tile.wasteland) return false;
     tile.wasteland = false;
     tile.fertile = true;
+    this.terrainCacheVersion++;
     this.reclaimedCount++;
     this.grain += 45;
     this.iron += 15;
@@ -8199,6 +8642,7 @@ export class GameEngine {
           t.wasteland = true;
         }
       }
+      this.terrainCacheVersion++;
       return;
     }
     const preferred: Array<[number, number]> = [
@@ -8222,6 +8666,7 @@ export class GameEngine {
         placed++;
       }
     }
+    if (placed > 0) this.terrainCacheVersion++;
   }
 
   refreshDeployedHeroGear(): void {
@@ -8343,7 +8788,7 @@ export class GameEngine {
     this.heroes = [];
     this.allies = [];
     this.enemies = [];
-    this.projectiles = [];
+    this.projectilePool.clear();
     this.orbs = [];
     this.vfx.clear();
     this.heroCooldowns = {};
@@ -8392,6 +8837,7 @@ export class GameEngine {
         occupantId: null
       }))
     );
+    this.terrainCacheVersion++;
 
     this.rebuildTerrainFlowFields();
     this.initOutposts();
@@ -8426,7 +8872,7 @@ export class GameEngine {
     this.stratagemChoices = [];
     this.pendingSpawns = [];
     this.enemies = [];
-    this.projectiles = [];
+    this.projectilePool.clear();
     this.allies = [];
     this.orbs = [];
     this.crates = [];
@@ -8503,6 +8949,10 @@ export class GameEngine {
   }
 
   restartCurrentMatch(): void {
+    if (this.activeEndgameChallengeId) {
+      this.startEndgameChallenge(this.activeEndgameChallengeId, true);
+      return;
+    }
     if (this.gameMode === 'trial') {
       this.startTrialMode(this.selectedMapTheme);
       return;
@@ -8678,6 +9128,7 @@ export class GameEngine {
         hasBridge: bridgeKeys.has(`${r},${c}`)
       }))
     );
+    this.terrainCacheVersion++;
 
     // v3.6.0 Initialize destructible & engineer-repairable strategic bridges from devMap.bridges
     this.bridges = genMap.bridges.map((bp) => {
@@ -8920,6 +9371,7 @@ export class GameEngine {
         occupantId: null
       }))
     );
+    this.terrainCacheVersion++;
     this.initOutposts();
 
     const diffCfg = getDifficultyConfig(this.difficulty);
@@ -9401,7 +9853,7 @@ export class GameEngine {
     this.heroes = [];
     this.allies = [];
     this.enemies = [];
-    this.projectiles = [];
+    this.projectilePool.clear();
     this.orbs = [];
     this.vfx.clear();
     this.heroCooldowns = {};
@@ -9448,6 +9900,7 @@ export class GameEngine {
         occupantId: null
       }))
     );
+    this.terrainCacheVersion++;
     this.rebuildTerrainFlowFields();
     this.initOutposts();
     this.logEvent('pvp', mode === 'pvp_ai' ? '⚔ 1v1 群雄人机对决开始！' : '🌐 1v1 WebRTC 联机对战开始！');
@@ -10123,72 +10576,7 @@ export class GameEngine {
   }
 
   private generateEndlessWave(waveNum: number): WaveDef {
-    const isBossWave = waveNum % 3 === 0;
-    const bossCycle: EnemyKind[] = ['boss_huaxiong', 'boss_xiahoudun', 'boss_caoren', 'boss_caocao_ship'];
-    const bossKind = bossCycle[(Math.floor(waveNum / 3) - 1) % bossCycle.length];
-    const bossNames: Record<string, string> = {
-      boss_huaxiong: '猛将华雄',
-      boss_xiahoudun: '独眼夏侯惇',
-      boss_caoren: '八门曹仁',
-      boss_caocao_ship: '楼船曹操'
-    };
-    const spawns: WaveDef['spawns'] = [
-      {
-        delay: 1.5,
-        row: (waveNum * 2) % ROWS,
-        kind: 'infantry',
-        count: Math.min(10, 3 + Math.floor(waveNum * 0.8)),
-        spacing: Math.max(0.85, 1.65 - waveNum * 0.05)
-      },
-      {
-        delay: 4.5,
-        row: (waveNum * 2 + 1) % ROWS,
-        kind: 'archer',
-        count: Math.min(8, 2 + Math.floor(waveNum * 0.65)),
-        spacing: Math.max(0.95, 1.8 - waveNum * 0.04)
-      },
-      {
-        delay: 8.0,
-        row: (waveNum * 2 + 2) % ROWS,
-        kind: 'cavalry',
-        count: Math.min(7, 2 + Math.floor(waveNum * 0.55)),
-        spacing: Math.max(1.1, 2.2 - waveNum * 0.05)
-      }
-    ];
-    if (waveNum >= 2) {
-      spawns.push({
-        delay: 10.5,
-        row: (waveNum + 3) % ROWS,
-        kind: 'ram',
-        count: Math.min(3, 1 + Math.floor(waveNum / 4)),
-        spacing: 3.4
-      });
-    }
-    if (isBossWave) {
-      spawns.push({
-        delay: 12.0,
-        row: 2,
-        kind: bossKind,
-        count: 1,
-        spacing: 1.0
-      });
-      if (waveNum >= 12) {
-        spawns.push({
-          delay: 15.0,
-          row: 1,
-          kind: bossCycle[Math.floor(waveNum / 3) % bossCycle.length],
-          count: 1,
-          spacing: 1.0
-        });
-      }
-    }
-    return {
-      name: `无尽第 ${waveNum} 波${isBossWave ? ' · Boss压境' : ''}`,
-      bossAnnouncement: isBossWave
-        ? `无尽第 ${waveNum} 波强敌【${bossNames[bossKind]}】亲率大军压境！`
-        : undefined,
-      spawns
-    };
+    return generateEndlessWaveDef(waveNum, ROWS);
   }
 
   private setupWave(idx: number): void {
@@ -10209,19 +10597,14 @@ export class GameEngine {
     }
     if (!wave) return;
 
-    const prepShift = getDifficultyConfig(this.difficulty).prepBonusSec;
-    const basePrep = idx === 0 ? 5.5 : 3.5;
-    const waveDelayShift = Math.max(2.0, basePrep + (idx === 0 ? prepShift : prepShift * 0.5));
-    for (const sp of wave.spawns) {
-      for (let i = 0; i < sp.count; i++) {
-        this.pendingSpawns.push({
-          triggerTime: Math.max(0.6, sp.delay + waveDelayShift) + i * sp.spacing,
-          row: sp.row,
-          kind: sp.kind
-        });
-      }
-    }
-    this.pendingSpawns.sort((a, b) => a.triggerTime - b.triggerTime);
+    const waveDelayShift = computeWaveDelayShift({
+      campaignId: this.campaign.id,
+      waveIdx: idx,
+      gameMode: this.gameMode,
+      pvpMode: this.pvpMode,
+      difficulty: this.difficulty
+    });
+    this.pendingSpawns = buildWavePendingSpawns(wave, waveDelayShift);
 
     if (wave.bossAnnouncement) {
       this.vfx.showBanner('强敌来袭', wave.bossAnnouncement, '#ff595e', 2.4);
@@ -10323,54 +10706,7 @@ export class GameEngine {
     }
     if (!wave) return null;
 
-    let inf = 0;
-    let arc = 0;
-    let cav = 0;
-    let ram = 0;
-    const bossLabels: string[] = [];
-    const bossNameMap: Partial<Record<EnemyKind, string>> = {
-      boss_huaxiong: '华雄',
-      boss_xiahoudun: '夏侯惇',
-      boss_caoren: '曹仁',
-      boss_caocao_ship: this.findNavigableWaterRow(2) !== null ? '楼船曹操' : '魏武曹操'
-    };
-
-    for (const sp of wave.spawns) {
-      if (sp.kind === 'infantry') inf += sp.count;
-      else if (sp.kind === 'archer') arc += sp.count;
-      else if (sp.kind === 'cavalry') cav += sp.count;
-      else if (sp.kind === 'ram') ram += sp.count;
-      else {
-        const bName = bossNameMap[sp.kind] ?? 'Boss';
-        bossLabels.push(sp.count > 1 ? `${bName}×${sp.count}` : bName);
-      }
-    }
-
-    const parts: string[] = [];
-    if (inf > 0) parts.push(`⚔步卒×${inf}`);
-    if (arc > 0) parts.push(`🏹弓手×${arc}`);
-    if (cav > 0) parts.push(`🐎铁骑×${cav}`);
-    if (ram > 0) parts.push(`🔨冲车×${ram}`);
-    if (bossLabels.length > 0) parts.push(`👑${bossLabels.join('/')}`);
-
-    const hasBoss = bossLabels.length > 0;
-    const tip = hasBoss
-      ? '强敌压阵！点击 Boss 挂🎯集火，合体技留待破甲斩杀！'
-      : ram > 0
-      ? '重甲冲车来袭！部署抛石车或破甲反应，防前排防线被撞穿！'
-      : cav >= 3
-      ? '高速铁骑突袭！拒马栅配水雷感电可大幅减速截停！'
-      : arc >= 4
-      ? '远程弓阵火力密！用前排稳线并配连弩塔/神射手反制！'
-      : '常规步弓先遣，趁势升级粮仓/工坊稳滚经济！';
-
-    return {
-      waveNum,
-      name: wave.name,
-      summary: parts.join(' · ') || '侦察兵团',
-      tip,
-      hasBoss
-    };
+    return buildNextWavePreview(waveNum, wave, this.findNavigableWaterRow(2) !== null);
   }
 
   setFocusEnemy(uid: number | null): void {
@@ -11117,10 +11453,13 @@ export class GameEngine {
       }
       this.vfx.addText(x, y - 42, '🔥 统帅令 · 炮火齐射!', '#ff9b42', 17);
 
-      // Damage enemies & apply fire
+      // Damage enemies & apply fire (and interrupt any charging Boss inside blast!)
       for (const e of this.enemies) {
         if (e.hp <= 0) continue;
         if (Math.hypot(e.x - x, e.y - y) <= radius) {
+          if (e.isBoss && (e.bossChargeTimer ?? 0) > 0) {
+            this.tryInterruptChargingBoss(e, '炮火破招');
+          }
           const ramBonus = e.kind === 'ram' ? 1.6 : 1;
           this.damageEnemy(e, dmg * ramBonus, false, undefined, '#ff944d');
           this.applyStatus(e, 'fire', 5.5);
@@ -11280,7 +11619,36 @@ export class GameEngine {
     }
   }
 
-  handleCanvasClick(x: number, y: number): boolean {
+  /**
+   * Sweeps nearby Supply Crates and Grain/Iron Orbs along a touch drag path (used by portrait/mobile touch sweep).
+   * Returns total number of items collected.
+   */
+  sweepOrbsAndCratesNear(worldX: number, worldY: number, radius = 76): number {
+    const rSq = radius * radius;
+    let count = 0;
+    for (const crate of this.crates) {
+      if (crate.collected) continue;
+      const dx = crate.x - worldX;
+      const dy = crate.y - worldY;
+      if (dx * dx + dy * dy <= rSq) {
+        this.collectCrate(crate);
+        count++;
+      }
+    }
+    for (const orb of this.orbs) {
+      if (orb.flying || orb.collected) continue;
+      const dx = orb.x - worldX;
+      const dy = orb.y - worldY;
+      if (dx * dx + dy * dy <= rSq) {
+        this.collectOrb(orb, true);
+        count++;
+      }
+    }
+    if (count > 0) this.haptic(8);
+    return count;
+  }
+
+  handleCanvasClick(x: number, y: number, keepSelection = false): boolean {
     // 0. Check Supply Crates first (high-priority juicy mid-map pickup!)
     for (const crate of this.crates) {
       if (!crate.collected && Math.hypot(crate.x - x, crate.y - y) <= 44) {
@@ -11365,7 +11733,7 @@ export class GameEngine {
     if (this.selection) {
       const tile = this.tiles[cell.row][cell.col];
       if (tile.occupantKind === 'none') {
-        return this.placeOnTile(cell.row, cell.col);
+        return this.placeOnTile(cell.row, cell.col, keepSelection);
       }
     }
 
@@ -11709,7 +12077,7 @@ export class GameEngine {
           : h.facing < 0
           ? Math.PI
           : 0;
-        this.projectiles.push({
+        this.spawnProjectile({
           uid: this.nextUid++,
           fromEnemy: false,
           kind: 'water_wave',
@@ -11721,7 +12089,6 @@ export class GameEngine {
           dmg: Math.round(170 * skillMult),
           splashRadius: 65,
           pierce: 99,
-          hitIds: new Set(),
           applyStatus: 'water',
           siegeMult: 1.15,
           life: 1.0,
@@ -11810,7 +12177,7 @@ export class GameEngine {
           : 0;
         const waterStartX = !this.isRts2DMap() && h.facing > 0 ? this.findWaterLaunchX(h.row, h.x + 20) : null;
         const useBoat = waterStartX !== null;
-        this.projectiles.push({
+        this.spawnProjectile({
           uid: this.nextUid++,
           fromEnemy: false,
           kind: useBoat ? 'fireboat' : 'flame_wave',
@@ -11822,7 +12189,6 @@ export class GameEngine {
           dmg: Math.round(190 * skillMult),
           splashRadius: 72,
           pierce: 99,
-          hitIds: new Set(),
           applyStatus: 'fire',
           sourceHeroUid: h.uid,
           siegeMult: 1.5,
@@ -11972,7 +12338,7 @@ export class GameEngine {
           : h.y;
         this.faceCombatTarget(h, tx);
         const ang = Math.atan2(ty - h.y, tx - h.x);
-        this.projectiles.push({
+        this.spawnProjectile({
           uid: this.nextUid++,
           fromEnemy: false,
           kind: 'meteor_arrow',
@@ -11984,7 +12350,6 @@ export class GameEngine {
           dmg: Math.round(380 * skillMult),
           splashRadius: 95,
           pierce: 1,
-          hitIds: new Set(),
           applyStatus: 'fire',
           extraStatus: 'armorBreak',
           siegeMult: 1.5,
@@ -12013,7 +12378,7 @@ export class GameEngine {
           const r = lanes[k % lanes.length];
           const ly = GRID_Y + r * CELL_H + CELL_H / 2 + (k - 2) * 8;
           const a = baseAng + (k - 2) * 0.14;
-          this.projectiles.push({
+          this.spawnProjectile({
             uid: this.nextUid++,
             fromEnemy: false,
             kind: 'chakram',
@@ -12026,7 +12391,6 @@ export class GameEngine {
             splashRadius: 0,
             pierce: 1,
             bouncesLeft: 3,
-            hitIds: new Set(),
             applyStatus: 'lightning',
             siegeMult: 1.0,
             life: 2.8,
@@ -12043,6 +12407,18 @@ export class GameEngine {
         }
       }
       this.activeHeroSourceUid = prevSource;
+    }
+    // Hero Ultimates within range (or global tactical ults) counter-interrupt a charging Boss!
+    const isGlobalUlt = h.defId === 'zhugeliang' || h.defId === 'liubei' || h.defId === 'caocao' || h.defId === 'huangzhong';
+    for (const e of this.enemies) {
+      if (
+        e.isBoss &&
+        e.hp > 0 &&
+        (e.bossChargeTimer ?? 0) > 0 &&
+        (isGlobalUlt || Math.hypot(e.x - h.x, e.y - h.y) <= 380)
+      ) {
+        this.tryInterruptChargingBoss(e, `${HERO_DEFS[h.defId].name}绝技破招`);
+      }
     }
     return true;
   }
@@ -12086,8 +12462,18 @@ export class GameEngine {
     }
     this.vfx.triggerFlash(def.color, 0.32);
     this.vfx.showBanner(`合体技 · ${def.ultName}`, def.ultDesc, def.color, 2.3);
+    const leadVoiceHero = this.heroes.find((h) => h.hp > 0 && def.heroes.includes(h.defId));
+    if (leadVoiceHero) {
+      sound.playHeroVoice(leadVoiceHero.defId);
+    }
     this.logEvent('combo', `🌟 释放合体技【${def.name} · ${def.ultName}】！`);
     this.bumpStreak(2);
+    // Any full-screen Combo Ultimate counter-interrupts charging Bosses!
+    for (const e of this.enemies) {
+      if (e.isBoss && e.hp > 0 && (e.bossChargeTimer ?? 0) > 0) {
+        this.tryInterruptChargingBoss(e, '合体破招');
+      }
+    }
     this.advanceTutorial('combo');
     this.onActionEvent?.('combo');
     if (isPvpMode(this.pvpMode)) {
@@ -12152,7 +12538,7 @@ export class GameEngine {
           if (useBoat && waterStartX > GRID_X + CELL_W * 1.5) {
             // West bank dry-land fire wave sweeps ashore and fades cleanly at the shoreline
             const shoreDist = Math.max(80, waterStartX - (GRID_X + 40));
-            this.projectiles.push({
+            this.spawnProjectile({
               uid: this.nextUid++,
               fromEnemy: false,
               kind: 'flame_wave',
@@ -12164,14 +12550,13 @@ export class GameEngine {
               dmg: Math.round(220 * mult),
               splashRadius: 76,
               pierce: 99,
-              hitIds: new Set(),
               applyStatus: 'fire',
               siegeMult: 1.3,
               life: Math.max(0.35, shoreDist / 410),
               color: '#ff6622'
             });
           }
-          this.projectiles.push({
+          this.spawnProjectile({
             uid: this.nextUid++,
             fromEnemy: false,
             kind: useBoat ? 'fireboat' : 'flame_wave',
@@ -12183,7 +12568,6 @@ export class GameEngine {
             dmg: Math.round(260 * mult),
             splashRadius: 85,
             pierce: 99,
-            hitIds: new Set(),
             applyStatus: 'fire',
             siegeMult: 1.6,
             life: 4.5,
@@ -12300,7 +12684,7 @@ export class GameEngine {
           const useBoat = waterStartX !== null;
           if (useBoat && waterStartX > GRID_X + CELL_W * 1.5) {
             const shoreDist = Math.max(80, waterStartX - (GRID_X + 40));
-            this.projectiles.push({
+            this.spawnProjectile({
               uid: this.nextUid++,
               fromEnemy: false,
               kind: 'flame_wave',
@@ -12312,14 +12696,13 @@ export class GameEngine {
               dmg: Math.round(195 * mult),
               splashRadius: 72,
               pierce: 99,
-              hitIds: new Set(),
               applyStatus: 'fire',
               siegeMult: 1.25,
               life: Math.max(0.35, shoreDist / 430),
               color: '#ff6d2e'
             });
           }
-          this.projectiles.push({
+          this.spawnProjectile({
             uid: this.nextUid++,
             fromEnemy: false,
             kind: useBoat ? 'fireboat' : 'flame_wave',
@@ -12331,7 +12714,6 @@ export class GameEngine {
             dmg: Math.round(230 * mult),
             splashRadius: 82,
             pierce: 99,
-            hitIds: new Set(),
             applyStatus: 'fire',
             siegeMult: 1.5,
             life: 4.5,
@@ -12340,7 +12722,7 @@ export class GameEngine {
         }
         for (let r = 0; r < this.gridRows; r++) {
           const cy = GRID_Y + r * CELL_H + CELL_H / 2;
-          this.projectiles.push({
+          this.spawnProjectile({
             uid: this.nextUid++,
             fromEnemy: false,
             kind: 'chakram',
@@ -12353,7 +12735,6 @@ export class GameEngine {
             splashRadius: 0,
             pierce: 1,
             bouncesLeft: 4,
-            hitIds: new Set(),
             applyStatus: 'lightning',
             siegeMult: 1.2,
             life: 3.4,
@@ -12435,7 +12816,7 @@ export class GameEngine {
       enemies: this.enemies,
       tiles: this.tiles,
       vfx: this.vfx,
-      reactionDamageMult: (guojiaOnField ? 1.35 : 1) * (1 + gearReactPct),
+      reactionDamageMult: (guojiaOnField ? 1.35 : 1) * (1 + gearReactPct) * this.getStreakDamageMult(),
       wildfireBonusMult:
         (this.isComboPassiveActive('chibi') ? 1.5 : 1) * (this.hasStratagem('wildfire_amp') ? 1.4 : 1),
       electroExtraBounces: this.hasStratagem('electro_bounce') ? 2 : 0,
@@ -12484,6 +12865,14 @@ export class GameEngine {
 
   private applyStatus(enemy: EnemyInstance, status: StatusEffect, dur = 5.5): void {
     applyElementalStatus(enemy, status, this.createReactionContext(), dur);
+    if (
+      enemy.isBoss &&
+      enemy.hp > 0 &&
+      (enemy.bossChargeTimer ?? 0) > 0 &&
+      (enemy.stunTimer > 0 || enemy.statuses.armorBreak > 0 || enemy.statuses.charm > 0)
+    ) {
+      this.tryInterruptChargingBoss(enemy, '元素破招');
+    }
   }
 
   private damageEnemy(
@@ -12564,10 +12953,11 @@ export class GameEngine {
           for (const other of this.enemies) {
             if (other.uid !== enemy.uid && other.hp > 0 && Math.hypot(other.x - enemy.x, other.y - enemy.y) <= 170) {
               this.vfx.addLightning(enemy.x, enemy.y - 10, other.x, other.y - 10, '#78e8ff');
+              const chainApplied = Math.min(other.hp, 52);
               other.hp -= 52;
               other.hitFlash = 0.12;
-              this.recordHeroDamage(srcHero, 52);
-              this.vfx.addText(other.x, other.y - 24, '七星雷链 -52', '#78e8ff', 12);
+              this.recordHeroDamage(srcHero, chainApplied);
+              this.vfx.addText(other.x, other.y - 24, '七星雷链 -52', '#78e8ff', 13);
               if (other.hp <= 0) this.onEnemyKilled(other, srcHero.uid);
               jumped++;
               if (jumped >= 2) break;
@@ -12576,7 +12966,17 @@ export class GameEngine {
         }
       }
     }
-    this.vfx.addText(enemy.x, enemy.y - 20, label ?? `-${finalDmg}`, color, label ? 14 : 12);
+    const isArmorBrokenHit = enemy.statuses.armorBreak > 0 && !ignoreArmor;
+    const isBigHit = Boolean(label) || finalDmg >= 120 || isArmorBrokenHit;
+    const popupSize = label ? 16 : isBigHit ? 14 : 12;
+    const popupColor = label ? color : isArmorBrokenHit && color === '#fff' ? '#ffe066' : color;
+    this.vfx.addText(
+      enemy.x,
+      enemy.y - 22,
+      label ?? (isArmorBrokenHit ? `破甲 -${finalDmg}` : `-${finalDmg}`),
+      popupColor,
+      popupSize
+    );
 
     if (enemy.hp <= 0) {
       this.onEnemyKilled(enemy, effectiveHeroUid);
@@ -12585,6 +12985,7 @@ export class GameEngine {
 
   private onEnemyKilled(enemy: EnemyInstance, sourceHeroUid?: number): void {
     this.totalKills++;
+    this.recordKillSpree(enemy);
     if (saveStore.data.totals.kills + this.totalKills >= 500) {
       this.unlockAchievementId('slayer_500');
     }
@@ -12609,8 +13010,13 @@ export class GameEngine {
     this.coins += coinDrop;
     this.gainComboEnergy(enemy.isBoss ? 25 : 4);
     this.vfx.burst(enemy.x, enemy.y, enemy.isBoss ? '#ffd166' : '#ff6b6b', enemy.isBoss ? 26 : 10, 130, 4);
+    if (!enemy.isBoss && (enemy.kind === 'cavalry' || enemy.kind === 'ram')) {
+      this.vfx.triggerShake(1.8, 0.11);
+    }
     if (enemy.isBoss) {
       sound.playExplosion();
+      this.vfx.triggerShake(8.5, 0.42);
+      this.vfx.addWave(enemy.x, enemy.y, 165, '#ffd166', 0.52);
       this.vfx.addText(
         enemy.x,
         enemy.y - 36,
@@ -12730,6 +13136,10 @@ export class GameEngine {
       this.bossGateLockToastShown = true;
       const bossName = this.getEnemyFortressBossLockName();
       const lockMsg = t('campaign.bossGateLock', { boss: bossName });
+      this.vfx.addWave(fxX, fxY, 136, '#ffd166', 0.5);
+      this.vfx.burst(fxX, fxY, '#ffe066', 18, 135, 4.2);
+      this.vfx.triggerShake(5.5, 0.3);
+      sound.playWallFortify();
       this.showToast(lockMsg, 3.4);
       this.logEvent('boss', lockMsg);
     }
@@ -14095,73 +14505,31 @@ export class GameEngine {
 
   private settleBattleLoot(won: boolean): void {
     // Auto-sweep all uncollected battlefield orbs & supply crates into settlement bonus!
-    let sweptOrbs = 0;
-    for (const orb of this.orbs) {
-      if (!orb.collected) {
-        orb.collected = true;
-        const kind = orb.kind ?? 'grain';
-        if (kind === 'iron') {
-          this.iron += Math.round(orb.amount * 1.2);
-        } else if (kind === 'masterwork') {
-          this.iron += 18;
-          this.coins += 15;
-        } else {
-          this.grain += Math.round(orb.amount * 1.2);
-          if (orb.ironAmount) this.iron += orb.ironAmount;
-        }
-        if (orb.coinsAmount) this.coins += orb.coinsAmount;
-        sweptOrbs++;
-      }
-    }
-    let sweptCrates = 0;
-    for (const crate of this.crates) {
-      if (!crate.collected) {
-        crate.collected = true;
-        sweptCrates++;
-        if (crate.kind === 'resources') {
-          this.grain += 65;
-          this.iron += 25;
-          this.coins += 18;
-        }
-      }
-    }
+    const swept = sweepBattlefieldSpoils(this.orbs, this.crates);
+    this.grain += swept.grainDelta;
+    this.iron += swept.ironDelta;
+    this.coins += swept.coinsDelta;
     this.orbs = [];
     this.crates = [];
 
-    // Compute Foundry Lv.4神匠炉战后神兵掉率加成 (capped at +36%)
-    let foundryDropBonusPct = 0;
-    for (const b of this.buildings) {
-      if (b.defId === 'foundry') {
-        const spec = getBuildingTierSpec('foundry', b.level);
-        if (spec.lootDropBonusPct) {
-          foundryDropBonusPct += spec.lootDropBonusPct;
-        }
-      }
-    }
-    foundryDropBonusPct = Math.min(0.36, foundryDropBonusPct);
-
-    const difficultyTier =
-      this.gameMode === 'trial'
-        ? 4
-        : this.gameMode === 'siege'
-        ? 3
-        : this.campaign.isEndless
-        ? Math.min(4, 1 + Math.floor(this.endlessWaveNum / 2))
-        : this.gameMode === 'development'
-        ? Math.min(4, this.developmentEra + (won ? 1 : 0))
-        : this.gameMode === 'pvp'
-        ? this.pvpDifficulty === 'hard'
-          ? 3
-          : 2
-        : Math.max(1, Math.min(4, this.campaign.index));
+    const foundryDropBonusPct = computeFoundryDropBonusPct(this.buildings);
+    const difficultyTier = computeSettlementDifficultyTier({
+      gameMode: this.gameMode,
+      won,
+      isEndless: Boolean(this.campaign.isEndless),
+      endlessWaveNum: this.endlessWaveNum,
+      developmentEra: this.developmentEra,
+      pvpDifficulty: this.pvpDifficulty,
+      campaignIndex: this.campaign.index
+    });
 
     this.lastBattleLoot = saveStore.claimBattleSpoils({
       won,
       mode: this.gameMode,
       leftoverGrain: Math.floor(this.grain),
       leftoverCoins: Math.floor(this.coins),
-      leftoverOrbsCount: sweptOrbs,
-      leftoverCratesCount: sweptCrates,
+      leftoverOrbsCount: swept.sweptOrbs,
+      leftoverCratesCount: swept.sweptCrates,
       kills: this.totalKills,
       bossesKilled: this.bossesKilled,
       reactions: this.totalReactions,
@@ -14174,11 +14542,13 @@ export class GameEngine {
     if (this.gameMode === 'development' && won) {
       saveStore.recordDevWin();
     } else if (this.gameMode === 'trial') {
-      const trialScore =
-        this.totalKills * 25 +
-        this.bossesKilled * 400 +
-        this.totalReactions * 35 +
-        (won ? Math.max(200, Math.round(1200 - this.elapsedTotal * 3)) : 0);
+      const trialScore = computeTrialScore({
+        totalKills: this.totalKills,
+        bossesKilled: this.bossesKilled,
+        totalReactions: this.totalReactions,
+        won,
+        elapsedTotal: this.elapsedTotal
+      });
       saveStore.recordTrialScore(trialScore);
     }
   }
@@ -14247,8 +14617,8 @@ export class GameEngine {
     this.vfx.showBanner('大获全胜', reason, '#ffd166', 3.0);
     sound.playVictory();
     const mvp = this.getMvpHero();
-    if (mvp && typeof window !== 'undefined') {
-      window.setTimeout(() => {
+    if (mvp && (typeof window !== 'undefined' || platformEnv.isWeChatMiniGame)) {
+      setTimeout(() => {
         if (this.outcome === 'won') {
           sound.playHeroVoice(mvp.defId);
         }
@@ -14828,11 +15198,19 @@ export class GameEngine {
 
     if (this.frenzyTimer > 0) this.frenzyTimer = Math.max(0, this.frenzyTimer - dt);
     if (this.taoyuanInvulnTimer > 0) this.taoyuanInvulnTimer = Math.max(0, this.taoyuanInvulnTimer - dt);
+    if (this.reviveInvulnTimer > 0) this.reviveInvulnTimer = Math.max(0, this.reviveInvulnTimer - dt);
     if (this.masterworkBuffTimer > 0) this.masterworkBuffTimer = Math.max(0, this.masterworkBuffTimer - dt);
     if (this.reactionStreakTimer > 0) {
       this.reactionStreakTimer = Math.max(0, this.reactionStreakTimer - rawDt);
       if (this.reactionStreakTimer === 0) {
         this.reactionStreak = 0;
+      }
+    }
+    if (this.killSpreeTimer > 0) {
+      this.killSpreeTimer = Math.max(0, this.killSpreeTimer - rawDt);
+      if (this.killSpreeTimer === 0) {
+        this.killSpreeCount = 0;
+        this.killSpreeHighestTier = 0;
       }
     }
 
@@ -14858,37 +15236,42 @@ export class GameEngine {
       this.trickleIronAccum -= add;
     }
 
-    // Cooldowns for heroes, recovery timers, reposition, commander skills & PvP raids
-    for (const key of Object.keys(this.heroCooldowns) as HeroId[]) {
-      const v = this.heroCooldowns[key] ?? 0;
+    // Cooldowns for heroes, recovery timers, reposition, commander skills & PvP raids (zero per-frame array allocations)
+    for (const key in this.heroCooldowns) {
+      const hk = key as HeroId;
+      const v = this.heroCooldowns[hk] ?? 0;
       if (v > 0) {
-        this.heroCooldowns[key] = Math.max(0, v - dt);
+        this.heroCooldowns[hk] = Math.max(0, v - dt);
       }
     }
-    for (const [hid, rem] of this.heroRecoveryTimers.entries()) {
-      const next = rem - dt;
-      if (next <= 0) {
-        this.heroRecoveryTimers.delete(hid);
-      } else {
-        this.heroRecoveryTimers.set(hid, next);
+    if (this.heroRecoveryTimers.size > 0) {
+      for (const [hid, rem] of this.heroRecoveryTimers.entries()) {
+        const next = rem - dt;
+        if (next <= 0) {
+          this.heroRecoveryTimers.delete(hid);
+        } else {
+          this.heroRecoveryTimers.set(hid, next);
+        }
       }
     }
-    for (const uidStr of Object.keys(this.heroMoveCooldowns)) {
+    for (const uidStr in this.heroMoveCooldowns) {
       const uid = Number(uidStr);
       const v = this.heroMoveCooldowns[uid] ?? 0;
       if (v > 0) {
         this.heroMoveCooldowns[uid] = Math.max(0, v - dt);
       }
     }
-    for (const sk of ['artillery', 'reinforce'] as CommanderSkillId[]) {
-      if (this.commanderCooldowns[sk] > 0) {
-        this.commanderCooldowns[sk] = Math.max(0, this.commanderCooldowns[sk] - dt);
-      }
+    if (this.commanderCooldowns.artillery > 0) {
+      this.commanderCooldowns.artillery = Math.max(0, this.commanderCooldowns.artillery - dt);
     }
-    for (const key of Object.keys(this.raidCooldowns) as RaidUnitId[]) {
-      const v = this.raidCooldowns[key] ?? 0;
+    if (this.commanderCooldowns.reinforce > 0) {
+      this.commanderCooldowns.reinforce = Math.max(0, this.commanderCooldowns.reinforce - dt);
+    }
+    for (const key in this.raidCooldowns) {
+      const rk = key as RaidUnitId;
+      const v = this.raidCooldowns[rk] ?? 0;
       if (v > 0) {
-        this.raidCooldowns[key] = Math.max(0, v - dt);
+        this.raidCooldowns[rk] = Math.max(0, v - dt);
       }
     }
 
@@ -15762,7 +16145,7 @@ export class GameEngine {
             const spread = shots === 1 ? 0 : (s - (shots - 1) / 2) * 0.07;
             const ang = Math.atan2(aimY - b.y, aimX - b.x) + spread;
             const fireThis = isLv3Fire && (s === Math.floor(shots / 2) || count % 2 === 0);
-            this.projectiles.push({
+            this.spawnProjectile({
               uid: this.nextUid++,
               fromEnemy: false,
               kind: isLv4Lightning ? 'sniper_arrow' : fireThis ? 'fire_arrow' : 'arrow',
@@ -15774,7 +16157,6 @@ export class GameEngine {
               dmg,
               splashRadius: 0,
               pierce: isLv4Lightning || fireThis ? 2 : 1,
-              hitIds: new Set(),
               applyStatus: isLv4Lightning ? 'lightning' : fireThis ? 'fire' : undefined,
               extraStatus: isLv4Lightning ? 'armorBreak' : undefined,
               siegeMult: isLv4Lightning ? 1.25 : 1,
@@ -15856,7 +16238,7 @@ export class GameEngine {
               Math.min(this.worldHeight - 20, baseTy + (shots > 1 ? (s === 0 ? -14 : 14) : 0))
             );
             const ang = Math.atan2(ty - b.y, tx - b.x);
-            this.projectiles.push({
+            this.spawnProjectile({
               uid: this.nextUid++,
               fromEnemy: false,
               kind: 'boulder',
@@ -15873,7 +16255,6 @@ export class GameEngine {
               dmg,
               splashRadius: isMeteor ? 104 : isFire ? 82 : 72,
               pierce: 1,
-              hitIds: new Set(),
               applyStatus: isFire ? 'fire' : undefined,
               extraStatus: isMeteor ? 'water' : undefined,
               siegeMult: isMeteor ? 2.0 : 1.6,
@@ -16932,7 +17313,7 @@ export class GameEngine {
         const ang = Math.atan2(ty - h.y, tx - h.x);
         if (!isAssault) {
           sound.playWater();
-          this.projectiles.push({
+          this.spawnProjectile({
             uid: this.nextUid++,
             fromEnemy: false,
             kind: 'wind_blade',
@@ -16944,7 +17325,6 @@ export class GameEngine {
             dmg: baseDmg,
             splashRadius: 0,
             pierce: 3,
-            hitIds: new Set(),
             applyStatus: 'wind',
             siegeMult: 0.9,
             life: 1.5,
@@ -16966,7 +17346,7 @@ export class GameEngine {
       case 'zhouyu': {
         const ang = Math.atan2(ty - h.y, tx - h.x);
         sound.playArrow();
-        this.projectiles.push({
+        this.spawnProjectile({
           uid: this.nextUid++,
           fromEnemy: false,
           kind: 'fire_arrow',
@@ -16978,7 +17358,6 @@ export class GameEngine {
           dmg: baseDmg * (isAssault ? 0.92 : 1.05),
           splashRadius: isAssault ? 0 : 48,
           pierce: 1,
-          hitIds: new Set(),
           applyStatus: 'fire',
           siegeMult: 1.2,
           life: 1.5,
@@ -16989,7 +17368,7 @@ export class GameEngine {
       case 'caocao': {
         sound.playSlash();
         const ang = Math.atan2(ty - h.y, tx - h.x);
-        this.projectiles.push({
+        this.spawnProjectile({
           uid: this.nextUid++,
           fromEnemy: false,
           kind: 'sword_beam',
@@ -17001,7 +17380,6 @@ export class GameEngine {
           dmg: baseDmg,
           splashRadius: 0,
           pierce: 2,
-          hitIds: new Set(),
           siegeMult: 1.15,
           life: 1.3,
           color: '#ffd452'
@@ -17020,7 +17398,7 @@ export class GameEngine {
         spreads.forEach((sp, idx) => {
           const a = aimAng + sp;
           const status = isAssault && idx % 2 === 1 ? 'lightning' : 'water';
-          this.projectiles.push({
+          this.spawnProjectile({
             uid: this.nextUid++,
             fromEnemy: false,
             kind: status === 'lightning' ? 'lightning_orb' : 'frost_bolt',
@@ -17032,7 +17410,6 @@ export class GameEngine {
             dmg: baseDmg * (isAssault ? 0.78 : 1.05),
             splashRadius: 34,
             pierce: 1,
-            hitIds: new Set(),
             applyStatus: status,
             siegeMult: 1.0,
             life: 1.7,
@@ -17072,7 +17449,7 @@ export class GameEngine {
         const ang = Math.atan2(ty - h.y, tx - h.x);
         const charmDur = this.isComboPassiveActive('yingxiong') ? 3.5 : 2.5;
         if (!isAssault) {
-          this.projectiles.push({
+          this.spawnProjectile({
             uid: this.nextUid++,
             fromEnemy: false,
             kind: 'petal_ribbon',
@@ -17084,7 +17461,6 @@ export class GameEngine {
             dmg: baseDmg * 0.9,
             splashRadius: 44,
             pierce: 1,
-            hitIds: new Set(),
             applyStatus: 'charm',
             extraStatus: 'wind',
             siegeMult: 0.85,
@@ -17095,7 +17471,7 @@ export class GameEngine {
             target.statuses.charm = Math.max(target.statuses.charm, charmDur);
           }
         } else {
-          this.projectiles.push({
+          this.spawnProjectile({
             uid: this.nextUid++,
             fromEnemy: false,
             kind: 'petal_ribbon',
@@ -17107,7 +17483,6 @@ export class GameEngine {
             dmg: baseDmg * 1.15,
             splashRadius: 0,
             pierce: 3,
-            hitIds: new Set(),
             applyStatus: 'wind',
             extraStatus: 'charm',
             siegeMult: 1.0,
@@ -17124,7 +17499,7 @@ export class GameEngine {
         if (!isAssault) {
           // Guard: ultra-long 8.5-tile precision armorBreak sniper shot!
           const sniperCrit = (target && (target.isBoss || target.kind === 'ram') ? 1.4 : 1.15) * wuhuCrit;
-          this.projectiles.push({
+          this.spawnProjectile({
             uid: this.nextUid++,
             fromEnemy: false,
             kind: 'sniper_arrow',
@@ -17136,7 +17511,6 @@ export class GameEngine {
             dmg: baseDmg * sniperCrit,
             splashRadius: 0,
             pierce: 1,
-            hitIds: new Set(),
             applyStatus: 'armorBreak',
             siegeMult: 1.25,
             life: 2.2,
@@ -17146,7 +17520,7 @@ export class GameEngine {
           // Assault: 3-arrow flaming volley applying fire!
           for (const spread of [-0.14, 0, 0.14]) {
             const a = ang + spread;
-            this.projectiles.push({
+            this.spawnProjectile({
               uid: this.nextUid++,
               fromEnemy: false,
               kind: 'fire_arrow',
@@ -17158,7 +17532,6 @@ export class GameEngine {
               dmg: baseDmg * 0.62 * wuhuCrit,
               splashRadius: 0,
               pierce: 1,
-              hitIds: new Set(),
               applyStatus: 'fire',
               siegeMult: 1.0,
               life: 2.0,
@@ -17172,7 +17545,7 @@ export class GameEngine {
         sound.playArrow();
         const ang = Math.atan2(ty - h.y, tx - h.x);
         if (!isAssault) {
-          this.projectiles.push({
+          this.spawnProjectile({
             uid: this.nextUid++,
             fromEnemy: false,
             kind: 'chakram',
@@ -17185,7 +17558,6 @@ export class GameEngine {
             splashRadius: 0,
             pierce: 1,
             bouncesLeft: 2,
-            hitIds: new Set(),
             applyStatus: 'lightning',
             siegeMult: 1.0,
             life: 2.2,
@@ -17194,7 +17566,7 @@ export class GameEngine {
         } else {
           for (const offset of [-0.07, 0.07]) {
             const a = ang + offset;
-            this.projectiles.push({
+            this.spawnProjectile({
               uid: this.nextUid++,
               fromEnemy: false,
               kind: 'chakram',
@@ -17207,7 +17579,6 @@ export class GameEngine {
               splashRadius: 0,
               pierce: 1,
               bouncesLeft: 1,
-              hitIds: new Set(),
               applyStatus: 'lightning',
               siegeMult: 1.0,
               life: 1.9,
@@ -18309,18 +18680,29 @@ export class GameEngine {
         this.applyStatus(e, 'water', 2.5);
       }
 
-      // Boss special periodic roar/charge
-      if (e.isBoss && e.stunTimer <= 0) {
-        e.bossSkillTimer -= dt;
-        if (e.bossSkillTimer <= 0) {
-          e.bossSkillTimer = 7.5;
-          this.vfx.addWave(e.x, e.y, 110, '#ff4d4d', 0.38);
-          this.vfx.addText(e.x, e.y - 36, `${e.name} 战吼！`, '#ff6666', 14);
-          // Damage nearby blockers lightly
-          for (const h of this.heroes) {
-            if (Math.hypot(h.x - e.x, h.y - e.y) <= 125) {
-              this.damageHero(h, 45);
+      // Boss Telegraphed Signature Skill Charge & Tactical Counter-Interrupt!
+      if (e.isBoss) {
+        if (e.bossChargeTimer && e.bossChargeTimer > 0) {
+          if (e.stunTimer > 0 || e.statuses.armorBreak > 0 || e.statuses.charm > 0) {
+            this.tryInterruptChargingBoss(e, '控场破招');
+          } else {
+            e.bossChargeTimer -= dt;
+            if (e.bossChargeTimer <= 0) {
+              this.executeBossSignatureSkill(e);
             }
+          }
+          continue; // Boss holds stance while telegraphing signature skill!
+        } else if (e.stunTimer <= 0) {
+          e.bossSkillTimer -= dt;
+          if (e.bossSkillTimer <= 0) {
+            const spec = this.getBossChargeSkillSpec(e.kind);
+            e.bossChargeTimer = spec.chargeSec;
+            e.bossChargeMax = spec.chargeSec;
+            e.bossChargeSkillName = spec.name;
+            this.vfx.addWave(e.x, e.y, 72, spec.color, 0.42);
+            this.vfx.addText(e.x, e.y - 44, `⚠ 蓄力【${spec.name}】! 可打断`, '#ff8585', 15);
+            sound.playDrum();
+            this.showToast(`⚠ 【${e.name}】正在蓄力【${spec.name}】！用眩晕/破甲/大招/炮火可破招打断！`, 2.5);
           }
         }
       }
@@ -18515,7 +18897,7 @@ export class GameEngine {
             const aimAng = rts2d
               ? Math.atan2(target.unit.y - e.y, target.unit.x - e.x)
               : Math.PI;
-            this.projectiles.push({
+            this.spawnProjectile({
               uid: this.nextUid++,
               fromEnemy: true,
               kind: 'arrow',
@@ -18527,7 +18909,6 @@ export class GameEngine {
               dmg: Math.max(1, Math.round(e.atk * charmAtkMult)),
               splashRadius: 0,
               pierce: 1,
-              hitIds: new Set(),
               siegeMult: 1,
               life: e.anchoredAtShore ? 1.8 : 1.4,
               color: e.anchoredAtShore ? '#ffb347' : '#ff7070'
@@ -18837,6 +19218,12 @@ export class GameEngine {
 
           // Reached Player Citadel
           if (e.x <= PLAYER_CITADEL_X) {
+            if (this.reviveInvulnTimer > 0) {
+              e.x = Math.min(this.enemyFortressX - 24, PLAYER_CITADEL_X + 120);
+              e.stunTimer = Math.max(e.stunTimer, 0.8);
+              this.vfx.addText(PLAYER_CITADEL_X + 24, e.y - 20, '🛡 复苏护盾格挡!', '#ffd166', 14);
+              continue;
+            }
             const wallDmg = Math.max(1, Math.round(e.fortressDmg * this.getSiegeWallArmorMult()));
             this.ownHp = Math.max(0, this.ownHp - wallDmg);
             this.vfx.triggerShake(6, 0.28);
@@ -18928,12 +19315,23 @@ export class GameEngine {
       }
     }
 
-    const candidates: Array<{ dist: number; res: { kind: 'hero'; unit: HeroInstance } | { kind: 'building'; unit: BuildingInstance } | { kind: 'ally'; unit: AllyUnit } }> = [];
-    if (bestHero) candidates.push({ dist: bestHeroDist, res: { kind: 'hero', unit: bestHero } });
-    if (bestAlly) candidates.push({ dist: bestAllyDist, res: { kind: 'ally', unit: bestAlly } });
-    if (bestBld) candidates.push({ dist: bestBldDist, res: { kind: 'building', unit: bestBld } });
-    candidates.sort((a, b) => a.dist - b.dist);
-    const chosen = candidates[0]?.res ?? null;
+    let chosen:
+      | { kind: 'hero'; unit: HeroInstance }
+      | { kind: 'building'; unit: BuildingInstance }
+      | { kind: 'ally'; unit: AllyUnit }
+      | null = null;
+    let chosenDist = Infinity;
+    if (bestHero && bestHeroDist < chosenDist) {
+      chosenDist = bestHeroDist;
+      chosen = { kind: 'hero', unit: bestHero };
+    }
+    if (bestAlly && bestAllyDist < chosenDist) {
+      chosenDist = bestAllyDist;
+      chosen = { kind: 'ally', unit: bestAlly };
+    }
+    if (bestBld && bestBldDist < chosenDist) {
+      chosen = { kind: 'building', unit: bestBld };
+    }
     if (chosen && !isRangedEnemy) {
       blockLoad.set(chosen.unit.uid, (blockLoad.get(chosen.unit.uid) ?? 0) + 1);
     }
@@ -18945,6 +19343,31 @@ export class GameEngine {
     target: { kind: 'hero'; unit: HeroInstance } | { kind: 'building'; unit: BuildingInstance } | { kind: 'ally'; unit: AllyUnit },
     eTerrain: string = 'plain'
   ): void {
+    // Tactical Cavalry Charge Interception Counterplay:
+    // Charging enemy cavalry slamming into a Barricade or Guarding Hero is dismounted, stunned & armor-broken!
+    if (
+      e.kind === 'cavalry' &&
+      !e.chargeBroken &&
+      ((target.kind === 'building' && target.unit.defId === 'barricade') ||
+        (target.kind === 'hero' && target.unit.stance === 'guard'))
+    ) {
+      e.chargeBroken = true;
+      e.chargeBuffTimer = 0;
+      e.stunTimer = Math.max(e.stunTimer, 1.35);
+      e.statuses.armorBreak = Math.max(e.statuses.armorBreak, 4.5);
+      const interceptDmg = target.kind === 'hero' ? 54 : 42;
+      const sourceHeroUid = target.kind === 'hero' ? target.unit.uid : undefined;
+      this.gainComboEnergy(6);
+      this.grain += 8;
+      this.vfx.addWave(e.x, e.y, 74, '#ffd166', 0.34);
+      this.vfx.burst(e.x, e.y, '#ffe066', 14, 125, 3.8);
+      this.vfx.triggerShake(3.2, 0.18);
+      sound.playWallFortify();
+      this.damageEnemy(e, interceptDmg, true, '🐎 破阵拦截!', '#ffd166', sourceHeroUid, 'physical');
+      this.logEvent('combat', '🐎 成功拦截敌军铁骑冲锋！敌骑受挫眩晕并【破甲】(+8粮/+6%战意)！');
+      if (e.hp <= 0) return;
+    }
+
     const charmMult = e.statuses.charm > 0 ? 0.4 : 1;
     const cavTerrainMult =
       e.kind === 'cavalry'
@@ -19076,7 +19499,7 @@ export class GameEngine {
       p.y += p.vy * boatBoost * dt;
 
       if (p.life <= 0 || p.x < -40 || p.x > this.worldW + 60 || p.y < -60 || p.y > this.worldHeight + 60) {
-        this.projectiles.splice(i, 1);
+        this.projectilePool.releaseAt(i);
         continue;
       }
 
@@ -19139,7 +19562,7 @@ export class GameEngine {
         }
         if (hit) {
           this.vfx.burst(p.x, p.y, '#ff6666', 4, 50, 2.5);
-          this.projectiles.splice(i, 1);
+          this.projectilePool.releaseAt(i);
         }
         continue;
       }
@@ -19187,7 +19610,7 @@ export class GameEngine {
               }
             }
           }
-          this.projectiles.splice(i, 1);
+          this.projectilePool.releaseAt(i);
           continue;
         }
       }
@@ -19203,11 +19626,15 @@ export class GameEngine {
         }
       }
 
-      // Friendly projectile: Check Rival Base Heroes & Buildings in Dual-Base Development Mode
+      // Friendly projectile: Check Rival Base Heroes & Buildings in Dual-Base Development Mode (zero array clone allocations)
       if (this.isDualBaseMode() && p.kind !== 'boulder') {
         let hitRival = false;
-        for (const rh of [...this.rivalHeroes]) {
-          if (rh.hp > 0 && Math.hypot(rh.x - p.x, rh.y - p.y) <= 32) {
+        for (let ri = this.rivalHeroes.length - 1; ri >= 0; ri--) {
+          const rh = this.rivalHeroes[ri];
+          if (!rh || rh.hp <= 0) continue;
+          const dx = rh.x - p.x;
+          const dy = rh.y - p.y;
+          if (dx * dx + dy * dy <= 1024) {
             this.damageRivalHero(rh, p.dmg, p.sourceHeroUid);
             this.vfx.burst(p.x, p.y, p.color, 6, 75, 3.2);
             hitRival = true;
@@ -19215,8 +19642,12 @@ export class GameEngine {
           }
         }
         if (!hitRival) {
-          for (const rb of [...this.rivalBuildings]) {
-            if (rb.hp > 0 && Math.hypot(rb.x - p.x, rb.y - p.y) <= 34) {
+          for (let ri = this.rivalBuildings.length - 1; ri >= 0; ri--) {
+            const rb = this.rivalBuildings[ri];
+            if (!rb || rb.hp <= 0) continue;
+            const dx = rb.x - p.x;
+            const dy = rb.y - p.y;
+            if (dx * dx + dy * dy <= 1156) {
               this.damageRivalBuilding(rb, p.dmg * p.siegeMult, p.sourceHeroUid);
               this.vfx.burst(p.x, p.y, p.color, 6, 75, 3.2);
               hitRival = true;
@@ -19275,7 +19706,7 @@ export class GameEngine {
         if (hitRival) {
           p.pierce--;
           if (p.pierce <= 0) {
-            this.projectiles.splice(i, 1);
+            this.projectilePool.releaseAt(i);
             continue;
           }
         }
@@ -19291,7 +19722,7 @@ export class GameEngine {
       if (hitEnemyFort) {
         this.damageEnemyFortress(p.dmg * p.siegeMult, p.sourceHeroUid);
         this.vfx.burst(p.x, p.y, p.color, 8, 90, 3.5);
-        this.projectiles.splice(i, 1);
+        this.projectilePool.releaseAt(i);
         continue;
       }
 
@@ -19349,13 +19780,23 @@ export class GameEngine {
             }
           }
           if (this.isDualBaseMode()) {
-            for (const rb of [...this.rivalBuildings]) {
-              if (Math.hypot(rb.x - p.x, rb.y - p.y) <= p.splashRadius + 16) {
+            const rbRadSq = (p.splashRadius + 16) * (p.splashRadius + 16);
+            for (let ri = this.rivalBuildings.length - 1; ri >= 0; ri--) {
+              const rb = this.rivalBuildings[ri];
+              if (!rb) continue;
+              const dx = rb.x - p.x;
+              const dy = rb.y - p.y;
+              if (dx * dx + dy * dy <= rbRadSq) {
                 this.damageRivalBuilding(rb, p.dmg * p.siegeMult, p.sourceHeroUid);
               }
             }
-            for (const rh of [...this.rivalHeroes]) {
-              if (Math.hypot(rh.x - p.x, rh.y - p.y) <= p.splashRadius + 12) {
+            const rhRadSq = (p.splashRadius + 12) * (p.splashRadius + 12);
+            for (let ri = this.rivalHeroes.length - 1; ri >= 0; ri--) {
+              const rh = this.rivalHeroes[ri];
+              if (!rh) continue;
+              const dx = rh.x - p.x;
+              const dy = rh.y - p.y;
+              if (dx * dx + dy * dy <= rhRadSq) {
                 this.damageRivalHero(rh, p.dmg, p.sourceHeroUid);
               }
             }
@@ -19368,7 +19809,7 @@ export class GameEngine {
               this.damageEnemyFortress(p.dmg * p.siegeMult, p.sourceHeroUid);
             }
           }
-          this.projectiles.splice(i, 1);
+          this.projectilePool.releaseAt(i);
         }
         continue;
       }
@@ -19478,7 +19919,7 @@ export class GameEngine {
         }
       }
       if (consumed) {
-        this.projectiles.splice(i, 1);
+        this.projectilePool.releaseAt(i);
       }
     }
   }

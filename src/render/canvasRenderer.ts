@@ -1,8 +1,9 @@
 import { getBuildingTierSpec } from '../data/buildings';
 import { COMBO_DEFS } from '../data/combos';
 import { HERO_DEFS } from '../data/heroes';
-import { sound } from '../engine/audio';
 import { MIN_DEV_VICTORY_SEC } from '../engine/rivalAi';
+import { ensureRoundRectPolyfill } from '../platform/canvasPolyfill';
+import { platformEnv } from '../platform/env';
 import {
   CELL_H,
   CELL_W,
@@ -19,6 +20,7 @@ import {
   BridgeInstance,
   CavalryOrder,
   DevGeneratedMap,
+  HeroId,
   InfantryOrder,
   MapLandmark,
   MapRoadSegment,
@@ -70,25 +72,46 @@ const AMBIENT_MOTES = Array.from({ length: 42 }, (_, i) => ({
 // Supports Classic 5-row (2080x560), Wide 5-row, AND Epic 16x28 2D RTS Continents (3400x1660) with ZERO internal seams!
 const cachedPanoramas = new Map<string, HTMLCanvasElement>();
 
+function evictCanvasCache(cache: Map<string, HTMLCanvasElement>, maxEntries: number): void {
+  while (cache.size >= maxEntries) {
+    const oldest = cache.keys().next().value;
+    if (!oldest) break;
+    const oldCanvas = cache.get(oldest);
+    if (oldCanvas) {
+      // Explicitly release GPU/backing memory on Safari & WeChat MiniGame
+      oldCanvas.width = 0;
+      oldCanvas.height = 0;
+    }
+    cache.delete(oldest);
+  }
+}
+
+function createOffscreenCanvasOrThrow(width: number, height: number): HTMLCanvasElement {
+  const off = platformEnv.canvas.createOffscreenCanvas(width, height);
+  if (!off) {
+    throw new Error('Offscreen canvas factory unavailable');
+  }
+  return off;
+}
+
 function getStitchedPanorama(
   mapImg: HTMLImageElement,
   cacheKey: string,
   worldW: number,
   worldH: number,
   enemyFortressX: number,
-  isRts2D = false
+  isRts2D = false,
+  maxCacheEntries = 3
 ): HTMLCanvasElement {
   const fullKey = `${cacheKey}|${worldW}|${worldH}|${enemyFortressX}|${isRts2D ? 1 : 0}|${mapImg.src}`;
   const hit = cachedPanoramas.get(fullKey);
   if (hit) return hit;
 
-  const off = document.createElement('canvas');
-  off.width = worldW;
-  off.height = worldH;
+  const off = createOffscreenCanvasOrThrow(worldW, worldH);
   const octx = off.getContext('2d')!;
 
-  const iw = mapImg.naturalWidth;
-  const ih = mapImg.naturalHeight;
+  const iw = mapImg.naturalWidth || mapImg.width;
+  const ih = mapImg.naturalHeight || mapImg.height;
 
   const srcMidX = Math.round(iw * 0.22);
   const srcMidW = Math.round(iw * 0.54);
@@ -145,9 +168,7 @@ function getStitchedPanorama(
     // 2. Alpha-Feathered Left Han Citadel Wall [0 .. 228] (solid wall 0..178, smooth 50px alpha feather)
     const leftDstW = 228;
     const srcLeftW = Math.round(iw * 0.19);
-    const leftTmp = document.createElement('canvas');
-    leftTmp.width = leftDstW;
-    leftTmp.height = worldH;
+    const leftTmp = createOffscreenCanvasOrThrow(leftDstW, worldH);
     const lctx = leftTmp.getContext('2d')!;
     lctx.drawImage(mapImg, 0, 0, srcLeftW, ih, 0, 0, leftDstW, worldH);
     lctx.globalCompositeOperation = 'destination-in';
@@ -163,9 +184,7 @@ function getStitchedPanorama(
     const rightDstX = Math.max(240, enemyFortressX - 24);
     const rightDstW = Math.max(64, worldW - rightDstX);
     const srcRightX = Math.round(iw * 0.785);
-    const rightTmp = document.createElement('canvas');
-    rightTmp.width = rightDstW;
-    rightTmp.height = worldH;
+    const rightTmp = createOffscreenCanvasOrThrow(rightDstW, worldH);
     const rctx = rightTmp.getContext('2d')!;
     rctx.drawImage(mapImg, srcRightX, 0, iw - srcRightX, ih, 0, 0, rightDstW, worldH);
     rctx.globalCompositeOperation = 'destination-in';
@@ -230,10 +249,7 @@ function getStitchedPanorama(
     octx.restore();
   }
 
-  if (cachedPanoramas.size >= 4) {
-    const oldest = cachedPanoramas.keys().next().value;
-    if (oldest) cachedPanoramas.delete(oldest);
-  }
+  evictCanvasCache(cachedPanoramas, maxCacheEntries);
   cachedPanoramas.set(fullKey, off);
   return off;
 }
@@ -371,8 +387,16 @@ function getEnemyCitadelAnchor(game: GameEngine): RtsCitadelAnchor {
   return { row: 2, col: Math.max(0, game.gridCols - 1), x: game.enemyFortressX, y: GRID_Y + 2.5 * CELL_H };
 }
 
+export type RendererSfxEventHandler = (eventName: string, payload?: unknown) => void;
+
 export interface RenderGameOptions {
   lowPower?: boolean;
+  /** Currently speaking hero ID injected from audio/controller layer (keeps renderer free of audio imports) */
+  speakingHeroId?: HeroId | null;
+  /** Optional SFX event hook for forwarding render-side visual cue events to outer audio layer */
+  onSfxEvent?: RendererSfxEventHandler;
+  /** Optional visible horizontal slice inside stage space [0..VIEW_W] for portrait WeChat banner centering */
+  screenViewport?: { offsetX: number; width: number };
 }
 
 type EffectiveRenderQuality = 'ultra' | 'high' | 'medium';
@@ -414,8 +438,10 @@ export function renderGame(
   timeSec: number,
   options?: RenderGameOptions
 ): void {
+  ensureRoundRectPolyfill(ctx);
   const lowPower = Boolean(options?.lowPower);
   const prefs = getRuntimeRenderPrefs(game, lowPower);
+  game.vfx.setLowPowerMode(lowPower || prefs.quality === 'medium');
   setSpriteColorblindMode(prefs.colorblindMode);
 
   ctx.save();
@@ -486,7 +512,15 @@ export function renderGame(
       : (`map_${game.selectedMapTheme}` as AssetKey);
   const mapImg = assets.get(themeKey) ?? assets.get('map_base');
   if (mapImg) {
-    const pano = getStitchedPanorama(mapImg, game.selectedMapTheme, worldW, worldH, enemyFortressX, rts2D);
+    const pano = getStitchedPanorama(
+      mapImg,
+      game.selectedMapTheme,
+      worldW,
+      worldH,
+      enemyFortressX,
+      rts2D,
+      lowPower ? 2 : 3
+    );
     const visX = Math.max(0, Math.min(worldW, Math.floor(game.cameraX) - 2));
     const visEnd = Math.min(worldW, Math.ceil(game.cameraX + game.getVisibleWorldW()) + 4);
     const visW = Math.max(0, visEnd - visX);
@@ -738,7 +772,7 @@ export function renderGame(
         )
     });
   }
-  const speakingHeroId = sound.getSpeakingHeroId();
+  const speakingHeroId = options?.speakingHeroId ?? null;
   for (const h of game.heroes) {
     const isSel =
       (game.inspect?.kind === 'hero' && game.inspect.uid === h.uid) ||
@@ -864,6 +898,13 @@ export function renderGame(
     }
   }
 
+  // 6c. Boss Telegraphed Signature Skill Charge Ring & Interruptible Cast Bar!
+  for (const e of game.enemies) {
+    if (!e.isBoss || e.hp <= 0 || !(e.bossChargeTimer && e.bossChargeTimer > 0)) continue;
+    if (fogActive && game.getFogAtWorld(e.x, e.y) < 2) continue;
+    drawBossChargeTelegraph(ctx, e, timeSec);
+  }
+
   // 7. Realistic Projectiles with Motion Trails & Glow
   drawProjectiles(ctx, game, timeSec);
 
@@ -892,8 +933,15 @@ export function renderGame(
     drawSpySprite(ctx, sp, timeSec);
   }
 
-  // 9. Additive Combat VFX (Shockwaves, Multi-branch Lightning, Embers, Floating Damage)
-  drawVfx(ctx, game);
+  // 9. Additive Combat VFX (Shockwaves, Multi-branch Lightning, Embers, Floating Damage) with Viewport Frustum Culling
+  const zoom = Math.max(0.2, game.cameraZoom);
+  const vOffX = options?.screenViewport?.offsetX ?? 0;
+  const vWidth = options?.screenViewport?.width ?? VIEW_W;
+  const viewMinX = game.cameraX + vOffX / zoom - 150;
+  const viewMaxX = game.cameraX + (vOffX + vWidth) / zoom + 150;
+  const viewMinY = game.cameraY - 140;
+  const viewMaxY = game.cameraY + STAGE_H / zoom + 140;
+  drawVfx(ctx, game, viewMinX, viewMaxX, viewMinY, viewMaxY);
 
   // 9b. Tactical Left-Drag Marquee Box Selection Rectangle (World Space)
   if (game.marqueeRect) {
@@ -921,16 +969,22 @@ export function renderGame(
     drawWorldEventAtmosphere(ctx, rv.worldEventBuffTimers, timeSec, prefs.quality);
   }
 
-  // 10b. Battlefield Scroll Edge Indicators & Offscreen Threat Arrows
-  drawEdgePanHints(ctx, game, timeSec, prefs.colorblindMode);
+  const svOffX = options?.screenViewport?.offsetX ?? 0;
+  const svWidth = options?.screenViewport?.width ?? VIEW_W;
+  const svCenterX = svOffX + svWidth * 0.5;
+
+  // 10b. Battlefield Scroll Edge Indicators & Offscreen Threat Arrows (desktop/landscape only)
+  if (!options?.screenViewport) {
+    drawEdgePanHints(ctx, game, timeSec, prefs.colorblindMode);
+  }
 
   // 10c. Active Foundry Masterwork Army-Wide Buff Pill
   if (game.masterworkBuffTimer > 0) {
     ctx.save();
     const label = `🔥 淬火神兵 · 全军+15%攻 (${Math.ceil(game.masterworkBuffTimer)}s)`;
-    const pw = 232;
+    const pw = Math.min(232, Math.max(160, svWidth - 20));
     const ph = 26;
-    const px = VIEW_W / 2 - pw / 2;
+    const px = svCenterX - pw / 2;
     const py = 12;
     ctx.fillStyle = 'rgba(54, 24, 10, 0.88)';
     ctx.strokeStyle = '#ffd166';
@@ -942,7 +996,7 @@ export function renderGame(
     ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ffe599';
-    ctx.fillText(label, VIEW_W / 2, py + 17);
+    ctx.fillText(label, svCenterX, py + 17, pw - 12);
     ctx.restore();
   }
 
@@ -964,9 +1018,9 @@ export function renderGame(
     drawEmoteBanner(ctx, game);
   }
 
-  // 11. Hero / Combo Cut-In Banner
+  // 11. Hero / Combo Cut-In Banner (centered inside active screenViewport for both landscape & WeChat portrait!)
   if (game.vfx.bannerTimer > 0) {
-    drawBanner(ctx, game);
+    drawBanner(ctx, game, svOffX, svWidth);
   }
 
   // 12. Combo Screen Flash
@@ -1892,46 +1946,13 @@ function getPaintedTerrainDecorCanvas(
   const oilImg = assets.get('terrain_oilgrass');
   const highlandImg = assets.get('terrain_highland');
 
-  let sig = `${waterImg ? 1 : 0}${oilImg ? 1 : 0}${highlandImg ? 1 : 0}`;
-  for (let r = 0; r < gridRows; r++) {
-    for (let c = 0; c < gridCols; c++) {
-      const t = game.tiles[r]?.[c];
-      if (!t) {
-        sig += '.';
-      } else if (t.playable === false) {
-        sig +=
-          t.voidKind === 'deep_sea'
-            ? 'S'
-            : t.voidKind === 'deep_water'
-            ? 'D'
-            : t.voidKind === 'ravine'
-            ? 'V'
-            : 'C';
-      } else {
-        const ch =
-          t.terrain === 'water'
-            ? t.hasBridge
-              ? 'B'
-              : 'W'
-            : t.terrain === 'grass_oil'
-            ? 'O'
-            : t.terrain === 'highland'
-            ? 'H'
-            : t.terrain === 'mountain'
-            ? 'M'
-            : 'P';
-        sig += ch;
-      }
-    }
-  }
-
-  const key = `${seed}|${mapTheme}|${gridRows}x${gridCols}|${worldW}x${worldH}|${quality}|${devMap?.roads.length ?? 0}|${sig}`;
+  // O(1) cache lookup via monotonic game.terrainCacheVersion (zero 448-tile per-frame string concat!)
+  const texSig = `${waterImg ? 1 : 0}${oilImg ? 1 : 0}${highlandImg ? 1 : 0}`;
+  const key = `${seed}|${mapTheme}|${gridRows}x${gridCols}|${worldW}x${worldH}|${quality}|${devMap?.roads.length ?? 0}|v${game.terrainCacheVersion}|${texSig}`;
   const cached = paintedTerrainDecorCache.get(key);
   if (cached) return cached;
 
-  const off = document.createElement('canvas');
-  off.width = worldW;
-  off.height = worldH;
+  const off = createOffscreenCanvasOrThrow(worldW, worldH);
   const octx = off.getContext('2d')!;
 
   const isWaterLike = (r: number, c: number): boolean => {
@@ -2362,10 +2383,7 @@ function getPaintedTerrainDecorCanvas(
     }
   }
 
-  if (paintedTerrainDecorCache.size >= 4) {
-    const oldest = paintedTerrainDecorCache.keys().next().value;
-    if (oldest) paintedTerrainDecorCache.delete(oldest);
-  }
+  evictCanvasCache(paintedTerrainDecorCache, quality === 'medium' ? 2 : 3);
   paintedTerrainDecorCache.set(key, off);
   return off;
 }
@@ -3035,16 +3053,12 @@ function getSeamlessTerrainTile(img: HTMLImageElement, tileSize: number): HTMLCa
   const half = Math.round(tileSize * 0.5);
 
   // Pass 1: Horizontal seamless wrap (`x=0` and `x=tileSize` match continuously; center seam feathered over)
-  const hCanvas = document.createElement('canvas');
-  hCanvas.width = tileSize;
-  hCanvas.height = tileSize;
+  const hCanvas = createOffscreenCanvasOrThrow(tileSize, tileSize);
   const hctx = hCanvas.getContext('2d')!;
   hctx.drawImage(img, -half, 0, tileSize, tileSize);
   hctx.drawImage(img, tileSize - half, 0, tileSize, tileSize);
 
-  const tmp = document.createElement('canvas');
-  tmp.width = tileSize;
-  tmp.height = tileSize;
+  const tmp = createOffscreenCanvasOrThrow(tileSize, tileSize);
   const tctx = tmp.getContext('2d')!;
   tctx.drawImage(img, 0, 0, tileSize, tileSize);
   tctx.globalCompositeOperation = 'destination-in';
@@ -3060,9 +3074,7 @@ function getSeamlessTerrainTile(img: HTMLImageElement, tileSize: number): HTMLCa
   hctx.drawImage(tmp, 0, 0);
 
   // Pass 2: Vertical seamless wrap from `hCanvas` (`y=0` and `y=tileSize` match continuously too!)
-  const vCanvas = document.createElement('canvas');
-  vCanvas.width = tileSize;
-  vCanvas.height = tileSize;
+  const vCanvas = createOffscreenCanvasOrThrow(tileSize, tileSize);
   const vctx = vCanvas.getContext('2d')!;
   vctx.drawImage(hCanvas, 0, -half, tileSize, tileSize);
   vctx.drawImage(hCanvas, 0, tileSize - half, tileSize, tileSize);
@@ -3094,48 +3106,38 @@ function getCarvedVoidCanvas(
   game: GameEngine,
   quality: EffectiveRenderQuality
 ): HTMLCanvasElement | null {
+  const rts2D = isRts2D(game);
+  const devMap = getActiveDevMap(game);
+  // Fast O(1) exit on classic 5-lane stages which have zero carved void cells
+  if (!rts2D && !devMap) return null;
+
   const gridRows = getGridRows(game);
   const gridCols = game.gridCols;
   const worldW = getWorldW(game);
   const worldH = getWorldH(game);
-  const rts2D = isRts2D(game);
-  const devMap = getActiveDevMap(game);
   const seed = devMap?.seed ?? 7731;
   const mapTheme = game.selectedMapTheme;
   const mtnImg = assets.get('terrain_mountain_range');
   const ravImg = assets.get('terrain_ravine_forest');
 
-  // Quickly verify whether any tile is carved void & construct compact mask signature
-  let voidCount = 0;
-  let maskBits = '';
-  for (let r = 0; r < gridRows; r++) {
-    for (let c = 0; c < gridCols; c++) {
-      const tile = game.tiles[r]?.[c];
-      if (tile && tile.playable === false) {
-        voidCount++;
-        const k =
-          tile.voidKind === 'deep_sea'
-            ? 'S'
-            : tile.voidKind === 'deep_water'
-            ? 'W'
-            : tile.voidKind === 'ravine'
-            ? 'R'
-            : 'C';
-        maskBits += `${r}_${c}${k}`;
-      }
-    }
-  }
-  if (voidCount === 0) return null;
-
-  // Include photorealistic mountain/ravine asset load flags in cache key so map auto-rebakes once JPEGs load!
+  // O(1) cache lookup via monotonic game.terrainCacheVersion (zero 448-tile per-frame string concat!)
   const texSig = `m${mtnImg ? 1 : 0}r${ravImg ? 1 : 0}`;
-  const key = `${seed}|${mapTheme}|${devMap?.archetype ?? 'custom'}|${gridRows}x${gridCols}|${worldW}x${worldH}|${rts2D ? 1 : 0}|${quality}|${texSig}|${maskBits}`;
+  const key = `${seed}|${mapTheme}|${devMap?.archetype ?? 'custom'}|${gridRows}x${gridCols}|${worldW}x${worldH}|${rts2D ? 1 : 0}|${quality}|${texSig}|v${game.terrainCacheVersion}`;
   const cached = carvedVoidCache.get(key);
   if (cached) return cached;
 
-  const off = document.createElement('canvas');
-  off.width = worldW;
-  off.height = worldH;
+  let hasVoid = false;
+  for (let r = 0; r < gridRows && !hasVoid; r++) {
+    for (let c = 0; c < gridCols; c++) {
+      if (game.tiles[r]?.[c]?.playable === false) {
+        hasVoid = true;
+        break;
+      }
+    }
+  }
+  if (!hasVoid) return null;
+
+  const off = createOffscreenCanvasOrThrow(worldW, worldH);
   const octx = off.getContext('2d')!;
 
   const voidCells: Array<{ r: number; c: number; kind: VoidTerrainKind }> = [];
@@ -3647,10 +3649,7 @@ function getCarvedVoidCanvas(
     }
   }
 
-  if (carvedVoidCache.size >= 4) {
-    const oldest = carvedVoidCache.keys().next().value;
-    if (oldest) carvedVoidCache.delete(oldest);
-  }
+  evictCanvasCache(carvedVoidCache, quality === 'medium' ? 2 : 3);
   carvedVoidCache.set(key, off);
   return off;
 }
@@ -5332,6 +5331,105 @@ function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine, t
     ctx.lineDashOffset = -time * 22;
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // Live Hero Synergy Arcs (`COMBO_DEFS`) + Elemental Reaction Preview!
+    const hoveredId = game.selection.id;
+    const deployedIds = new Set(game.heroes.map((h) => h.defId));
+    deployedIds.add(hoveredId);
+    let comboBadge: { text: string; color: string } | null = null;
+    const linkedPartnerUids = new Set<number>();
+
+    for (const c of COMBO_DEFS) {
+      if (!c.heroes.includes(hoveredId)) continue;
+      const partners = game.heroes.filter(
+        (h) => h.hp > 0 && h.defId !== hoveredId && c.heroes.includes(h.defId)
+      );
+      if (partners.length === 0) continue;
+      const need = c.minCountForFull ?? c.heroes.length;
+      const countWithHover = c.heroes.filter((id) => deployedIds.has(id)).length;
+      const completes = countWithHover >= need;
+
+      for (const p of partners) {
+        if (linkedPartnerUids.has(p.uid)) continue;
+        linkedPartnerUids.add(p.uid);
+        const midX = (center.x + p.x) * 0.5;
+        const midY = Math.min(center.y, p.y) - 34;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(center.x, center.y - 10);
+        ctx.quadraticCurveTo(midX, midY, p.x, p.y - 10);
+        ctx.strokeStyle = completes ? '#fde047' : c.color;
+        ctx.lineWidth = completes ? 2.6 : 1.9;
+        ctx.setLineDash([6, 4]);
+        ctx.lineDashOffset = -time * 32;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.ellipse(p.x, p.y + 26, 28, 10, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = completes ? '#fde047' : c.color;
+        ctx.lineWidth = 2.1;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (!comboBadge || completes) {
+        comboBadge = completes
+          ? { text: `★ 激活【${c.name}·${c.ultName}】合体技!`, color: '#fde047' }
+          : { text: `⚡ 羁绊推进【${c.name} ${countWithHover}/${need}】`, color: c.color };
+      }
+    }
+
+    // Complementary Elemental Reaction Preview with nearby deployed heroes
+    let reactionHint: { text: string; color: string } | null = null;
+    const elem = def.element;
+    if (elem === 'fire' || elem === 'wind' || elem === 'water' || elem === 'lightning') {
+      for (const p of game.heroes) {
+        if (p.hp <= 0 || Math.abs(p.row - row) > 1) continue;
+        const pe = HERO_DEFS[p.defId].element;
+        if ((elem === 'fire' && pe === 'wind') || (elem === 'wind' && pe === 'fire')) {
+          reactionHint = { text: '🔥 风火连携·烈焰燎原!', color: '#ff8c3b' };
+          break;
+        }
+        if ((elem === 'water' && pe === 'lightning') || (elem === 'lightning' && pe === 'water')) {
+          reactionHint = { text: '⚡ 水雷连携·感电连锁!', color: '#63e6ff' };
+          break;
+        }
+        if ((elem === 'water' && pe === 'fire') || (elem === 'fire' && pe === 'water')) {
+          reactionHint = { text: '💨 水火连携·滚烫蒸汽破甲!', color: '#ffe29a' };
+          break;
+        }
+        if ((elem === 'wind' && pe === 'lightning') || (elem === 'lightning' && pe === 'wind')) {
+          reactionHint = { text: '🌀 风雷连携·雷暴聚怪!', color: '#c7a4ff' };
+          break;
+        }
+      }
+    }
+
+    // Draw stacked tactical preview pills cleanly above hovered hero cell
+    const topPills: Array<{ text: string; color: string }> = [];
+    if (comboBadge) topPills.push(comboBadge);
+    if (reactionHint) topPills.push(reactionHint);
+    if (topPills.length > 0) {
+      const bob = Math.sin(time * 5.8) * 2.0;
+      ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let pi = 0; pi < topPills.length; pi++) {
+        const pill = topPills[pi];
+        const py = Math.max(18, y - 16 - pi * 22 + bob);
+        const tw = ctx.measureText(pill.text).width + 14;
+        ctx.fillStyle = 'rgba(20, 13, 8, 0.92)';
+        ctx.beginPath();
+        ctx.roundRect(center.x - tw * 0.5, py - 9, tw, 18, 5);
+        ctx.fill();
+        ctx.strokeStyle = pill.color;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = pill.color;
+        ctx.fillText(pill.text, center.x, py + 0.5);
+      }
+      ctx.textBaseline = 'alphabetic';
+    }
   } else if (canPlace && game.selection.kind === 'building') {
     const bId = game.selection.id;
     const spec = getBuildingTierSpec(bId, 1);
@@ -5409,35 +5507,118 @@ function drawPlacementPreview(ctx: CanvasRenderingContext2D, game: GameEngine, t
     }
   }
 
-  // High-Ground / Mountain Peak Tactical Elevation Callout (`▲ 制高点 射程+X格 伤+20%`)
+  // High-Ground / Mountain Peak / Terrain Tactical Affinity Callout
   const getsElevation =
     canPlace &&
     elevBonus > 0 &&
     (game.selection.kind === 'hero' ||
       game.selection.id === 'arrow_tower' ||
       game.selection.id === 'trebuchet');
+  let terrainCallout: { label: string; border: string; fg: string } | null = null;
   if (getsElevation) {
-    const elevLabel = isMountain
-      ? '▲ 险峰制高点 射程+2.0格 伤+20%'
-      : '▲ 制高点 射程+1.8格 伤+20%';
+    terrainCallout = {
+      label: isMountain ? '▲ 险峰制高点 射程+2.0格 伤+20%' : '▲ 制高点 射程+1.8格 伤+20%',
+      border: '#ffd666',
+      fg: '#fff0a8'
+    };
+  } else if (canPlace && game.selection.kind === 'hero') {
+    const hDef = HERO_DEFS[game.selection.id];
+    if (tile.terrain === 'grass_oil' && hDef.element === 'fire') {
+      terrainCallout = { label: '🔥 油草地形·火攻+35%可引燃!', border: '#fb923c', fg: '#ffedd5' };
+    } else if (tile.terrain === 'water' && (hDef.element === 'water' || hDef.element === 'lightning')) {
+      terrainCallout = { label: '⚡ 水域地形·水雷增伤+30%!', border: '#38bdf8', fg: '#e0f2fe' };
+    } else if (tile.terrain === 'water' && !tile.hasBridge && hDef.rangeTiles <= 1.8) {
+      terrainCallout = { label: '⚠ 浅滩涉水·建议岸边布阵', border: '#f87171', fg: '#fee2e2' };
+    } else if (tile.terrain === 'plain' && (hDef.id === 'zhaoyun' || hDef.id === 'lubu')) {
+      terrainCallout = { label: '🐎 开阔平原·铁骑突击+25%!', border: '#fbbf24', fg: '#fef3c7' };
+    }
+  }
+  if (terrainCallout) {
     const bob = Math.sin(time * 5.6) * 2.2;
-    const by = Math.max(18, y - 14 + bob);
+    const by = Math.min(STAGE_H - 18, y + CELL_H + 12 + bob);
     ctx.font = 'bold 10.5px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const tw = ctx.measureText(elevLabel).width + 14;
+    const tw = ctx.measureText(terrainCallout.label).width + 14;
     ctx.fillStyle = 'rgba(28, 18, 6, 0.92)';
     ctx.beginPath();
     ctx.roundRect(center.x - tw * 0.5, by - 9, tw, 18, 5);
     ctx.fill();
-    ctx.strokeStyle = '#ffd666';
+    ctx.strokeStyle = terrainCallout.border;
     ctx.lineWidth = 1.3;
     ctx.stroke();
-    ctx.fillStyle = '#fff0a8';
-    ctx.fillText(elevLabel, center.x, by + 0.5);
+    ctx.fillStyle = terrainCallout.fg;
+    ctx.fillText(terrainCallout.label, center.x, by + 0.5);
     ctx.textBaseline = 'alphabetic';
   }
 
+  ctx.restore();
+}
+
+function drawBossChargeTelegraph(
+  ctx: CanvasRenderingContext2D,
+  e: {
+    x: number;
+    y: number;
+    bossChargeTimer?: number;
+    bossChargeMax?: number;
+    bossChargeSkillName?: string;
+  },
+  time: number
+): void {
+  const rem = e.bossChargeTimer ?? 0;
+  const max = Math.max(0.2, e.bossChargeMax ?? 2.4);
+  if (rem <= 0) return;
+  const progress = Math.max(0, Math.min(1, 1 - rem / max));
+  const pulse = 0.68 + 0.32 * Math.sin(time * 16);
+
+  ctx.save();
+  // Expanding ground danger circle telegraphing AoE blast zone
+  const outerR = 135;
+  ctx.beginPath();
+  ctx.ellipse(e.x, e.y + 18, outerR, outerR * 0.42, 0, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(220, 38, 38, ${(0.08 + progress * 0.14).toFixed(3)})`;
+  ctx.fill();
+  ctx.strokeStyle = `rgba(248, 113, 113, ${(0.55 + pulse * 0.4).toFixed(3)})`;
+  ctx.lineWidth = 2.2;
+  ctx.setLineDash([8, 5]);
+  ctx.lineDashOffset = -time * 40;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Inner filling ring converging to outer edge as charge completes
+  ctx.beginPath();
+  ctx.ellipse(e.x, e.y + 18, outerR * progress, outerR * 0.42 * progress, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(253, 224, 71, ${(0.75 * pulse).toFixed(3)})`;
+  ctx.lineWidth = 2.0;
+  ctx.stroke();
+
+  // Overhead interruptible cast bar
+  const barW = 122;
+  const barH = 17;
+  const bx = e.x - barW * 0.5;
+  const by = e.y - 84;
+  ctx.fillStyle = 'rgba(32, 8, 8, 0.92)';
+  ctx.beginPath();
+  ctx.roundRect(bx, by, barW, barH, 5);
+  ctx.fill();
+  ctx.fillStyle = progress > 0.72 ? '#ef4444' : '#f97316';
+  ctx.beginPath();
+  ctx.roundRect(bx + 2, by + 2, Math.max(4, (barW - 4) * progress), barH - 4, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#fde047';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, barW, barH, 5);
+  ctx.stroke();
+
+  ctx.font = 'bold 10px "Microsoft YaHei", sans-serif';
+  ctx.fillStyle = '#fffbeb';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const label = `⚠ ${e.bossChargeSkillName ?? '蓄力'} · 可打断`;
+  ctx.fillText(label, e.x, by + barH * 0.5 + 0.5, barW - 8);
+  ctx.textBaseline = 'alphabetic';
   ctx.restore();
 }
 
@@ -7774,11 +7955,19 @@ function drawProjectiles(ctx: CanvasRenderingContext2D, game: GameEngine, time: 
   }
 }
 
-function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
+function drawVfx(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  viewMinX = -200,
+  viewMaxX = 4000,
+  viewMinY = -200,
+  viewMaxY = 2400
+): void {
   // 1. Tactical Command Click Ripples (`game.vfx.ripples`)
   if (game.vfx.ripples.length > 0) {
     ctx.save();
     for (const r of game.vfx.ripples) {
+      if (r.x < viewMinX || r.x > viewMaxX || r.y < viewMinY || r.y > viewMaxY) continue;
       const u = Math.max(0, Math.min(1, 1 - r.life / Math.max(0.01, r.maxLife)));
       const alpha = (1 - u) * 0.86;
       const rx = Math.max(4, r.radius);
@@ -7805,6 +7994,7 @@ function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
 
   // 2. Melee Weapon Crescent Slash Arcs
   for (const s of game.vfx.slashes) {
+    if (s.x < viewMinX || s.x > viewMaxX || s.y < viewMinY || s.y > viewMaxY) continue;
     const p = 1 - s.life / s.maxLife;
     ctx.save();
     ctx.translate(s.x, s.y);
@@ -7826,6 +8016,8 @@ function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
 
   // 3. Solid / Translucent Physical Debris (`shape === 'rock' | 'smoke'`) rendered in normal source-over mode
   for (const p of game.vfx.particles) {
+    if (p.shape !== 'rock' && p.shape !== 'smoke') continue;
+    if (p.x < viewMinX || p.x > viewMaxX || p.y < viewMinY || p.y > viewMaxY) continue;
     if (p.shape === 'rock') {
       const sz = Math.max(2, p.size);
       ctx.save();
@@ -7853,16 +8045,19 @@ function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
       ctx.lineTo(sz * 0.86, -sz * 0.52);
       ctx.stroke();
       ctx.restore();
-    } else if (p.shape === 'smoke') {
+    } else {
+      // Layered soft dust/smoke puff (avoids creating 50+ per-frame CanvasGradient objects!)
       const sr = Math.max(2.5, p.size);
+      const a = Math.max(0, Math.min(1, p.alpha * 0.72));
       ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha * 0.72));
-      const sg = ctx.createRadialGradient(p.x, p.y, sr * 0.12, p.x, p.y, sr);
-      sg.addColorStop(0, p.color);
-      sg.addColorStop(1, 'rgba(30, 26, 22, 0)');
-      ctx.fillStyle = sg;
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = a * 0.4;
       ctx.beginPath();
       ctx.arc(p.x, p.y, sr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = a * 0.65;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, sr * 0.55, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -7872,6 +8067,7 @@ function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   for (const w of game.vfx.waves) {
+    if (w.x + w.radius < viewMinX || w.x - w.radius > viewMaxX || w.y + w.radius < viewMinY || w.y - w.radius > viewMaxY) continue;
     ctx.globalAlpha = Math.max(0, w.life / w.maxLife) * 0.85;
     ctx.beginPath();
     ctx.arc(w.x, w.y, w.radius, 0, Math.PI * 2);
@@ -7899,13 +8095,14 @@ function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
   // Glowing Sparks & Energy Circles
   for (const p of game.vfx.particles) {
     if (p.shape === 'rock' || p.shape === 'smoke') continue;
+    if (p.x < viewMinX || p.x > viewMaxX || p.y < viewMinY || p.y > viewMaxY) continue;
     ctx.globalAlpha = Math.max(0, p.alpha);
     if (p.shape === 'spark') {
       const spd = Math.hypot(p.vx, p.vy);
       const len = Math.max(p.size * 2.4, Math.min(16, spd * 0.055));
-      const ang = Math.atan2(p.vy, p.vx);
-      const tx = p.x - Math.cos(ang) * len;
-      const ty = p.y - Math.sin(ang) * len;
+      const invSpd = spd > 0.001 ? len / spd : 0;
+      const tx = p.x - p.vx * invSpd;
+      const ty = p.y - p.vy * invSpd;
       ctx.strokeStyle = p.color;
       ctx.lineWidth = Math.max(1.2, p.size * 0.72);
       ctx.lineCap = 'round';
@@ -7923,26 +8120,40 @@ function drawVfx(ctx: CanvasRenderingContext2D, game: GameEngine): void {
   ctx.restore();
 
   // 5. Crisp Pop-In Elastic Floating Combat Texts (0..16% lifetime bouncy pop-in!)
-  for (const t of game.vfx.texts) {
-    const elapsedFrac = Math.max(0, Math.min(1, 1 - t.life / Math.max(0.01, t.maxLife)));
-    let popScale = 1;
-    if (elapsedFrac < 0.16) {
-      const u = elapsedFrac / 0.16;
-      // Snappy elastic overshoot: 0.62 -> 1.24 -> 1.00
-      popScale = u < 0.58 ? 0.62 + (u / 0.58) * 0.62 : 1.24 - ((u - 0.58) / 0.42) * 0.24;
-    }
-
+  if (game.vfx.texts.length > 0) {
     ctx.save();
-    ctx.globalAlpha = Math.min(1, (t.life / Math.max(0.01, t.maxLife)) * 1.45);
-    ctx.translate(t.x, t.y);
-    if (popScale !== 1) ctx.scale(popScale, popScale);
-    ctx.font = `bold ${t.size}px "Microsoft YaHei", sans-serif`;
     ctx.textAlign = 'center';
     ctx.strokeStyle = 'rgba(0,0,0,0.9)';
     ctx.lineWidth = 3.2;
-    ctx.strokeText(t.text, 0, 0);
-    ctx.fillStyle = t.color;
-    ctx.fillText(t.text, 0, 0);
+    let lastFontSize = -1;
+    for (const t of game.vfx.texts) {
+      if (t.x < viewMinX || t.x > viewMaxX || t.y < viewMinY || t.y > viewMaxY) continue;
+      const elapsedFrac = Math.max(0, Math.min(1, 1 - t.life / Math.max(0.01, t.maxLife)));
+      let popScale = 1;
+      if (elapsedFrac < 0.16) {
+        const u = elapsedFrac / 0.16;
+        popScale = u < 0.58 ? 0.62 + (u / 0.58) * 0.62 : 1.24 - ((u - 0.58) / 0.42) * 0.24;
+      }
+
+      if (t.size !== lastFontSize) {
+        lastFontSize = t.size;
+        ctx.font = `bold ${t.size}px "Microsoft YaHei", sans-serif`;
+      }
+      ctx.globalAlpha = Math.min(1, (t.life / Math.max(0.01, t.maxLife)) * 1.45);
+      if (popScale !== 1) {
+        ctx.save();
+        ctx.translate(t.x, t.y);
+        ctx.scale(popScale, popScale);
+        ctx.strokeText(t.text, 0, 0);
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.strokeText(t.text, t.x, t.y);
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, t.x, t.y);
+      }
+    }
     ctx.restore();
   }
 }
@@ -8463,15 +8674,22 @@ function drawEdgePanHints(
   ctx.restore();
 }
 
-function drawBanner(ctx: CanvasRenderingContext2D, game: GameEngine): void {
+function drawBanner(
+  ctx: CanvasRenderingContext2D,
+  game: GameEngine,
+  viewportOffsetX = 0,
+  viewportWidth = VIEW_W
+): void {
   const alpha = Math.min(1, game.vfx.bannerTimer * 1.8);
   ctx.save();
   ctx.globalAlpha = alpha;
 
-  const bx = VIEW_W / 2 - 330;
-  const by = 82;
-  const bw = 660;
-  const bh = 86;
+  const centerX = viewportOffsetX + viewportWidth * 0.5;
+  const compact = viewportWidth < 680;
+  const bw = compact ? Math.max(260, viewportWidth - 20) : 660;
+  const bx = centerX - bw * 0.5;
+  const by = compact ? 112 : 82;
+  const bh = compact ? 74 : 86;
 
   // Lacquer & gold cinematic splash bar
   const grad = ctx.createLinearGradient(bx, by, bx + bw, by);
@@ -8485,46 +8703,58 @@ function drawBanner(ctx: CanvasRenderingContext2D, game: GameEngine): void {
   ctx.strokeStyle = game.vfx.bannerColor;
   ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.moveTo(bx + 40, by);
-  ctx.lineTo(bx + bw - 40, by);
-  ctx.moveTo(bx + 40, by + bh);
-  ctx.lineTo(bx + bw - 40, by + bh);
+  ctx.moveTo(bx + (compact ? 14 : 40), by);
+  ctx.lineTo(bx + bw - (compact ? 14 : 40), by);
+  ctx.moveTo(bx + (compact ? 14 : 40), by + bh);
+  ctx.lineTo(bx + bw - (compact ? 14 : 40), by + bh);
   ctx.stroke();
 
-  // Render hero portrait cut-ins on left/right of combo banner if matching any combo name
+  // Render hero cut-in badges on left/right of combo banner (falls back to hero sprite when portraits are split out!)
   const matchedCombo = COMBO_DEFS.find((c) => game.vfx.bannerText.includes(c.ultName));
   if (matchedCombo) {
+    const avatarSize = compact ? 44 : 68;
+    const avatarRad = avatarSize * 0.5;
     matchedCombo.heroes.forEach((heroId, idx) => {
-      const pImg = assets.get(`portrait_${heroId}` as AssetKey);
+      const pImg =
+        assets.get(`portrait_${heroId}` as AssetKey) ??
+        assets.get(`hero_${heroId}` as AssetKey);
       if (!pImg) return;
-      const px = idx % 2 === 0 ? bx + 54 + idx * 34 : bx + bw - 122 - (idx - 1) * 34;
+      const px = compact
+        ? idx % 2 === 0
+          ? bx + 10 + idx * 14
+          : bx + bw - avatarSize - 10 - (idx - 1) * 14
+        : idx % 2 === 0
+        ? bx + 54 + idx * 34
+        : bx + bw - 122 - (idx - 1) * 34;
+      const py = by + (bh - avatarSize) * 0.5;
       ctx.save();
       ctx.beginPath();
-      ctx.arc(px + 34, by + 43, 33, 0, Math.PI * 2);
+      ctx.arc(px + avatarRad, py + avatarRad, avatarRad - 1, 0, Math.PI * 2);
       ctx.clip();
       ctx.fillStyle = '#241811';
-      ctx.fillRect(px, by + 9, 68, 68);
-      ctx.drawImage(pImg, px, by + 9, 68, 68);
+      ctx.fillRect(px, py, avatarSize, avatarSize);
+      ctx.drawImage(pImg, px, py, avatarSize, avatarSize);
       ctx.restore();
       ctx.strokeStyle = matchedCombo.color;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(px + 34, by + 43, 33, 0, Math.PI * 2);
+      ctx.arc(px + avatarRad, py + avatarRad, avatarRad - 1, 0, Math.PI * 2);
       ctx.stroke();
     });
   }
 
+  const maxTextW = compact ? bw - 110 : bw - 180;
   ctx.textAlign = 'center';
   ctx.fillStyle = game.vfx.bannerColor;
-  ctx.font = 'bold 28px "KaiTi", "STKaiti", serif';
+  ctx.font = compact ? 'bold 20px "KaiTi", "STKaiti", serif' : 'bold 28px "KaiTi", "STKaiti", serif';
   ctx.strokeStyle = 'rgba(0,0,0,0.9)';
-  ctx.lineWidth = 4;
-  ctx.strokeText(game.vfx.bannerText, VIEW_W / 2, by + 39);
-  ctx.fillText(game.vfx.bannerText, VIEW_W / 2, by + 39);
+  ctx.lineWidth = 3.5;
+  ctx.strokeText(game.vfx.bannerText, centerX, by + (compact ? 32 : 39), maxTextW);
+  ctx.fillText(game.vfx.bannerText, centerX, by + (compact ? 32 : 39), maxTextW);
 
   ctx.fillStyle = '#f8ecd4';
-  ctx.font = '13.5px "Microsoft YaHei", sans-serif';
-  ctx.fillText(game.vfx.bannerSub, VIEW_W / 2, by + 68);
+  ctx.font = compact ? '11.5px "Microsoft YaHei", sans-serif' : '13.5px "Microsoft YaHei", sans-serif';
+  ctx.fillText(game.vfx.bannerSub, centerX, by + (compact ? 56 : 68), bw - 28);
   ctx.restore();
 }
 

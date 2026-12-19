@@ -18,6 +18,7 @@ import {
   TERRAIN_META
 } from '../data/campaigns';
 import { COMBO_DEFS } from '../data/combos';
+import { getStreakDamageBonusPct } from '../hud/viewModel';
 import {
   CONCRETE_DEV_MAP_ARCHETYPES,
   DEV_MAP_ARCHETYPE_MAP,
@@ -4654,10 +4655,13 @@ export class HudManager {
       this.elBtnPause.classList.toggle('active', this.game.paused);
     }
 
-    // Top resource, coins, artisans, magnet auto-collect & live income rates
-    this.elGrain.textContent = String(Math.floor(this.game.grain));
-    this.elIron.textContent = String(Math.floor(this.game.iron));
-    this.elCoins.textContent = String(this.game.getAvailableCoins());
+    // Top resource, coins, artisans, magnet auto-collect & live income rates (dirty-checked to eliminate 60Hz DOM churn)
+    const grainTxt = String(Math.floor(this.game.grain));
+    if (this.elGrain.textContent !== grainTxt) this.elGrain.textContent = grainTxt;
+    const ironTxt = String(Math.floor(this.game.iron));
+    if (this.elIron.textContent !== ironTxt) this.elIron.textContent = ironTxt;
+    const coinsTxt = String(this.game.getAvailableCoins());
+    if (this.elCoins.textContent !== coinsTxt) this.elCoins.textContent = coinsTxt;
 
     const idleArt = this.game.getIdleArtisanCount();
     const maxArt = this.game.maxArtisans;
@@ -4707,33 +4711,49 @@ export class HudManager {
     }
 
     const techCost = this.game.getTechUpgradeCost();
-    this.elTechLabel.textContent = `T${this.game.techLevel}`;
+    const techLbl = `T${this.game.techLevel}`;
+    if (this.elTechLabel.textContent !== techLbl) this.elTechLabel.textContent = techLbl;
     if (techCost) {
-      this.elTechCost.textContent = `↑T${techCost.next} ${techCost.grain}/${techCost.iron}`;
-      this.elBtnTech.title = `升级主营至 T${techCost.next}：消耗 ${techCost.grain} 粮草 / ${techCost.iron} 铁矿，解锁高阶建筑（3/4阶）与名将并增加主城耐久 +300`;
-      this.elBtnTech.disabled = this.game.grain < techCost.grain || this.game.iron < techCost.iron;
+      const tcTxt = `↑T${techCost.next} ${techCost.grain}/${techCost.iron}`;
+      if (this.elTechCost.textContent !== tcTxt) {
+        this.elTechCost.textContent = tcTxt;
+        this.elBtnTech.title = `升级主营至 T${techCost.next}：消耗 ${techCost.grain} 粮草 / ${techCost.iron} 铁矿，解锁高阶建筑（3/4阶）与名将并增加主城耐久 +300`;
+      }
+      const techDis = this.game.grain < techCost.grain || this.game.iron < techCost.iron;
+      if (this.elBtnTech.disabled !== techDis) this.elBtnTech.disabled = techDis;
     } else {
-      this.elTechCost.textContent = '满阶';
-      this.elBtnTech.title = '主营科技已达最高阶 (T3)';
-      this.elBtnTech.disabled = true;
+      if (this.elTechCost.textContent !== '满阶') {
+        this.elTechCost.textContent = '满阶';
+        this.elBtnTech.title = '主营科技已达最高阶 (T3)';
+      }
+      if (!this.elBtnTech.disabled) this.elBtnTech.disabled = true;
     }
 
-    this.elCampName.textContent = this.game.campaign.name;
+    if (this.elCampName.textContent !== this.game.campaign.name) {
+      this.elCampName.textContent = this.game.campaign.name;
+    }
     const remEnemies = this.game.getRemainingWaveEnemies();
+    let waveTxt: string;
     if (this.game.gameMode === 'siege') {
       const sc = getSiegeScenario(this.game.siegeScenarioId);
-      this.elWave.textContent = `${sc.cityBadge}·${this.game.siegeRole === 'defender' ? '守' : '攻'} ${formatMinSec(this.game.siegeTimeRemaining)}`;
+      waveTxt = `${sc.cityBadge}·${this.game.siegeRole === 'defender' ? '守' : '攻'} ${formatMinSec(this.game.siegeTimeRemaining)}`;
     } else if (isPvpMode(this.game.pvpMode)) {
-      this.elWave.textContent = `第${this.game.pvpWaveNumber}波·袭${this.game.raidsSent}`;
+      waveTxt = `第${this.game.pvpWaveNumber}波·袭${this.game.raidsSent}`;
     } else if (this.game.campaign.isEndless) {
-      this.elWave.textContent = `无尽${this.game.endlessWaveNum}波·剩${remEnemies}`;
+      waveTxt = `无尽${this.game.endlessWaveNum}波·剩${remEnemies}`;
     } else {
-      this.elWave.textContent = `${this.game.currentWaveIdx + 1}/${this.game.campaign.waves.length}波·剩${remEnemies}`;
+      waveTxt = `${this.game.currentWaveIdx + 1}/${this.game.campaign.waves.length}波·剩${remEnemies}`;
     }
-    this.elOwnBar.style.width = `${Math.max(0, (this.game.ownHp / this.game.ownMaxHp) * 100)}%`;
-    this.elOwnTxt.textContent = String(Math.round(this.game.ownHp));
-    this.elEnemyBar.style.width = `${Math.max(0, (this.game.enemyFortressHp / this.game.enemyFortressMaxHp) * 100)}%`;
-    this.elEnemyTxt.textContent = String(Math.round(this.game.enemyFortressHp));
+    if (this.elWave.textContent !== waveTxt) this.elWave.textContent = waveTxt;
+
+    const ownPctStr = `${Math.max(0, Math.round((this.game.ownHp / this.game.ownMaxHp) * 1000) / 10)}%`;
+    if (this.elOwnBar.style.width !== ownPctStr) this.elOwnBar.style.width = ownPctStr;
+    const ownTxt = String(Math.round(this.game.ownHp));
+    if (this.elOwnTxt.textContent !== ownTxt) this.elOwnTxt.textContent = ownTxt;
+    const enemyPctStr = `${Math.max(0, Math.round((this.game.enemyFortressHp / this.game.enemyFortressMaxHp) * 1000) / 10)}%`;
+    if (this.elEnemyBar.style.width !== enemyPctStr) this.elEnemyBar.style.width = enemyPctStr;
+    const enemyTxt = String(Math.round(this.game.enemyFortressHp));
+    if (this.elEnemyTxt.textContent !== enemyTxt) this.elEnemyTxt.textContent = enemyTxt;
 
     // Trial Mode Speedrun Timer Pill (⏱ MM:SS · Boss X/4)
     const showTrialTimer = !this.isTitleVisible() && this.game.gameMode === 'trial';
@@ -4818,7 +4838,9 @@ export class HudManager {
       this.elStreakBadge.classList.remove('hidden');
       if (streak !== this.lastStreakShown) {
         this.lastStreakShown = streak;
-        this.elStreakBadge.textContent = `🔥 连携 ×${streak}`;
+        const bonusPct = getStreakDamageBonusPct(this.game);
+        this.elStreakBadge.textContent =
+          bonusPct > 0 ? `🔥 连携 ×${streak} · 元素+${bonusPct}%` : `🔥 连携 ×${streak}`;
         this.elStreakBadge.classList.remove('pop');
         void this.elStreakBadge.offsetWidth;
         this.elStreakBadge.classList.add('pop');
@@ -4828,14 +4850,16 @@ export class HudManager {
       this.elStreakBadge.classList.add('hidden');
     }
 
-    // Commander Skills
+    // Commander Skills (dirty-checked to avoid redundant 60Hz textContent/class writes)
     const artCd = this.game.commanderCooldowns.artillery;
-    this.elCdArtillery.textContent = artCd > 0.05 ? `${Math.ceil(artCd)}s` : '就绪';
+    const artTxt = artCd > 0.05 ? `${Math.ceil(artCd)}s` : '就绪';
+    if (this.elCdArtillery.textContent !== artTxt) this.elCdArtillery.textContent = artTxt;
     this.elBtnArtillery.classList.toggle('cooling', artCd > 0.05);
     this.elBtnArtillery.classList.toggle('armed', this.game.activeCommanderSkill === 'artillery');
 
     const reinCd = this.game.commanderCooldowns.reinforce;
-    this.elCdReinforce.textContent = reinCd > 0.05 ? `${Math.ceil(reinCd)}s` : '就绪';
+    const reinTxt = reinCd > 0.05 ? `${Math.ceil(reinCd)}s` : '就绪';
+    if (this.elCdReinforce.textContent !== reinTxt) this.elCdReinforce.textContent = reinTxt;
     this.elBtnReinforce.classList.toggle('cooling', reinCd > 0.05);
     this.elBtnReinforce.classList.toggle('armed', this.game.activeCommanderSkill === 'reinforce');
 
@@ -6365,9 +6389,13 @@ export class HudManager {
     const hpCur = Math.max(0, Math.ceil(boss.hp));
     const hpMax = Math.max(1, Math.ceil(boss.maxHp));
     const hpPct = Math.max(0, Math.min(100, (boss.hp / hpMax) * 100));
-    const enraged = hpPct < 30;
+    const enraged = hpPct < 30 || Boolean(boss.bossChargeTimer && boss.bossChargeTimer > 0);
     const anchored = Boolean(boss.anchoredAtShore);
-    const subtitle = this.game.campaign.isEndless
+    const chargingName =
+      boss.bossChargeTimer && boss.bossChargeTimer > 0 ? boss.bossChargeSkillName ?? '蓄力绝技' : '';
+    const subtitle = chargingName
+      ? ` · ⚠ 蓄力【${chargingName}】可打断!`
+      : this.game.campaign.isEndless
       ? ` · 无尽第${this.game.endlessWaveNum}波`
       : this.game.gameMode === 'trial'
       ? ` · 试炼 ${Math.min(this.game.trialBossesTotal, this.game.bossesKilled + 1)}/${this.game.trialBossesTotal}`
@@ -6405,8 +6433,8 @@ export class HudManager {
     this.elDeployHoldBar.classList.toggle('hidden', !show);
     if (show) {
       this.elDeployHoldTxt.textContent = en
-        ? '🛡 Pre-Battle Deployment Frozen · Place your first building to begin, or click Start Now!'
-        : '🛡 战前部署已冻结 · 放置首座建筑即自动开波，或点击【⚔ 立即开战】随时迎敌！';
+        ? '🛡 Pre-Battle Deployment Frozen · Place your first building, press Space/Enter, or click Start Now!'
+        : '🛡 战前部署已冻结 · 放置首座建筑即开波，或按空格/回车/点击【⚔ 立即开战】随时迎敌！';
       this.elBtnReleaseDeployHold.textContent = en ? '⚔ Start Battle' : '⚔ 立即开战';
     }
   }

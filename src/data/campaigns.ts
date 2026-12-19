@@ -64,9 +64,9 @@ export const CAMPAIGNS: CampaignDef[] = [
       {
         name: '第 1 波：西凉前锋试探',
         spawns: [
-          { delay: 2, row: 2, kind: 'infantry', count: 3, spacing: 2.2 },
-          { delay: 9, row: 1, kind: 'infantry', count: 3, spacing: 2.0 },
-          { delay: 14, row: 3, kind: 'archer', count: 2, spacing: 2.5 }
+          { delay: 0.8, row: 2, kind: 'infantry', count: 3, spacing: 2.0 },
+          { delay: 7.5, row: 1, kind: 'infantry', count: 3, spacing: 1.9 },
+          { delay: 12.5, row: 3, kind: 'archer', count: 2, spacing: 2.3 }
         ]
       },
       {
@@ -150,10 +150,10 @@ export const CAMPAIGNS: CampaignDef[] = [
       {
         name: '第 1 波：夏侯先遣营',
         spawns: [
-          { delay: 2, row: 1, kind: 'infantry', count: 4, spacing: 1.8 },
-          { delay: 6, row: 3, kind: 'infantry', count: 4, spacing: 1.8 },
-          { delay: 11, row: 2, kind: 'archer', count: 3, spacing: 2.0 },
-          { delay: 16, row: 0, kind: 'cavalry', count: 2, spacing: 2.8 }
+          { delay: 0.8, row: 1, kind: 'infantry', count: 4, spacing: 1.7 },
+          { delay: 5.0, row: 3, kind: 'infantry', count: 4, spacing: 1.7 },
+          { delay: 9.5, row: 2, kind: 'archer', count: 3, spacing: 1.9 },
+          { delay: 14.5, row: 0, kind: 'cavalry', count: 2, spacing: 2.6 }
         ]
       },
       {

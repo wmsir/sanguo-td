@@ -424,6 +424,10 @@ export interface EnemyInstance {
   fortressDmg: number;
   blockedByUid: number | null;
   bossSkillTimer: number;
+  /** Telegraphed Boss signature skill charge countdown (interruptible via stun/armorBreak/charm/ult) */
+  bossChargeTimer?: number;
+  bossChargeMax?: number;
+  bossChargeSkillName?: string;
   attackAnim?: number;
   anchoredAtShore?: boolean;
   disembarkTimer?: number;
@@ -431,6 +435,8 @@ export interface EnemyInstance {
   shieldTimer?: number;
   flankTargetRow?: number | null;
   chargeBuffTimer?: number;
+  /** True once a cavalry enemy's charge has been intercepted by a Barricade or Guarding Hero */
+  chargeBroken?: boolean;
   stunImmuneTimer?: number;
   /** v3.3 Symmetric AI behavior role & patrol waypoint */
   aiRole?: EnemyAiRole;

@@ -21,6 +21,7 @@ import {
   scoreGearForHero
 } from '../data/equipment';
 import type { SiegeRole } from '../data/siegeScenarios';
+import { platformEnv } from '../platform/env';
 import { steamBridge } from '../platform/steamBridge';
 import type { CampaignId, ContinueRecommendation, HeroId } from '../types';
 
@@ -775,10 +776,7 @@ class SaveStore {
 
   private loadFromKey(key: string): SaveData | null {
     try {
-      if (typeof window === 'undefined' || !window.localStorage) {
-        return null;
-      }
-      const raw = window.localStorage.getItem(key);
+      const raw = platformEnv.storage.getItem(key);
       if (!raw) return null;
       return parseSaveJson(raw);
     } catch {
@@ -999,9 +997,7 @@ class SaveStore {
   private persistLocalOnly(): string | null {
     try {
       const serialized = JSON.stringify(this.data);
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(this.getActiveStorageKey(), serialized);
-      }
+      platformEnv.storage.setItem(this.getActiveStorageKey(), serialized);
       return serialized;
     } catch {
       return null;

@@ -1,3 +1,4 @@
+import { platformEnv } from '../platform/env';
 import { AssetKey, assets } from './assets';
 
 // ---------------------------------------------------------------------------
@@ -157,9 +158,8 @@ function getTorsoCutout(
   fadeStart: number,
   fadeEnd: number
 ): HTMLCanvasElement | null {
-  if (typeof document === 'undefined') return null;
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
   if (w <= 0 || h <= 0) return null;
 
   let map = cutoutCache.get(img);
@@ -171,9 +171,8 @@ function getTorsoCutout(
   const hit = map.get(key);
   if (hit) return hit;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  const canvas = platformEnv.canvas.createOffscreenCanvas(w, h);
+  if (!canvas) return null;
   const cctx = canvas.getContext('2d');
   if (!cctx) return null;
 
@@ -203,9 +202,8 @@ function getTorsoCutout(
  * siege wheels spin cleanly without static wheel spokes bleeding through behind them.
  */
 function getRamChassisCutout(img: HTMLImageElement): HTMLCanvasElement | null {
-  if (typeof document === 'undefined') return null;
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
   if (w <= 0 || h <= 0) return null;
 
   let map = cutoutCache.get(img);
@@ -216,9 +214,8 @@ function getRamChassisCutout(img: HTMLImageElement): HTMLCanvasElement | null {
   const hit = map.get('ram_chassis');
   if (hit) return hit;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  const canvas = platformEnv.canvas.createOffscreenCanvas(w, h);
+  if (!canvas) return null;
   const cctx = canvas.getContext('2d');
   if (!cctx) return null;
 
@@ -1074,17 +1071,15 @@ export function drawArticulatedHumanoid(
     accentColor
   );
 
-  // 5. Warm hit-flash rim glow
+  // 5. Crisp arcade white-core -> warm amber hit-flash (80-120ms peak pop without ctx.filter)
   if (hitFlash > 0) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const r = spriteH * 0.45;
-    const fg = ctx.createRadialGradient(0, -spriteH * 0.52, 2, 0, -spriteH * 0.52, r);
-    fg.addColorStop(0, 'rgba(255, 220, 180, 0.58)');
-    fg.addColorStop(1, 'rgba(255, 90, 60, 0)');
-    ctx.fillStyle = fg;
+    const intensity = Math.min(1, hitFlash / 0.14);
+    const r = spriteH * 0.48;
+    ctx.fillStyle = intensity > 0.45 ? `rgba(255, 255, 255, ${(intensity * 0.62).toFixed(3)})` : `rgba(255, 210, 145, ${(intensity * 0.55).toFixed(3)})`;
     ctx.beginPath();
-    ctx.arc(0, -spriteH * 0.52, r, 0, Math.PI * 2);
+    ctx.ellipse(0, -spriteH * 0.52, r * 0.72, r * 0.92, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -1553,16 +1548,14 @@ export function drawAnimatedSiegeRam(
   drawRotatingSpokedWheel(ctx, nearRear.x, nearRear.y, nearRear.r, rotAngle, false, 0.84);
   drawRotatingSpokedWheel(ctx, nearFront.x, nearFront.y, nearFront.r, rotAngle, false, 0.84);
 
-  // 6. Hit flash rim glow
+  // 6. Crisp white-core -> warm impact flash (zero per-hit radialGradient allocation)
   if (hitFlash > 0) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const fg = ctx.createRadialGradient(cx, y - footY - 8, 2, cx, y - footY - 8, 34);
-    fg.addColorStop(0, 'rgba(255, 220, 180, 0.58)');
-    fg.addColorStop(1, 'rgba(255, 90, 60, 0)');
-    ctx.fillStyle = fg;
+    const intensity = Math.min(1, hitFlash / 0.14);
+    ctx.fillStyle = intensity > 0.45 ? `rgba(255, 255, 255, ${(intensity * 0.62).toFixed(3)})` : `rgba(255, 210, 150, ${(intensity * 0.52).toFixed(3)})`;
     ctx.beginPath();
-    ctx.arc(cx, y - footY - 8, 34, 0, Math.PI * 2);
+    ctx.ellipse(cx, y - footY - 8, 36, 26, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }

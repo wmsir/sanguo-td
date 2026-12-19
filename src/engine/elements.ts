@@ -77,16 +77,19 @@ export function applyElementalStatus(
     target.statuses.wind = 0;
     target.statuses.fire = 3.5;
     const radius = 145 * (ctx.wildfireBonusMult > 1 ? 1.2 : 1);
+    const radiusSq = radius * radius;
     const dmg = 145 * ctx.reactionDamageMult * ctx.wildfireBonusMult;
     ctx.vfx.addWave(target.x, target.y, radius, '#ff6d2e', 0.45);
     ctx.vfx.burst(target.x, target.y, '#ff7b29', 20, 170, 5);
-    ctx.vfx.addText(target.x, target.y - 34, '烈焰燎原!', '#ff8c3b', 16);
-    ctx.vfx.triggerShake(4.5, 0.22);
+    ctx.vfx.addText(target.x, target.y - 36, '烈焰燎原!', '#ff8c3b', 18);
+    ctx.vfx.triggerShake(5.0, 0.24);
     sound.playFire();
 
     for (const e of ctx.enemies) {
       if (e.hp <= 0) continue;
-      if (Math.hypot(e.x - target.x, e.y - target.y) <= radius) {
+      const dx = e.x - target.x;
+      const dy = e.y - target.y;
+      if (dx * dx + dy * dy <= radiusSq) {
         ctx.onDamageEnemy(e, dmg, true, undefined, '#ff7733');
         e.statuses.fire = Math.max(e.statuses.fire, 4.0);
       }
@@ -115,7 +118,8 @@ export function applyElementalStatus(
     const stun = (ctx.shuiyanBonusActive ? 1.5 : 1.15) + ctx.electroExtraStun;
     const maxBounces = 4 + ctx.electroExtraBounces + (ctx.shuiyanBonusActive ? 2 : 0);
 
-    ctx.vfx.addText(target.x, target.y - 34, '感电连锁!', '#63e6ff', 16);
+    ctx.vfx.addText(target.x, target.y - 36, '感电连锁!', '#63e6ff', 17);
+    ctx.vfx.triggerShake(3.4, 0.18);
     sound.playLightning();
 
     const visited = new Set<number>();
@@ -128,18 +132,20 @@ export function applyElementalStatus(
       ctx.vfx.addLightning(prevX, prevY, current.x, current.y, '#70ebff');
       ctx.vfx.burst(current.x, current.y, '#70ebff', 9, 100, 3.5);
       current.stunTimer = Math.max(current.stunTimer, stun);
-      ctx.onDamageEnemy(current, dmg * (b === 0 ? 1 : 0.82), true);
+      ctx.onDamageEnemy(current, dmg * (b === 0 ? 1 : 0.82), true, undefined, '#7ae8ff');
 
       prevX = current.x;
       prevY = current.y;
 
       let nearest: EnemyInstance | null = null;
-      let bestDist = 240;
+      let bestDistSq = 240 * 240;
       for (const cand of ctx.enemies) {
         if (cand.hp <= 0 || visited.has(cand.uid)) continue;
-        const d = Math.hypot(cand.x - prevX, cand.y - prevY);
-        if (d < bestDist) {
-          bestDist = d;
+        const dx = cand.x - prevX;
+        const dy = cand.y - prevY;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
           nearest = cand;
         }
       }
@@ -160,14 +166,18 @@ export function applyElementalStatus(
 
     ctx.vfx.addWave(target.x, target.y, 90, '#e8eef5', 0.35);
     ctx.vfx.burst(target.x, target.y, '#d9ecff', 14, 95, 5, -40);
-    ctx.vfx.addText(target.x, target.y - 34, '滚烫蒸汽·破甲!', '#ffe29a', 15);
+    ctx.vfx.addText(target.x, target.y - 36, '滚烫蒸汽·破甲!', '#ffe29a', 17);
+    ctx.vfx.triggerShake(3.2, 0.18);
     sound.playWater();
 
+    const steamRadSq = 90 * 90;
     for (const e of ctx.enemies) {
       if (e.hp <= 0) continue;
-      if (Math.hypot(e.x - target.x, e.y - target.y) <= 90) {
+      const dx = e.x - target.x;
+      const dy = e.y - target.y;
+      if (dx * dx + dy * dy <= steamRadSq) {
         e.statuses.armorBreak = Math.max(e.statuses.armorBreak, 6.5);
-        ctx.onDamageEnemy(e, dmg, true);
+        ctx.onDamageEnemy(e, dmg, true, undefined, '#ffe29a');
       }
     }
     ctx.onReactionTriggered?.('steam');
@@ -183,15 +193,19 @@ export function applyElementalStatus(
 
     ctx.vfx.addWave(target.x, target.y, 125, '#a88bff', 0.4);
     ctx.vfx.burst(target.x, target.y, '#b79eff', 16, 120, 4);
-    ctx.vfx.addText(target.x, target.y - 34, '雷暴聚怪!', '#c7a4ff', 15);
+    ctx.vfx.addText(target.x, target.y - 36, '雷暴聚怪!', '#c7a4ff', 17);
+    ctx.vfx.triggerShake(3.6, 0.2);
     sound.playLightning();
 
+    const vortexRadSq = 130 * 130;
     for (const e of ctx.enemies) {
       if (e.hp <= 0) continue;
-      if (Math.hypot(e.x - target.x, e.y - target.y) <= 130) {
+      const dx = e.x - target.x;
+      const dy = e.y - target.y;
+      if (dx * dx + dy * dy <= vortexRadSq) {
         e.x = Math.min(ctx.maxKnockbackX, e.x + (e.isBoss ? 32 : 76));
         e.stunTimer = Math.max(e.stunTimer, 0.7);
-        ctx.onDamageEnemy(e, dmg, true);
+        ctx.onDamageEnemy(e, dmg, true, undefined, '#c7a4ff');
       }
     }
     ctx.onReactionTriggered?.('vortex');

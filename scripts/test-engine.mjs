@@ -211,7 +211,16 @@ function buildEngineBundle() {
     export * from './src/engine/storage.ts';
     export { isPeerStateSync, isClientCommand, sanitizePeerLordName } from './src/engine/pvpProtocol.ts';
     export * from './src/i18n/index.ts';
+    export * from './src/platform/canvasPolyfill.ts';
     export * from './src/platform/steamBridge.ts';
+    export * from './src/platform/wxAdManager.ts';
+    export * from './src/platform/wxBridge.ts';
+    export * from './src/data/endgameChallenges.ts';
+    export * from './src/engine/systems/settlement.ts';
+    export * from './src/engine/systems/waveSpawner.ts';
+    export * from './src/engine/systems/projectilePool.ts';
+    export * from './src/hud/viewModel.ts';
+    export { VfxPool } from './src/engine/particles.ts';
     export { GameEngine, FORMATION_PRESETS } from './src/engine/game.ts';
   `;
 
@@ -3498,9 +3507,9 @@ async function main() {
         eng.update(0.05);
         assert.equal(eng.factionMandates.player.tradeBonusActive, false);
 
-        // Baseline neutral passive grain over 1.0s & neutral damageAllyUnit(-100)
+        // Baseline neutral passive grain over 4.0s & neutral damageAllyUnit(-100)
         const grainStartNeutral = eng.grain;
-        for (let f = 0; f < 20; f++) eng.update(0.05);
+        for (let f = 0; f < 80; f++) eng.update(0.05);
         const grainDeltaNeutral = eng.grain - grainStartNeutral;
         assert.ok(grainDeltaNeutral > 0, '16c: passive grain income must be positive');
 
@@ -3523,9 +3532,9 @@ async function main() {
         assert.equal(activeDeps.find((d) => d.kind === 'trade_synergy')?.active, true);
         assert.equal(activeDeps.find((d) => d.kind === 'coalition_buffer')?.active, true);
 
-        // Verify +25% grain income boost
+        // Verify +25% grain income boost over 4.0s (avoids 1-grain floor quantization jitter)
         const grainStartAllied = eng.grain;
-        for (let f = 0; f < 20; f++) eng.update(0.05);
+        for (let f = 0; f < 80; f++) eng.update(0.05);
         const grainDeltaAllied = eng.grain - grainStartAllied;
         assert.ok(
           grainDeltaAllied >= grainDeltaNeutral * 1.18,
@@ -3899,6 +3908,732 @@ async function main() {
         mod.setLocale('zh-CN');
 
         return 'Hulao/Bowang 20% Boss-Gate lock (330/490 HP), Changban/Chibi 2★ rush cap vs 3★ Boss-slay, legacy-safe unlocks + smart Continue + 1-time post-Chibi reco & 3-difficulty Deployment Freeze verified';
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // Suite 18: Playability, Counterplay, Bug-Fix Polyfill & Perf Audit
+    // ------------------------------------------------------------------
+    await runCheck(
+      '18. Cavalry Intercept, Streak Momentum, roundRect Polyfill, VfxPool Reuse & Perf Budget',
+      async () => {
+        // 18a. Canvas roundRect polyfill for older WeChat/Safari/Android WebViews
+        const ops = [];
+        const fakeCtx = {
+          moveTo: (x, y) => ops.push(['M', x, y]),
+          lineTo: (x, y) => ops.push(['L', x, y]),
+          quadraticCurveTo: (cx, cy, x, y) => ops.push(['Q', cx, cy, x, y]),
+          closePath: () => ops.push(['Z'])
+        };
+        mod.ensureRoundRectPolyfill(fakeCtx);
+        assert.equal(typeof fakeCtx.roundRect, 'function', '18a: roundRect must be installed when absent');
+        fakeCtx.roundRect(10, 20, 100, 40, 8);
+        fakeCtx.roundRect(10, 20, 100, 40, [6, 4, 6, 4]);
+        assert.ok(ops.length >= 16, '18a: polyfill must emit path commands');
+
+        // 18b. VfxPool object pooling, lowPower cap & zero-leak recycling
+        const pool = new mod.VfxPool();
+        pool.setLowPowerMode(true);
+        for (let i = 0; i < 40; i++) {
+          pool.burst(200, 200, '#ffd166', 15, 120, 4);
+          pool.addText(200, 180, `-50`, '#fff', 12);
+          pool.addWave(200, 200, 80, '#ff7722', 0.35);
+        }
+        assert.ok(pool.particles.length <= 190, `18b: lowPower particles cap <=190 (got ${pool.particles.length})`);
+        assert.ok(pool.texts.length <= 48, `18b: lowPower texts cap <=48 (got ${pool.texts.length})`);
+        assert.ok(pool.waves.length <= 24, `18b: lowPower waves cap <=24 (got ${pool.waves.length})`);
+        for (let step = 0; step < 35; step++) pool.update(0.05);
+        const stats = pool.getPoolStats();
+        assert.equal(stats.activeParticles, 0, '18b: all particles should expire cleanly');
+        assert.ok(stats.pooledParticles >= 100, `18b: expired particles recycled into free-list (${stats.pooledParticles})`);
+        assert.ok(stats.pooledTexts >= 20, `18b: expired texts recycled into free-list (${stats.pooledTexts})`);
+
+        // 18c. Cavalry Charge Intercept Counterplay (Barricade & Guarding Hero)
+        mod.saveStore.resetAll();
+        mod.saveStore.markTutorialDone();
+        const eng = new mod.GameEngine('hulao');
+        eng.startCampaign('hulao', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.grain = 900;
+        eng.iron = 500;
+        eng.selection = { kind: 'building', id: 'barricade' };
+        assert.equal(eng.placeOnTile(2, 2), true, '18c: must place barricade on row 2 col 2');
+        const bar = eng.buildings.find((b) => b.defId === 'barricade');
+        assert.ok(bar, '18c: barricade instance must exist');
+
+        const cav = {
+          uid: 99001,
+          kind: 'cavalry',
+          name: '西凉铁骑',
+          isBoss: false,
+          row: 2,
+          x: bar.x + 24,
+          y: bar.y,
+          hp: 320,
+          maxHp: 320,
+          atk: 26,
+          speed: 92,
+          rangePx: 42,
+          attackTimer: 0.01,
+          attackInterval: 0.9,
+          statuses: { fire: 0, water: 0, wind: 0, lightning: 0, armorBreak: 0, charm: 0 },
+          stunTimer: 0,
+          hitFlash: 0,
+          grainReward: 18,
+          ironReward: 6,
+          fortressDmg: 45,
+          blockedByUid: null,
+          bossSkillTimer: 0,
+          chargeBuffTimer: 3.0
+        };
+        eng.enemies.push(cav);
+        const grainBefore = eng.grain;
+        const comboBefore = eng.comboEnergy;
+        eng.update(0.05);
+        assert.equal(cav.chargeBroken, true, '18c: barricade must break cavalry charge');
+        assert.equal(cav.chargeBuffTimer, 0, '18c: cavalry chargeBuffTimer must be cleared on intercept');
+        assert.ok(cav.stunTimer >= 1.2, `18c: intercepted cavalry must be stunned (${cav.stunTimer})`);
+        assert.ok(cav.statuses.armorBreak >= 4.0, `18c: intercepted cavalry must be armor-broken (${cav.statuses.armorBreak})`);
+        assert.ok(eng.grain >= grainBefore + 8, '18c: intercept must award +8 grain bounty');
+        assert.ok(eng.comboEnergy >= comboBefore + 6, '18c: intercept must award +6 combo energy');
+
+        // 18d. Elemental Reaction Streak Momentum Tiers (3 / 5 / 8)
+        assert.equal(eng.getStreakDamageMult(), 1.0);
+        eng.selection = { kind: 'hero', id: 'guanyu' };
+        eng.placeOnTile(1, 2);
+        const gy = eng.heroes.find((h) => h.defId === 'guanyu');
+        assert.ok(gy, '18d: Guan Yu placed');
+        gy.rage = 10;
+        const gBeforeStreak = eng.grain;
+        // Trigger 8 consecutive reactions via internal bumpStreak
+        for (let s = 1; s <= 8; s++) {
+          eng.bumpStreak(1);
+          if (s === 3) assert.equal(eng.getStreakDamageMult(), 1.15);
+          if (s === 5) assert.equal(eng.getStreakDamageMult(), 1.3);
+          if (s === 8) assert.equal(eng.getStreakDamageMult(), 1.45);
+        }
+        assert.ok(eng.grain >= gBeforeStreak + 28, '18d: streak 5 & 8 must grant cumulative grain bonus (+10 +18)');
+        assert.ok(gy.rage >= 30, `18d: streak 5 & 8 must grant hero rage surge (+8 +12, got ${gy.rage})`);
+
+        // 18e. terrainCacheVersion O(1) stability + Orb/Crate swipe sweep
+        const vBefore = eng.terrainCacheVersion;
+        for (let k = 0; k < 20; k++) eng.update(0.05);
+        assert.equal(eng.terrainCacheVersion, vBefore, '18e: terrainCacheVersion must stay constant during normal ticks');
+        eng.orbs.push({
+          uid: 99100,
+          kind: 'grain',
+          x: 420,
+          y: 260,
+          targetX: 420,
+          targetY: 260,
+          value: 25,
+          life: 10,
+          flying: false,
+          collected: false
+        });
+        const swept = eng.sweepOrbsAndCratesNear(430, 265, 76);
+        assert.equal(swept, 1, '18e: sweepOrbsAndCratesNear must collect orb within touch radius');
+
+        // 18f. Heavy Combat Performance Budget (150 frames + 450 particle bursts)
+        eng.startCampaign('bowang', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.grain = 4000;
+        eng.iron = 2000;
+        eng.techLevel = 3;
+        const placePairs = [
+          ['building', 'arrow_tower', 0, 2],
+          ['building', 'arrow_tower', 4, 2],
+          ['building', 'barricade', 1, 3],
+          ['building', 'barricade', 2, 3],
+          ['building', 'trebuchet', 2, 1],
+          ['building', 'barracks', 3, 2],
+          ['hero', 'zhugeliang', 1, 2],
+          ['hero', 'zhouyu', 2, 2],
+          ['hero', 'zhangfei', 3, 3],
+          ['hero', 'guanyu', 0, 3]
+        ];
+        for (const [kind, id, r, c] of placePairs) {
+          eng.selection = { kind, id };
+          eng.placeOnTile(r, c);
+        }
+        eng.selection = null;
+        for (let idx = 0; idx < 24; idx++) {
+          eng.enemies.push({
+            uid: 99500 + idx,
+            kind: idx % 3 === 0 ? 'cavalry' : idx % 3 === 1 ? 'archer' : 'infantry',
+            name: '精锐敌兵',
+            isBoss: false,
+            row: idx % 5,
+            x: 1050 + (idx % 6) * 70,
+            y: 120 + (idx % 5) * 88,
+            hp: 400,
+            maxHp: 400,
+            atk: 20,
+            speed: 55,
+            rangePx: idx % 3 === 1 ? 190 : 38,
+            attackTimer: 0.2,
+            attackInterval: 1.0,
+            statuses: { fire: 0, water: 0, wind: 0, lightning: 0, armorBreak: 0, charm: 0 },
+            stunTimer: 0,
+            hitFlash: 0,
+            grainReward: 12,
+            ironReward: 4,
+            fortressDmg: 30,
+            blockedByUid: null,
+            bossSkillTimer: 0
+          });
+        }
+        const perfStart = Date.now();
+        for (let frame = 0; frame < 150; frame++) {
+          if (frame % 5 === 0) eng.vfx.rockBurst(700, 280, 10, 140, true, false);
+          eng.update(0.033);
+        }
+        const perfElapsedMs = Date.now() - perfStart;
+        assert.ok(perfElapsedMs < 600, `18f: 150 heavy combat frames took ${perfElapsedMs}ms (budget < 600ms)`);
+
+        mod.saveStore.resetAll();
+        return `roundRect polyfill, VfxPool reuse (${stats.pooledParticles} recycled), Cavalry Intercept, Streak 1.15x/1.30x/1.45x, terrainCacheVersion O(1), orb swipe & 150-frame heavy combat (${perfElapsedMs}ms) verified`;
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // Suite 19: WeChat Pure-IAA Ads, CPS Launch Routing, 5s Pacing & Endgame Challenges
+    // ------------------------------------------------------------------
+    await runCheck(
+      '19. WeChat Phase 2-3: Pure-IAA 5 Placements, Interstitial/Banner Restraint, CPS Routing, 5s Hook & Endgame',
+      async () => {
+        // 19a. Zero IAP & Privacy Compliance Manifest
+        assert.equal(mod.WX_PRIVACY_COMPLIANCE_MANIFEST.monetizationModel, 'pure_iaa_only');
+        assert.equal(mod.WX_PRIVACY_COMPLIANCE_MANIFEST.usesVirtualPaymentOrIAP, false);
+        assert.equal(mod.WX_PRIVACY_COMPLIANCE_MANIFEST.sensitiveApisCalled.getPhoneNumber, false);
+        assert.equal(mod.WX_PRIVACY_COMPLIANCE_MANIFEST.sensitiveApisCalled.getLocation, false);
+        assert.equal(mod.WX_PRIVACY_COMPLIANCE_MANIFEST.sensitiveApisCalled.writePhotosAlbum, false);
+        assert.ok(mod.AD_UNIT_IDS.REWARDED_VIDEO.includes('PLACEHOLDER'), '19a: must use placeholder ad unit ID');
+
+        // 19b. Rewarded Video Mock Mode: pause -> reward -> resume, single-flight anti-spam & failure fallback
+        mod.wxAdManager.resetForTests();
+        mod.wxAdManager.configureMock({ durationMs: 25, simulateLoadFailure: false });
+        let pauseCalls = 0;
+        let resumeCalls = 0;
+        let toastMsgs = [];
+        mod.wxAdManager.setHooks({
+          onAdPauseGame: () => pauseCalls++,
+          onAdResumeGame: () => resumeCalls++,
+          onAdToast: (m) => toastMsgs.push(m)
+        });
+
+        // Fire two concurrent taps -> second MUST be blocked by single-flight lock!
+        const p1 = mod.wxAdManager.showRewardedVideo('SPEED_3X');
+        const p2 = mod.wxAdManager.showRewardedVideo('SPEED_3X');
+        const [r1, r2] = await Promise.all([p1, p2]);
+        assert.equal(r1.completed, true, '19b: first rewarded video must complete');
+        assert.equal(r2.completed, false, '19b: concurrent duplicate tap must be rejected');
+        assert.equal(r2.error, 'ad_in_progress');
+        assert.equal(pauseCalls, 1);
+        assert.equal(resumeCalls, 1);
+
+        // Simulated load failure degrades gracefully without freezing
+        mod.wxAdManager.configureMock({ durationMs: 10, simulateLoadFailure: true });
+        const failRes = await mod.wxAdManager.showRewardedVideo('REVIVE');
+        assert.equal(failRes.completed, false);
+        assert.equal(failRes.error, 'load_failed');
+        assert.equal(mod.wxAdManager.isRewardedBusy(), false, '19b: busy flag must clear after failure');
+        assert.ok(toastMsgs.length >= 1, '19b: friendly fallback toast must be emitted');
+        mod.wxAdManager.configureMock({ durationMs: 0, simulateLoadFailure: false });
+
+        // 19c. Restrained Banner (never during battle) & Interstitial (skip first 2 matches, >= 90s cooldown)
+        mod.wxAdManager.setBannerScene('title');
+        assert.equal(mod.wxAdManager.getBannerState().visible, true);
+        mod.wxAdManager.setBannerScene('battle');
+        assert.equal(mod.wxAdManager.getBannerState().visible, false, '19c: banner MUST hide during battle');
+        mod.wxAdManager.setBannerScene('result');
+        assert.equal(mod.wxAdManager.getBannerState().visible, true);
+
+        const t0 = 1_000_000;
+        assert.equal(mod.wxAdManager.recordMatchCompletedAndMaybeShowInterstitial(t0).reason, 'novice_grace');
+        assert.equal(mod.wxAdManager.recordMatchCompletedAndMaybeShowInterstitial(t0 + 1000).reason, 'novice_grace');
+        const m3 = mod.wxAdManager.recordMatchCompletedAndMaybeShowInterstitial(t0 + 2000);
+        assert.equal(m3.shown, true, '19c: 3rd match allows restrained interstitial');
+        const m4Soon = mod.wxAdManager.recordMatchCompletedAndMaybeShowInterstitial(t0 + 30_000);
+        assert.equal(m4Soon.shown, false, '19c: interstitial within 90s cooldown must be suppressed');
+        assert.equal(m4Soon.reason, 'cooldown');
+        const m5After90s = mod.wxAdManager.recordMatchCompletedAndMaybeShowInterstitial(t0 + 95_000);
+        assert.equal(m5After90s.shown, true, '19c: interstitial allowed again after >= 90s');
+
+        // 19d. All 5 IAA GameEngine Reward Hooks (REVIVE / SPEED_3X / REFRESH_HERO / FREE_ULTIMATE / DOUBLE_REWARD)
+        mod.saveStore.resetAll();
+        mod.saveStore.markTutorialDone();
+        const eng = new mod.GameEngine('hulao');
+        eng.startCampaign('hulao', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+
+        // SPEED_3X
+        assert.equal(eng.speed3xUnlockedThisMatch, false);
+        assert.equal(eng.applyIaaSpeed3xUnlock(), true);
+        assert.equal(eng.speed3xUnlockedThisMatch, true);
+        assert.equal(eng.timeScale, 3);
+
+        // REFRESH_HERO
+        eng.heroCooldowns.guanyu = 15;
+        const gBeforeRef = eng.grain;
+        const iBeforeRef = eng.iron;
+        assert.equal(eng.applyIaaSupplyRefresh(), true);
+        assert.equal(eng.grain, gBeforeRef + 120);
+        assert.equal(eng.iron, iBeforeRef + 50);
+        assert.equal(eng.heroCooldowns.guanyu, 0);
+
+        // FREE_ULTIMATE
+        eng.comboEnergy = 10;
+        eng.applyIaaFreeUltimate();
+        assert.equal(eng.comboEnergy, 100, '19d: FREE_ULTIMATE fills combo energy to 100%');
+
+        // REVIVE (max 1 per match)
+        eng.ownHp = 0;
+        eng.outcome = 'lost';
+        assert.equal(eng.canOfferRevive(), true);
+        assert.equal(eng.applyIaaRevive(), true);
+        assert.equal(eng.outcome, 'playing', '19d: REVIVE must restore lost match to playing');
+        assert.ok(eng.ownHp >= Math.round(eng.ownMaxHp * 0.5), '19d: REVIVE must restore >= 50% Citadel HP');
+        assert.equal(eng.canOfferRevive(), false, '19d: REVIVE limited to 1x per match');
+        assert.equal(eng.applyIaaRevive(), false);
+
+        // DOUBLE_REWARD (max 1 per settled match)
+        eng.lastBattleLoot = {
+          won: true,
+          mode: 'defense',
+          coinsEarned: 50,
+          baseCoins: 50,
+          sweptBonusCoins: 0,
+          duplicateBonusCoins: 0,
+          refinedIronEarned: 12,
+          sweptOrbs: 0,
+          sweptCrates: 0,
+          droppedGear: null,
+          droppedGearDuplicate: false,
+          totalCoinsAfter: 50,
+          totalRefinedIronAfter: 12
+        };
+        const dbl1 = eng.applyIaaDoubleReward();
+        assert.equal(dbl1.ok, true);
+        assert.equal(dbl1.bonusCoins, 50);
+        assert.equal(dbl1.bonusIron, 12);
+        const dbl2 = eng.applyIaaDoubleReward();
+        assert.equal(dbl2.ok, false, '19d: DOUBLE_REWARD cannot be claimed twice');
+
+        // 19e. CPS Launch & Return-Flow Query Parsing + Share Report Card
+        const cpsRoute = mod.parseWxLaunchOptions({
+          scene: 1177,
+          query: { stage: 'bowang', challenge: 'low_hp', creator: 'kol_sanguo88' }
+        });
+        assert.equal(cpsRoute.stage, 'bowang');
+        assert.equal(cpsRoute.challenge, 'bowang_100grain');
+        assert.equal(cpsRoute.channel, 'video_channels_cps');
+        assert.equal(cpsRoute.creatorId, 'kol_sanguo88');
+        assert.equal(cpsRoute.isReturnFlow, true);
+
+        const shareCard = mod.wxBridge.buildBattleReportShare({
+          stageId: 'bowang',
+          stageShortName: '博望坡火攻',
+          citadelHpPct: 18,
+          won: true,
+          stars: 3,
+          challengeId: 'bowang_100grain'
+        });
+        assert.ok(shareCard.title.includes('18%'), '19e: clutch share title includes remaining HP%');
+        assert.ok(shareCard.query.includes('stage=bowang') && shareCard.query.includes('challenge=bowang_100grain'));
+
+        // 19f. Phase 3.2 First-2-Stage <= 5s Opening Combat Hook + Phase 3.4 Endgame Challenges
+        for (const stId of ['hulao', 'bowang']) {
+          mod.saveStore.resetAll();
+          mod.saveStore.markTutorialDone();
+          eng.setDifficulty('normal');
+          eng.startCampaign(stId, false);
+          eng.systemPaused = false;
+          eng.paused = false;
+          for (let step = 0; step < 50; step++) eng.update(0.1); // 5.0s elapsed
+          assert.ok(eng.enemies.length >= 1, `19f (${stId}): first wave enemy must spawn within 5.0s`);
+        }
+
+        for (const eg of mod.ENDGAME_CHALLENGES) {
+          eng.startEndgameChallenge(eg.id, false);
+          assert.equal(eng.activeEndgameChallengeId, eg.id);
+          assert.ok(eng.heroes.length >= 2, `19f (${eg.id}): clutch heroes pre-deployed`);
+          assert.ok(eng.enemies.length >= 5, `19f (${eg.id}): immediate pressure wave spawned`);
+          assert.ok(eng.ownHp < eng.ownMaxHp * 0.5, `19f (${eg.id}): low-HP clutch tension`);
+          assert.ok(eng.comboEnergy >= 90, `19f (${eg.id}): combo ultimate nearly/fully charged for 15s hook`);
+        }
+
+        mod.wxAdManager.resetForTests();
+        mod.wxBridge.resetForTests();
+        mod.saveStore.resetAll();
+        return '5 IAA placements + single-flight + failure fallback + Banner/Interstitial restraint + CPS query parser + 5s hook + 2 Endgame Challenges + Share cards verified';
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // Suite 20: Phase 4 Systems Extraction, ProjectilePool Reuse, HUD ViewModel & WeChat Subpackages
+    // ------------------------------------------------------------------
+    await runCheck(
+      '20. Phase 4: ProjectilePool Reuse, Shared HUD ViewModel, Extracted Systems & WeChat Subpackages',
+      async () => {
+        // 20a. ProjectilePool recycling + zero stale hitIds & optional field reset
+        const pool = new mod.ProjectilePool(64);
+        const first = pool.spawn({
+          uid: 1001,
+          fromEnemy: false,
+          kind: 'chakram',
+          row: 2,
+          x: 200,
+          y: 260,
+          vx: 500,
+          vy: 0,
+          targetX: 900,
+          bouncesLeft: 3,
+          dmg: 80,
+          splashRadius: 30,
+          pierce: 2,
+          applyStatus: 'lightning',
+          extraStatus: 'wind',
+          sourceHeroUid: 42,
+          siegeMult: 1.2,
+          life: 1.5,
+          color: '#ffe066'
+        });
+        first.hitIds.add(555);
+        first.hitIds.add(777);
+        assert.equal(pool.active.length, 1);
+        pool.releaseAt(0);
+        assert.equal(pool.active.length, 0);
+        assert.equal(pool.getStats().pooled, 1);
+
+        const reused = pool.spawn({
+          uid: 1002,
+          fromEnemy: true,
+          kind: 'arrow',
+          row: 1,
+          x: 800,
+          y: 180,
+          vx: -400,
+          vy: 0,
+          dmg: 25,
+          splashRadius: 0,
+          pierce: 1,
+          siegeMult: 1,
+          life: 1.0,
+          color: '#ff6666'
+        });
+        assert.equal(reused, first, '20a: ProjectilePool must reuse the recycled instance');
+        assert.equal(reused.hitIds.size, 0, '20a: reused projectile must have cleared hitIds');
+        assert.equal(reused.applyStatus, undefined, '20a: optional applyStatus must reset');
+        assert.equal(reused.extraStatus, undefined, '20a: optional extraStatus must reset');
+        assert.equal(reused.bouncesLeft, undefined, '20a: optional bouncesLeft must reset');
+        assert.equal(reused.targetX, undefined, '20a: optional targetX must reset');
+        assert.equal(reused.sourceHeroUid, undefined, '20a: optional sourceHeroUid must reset');
+        assert.equal(pool.getStats().reusedCount, 1);
+
+        // Verify GameEngine getter/setter preserves pool invariant even when cleared via `engine.projectiles = []`
+        mod.saveStore.resetAll();
+        mod.saveStore.markTutorialDone();
+        const eng = new mod.GameEngine('bowang');
+        eng.startCampaign('bowang', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.spawnProjectile({
+          uid: 90001,
+          fromEnemy: false,
+          kind: 'arrow',
+          row: 0,
+          x: 300,
+          y: 150,
+          vx: 420,
+          vy: 0,
+          dmg: 30,
+          splashRadius: 0,
+          pierce: 1,
+          siegeMult: 1,
+          life: 1.2,
+          color: '#ffd166'
+        });
+        assert.equal(eng.projectiles.length, 1);
+        eng.projectiles = [];
+        assert.equal(eng.projectiles.length, 0);
+        assert.ok(eng.projectilePool.getStats().pooled >= 1, '20a: clearing engine.projectiles recycles into pool');
+
+        // 20b. Shared HUD ViewModel (`buildBattleHudSnapshot`)
+        eng.grain = 345.9;
+        eng.iron = 128.4;
+        eng.reactionStreak = 5;
+        eng.comboEnergy = 100;
+        eng.techLevel = 3;
+        eng.selection = { kind: 'hero', id: 'zhugeliang' };
+        eng.placeOnTile(1, 2);
+        eng.selection = { kind: 'hero', id: 'zhouyu' };
+        eng.placeOnTile(2, 2);
+        eng.selection = null;
+        if (eng.heroes[0]) eng.heroes[0].rage = 100;
+        eng.enemies.push({
+          uid: 88101,
+          kind: 'boss_xiahoudun',
+          name: '独眼夏侯惇',
+          isBoss: true,
+          row: 2,
+          x: 1120,
+          y: 280,
+          hp: 900,
+          maxHp: 1800,
+          atk: 45,
+          speed: 35,
+          rangePx: 45,
+          attackTimer: 0.5,
+          attackInterval: 1.2,
+          statuses: { fire: 0, water: 0, wind: 0, lightning: 0, armorBreak: 0, charm: 0 },
+          stunTimer: 0,
+          hitFlash: 0,
+          grainReward: 80,
+          ironReward: 30,
+          fortressDmg: 200,
+          blockedByUid: null,
+          bossSkillTimer: 5
+        });
+
+        const snap = mod.buildBattleHudSnapshot(eng);
+        assert.equal(snap.grain, Math.floor(eng.grain));
+        assert.equal(snap.iron, Math.floor(eng.iron));
+        assert.equal(snap.streakDamageBonusPct, 30, '20b: streak 5 -> +30% elemental bonus');
+        assert.equal(snap.readyComboId, 'chibi', '20b: Zhuge Liang + Zhou Yu at 100% energy unlocks Chibi combo');
+        assert.ok(snap.synergyHint && snap.synergyHint.full, '20b: synergy hint detects full active combo');
+        assert.ok(snap.readyHeroUlt && snap.readyHeroUlt.uid === eng.heroes[0].uid, '20b: ready hero ult detected');
+        assert.ok(snap.activeBoss && snap.activeBoss.name === '独眼夏侯惇' && Math.abs(snap.activeBoss.hpRatio - 0.5) < 0.01);
+
+        // 20c. Extracted systems parity (settlement.ts + waveSpawner.ts)
+        const bowangDef = mod.CAMPAIGNS.find((c) => c.id === 'bowang');
+        const starsWithBoss = mod.computeCampaignStarBreakdown({
+          ownHp: 1000,
+          ownMaxHp: 1000,
+          pvpMode: 'campaign',
+          gameMode: 'defense',
+          campaign: bowangDef,
+          stageBossSlain: true,
+          tacticalSiegeWin: false,
+          stageCombosTriggered: 1,
+          stageElementalReactions: 4
+        });
+        assert.equal(starsWithBoss.stars, 3);
+        const starsRushCap = mod.computeCampaignStarBreakdown({
+          ownHp: 1000,
+          ownMaxHp: 1000,
+          pvpMode: 'campaign',
+          gameMode: 'defense',
+          campaign: bowangDef,
+          stageBossSlain: false,
+          tacticalSiegeWin: true,
+          stageCombosTriggered: 0,
+          stageElementalReactions: 0
+        });
+        assert.equal(starsRushCap.stars, 2);
+
+        const endlessW6 = mod.generateEndlessWaveDef(6, 5);
+        assert.ok(Boolean(endlessW6.bossAnnouncement), '20c: endless wave 6 must include Boss announcement');
+        const previewW6 = mod.buildNextWavePreview(6, endlessW6, true);
+        assert.equal(previewW6.hasBoss, true);
+
+        const hookShift = mod.computeWaveDelayShift({
+          campaignId: 'hulao',
+          waveIdx: 0,
+          gameMode: 'defense',
+          pvpMode: 'campaign',
+          difficulty: 'normal'
+        });
+        assert.ok(hookShift <= 3.2, `20c: Hulao wave 0 shift (${hookShift}s) must preserve <=5s hook`);
+
+        // 20d. WeChat game.json subpackages manifest check
+        const wxGameJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'wx', 'game.json'), 'utf8'));
+        assert.equal(wxGameJson.deviceOrientation, 'portrait');
+        const subNames = (wxGameJson.subpackages || []).map((s) => s.name);
+        assert.ok(subNames.includes('pkg_voices'), '20d: wx/game.json must declare pkg_voices subpackage');
+        assert.ok(subNames.includes('pkg_extra_modes'), '20d: wx/game.json must declare pkg_extra_modes subpackage');
+
+        mod.saveStore.resetAll();
+        return 'ProjectilePool reuse/zero-stale-hitIds + buildBattleHudSnapshot + settlement/waveSpawner parity + wx/game.json dual subpackages verified';
+      }
+    );
+
+    // ------------------------------------------------------------------
+    // Suite 21: Fun & Controls — Boss Telegraph Interrupt, Kill Spree, Smart Ult & Chain Build
+    // ------------------------------------------------------------------
+    await runCheck(
+      '21. Fun & Controls: Boss Charge Interrupt, Multi-Kill Spree, Smart Ult & Shift-Chain Build',
+      async () => {
+        mod.saveStore.resetAll();
+        mod.saveStore.markTutorialDone();
+        const eng = new mod.GameEngine('bowang');
+        eng.startCampaign('bowang', false);
+        eng.systemPaused = false;
+        eng.paused = false;
+        eng.grain = 900;
+        eng.iron = 400;
+        eng.coins = 300;
+        eng.techLevel = 3;
+
+        // 21a. Boss Telegraph Charge -> ViewModel Detection -> Smart Ult Hero Counter-Interrupt!
+        eng.selection = { kind: 'hero', id: 'zhangfei' };
+        eng.placeOnTile(2, 5);
+        eng.selection = null;
+        const zf = eng.heroes.find((h) => h.defId === 'zhangfei');
+        assert.ok(zf, '21a: Zhang Fei placed');
+        zf.rage = 100;
+
+        const huaxiong = {
+          uid: 97001,
+          kind: 'boss_huaxiong',
+          name: '猛将华雄',
+          isBoss: true,
+          row: 2,
+          x: zf.x + 120,
+          y: zf.y,
+          hp: 2000,
+          maxHp: 2000,
+          atk: 45,
+          speed: 32,
+          rangePx: 45,
+          attackTimer: 1.0,
+          attackInterval: 1.4,
+          statuses: { fire: 0, water: 0, wind: 0, lightning: 0, armorBreak: 0, charm: 0 },
+          stunTimer: 0,
+          hitFlash: 0,
+          grainReward: 80,
+          ironReward: 30,
+          fortressDmg: 200,
+          blockedByUid: null,
+          bossSkillTimer: 0.04
+        };
+        eng.enemies.push(huaxiong);
+        eng.update(0.1);
+        assert.ok((huaxiong.bossChargeTimer ?? 0) > 2.0, '21a: Boss must enter telegraphed charge');
+        assert.equal(huaxiong.bossChargeSkillName, '温酒破阵斩');
+
+        const snapCharging = mod.buildBattleHudSnapshot(eng);
+        assert.equal(snapCharging.activeBoss?.chargingSkillName, '温酒破阵斩');
+
+        const grainBefore = eng.grain;
+        const comboBefore = eng.comboEnergy;
+        const smartRes = eng.castSmartUltimate();
+        assert.equal(smartRes.cast, true, '21a: castSmartUltimate triggers ready Zhang Fei ult');
+        assert.equal(smartRes.kind, 'hero');
+        assert.equal(huaxiong.bossChargeTimer, 0, '21a: Boss charge must be interrupted');
+        assert.equal(eng.bossInterruptsCount, 1);
+        assert.ok(huaxiong.stunTimer >= 1.5, '21a: interrupted Boss must be stunned');
+        assert.ok(huaxiong.statuses.armorBreak >= 5.0, '21a: interrupted Boss must receive armorBreak');
+        assert.ok(eng.grain >= grainBefore + 40, '21a: Boss interrupt awards +40 grain');
+        assert.ok(eng.comboEnergy >= comboBefore + 18, '21a: Boss interrupt awards +18% combo energy');
+
+        // Verify Commander Artillery also counter-interrupts a charging Boss
+        const xhd = {
+          uid: 97002,
+          kind: 'boss_xiahoudun',
+          name: '独眼夏侯惇',
+          isBoss: true,
+          row: 1,
+          x: 920,
+          y: 220,
+          hp: 2200,
+          maxHp: 2200,
+          atk: 45,
+          speed: 32,
+          rangePx: 45,
+          attackTimer: 1.0,
+          attackInterval: 1.4,
+          statuses: { fire: 0, water: 0, wind: 0, lightning: 0, armorBreak: 0, charm: 0 },
+          stunTimer: 0,
+          hitFlash: 0,
+          grainReward: 80,
+          ironReward: 30,
+          fortressDmg: 200,
+          blockedByUid: null,
+          bossSkillTimer: 0.02
+        };
+        eng.enemies.push(xhd);
+        // Step past the 55ms interrupt hitstop so Xiahou Dun begins charging his signature skill
+        eng.update(0.06);
+        eng.update(0.06);
+        assert.equal(xhd.bossChargeSkillName, '刚烈拔矢冲');
+        eng.commanderCooldowns.artillery = 0;
+        eng.armCommanderSkill('artillery');
+        eng.castCommanderSkillAt(xhd.x, xhd.y);
+        assert.equal(xhd.bossChargeTimer, 0, '21a: Artillery must interrupt charging Boss');
+        assert.equal(eng.bossInterruptsCount, 2);
+
+        // 21b. 5-Kill & 10-Kill Spree Rewards + Decay
+        eng.enemies = [];
+        eng.killSpreeCount = 0;
+        eng.killSpreeTimer = 0;
+        const gSpreeBefore = eng.grain;
+        for (let k = 0; k < 10; k++) {
+          eng.enemies.push({
+            uid: 97100 + k,
+            kind: 'infantry',
+            name: '敌卒',
+            isBoss: false,
+            row: 2,
+            x: 680 + (k % 3) * 14,
+            y: 280 + Math.floor(k / 3) * 10,
+            hp: 10,
+            maxHp: 100,
+            atk: 10,
+            speed: 30,
+            rangePx: 30,
+            attackTimer: 1,
+            attackInterval: 1,
+            statuses: { fire: 0, water: 0, wind: 0, lightning: 0, armorBreak: 0, charm: 0 },
+            stunTimer: 0,
+            hitFlash: 0,
+            grainReward: 5,
+            ironReward: 0,
+            fortressDmg: 20,
+            blockedByUid: null,
+            bossSkillTimer: 0
+          });
+        }
+        eng.commanderCooldowns.artillery = 0;
+        eng.armCommanderSkill('artillery');
+        eng.castCommanderSkillAt(690, 290);
+        assert.equal(eng.killSpreeCount, 10, '21b: 10 rapid kills must register killSpreeCount=10');
+        assert.ok(eng.grain >= gSpreeBefore + 50 + 20 + 45, '21b: 5-kill (+20) & 10-kill (+45) spree bonuses awarded');
+        for (let step = 0; step < 36; step++) eng.update(0.1);
+        assert.equal(eng.killSpreeCount, 0, '21b: kill spree decays cleanly after 3.2s idle');
+
+        // 21c. Smart Ultimate prioritizes full Combo Ultimate over individual Hero Ult
+        eng.selection = { kind: 'hero', id: 'zhugeliang' };
+        eng.placeOnTile(0, 2);
+        eng.selection = { kind: 'hero', id: 'zhouyu' };
+        eng.placeOnTile(1, 2);
+        eng.selection = null;
+        zf.rage = 100;
+        eng.comboEnergy = 100;
+        const comboSmart = eng.castSmartUltimate();
+        assert.equal(comboSmart.cast, true);
+        assert.equal(comboSmart.kind, 'combo', '21c: Smart Ult must prioritize ready Combo Ultimate first');
+
+        // 21d. Shared ViewModel `bestUpgradeHint` + Continuous Shift-Click Building Placement
+        eng.grain = 500;
+        eng.iron = 200;
+        eng.selection = { kind: 'building', id: 'granary' };
+        const cellPos = eng.cellCenter(4, 1);
+        assert.equal(eng.handleCanvasClick(cellPos.x, cellPos.y, true), true);
+        assert.ok(
+          eng.selection?.kind === 'building' && eng.selection.id === 'granary',
+          '21d: keepSelection=true preserves building tool for rapid Shift+Click chain-building'
+        );
+        eng.selection = null;
+        const snapUpg = mod.buildBattleHudSnapshot(eng);
+        assert.ok(snapUpg.bestUpgradeHint !== null, '21d: viewModel exposes bestUpgradeHint for 1-tap upgrade');
+        assert.equal(eng.autoUpgradeBestBuilding(), true);
+
+        mod.saveStore.resetAll();
+        return 'Boss telegraph/interrupt (Ult + Artillery) + 5/10-kill spree rewards + Smart Ult priority + Shift-chain build & bestUpgradeHint verified';
       }
     );
   } finally {

@@ -919,17 +919,37 @@ window.addEventListener('keydown', (ev) => {
     ev.preventDefault();
     game.zoomCameraBy(1 / 1.14);
     sound.playClick();
+  } else if (ev.key === 'Enter' && game.deploymentHoldActive) {
+    ev.preventDefault();
+    game.releaseDeploymentHold();
   } else if (ev.key === ' ') {
     ev.preventDefault();
-    game.paused = !game.paused;
-    sound.playClick();
+    if (game.deploymentHoldActive) {
+      game.releaseDeploymentHold();
+    } else {
+      game.paused = !game.paused;
+      sound.playClick();
+    }
+  } else if (ev.code === 'Backquote' || ev.key === '`') {
+    ev.preventDefault();
+    game.castSmartUltimate();
   } else if (ev.key === 'f' || ev.key === 'F') {
     game.cycleTimeScale();
     sound.playClick();
   } else if (ev.key === 'e' || ev.key === 'E') {
-    game.armCommanderSkill('artillery');
+    if (game.activeCommanderSkill === 'artillery') {
+      game.activeCommanderSkill = null;
+      sound.playClick();
+    } else {
+      game.armCommanderSkill('artillery');
+    }
   } else if (ev.key === 'r' || ev.key === 'R') {
-    game.armCommanderSkill('reinforce');
+    if (game.activeCommanderSkill === 'reinforce') {
+      game.activeCommanderSkill = null;
+      sound.playClick();
+    } else {
+      game.armCommanderSkill('reinforce');
+    }
   } else if (ev.key === 'm' || ev.key === 'M') {
     if (ev.shiftKey && game.inspect?.kind === 'hero') {
       game.startRepositionHero(game.inspect.uid);
@@ -1113,7 +1133,7 @@ function loop(ts: number): void {
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    renderGame(ctx, game, ts / 1000);
+    renderGame(ctx, game, ts / 1000, { speakingHeroId: sound.getSpeakingHeroId() });
     ctx.restore();
 
     minimap.render(ts / 1000);

@@ -1,3 +1,4 @@
+import { platformEnv } from '../platform/env';
 import { AssetKey, assets } from './assets';
 import { drawMountedAttackOverlay, getAssetNativeFacing } from './animatedUnits';
 
@@ -428,15 +429,13 @@ const cutoutCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
 function getRiderCutout(theme: CavalryTheme, img: HTMLImageElement): HTMLCanvasElement | null {
   const existing = cutoutCache.get(img);
   if (existing) return existing;
-  if (typeof document === 'undefined') return null;
 
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
   if (w <= 0 || h <= 0) return null;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  const canvas = platformEnv.canvas.createOffscreenCanvas(w, h);
+  if (!canvas) return null;
   const cctx = canvas.getContext('2d');
   if (!cctx) return null;
 
@@ -2127,16 +2126,14 @@ export function drawAnimatedCavalry(
     );
   }
 
-  // Layer 10: Warm additive hit-flash rim glow
+  // Layer 10: Crisp arcade white-core -> warm amber hit-flash (zero per-hit gradient allocation)
   if (hitFlash > 0 && !isAfterimage) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const fg = ctx.createRadialGradient(0, -34, 4, 0, -34, 40);
-    fg.addColorStop(0, 'rgba(255, 200, 155, 0.52)');
-    fg.addColorStop(1, 'rgba(255, 85, 55, 0)');
-    ctx.fillStyle = fg;
+    const intensity = Math.min(1, hitFlash / 0.14);
+    ctx.fillStyle = intensity > 0.45 ? `rgba(255, 255, 255, ${(intensity * 0.62).toFixed(3)})` : `rgba(255, 200, 145, ${(intensity * 0.52).toFixed(3)})`;
     ctx.beginPath();
-    ctx.arc(0, -34, 40, 0, Math.PI * 2);
+    ctx.ellipse(0, -34, 38, 30, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
