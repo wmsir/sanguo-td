@@ -470,6 +470,12 @@
               <button id="btn-title-account" class="title-tool-btn account hidden" type="button" aria-label="FWPT 通行证账号">
                 <span id="title-account-label">👤 通行证登录</span>
               </button>
+              <button id="btn-title-daily-supply" class="title-tool-btn daily" type="button" aria-label="每日军需补给">
+                🎁 <span id="title-daily-label">补给</span>
+              </button>
+              <button id="btn-title-endgame" class="title-tool-btn endgame" type="button" aria-label="残局试炼">
+                ⚡ <span data-i18n="endgame.btn">残局</span> <span id="title-endgame-badge" class="armory-pill-tag">0/6</span>
+              </button>
               <button id="btn-title-achievements" class="title-tool-btn achievements" type="button" data-i18n-aria="lobby.achievements">
                 🏆 <span data-i18n="lobby.achievements">成就</span> <span id="title-ach-badge" class="armory-pill-tag">0/24</span>
               </button>
@@ -495,7 +501,7 @@
           <div class="title-modes-grid" role="tablist" aria-label="五大玩法模式">
             <button id="btn-lobby-mode-defense" class="btn-title-primary mode-btn active" type="button" role="tab">
               <span>🛡 <span data-i18n="mode.defense">守塔战役</span></span>
-              <small>4关·专属燃曲</small>
+              <small>6关·专属燃曲</small>
             </button>
             <button id="btn-lobby-mode-dev" class="btn-title-dev mode-btn" type="button" role="tab">
               <span>👑 <span data-i18n="mode.development">发展争霸</span></span>
@@ -956,6 +962,20 @@
           </div>
           <div id="codex-tabs" class="codex-tabs" role="tablist"></div>
           <div id="codex-body" class="codex-body"></div>
+        </div>
+      </div>
+
+      <!-- v4.1 Viral 15-Second Clutch Endgame Trials Modal (#modal-endgame) -->
+      <div id="modal-endgame" class="modal hidden" role="dialog" aria-modal="true" aria-label="残局试炼">
+        <div class="modal-card modal-wide endgame-modal">
+          <div class="modal-head">
+            <h2 id="endgame-modal-title">⚡ 残局试炼 · 六大极限反杀名场面</h2>
+            <button id="close-endgame" class="btn-close-modal" type="button">✕</button>
+          </div>
+          <p id="endgame-modal-sub" class="endgame-modal-sub">
+            15秒残城危局！善用满怒合体技、元素连携与破招打断，绝境逆转战局！
+          </p>
+          <div id="endgame-grid" class="endgame-grid"></div>
         </div>
       </div>
 

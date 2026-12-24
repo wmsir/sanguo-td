@@ -574,6 +574,12 @@
               >
                 <span id="title-account-label">👤 通行证登录</span>
               </button>
+              <button id="btn-title-daily-supply" class="btn-title-daily compact" title="每日免费军需补给（零内购）">
+                🎁 <span id="title-daily-label">每日军需</span>
+              </button>
+              <button id="btn-title-endgame" class="btn-title-endgame compact" title="6大15秒残局反杀名场面">
+                ⚡ <span data-i18n="endgame.btn">残局试炼</span> <span id="title-endgame-badge" class="armory-pill-badge">0/6</span>
+              </button>
               <button id="btn-title-achievements" class="btn-title-ach compact" data-i18n-title="lobby.achievements" title="功勋成就殿">
                 🏆 <span data-i18n="lobby.achievements">功勋成就殿</span> <span id="title-ach-badge" class="armory-pill-badge">0/24</span>
               </button>
@@ -1308,6 +1314,20 @@
           </div>
           <div id="codex-tabs" class="codex-tabs" role="tablist"></div>
           <div id="codex-body" class="codex-body"></div>
+        </div>
+      </div>
+
+      <!-- v4.1 Viral 15-Second Clutch Endgame Trials Modal (#modal-endgame) -->
+      <div id="modal-endgame" class="modal hidden" role="dialog" aria-modal="true" aria-label="残局试炼">
+        <div class="modal-card modal-wide endgame-modal">
+          <div class="modal-head">
+            <h2 id="endgame-modal-title">⚡ 残局试炼 · 六大极限反杀名场面</h2>
+            <button id="close-endgame" class="btn-close-modal" type="button">✕</button>
+          </div>
+          <p id="endgame-modal-sub" class="endgame-modal-sub">
+            15秒残城危局！善用满怒合体技、元素连携与破招打断，绝境逆转战局！
+          </p>
+          <div id="endgame-grid" class="endgame-grid"></div>
         </div>
       </div>
 

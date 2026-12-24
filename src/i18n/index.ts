@@ -404,6 +404,13 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'enemy.banner_bearer': '战旗号令兵',
     'enemy.shield_guard': '重盾反箭兵',
     'enemy.fire_sapper': '潜行火工兵',
+    'endgame.btn': '残局试炼',
+    'endgame.title': '⚡ 残局试炼 · 六大极限反杀名场面',
+    'endgame.subtitle': '15秒残城危局！善用满怒合体技、元素连携与破招打断，绝境逆转战局！',
+    'endgame.cleared': '✓ 已破局 · 最高剩 {pct}% 血',
+    'endgame.unclaimed': '待破局',
+    'endgame.launch': '⚔ 立即破局',
+    'endgame.nextBtn': '⚡ 挑战下一残局',
 
     // Error Recovery Overlay
     'error.title': '战场引擎遇到意外中断',
@@ -441,7 +448,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
 
     // 5 Modes
     'mode.defense': 'Campaign Defense',
-    'mode.defenseDesc': 'Four iconic Three Kingdoms battles with elemental combo tactics',
+    'mode.defenseDesc': 'Six iconic Three Kingdoms battles with elemental combo tactics',
     'mode.development': 'Dual-Base Conquest',
     'mode.developmentDesc': '26-tile dual-base warfare with economy, formations & espionage',
     'mode.siege': 'Historical Siege',
@@ -815,6 +822,13 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     'enemy.banner_bearer': 'War Banner Bearer',
     'enemy.shield_guard': 'Tower-Shield Guard',
     'enemy.fire_sapper': 'Stealth Fire Sapper',
+    'endgame.btn': 'Clutch Trials',
+    'endgame.title': '⚡ Clutch Endgame Trials · 6 Iconic Comebacks',
+    'endgame.subtitle': '15-second low-HP clutch battles! Fire Combos, elemental chains & Boss interrupts to flip defeat into glory!',
+    'endgame.cleared': '✓ Cleared · Best {pct}% HP',
+    'endgame.unclaimed': 'Uncleared',
+    'endgame.launch': '⚔ Challenge Now',
+    'endgame.nextBtn': '⚡ Next Clutch Trial',
 
     // Error Recovery Overlay
     'error.title': 'Battle Engine Interrupted',

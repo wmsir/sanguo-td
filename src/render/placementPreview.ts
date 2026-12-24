@@ -2,16 +2,34 @@ import { getBuildingTierSpec } from '../data/buildings';
 import { COMBO_DEFS } from '../data/combos';
 import { HERO_DEFS } from '../data/heroes';
 import { CELL_H, CELL_W, GameEngine, GRID_X, GRID_Y, STAGE_H } from '../engine/game';
-import { t } from '../i18n';
+import { getBossChargeSkillSpec } from '../engine/systems/bossMechanics';
+import { getLocale, t } from '../i18n';
 import { ensureRoundRectPolyfill } from '../platform/canvasPolyfill';
+import type { EnemyKind } from '../types';
 import { AssetKey, assets } from './assets';
 
 export interface BossChargeTelegraphTarget {
   x: number;
   y: number;
+  kind?: EnemyKind;
   bossChargeTimer?: number;
   bossChargeMax?: number;
   bossChargeSkillName?: string;
+}
+
+export interface SpecialistTelegraphEnemy {
+  x: number;
+  y: number;
+  hp: number;
+  kind: EnemyKind;
+  stunTimer: number;
+  facing?: 1 | -1;
+  bannerBuffed?: boolean;
+  sapperDefused?: boolean;
+  statuses: {
+    armorBreak: number;
+    water: number;
+  };
 }
 
 /**
@@ -347,33 +365,38 @@ export function drawBossChargeTelegraph(
 
   const progress = Math.max(0, Math.min(1, 1 - rem / max));
   const pulse = 0.68 + 0.32 * Math.sin(time * 16);
+  const spec = e.kind ? getBossChargeSkillSpec(e.kind) : null;
+  const outerR = spec ? spec.radius : 135;
+  const accentColor = spec?.color ?? '#ff4d4d';
+  const en = getLocale() === 'en-US';
 
   ctx.save();
-  // Expanding ground danger circle telegraphing AoE blast zone
-  const outerR = 135;
+  // Expanding ground danger circle telegraphing exact AoE blast zone
   ctx.beginPath();
   ctx.ellipse(e.x, e.y + 18, outerR, outerR * 0.42, 0, 0, Math.PI * 2);
   ctx.fillStyle = `rgba(220, 38, 38, ${(0.08 + progress * 0.14).toFixed(3)})`;
   ctx.fill();
-  ctx.strokeStyle = `rgba(248, 113, 113, ${(0.55 + pulse * 0.4).toFixed(3)})`;
-  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = accentColor;
+  ctx.globalAlpha = 0.55 + pulse * 0.4;
+  ctx.lineWidth = 2.4;
   ctx.setLineDash([8, 5]);
-  ctx.lineDashOffset = -time * 40;
+  ctx.lineDashOffset = -time * 42;
   ctx.stroke();
   ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
 
   // Inner filling ring converging to outer edge as charge completes
   ctx.beginPath();
   ctx.ellipse(e.x, e.y + 18, outerR * progress, outerR * 0.42 * progress, 0, 0, Math.PI * 2);
-  ctx.strokeStyle = `rgba(253, 224, 71, ${(0.75 * pulse).toFixed(3)})`;
+  ctx.strokeStyle = `rgba(253, 224, 71, ${(0.78 * pulse).toFixed(3)})`;
   ctx.lineWidth = 2.0;
   ctx.stroke();
 
   // Overhead interruptible cast bar
-  const barW = 122;
-  const barH = 17;
+  const barW = 132;
+  const barH = 18;
   const bx = e.x - barW * 0.5;
-  const by = e.y - 84;
+  const by = e.y - 86;
   ctx.fillStyle = 'rgba(32, 8, 8, 0.92)';
   ctx.beginPath();
   ctx.roundRect(bx, by, barW, barH, 5);
@@ -392,8 +415,163 @@ export function drawBossChargeTelegraph(
   ctx.fillStyle = '#fffbeb';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const label = `⚠ ${e.bossChargeSkillName ?? '蓄力'} · 可打断`;
+  const label = en
+    ? `⚠ ${e.bossChargeSkillName ?? spec?.name ?? 'Charge'} · INTERRUPT`
+    : `⚠ ${e.bossChargeSkillName ?? spec?.name ?? '蓄力'} · 可打断`;
   ctx.fillText(label, e.x, by + barH * 0.5 + 0.5, barW - 8);
   ctx.textBaseline = 'alphabetic';
   ctx.restore();
+}
+
+/**
+ * Ground-level tactical telegraphs for v4.0 specialist enemies (drawn beneath unit feet):
+ * - `banner_bearer`: 170px pulsing crimson-gold war-drum command aura + expanding ripple
+ * - `fire_sapper`: pulsing amber-red detonation warning ring (or aqua defused halo)
+ */
+export function drawSpecialistEnemyGroundAuras(
+  ctx: CanvasRenderingContext2D,
+  enemies: readonly SpecialistTelegraphEnemy[],
+  time: number,
+  isVisible?: (x: number, y: number) => boolean
+): void {
+  let saved = false;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.hp <= 0) continue;
+    if (e.kind !== 'banner_bearer' && e.kind !== 'fire_sapper') continue;
+    if (isVisible && !isVisible(e.x, e.y)) continue;
+
+    if (!saved) {
+      ctx.save();
+      saved = true;
+    }
+
+    if (e.kind === 'banner_bearer' && e.stunTimer <= 0) {
+      const auraR = 170;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 5.2 + i);
+      const ripple = (time * 0.65 + i * 0.27) % 1;
+
+      ctx.beginPath();
+      ctx.ellipse(e.x, e.y + 16, auraR, auraR * 0.4, 0, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(220, 56, 38, ${(0.045 + pulse * 0.03).toFixed(3)})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(251, 191, 36, ${(0.34 + pulse * 0.22).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([7, 5]);
+      ctx.lineDashOffset = -time * 24;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Expanding war-drum beat wave
+      ctx.beginPath();
+      ctx.ellipse(
+        e.x,
+        e.y + 16,
+        Math.max(12, auraR * ripple),
+        Math.max(5, auraR * 0.4 * ripple),
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.strokeStyle = `rgba(248, 113, 113, ${((1 - ripple) * 0.42).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    } else if (e.kind === 'fire_sapper') {
+      const armed = !e.sapperDefused && e.stunTimer <= 0 && e.statuses.water <= 0;
+      const pulse = 0.5 + 0.5 * Math.sin(time * 13 + i);
+      ctx.beginPath();
+      ctx.ellipse(e.x, e.y + 15, armed ? 46 : 30, armed ? 19 : 13, 0, 0, Math.PI * 2);
+      if (armed) {
+        ctx.fillStyle = `rgba(239, 68, 68, ${(0.1 + pulse * 0.1).toFixed(3)})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(251, 146, 60, ${(0.58 + pulse * 0.36).toFixed(3)})`;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    }
+  }
+  if (saved) ctx.restore();
+}
+
+/**
+ * Overhead & directional tactical indicators for v4.0 specialist enemies (drawn above sprites):
+ * - `shield_guard`: directional front iron-pavise barrier arc (cracks orange when armorBroken!)
+ * - `fire_sapper`: sparking live fuse icon (`💣`) vs defused aqua droplet (`💧`)
+ * - `bannerBuffed` foes: subtle overhead crimson-gold war-spirit chevrons (`▲`)
+ */
+export function drawSpecialistEnemyOverlays(
+  ctx: CanvasRenderingContext2D,
+  enemies: readonly SpecialistTelegraphEnemy[],
+  time: number,
+  isVisible?: (x: number, y: number) => boolean
+): void {
+  let saved = false;
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (e.hp <= 0) continue;
+    const relevant =
+      e.kind === 'shield_guard' ||
+      e.kind === 'fire_sapper' ||
+      (e.bannerBuffed && e.kind !== 'banner_bearer');
+    if (!relevant) continue;
+    if (isVisible && !isVisible(e.x, e.y)) continue;
+
+    if (!saved) {
+      ctx.save();
+      saved = true;
+    }
+
+    if (e.kind === 'shield_guard') {
+      const broken = e.statuses.armorBreak > 0;
+      const facing = e.facing ?? -1;
+      const arcCx = e.x + facing * 14;
+      const arcCy = e.y - 8;
+      const startAng = facing < 0 ? Math.PI * 0.68 : -Math.PI * 0.32;
+      const endAng = facing < 0 ? Math.PI * 1.32 : Math.PI * 0.32;
+      ctx.beginPath();
+      ctx.arc(arcCx, arcCy, 20, startAng, endAng);
+      ctx.strokeStyle = broken
+        ? 'rgba(251, 146, 60, 0.78)'
+        : `rgba(186, 230, 253, ${(0.62 + 0.25 * Math.sin(time * 7 + i)).toFixed(3)})`;
+      ctx.lineWidth = broken ? 2.0 : 3.2;
+      ctx.setLineDash(broken ? [4, 4] : []);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (e.kind === 'fire_sapper') {
+      const armed = !e.sapperDefused && e.stunTimer <= 0 && e.statuses.water <= 0;
+      const bob = Math.sin(time * 12 + i) * 2.2;
+      ctx.font = 'bold 13px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (armed) {
+        // Sparking danger fuse flare
+        ctx.fillStyle = `rgba(254, 240, 138, ${(0.65 + 0.35 * Math.sin(time * 22 + i)).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(e.x + 5, e.y - 49 + bob, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillText('💣', e.x, e.y - 42 + bob);
+      } else {
+        ctx.fillText('💧', e.x, e.y - 42);
+      }
+      ctx.textBaseline = 'alphabetic';
+    }
+
+    if (e.bannerBuffed && e.kind !== 'banner_bearer') {
+      const up = ((time * 14 + i * 3) % 6) - 3;
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+      ctx.beginPath();
+      ctx.moveTo(e.x + 15, e.y - 31 - up);
+      ctx.lineTo(e.x + 11.5, e.y - 26 - up);
+      ctx.lineTo(e.x + 18.5, e.y - 26 - up);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  if (saved) ctx.restore();
 }

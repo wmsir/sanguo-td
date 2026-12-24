@@ -722,6 +722,8 @@ const CAMPAIGN_TO_BGM: Record<string, BgmTheme> = {
   bowang: 'stage_bowang',
   changban: 'stage_changban',
   chibi: 'stage_chibi',
+  guandu: 'dev_guandu',
+  yiling: 'dev_yiling',
   sandbox: 'stage_sandbox',
   endless: 'stage_endless',
   trial: 'boss_trial'

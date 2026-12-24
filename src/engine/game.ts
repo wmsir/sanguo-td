@@ -27,7 +27,7 @@ import {
   swapDevMapSpawnsForGuest
 } from '../data/devMapGenerator';
 import { COMBO_DEFS } from '../data/combos';
-import { getEndgameChallenge } from '../data/endgameChallenges';
+import { ENDGAME_CHALLENGES, getEndgameChallenge } from '../data/endgameChallenges';
 import { HERO_DEFS } from '../data/heroes';
 import type { EndgameChallengeId } from '../platform/wxBridge';
 import {
@@ -2321,14 +2321,45 @@ export class GameEngine {
     return MAIN_STORY_CAMPAIGN_IDS[idx + 1];
   }
 
+  /**
+   * Full 6-chapter Story progression chain (`hulao -> bowang -> changban -> chibi -> guandu -> yiling`).
+   * Preserves `getNextMainStoryCampaignId()` 4-stage legacy contract while enabling seamless Chibi -> Guandu -> Yiling flow!
+   */
+  getNextStoryCampaignId(): CampaignId | null {
+    if (this.gameMode !== 'defense' || isPvpMode(this.pvpMode)) return null;
+    const chain: readonly CampaignId[] = ['hulao', 'bowang', 'changban', 'chibi', 'guandu', 'yiling'];
+    const idx = chain.indexOf(this.campaign.id as CampaignId);
+    if (idx < 0 || idx + 1 >= chain.length) return null;
+    return chain[idx + 1];
+  }
+
+  /**
+   * Returns the next viral Endgame Challenge ID (prioritizing the next uncleared puzzle, else wrapping sequentially).
+   */
+  getNextEndgameChallengeId(): EndgameChallengeId | null {
+    if (!this.activeEndgameChallengeId) return null;
+    const idx = ENDGAME_CHALLENGES.findIndex((c) => c.id === this.activeEndgameChallengeId);
+    if (idx < 0) return ENDGAME_CHALLENGES[0]?.id ?? null;
+    for (let step = 1; step < ENDGAME_CHALLENGES.length; step++) {
+      const cand = ENDGAME_CHALLENGES[(idx + step) % ENDGAME_CHALLENGES.length];
+      if (!saveStore.getEndgameClear(cand.id)) {
+        return cand.id;
+      }
+    }
+    return ENDGAME_CHALLENGES[(idx + 1) % ENDGAME_CHALLENGES.length]?.id ?? null;
+  }
+
   getTutorialHint(): TutorialHint | null {
     if (this.tutorialStep === null || this.outcome !== 'playing') return null;
+    const en = getLocale() === 'en-US';
     if (this.tutorialStep === 0) {
       return {
         step: 0,
         total: 4,
-        badge: '新手军务 1/4',
-        text: '选【屯田粮仓】建在发光推荐格，自动收粮赚钱财！',
+        badge: en ? 'Drill 1/4' : '新手军务 1/4',
+        text: en
+          ? 'Select [Granary] and build on the glowing tile to generate Grain & Coins!'
+          : '选【屯田粮仓】建在发光推荐格，自动收粮赚钱财！',
         highlightCell: { row: 2, col: 1 }
       };
     }
@@ -2337,8 +2368,10 @@ export class GameEngine {
       return {
         step: 1,
         total: 4,
-        badge: '新手军务 2/4',
-        text: '点刚建好的建筑 → 点【⬆ 派遣工匠进阶】升 Lv.2 体验外观与产出进化！',
+        badge: en ? 'Drill 2/4' : '新手军务 2/4',
+        text: en
+          ? 'Click your Granary -> tap [⬆ Dispatch Artisan Upgrade] to evolve it to Lv.2!'
+          : '点刚建好的建筑 → 点【⬆ 派遣工匠进阶】升 Lv.2 体验外观与产出进化！',
         highlightBuildingUid: targetBld?.uid
       };
     }
@@ -2346,15 +2379,19 @@ export class GameEngine {
       return {
         step: 2,
         total: 4,
-        badge: '新手军务 3/4',
-        text: '切【三国名将】部署 1 位名将，或造 1 座【行军兵营】派兵反推！'
+        badge: en ? 'Drill 3/4' : '新手军务 3/4',
+        text: en
+          ? 'Switch to [Heroes] to deploy a Three Kingdoms General, or build a [Barracks]!'
+          : '切【三国名将】部署 1 位名将，或造 1 座【行军兵营】派兵反推！'
       };
     }
     return {
       step: 3,
       total: 4,
-      badge: '新手军务 4/4',
-      text: '点【🔥炮火 / 🥁急援】释放统帅令，或再进阶任意建筑领新手大礼！'
+      badge: en ? 'Drill 4/4' : '新手军务 4/4',
+      text: en
+        ? 'Trigger [🔥 Artillery / 🥁 Reinforce] or upgrade another building to claim your bonus!'
+        : '点【🔥炮火 / 🥁急援】释放统帅令，或再进阶任意建筑领新手大礼！'
     };
   }
 
@@ -13218,6 +13255,7 @@ export class GameEngine {
     }
     if (enemy.stunTimer > 0 || enemy.statuses.water > 0) {
       this.sapperDefusedUids.add(enemy.uid);
+    enemy.sapperDefused = true;
       this.grain += 25;
       this.vfx.addWave(enemy.x, enemy.y, 58, '#63e6ff', 0.34);
       this.vfx.burst(enemy.x, enemy.y, '#7ce8ff', 10, 90, 3.2);
@@ -13347,6 +13385,17 @@ export class GameEngine {
         dmg *= 0.45;
         if (!label && color === '#fff') {
           color = '#cbd5e1';
+        }
+        const eAny = enemy as EnemyInstance & { _lastBlockFloatAt?: number };
+        if (this.elapsedTotal - (eAny._lastBlockFloatAt ?? -99) > 1.35) {
+          eAny._lastBlockFloatAt = this.elapsedTotal;
+          this.vfx.addText(
+            enemy.x - 4,
+            enemy.y - 36,
+            getLocale() === 'en-US' ? '🛡 Blocked' : '🛡 重盾格挡',
+            '#cbd5e1',
+            10
+          );
         }
       }
     }
@@ -15047,6 +15096,13 @@ export class GameEngine {
         this.onSyncPvpState?.(this.getLocalPeerState());
       }
     } else if (!isPvpMode(this.pvpMode) && this.gameMode === 'defense') {
+      if (this.activeEndgameChallengeId) {
+        const hpPct = Math.max(1, Math.round((this.ownHp / Math.max(1, this.ownMaxHp)) * 100));
+        const egRes = saveStore.recordEndgameClear(this.activeEndgameChallengeId, hpPct);
+        if (egRes.isNewBest) {
+          this.isNewRecord = true;
+        }
+      }
       saveStore.recordVictory(
         this.campaign.id,
         stars,

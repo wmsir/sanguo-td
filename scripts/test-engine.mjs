@@ -227,6 +227,7 @@ function buildEngineBundle() {
     export * from './src/i18n/dataLocale.ts';
     export * from './src/net/runtimeConfig.ts';
     export * from './src/render/weatherFx.ts';
+    export * from './src/render/placementPreview.ts';
     export * from './src/engine/systems/bossMechanics.ts';
     export * from './src/engine/systems/settlement.ts';
     export * from './src/engine/systems/waveSpawner.ts';
@@ -6041,6 +6042,127 @@ async function main() {
 
         mod.saveStore.resetAll();
         return `2.0x overwhelming clock (600s gate intact) + bossMechanics + zero-GC compact + 4-biome weatherFx lowPower + share_cover.jpg (${coverDims.width}x${coverDims.height}, ${(coverDims.bytes / 1024).toFixed(1)}KB) + openDataContext verified`;
+      }
+    );
+
+    // 26. v4.1.0 Ch5-6 BGM, 6-Chapter Story Chain, Endgame Clear Persistence, Bilingual Tutorial & Specialist Telegraphs
+    await runCheck(
+      '26. v4.1.0 Ch5-6 BGM, 6-Stage Progression, Persistent Endgame Clears & Specialist Telegraphs',
+      () => {
+        mod.saveStore.resetAll();
+
+        // 26a. Dedicated Contra-style BGM tracks for Chapters 5 & 6 (`guandu` & `yiling`)
+        assert.equal(
+          mod.resolveStageBgmTheme({ mode: 'defense', campaignId: 'guandu' }),
+          'dev_guandu',
+          '26a: Chapter 5 (guandu) must resolve to dev_guandu BGM'
+        );
+        assert.equal(
+          mod.resolveStageBgmTheme({ mode: 'defense', campaignId: 'yiling' }),
+          'dev_yiling',
+          '26a: Chapter 6 (yiling) must resolve to dev_yiling BGM'
+        );
+
+        // 26b. Full 6-chapter progression chain `getNextStoryCampaignId()` (`hulao -> ... -> chibi -> guandu -> yiling -> null`)
+        const eng = new mod.GameEngine();
+        const chainPairs = [
+          ['hulao', 'bowang'],
+          ['bowang', 'changban'],
+          ['changban', 'chibi'],
+          ['chibi', 'guandu'],
+          ['guandu', 'yiling'],
+          ['yiling', null]
+        ];
+        for (const [cur, expectedNext] of chainPairs) {
+          eng.startCampaign(cur, false);
+          assert.equal(
+            eng.getNextStoryCampaignId(),
+            expectedNext,
+            `26b: getNextStoryCampaignId(${cur}) must be ${expectedNext}`
+          );
+        }
+
+        // 26c. Persistent Endgame Challenge Clear tracking + JSON round-trip + `getNextEndgameChallengeId()`
+        assert.equal(mod.saveStore.getEndgameClearedCount(), 0, '26c: fresh save has 0 endgame clears');
+        const r1 = mod.saveStore.recordEndgameClear('bowang_100grain', 38);
+        assert.equal(r1.isNewBest, true, '26c: first clear is new best');
+        assert.equal(r1.record.bestHpPct, 38);
+        const r2 = mod.saveStore.recordEndgameClear('bowang_100grain', 24);
+        assert.equal(r2.isNewBest, false, '26c: lower HP% does not regress bestHpPct');
+        assert.equal(r2.record.bestHpPct, 38);
+        assert.equal(r2.record.clears, 2);
+        const r3 = mod.saveStore.recordEndgameClear('bowang_100grain', 52);
+        assert.equal(r3.isNewBest, true, '26c: higher HP% ratchets bestHpPct');
+        assert.equal(r3.record.bestHpPct, 52);
+        assert.equal(mod.saveStore.getEndgameClearedCount(), 1);
+
+        // Export -> reset -> import JSON round-trip preserves `endgameClears`
+        const exportedJson = mod.exportSaveJsonFileContent();
+        mod.saveStore.resetAll();
+        assert.equal(mod.saveStore.getEndgameClearedCount(), 0);
+        const imp = mod.importSaveJsonFileContent(exportedJson);
+        assert.equal(imp.ok, true, '26c: JSON import succeeded');
+        assert.equal(mod.saveStore.getEndgameClear('bowang_100grain')?.bestHpPct, 52, '26c: endgameClears survived JSON export/import');
+
+        eng.startEndgameChallenge('bowang_100grain', false);
+        assert.equal(
+          eng.getNextEndgameChallengeId(),
+          'hulao_lubu_clutch',
+          '26c: next uncleared endgame challenge advances cleanly'
+        );
+
+        // 26d. Bilingual tutorial hints (`zh-CN` vs `en-US`)
+        mod.setLocale('en-US');
+        eng.startCampaign('hulao', false);
+        eng.tutorialStep = 0;
+        const enHint = eng.getTutorialHint();
+        assert.ok(enHint && enHint.badge.includes('Drill 1/4') && /Granary/.test(enHint.text), '26d: en-US tutorial hint localized');
+        mod.setLocale('zh-CN');
+
+        // 26e. Specialist Enemy Ground Auras, Overhead Overlays & Dynamic-Radius Boss Charge Telegraph Canvas smoke
+        const drawStats = { save: 0, restore: 0, ellipse: 0, arc: 0, fillText: 0, stroke: 0 };
+        const mockCtx = {
+          save: () => drawStats.save++,
+          restore: () => drawStats.restore++,
+          beginPath: () => {},
+          closePath: () => {},
+          moveTo: () => {},
+          lineTo: () => {},
+          ellipse: () => drawStats.ellipse++,
+          arc: () => drawStats.arc++,
+          roundRect: () => {},
+          fill: () => {},
+          stroke: () => drawStats.stroke++,
+          setLineDash: () => {},
+          fillText: () => drawStats.fillText++,
+          measureText: (s) => ({ width: String(s).length * 7 }),
+          fillStyle: '',
+          strokeStyle: '',
+          lineWidth: 1,
+          lineDashOffset: 0,
+          globalAlpha: 1,
+          font: '',
+          textAlign: 'left',
+          textBaseline: 'alphabetic'
+        };
+        const specSample = [
+          { x: 640, y: 240, hp: 200, kind: 'banner_bearer', stunTimer: 0, statuses: { armorBreak: 0, water: 0 } },
+          { x: 580, y: 240, hp: 320, kind: 'shield_guard', stunTimer: 0, facing: -1, bannerBuffed: true, statuses: { armorBreak: 0, water: 0 } },
+          { x: 540, y: 280, hp: 140, kind: 'fire_sapper', stunTimer: 0, sapperDefused: false, statuses: { armorBreak: 0, water: 0 } },
+          { x: 500, y: 280, hp: 140, kind: 'fire_sapper', stunTimer: 0, sapperDefused: true, statuses: { armorBreak: 0, water: 2 } }
+        ];
+        mod.drawSpecialistEnemyGroundAuras(mockCtx, specSample, 2.5);
+        mod.drawSpecialistEnemyOverlays(mockCtx, specSample, 2.5);
+        mod.drawBossChargeTelegraph(
+          mockCtx,
+          { x: 700, y: 260, kind: 'boss_caocao_ship', bossChargeTimer: 1.2, bossChargeMax: 2.4, bossChargeSkillName: '横槊铁索炮' },
+          2.5
+        );
+        assert.equal(drawStats.save, drawStats.restore, '26e: canvas save/restore balanced');
+        assert.ok(drawStats.ellipse >= 6 && drawStats.arc >= 2 && drawStats.fillText >= 3, '26e: specialist & boss telegraphs drew cleanly');
+
+        mod.saveStore.resetAll();
+        return 'Ch5-6 BGM (dev_guandu/dev_yiling) + 6-stage chain + persistent endgameClears JSON round-trip + bilingual tutorial + specialist/boss telegraphs verified';
       }
     );
   } finally {

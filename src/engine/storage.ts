@@ -90,6 +90,12 @@ export interface TreasuryData {
 
 export type EquippedGearMap = Partial<Record<HeroId, Partial<Record<GearSlot, string>>>>;
 
+export interface EndgameClearRecord {
+  cleared: boolean;
+  bestHpPct: number;
+  clears: number;
+}
+
 export interface SaveData {
   version: 2;
   tutorialDone: boolean;
@@ -124,6 +130,8 @@ export interface SaveData {
   postCampaignRecoShown: boolean;
   /** v4.0.0 Calendar date key (`YYYY-MM-DD`) of the last claimed non-IAP Daily Supply */
   lastDailySupplyDate?: string;
+  /** v4.1.0 Persistent completion records for the 6 Viral Endgame Challenges */
+  endgameClears?: Record<string, EndgameClearRecord>;
   updatedAtMs?: number;
 }
 
@@ -378,6 +386,7 @@ function createDefaultSave(): SaveData {
     recommendedCampaignId: null,
     postCampaignRecoShown: false,
     lastDailySupplyDate: '',
+    endgameClears: {},
     updatedAtMs: Date.now()
   };
 }
@@ -530,6 +539,22 @@ function sanitizeSiegeRecords(raw: unknown): Record<string, SiegeScenarioRecord>
   return out;
 }
 
+function sanitizeEndgameClears(raw: unknown): Record<string, EndgameClearRecord> {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: Record<string, EndgameClearRecord> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!key || key.length > 48 || !val || typeof val !== 'object') continue;
+    const r = val as Record<string, unknown>;
+    const clears = Math.max(0, Math.floor(Number(r.clears) || 0));
+    const cleared = Boolean(r.cleared) || clears > 0;
+    const bestHpPct = Math.max(0, Math.min(100, Math.round(Number(r.bestHpPct) || 0)));
+    if (cleared) {
+      out[key] = { cleared: true, bestHpPct, clears: Math.max(1, clears) };
+    }
+  }
+  return out;
+}
+
 function parseSaveObject(rawObj: unknown): SaveData | null {
   if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return null;
   const parsed = rawObj as Record<string, unknown>;
@@ -616,6 +641,7 @@ function parseSaveObject(rawObj: unknown): SaveData | null {
       : null,
     postCampaignRecoShown: Boolean(parsed.postCampaignRecoShown),
     lastDailySupplyDate: sanitizeDateKey(parsed.lastDailySupplyDate),
+    endgameClears: sanitizeEndgameClears(parsed.endgameClears),
     updatedAtMs
   };
 }
@@ -795,6 +821,26 @@ function mergeSaveData(target: SaveData, incoming: SaveData): SaveData {
       sanitizeDateKey(target.lastDailySupplyDate) >= sanitizeDateKey(incoming.lastDailySupplyDate)
         ? sanitizeDateKey(target.lastDailySupplyDate)
         : sanitizeDateKey(incoming.lastDailySupplyDate),
+    endgameClears: (() => {
+      const merged: Record<string, EndgameClearRecord> = {};
+      const tMap = target.endgameClears ?? {};
+      const iMap = incoming.endgameClears ?? {};
+      const keys = new Set([...Object.keys(tMap), ...Object.keys(iMap)]);
+      for (const k of keys) {
+        const a = tMap[k];
+        const b = iMap[k];
+        if (a && !b) merged[k] = { ...a };
+        else if (!a && b) merged[k] = { ...b };
+        else if (a && b) {
+          merged[k] = {
+            cleared: a.cleared || b.cleared,
+            bestHpPct: Math.max(a.bestHpPct, b.bestHpPct),
+            clears: Math.max(a.clears, b.clears)
+          };
+        }
+      }
+      return merged;
+    })(),
     updatedAtMs: Math.max(target.updatedAtMs ?? 0, incoming.updatedAtMs ?? 0, Date.now())
   };
 }
@@ -1502,6 +1548,42 @@ class SaveStore {
     if (add <= 0) return;
     this.data.treasury.coins += add;
     this.save();
+  }
+
+  /**
+   * Records a clear on one of the 6 Viral Endgame Challenges, ratcheting best remaining citadel HP%.
+   */
+  recordEndgameClear(
+    challengeId: string,
+    citadelHpPct: number
+  ): { isNewBest: boolean; record: EndgameClearRecord } {
+    const cleanId = challengeId.trim();
+    const hpPct = Math.max(1, Math.min(100, Math.round(citadelHpPct)));
+    if (!this.data.endgameClears) {
+      this.data.endgameClears = {};
+    }
+    const prev = this.data.endgameClears[cleanId];
+    const isNewBest = !prev || hpPct > prev.bestHpPct;
+    const next: EndgameClearRecord = {
+      cleared: true,
+      bestHpPct: prev ? Math.max(prev.bestHpPct, hpPct) : hpPct,
+      clears: (prev?.clears ?? 0) + 1
+    };
+    this.data.endgameClears[cleanId] = next;
+    this.save();
+    this.notifyListeners();
+    return { isNewBest, record: { ...next } };
+  }
+
+  getEndgameClear(challengeId: string): EndgameClearRecord | null {
+    const rec = this.data.endgameClears?.[challengeId];
+    return rec && rec.cleared ? { ...rec } : null;
+  }
+
+  getEndgameClearedCount(): number {
+    const map = this.data.endgameClears;
+    if (!map) return 0;
+    return Object.values(map).filter((r) => Boolean(r?.cleared)).length;
   }
 
   /**

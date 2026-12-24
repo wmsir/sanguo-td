@@ -19,6 +19,7 @@ import {
   TERRAIN_META
 } from '../data/campaigns';
 import { COMBO_DEFS } from '../data/combos';
+import { ENDGAME_CHALLENGES } from '../data/endgameChallenges';
 import { getStreakDamageBonusPct } from '../hud/viewModel';
 import { DEV_MAP_ARCHETYPE_MAP, DEV_MAP_ARCHETYPES } from '../data/devMapGenerator';
 import {
@@ -65,6 +66,8 @@ import {
 } from '../engine/rivalAi';
 import {
   BattleLootSummary,
+  DAILY_SUPPLY_BASE_COINS,
+  DAILY_SUPPLY_BASE_IRON,
   exportSaveJsonFileContent,
   importSaveJsonFileContent,
   RenderQuality,
@@ -76,6 +79,7 @@ import {
   getBuildingText,
   getCampaignText,
   getComboText,
+  getEndgameText,
   getEnemyKindLabel,
   getGearRarityLabel,
   getGearSlotLabel,
@@ -87,6 +91,7 @@ import {
 } from '../i18n/dataLocale';
 import { AuthStatus, fwptAuth } from '../net/fwptAuth';
 import type { ConnectionStatus, MultiplayerManager } from '../net/p2p';
+import type { EndgameChallengeId } from '../platform/wxBridge';
 import { assets } from '../render/assets';
 import {
   ArmySelectClassId,
@@ -586,6 +591,14 @@ export class MobileHudManager {
   private elCodexTitle = document.getElementById('codex-title')!;
   private elCodexTabs = document.getElementById('codex-tabs')!;
   private elCodexBody = document.getElementById('codex-body')!;
+  private elBtnTitleDailySupply = document.getElementById('btn-title-daily-supply') as HTMLButtonElement;
+  private elTitleDailyLabel = document.getElementById('title-daily-label')!;
+  private elBtnTitleEndgame = document.getElementById('btn-title-endgame') as HTMLButtonElement;
+  private elTitleEndgameBadge = document.getElementById('title-endgame-badge')!;
+  private elModalEndgame = document.getElementById('modal-endgame')!;
+  private elEndgameTitle = document.getElementById('endgame-modal-title')!;
+  private elEndgameSub = document.getElementById('endgame-modal-sub')!;
+  private elEndgameGrid = document.getElementById('endgame-grid')!;
   private elModalAccount = document.getElementById('modal-account')!;
   private elBtnCloseAccount = document.getElementById('close-account') as HTMLButtonElement;
   private elAccHealthBadge = document.getElementById('account-health-badge')!;
@@ -699,12 +712,14 @@ export class MobileHudManager {
     this.updateTitleRecord();
     this.syncArmorySummaryBadges();
     this.syncAchievementsBadge();
+    this.syncDailyAndEndgameBadges();
     this.syncAccountUi(fwptAuth.getStatus());
     this.syncLordNameInputs();
     this.syncSystemPause();
 
     onLocaleChange(() => {
       this.syncSettingsUi();
+      this.syncDailyAndEndgameBadges();
       this.buildTitleCampaignCards();
       this.buildCampaignList();
       this.buildCodex();
@@ -827,6 +842,7 @@ export class MobileHudManager {
       this.updateTitleRecord();
       this.syncArmorySummaryBadges();
       this.syncAchievementsBadge();
+      this.syncDailyAndEndgameBadges();
       this.syncDifficultySelectionUi();
       this.syncSystemPause();
     };
@@ -843,6 +859,7 @@ export class MobileHudManager {
       this.buildSiegeScenarioCards();
       this.updateTitleRecord();
       this.syncArmorySummaryBadges();
+      this.syncDailyAndEndgameBadges();
       this.syncPvpChrome();
       if (!this.elModalPause.classList.contains('hidden')) {
       this.syncNowPlayingBgmUi();
@@ -1478,6 +1495,7 @@ export class MobileHudManager {
       !this.elTitleScreen.classList.contains('hidden') ||
       !this.elModalCamp.classList.contains('hidden') ||
       !this.elModalCodex.classList.contains('hidden') ||
+      !this.elModalEndgame.classList.contains('hidden') ||
       !this.elModalPause.classList.contains('hidden') ||
       !this.elModalMp.classList.contains('hidden') ||
       !this.elModalArmory.classList.contains('hidden') ||
@@ -1495,6 +1513,7 @@ export class MobileHudManager {
     this.elModalCamp.classList.add('hidden');
     this.elModalPause.classList.add('hidden');
     this.elModalCodex.classList.add('hidden');
+    this.elModalEndgame.classList.add('hidden');
     this.elModalMp.classList.add('hidden');
     this.elModalArmory.classList.add('hidden');
     this.elModalAccount.classList.add('hidden');
@@ -2457,6 +2476,25 @@ export class MobileHudManager {
     });
     document.getElementById('btn-title-armory')!.addEventListener('click', () => {
       this.openArmoryModal();
+    });
+    this.elBtnTitleDailySupply.addEventListener('click', () => {
+      this.claimDailySupplyFromLobby();
+    });
+    this.elBtnTitleEndgame.addEventListener('click', () => {
+      sound.unlock();
+      this.openEndgameModal();
+      sound.sfxUiClick();
+    });
+    document.getElementById('close-endgame')!.addEventListener('click', () => {
+      this.elModalEndgame.classList.add('hidden');
+      this.syncSystemPause();
+      sound.sfxUiClick();
+    });
+    this.elModalEndgame.addEventListener('click', (ev) => {
+      if (ev.target === this.elModalEndgame) {
+        this.elModalEndgame.classList.add('hidden');
+        this.syncSystemPause();
+      }
     });
     document.getElementById('btn-title-sandbox')!.addEventListener('click', () => {
       this.enterBattle('sandbox');
@@ -3467,7 +3505,14 @@ export class MobileHudManager {
     this.elBtnNextCamp.addEventListener('click', () => {
       sound.unlock();
       sound.sfxUiClick();
-      const nextId = this.game.getNextMainStoryCampaignId();
+      const nextEgId = this.game.activeEndgameChallengeId
+        ? this.game.getNextEndgameChallengeId()
+        : null;
+      if (nextEgId) {
+        this.enterEndgameChallenge(nextEgId);
+        return;
+      }
+      const nextId = this.game.getNextStoryCampaignId();
       if (nextId) {
         this.game.startCampaign(nextId, true);
       }
@@ -3479,6 +3524,111 @@ export class MobileHudManager {
       this.lastTutorialKey = '';
       this.lastDeployHoldKey = '__dirty__';
     });
+  }
+
+  private syncDailyAndEndgameBadges(): void {
+    const en = getLocale() === 'en-US';
+    const canClaim = saveStore.canClaimDailySupply();
+    this.elBtnTitleDailySupply.classList.toggle('claimable', canClaim);
+    this.elBtnTitleDailySupply.classList.toggle('claimed', !canClaim);
+    this.elTitleDailyLabel.textContent = canClaim
+      ? en
+        ? `+${DAILY_SUPPLY_BASE_COINS}`
+        : `补给+${DAILY_SUPPLY_BASE_COINS}`
+      : en
+      ? 'Done'
+      : '已领';
+    this.elBtnTitleDailySupply.title = canClaim
+      ? en
+        ? `Free Daily Supply: +${DAILY_SUPPLY_BASE_COINS} Coins & +${DAILY_SUPPLY_BASE_IRON} Iron`
+        : `每日免费军需：+${DAILY_SUPPLY_BASE_COINS} 铜钱 & +${DAILY_SUPPLY_BASE_IRON} 精铁`
+      : t('daily.claimed');
+
+    const cleared = saveStore.getEndgameClearedCount();
+    this.elTitleEndgameBadge.textContent = `${cleared}/${ENDGAME_CHALLENGES.length}`;
+  }
+
+  private claimDailySupplyFromLobby(): void {
+    sound.unlock();
+    if (!saveStore.canClaimDailySupply()) {
+      const en = getLocale() === 'en-US';
+      this.showLobbyToast(en ? '✅ Daily Supply already claimed today!' : '✅ 今日免费军需已领取，明日再来！');
+      sound.sfxUiClick();
+      return;
+    }
+    const res = saveStore.claimDailySupply(false);
+    if (res.claimed) {
+      sound.playCombo();
+      this.syncArmorySummaryBadges();
+      this.syncDailyAndEndgameBadges();
+      this.showLobbyToast(
+        t('daily.rewardToast', { coins: res.coinsGranted, iron: res.refinedIronGranted })
+      );
+    }
+  }
+
+  private openEndgameModal(): void {
+    this.renderEndgameModal();
+    this.elModalEndgame.classList.remove('hidden');
+    this.syncSystemPause();
+  }
+
+  private renderEndgameModal(): void {
+    const en = getLocale() === 'en-US';
+    const clearedTotal = saveStore.getEndgameClearedCount();
+    this.elEndgameTitle.textContent = `${t('endgame.title')} (${clearedTotal}/${ENDGAME_CHALLENGES.length})`;
+    this.elEndgameSub.textContent = t('endgame.subtitle');
+    this.elEndgameGrid.innerHTML = '';
+
+    for (const eg of ENDGAME_CHALLENGES) {
+      const loc = getEndgameText(eg.id);
+      const rec = saveStore.getEndgameClear(eg.id);
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `endgame-card${rec ? ' cleared' : ''}`;
+      const hpPct = Math.round(eg.citadelHpRatio * 100);
+      card.innerHTML = `
+        <div class="eg-card-top">
+          <span class="eg-card-title">${rec ? '🏆' : '🔥'} ${loc.shortTitle}</span>
+          <span class="eg-status-pill${rec ? ' cleared' : ''}">${
+            rec ? t('endgame.cleared', { pct: rec.bestHpPct }) : t('endgame.unclaimed')
+          }</span>
+        </div>
+        <div class="eg-meta-row">
+          <span class="eg-meta-chip danger">🏯 ${en ? `${hpPct}% HP` : `残城 ${hpPct}%`}</span>
+          <span class="eg-meta-chip">🌾${eg.startGrain} · 🔩${eg.startIron}</span>
+          <span class="eg-meta-chip gold">⚡${eg.startComboEnergy}%</span>
+        </div>
+        <div class="eg-card-desc">${loc.hookLine}</div>
+        <div class="eg-card-cta">${t('endgame.launch')} ▶</div>
+      `;
+      card.addEventListener('click', () => {
+        sound.unlock();
+        this.enterEndgameChallenge(eg.id);
+      });
+      this.elEndgameGrid.appendChild(card);
+    }
+  }
+
+  private enterEndgameChallenge(challengeId: EndgameChallengeId): void {
+    if (this.isMandatoryAuthBlocked()) {
+      this.openAccountModal();
+      return;
+    }
+    sound.unlock();
+    sound.startBgm();
+    if (this.mp && this.mp.status !== 'idle') {
+      this.mp.disconnect(true);
+      this.updateMpStatusUi('idle', '未连接 · 可创建房间或输入好友房间号加入');
+    }
+    this.hideAllModals();
+    this.resultModalSettled = false;
+    this.postChibiRecoVisibleForResult = false;
+    this.game.startEndgameChallenge(challengeId, true);
+    this.syncPvpChrome(true);
+    this.syncSystemPause();
+    this.lastTutorialKey = '';
+    this.lastDeployHoldKey = '__dirty__';
   }
 
   private openMultiplayerModal(opts?: { variant?: PvpModeVariant; tab?: 'ai' | 'online' }): void {
@@ -4733,11 +4883,19 @@ export class MobileHudManager {
         this.elResultPostChibiReco.innerHTML = '';
       }
 
-      // v3.8 Aligned Result Action Buttons (Same-Loadout Next Stage / Fill-3★ Retry / Trial Speedrun)
-      const nextMainId =
-        isClassicStory && won ? this.game.getNextMainStoryCampaignId() : null;
-      this.elBtnNextCamp.classList.toggle('hidden', nextMainId === null);
-      this.elBtnNextCamp.textContent = isEn ? '⚔ Next Stage (Same Gear)' : '⚔ 同构筑下一关';
+      // v3.8/v4.1 Aligned Result Action Buttons (Next Endgame / Same-Loadout Next Stage / Fill-3★ Retry)
+      const nextEgId =
+        won && this.game.activeEndgameChallengeId ? this.game.getNextEndgameChallengeId() : null;
+      const nextStoryId =
+        isClassicStory && won && !this.game.activeEndgameChallengeId
+          ? this.game.getNextStoryCampaignId()
+          : null;
+      this.elBtnNextCamp.classList.toggle('hidden', !nextEgId && nextStoryId === null);
+      this.elBtnNextCamp.textContent = nextEgId
+        ? t('endgame.nextBtn')
+        : isEn
+        ? '⚔ Next Stage (Same Gear)'
+        : '⚔ 同构筑下一关';
 
       if (isTrial) {
         this.elBtnRetry.textContent = isEn ? '⚡ Retry Speedrun' : '⚡ 再刷最快';

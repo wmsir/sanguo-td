@@ -26,7 +26,7 @@ const ROOT = path.resolve(__dirname, '..');
 const require = createRequire(import.meta.url);
 
 const JSON_MODE = process.argv.includes('--json');
-const SIM_CAMPAIGNS = ['hulao', 'bowang', 'changban', 'chibi'];
+const SIM_CAMPAIGNS = ['hulao', 'bowang', 'changban', 'chibi', 'guandu', 'yiling'];
 const SIM_DIFFICULTIES = ['easy', 'normal', 'hard'];
 const MAX_SIM_SEC = 420;
 const DT = 0.1;
@@ -144,6 +144,7 @@ function buildSimBundle() {
       getNextUpgradeSpec
     } from './src/data/buildings.ts';
     export { CAMPAIGNS } from './src/data/campaigns.ts';
+    export { ENDGAME_CHALLENGES } from './src/data/endgameChallenges.ts';
     export { saveStore } from './src/engine/storage.ts';
     export { GameEngine } from './src/engine/game.ts';
   `;
@@ -640,6 +641,91 @@ function simulateCampaignRun(mod, campaignId, difficulty) {
   }
 }
 
+function simulateEndgameChallenge(mod, egDef) {
+  const origRandom = Math.random;
+  let seed = 0x51a9c0de;
+  for (const ch of `endgame:${egDef.id}`) {
+    seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) >>> 0;
+  }
+  Math.random = () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  try {
+    mod.saveStore.resetAll();
+    const eng = new mod.GameEngine();
+    eng.setDifficulty('normal');
+    eng.startEndgameChallenge(egDef.id, false);
+    eng.systemPaused = false;
+    eng.paused = false;
+
+    const maxSim = 90;
+    let t = 0;
+    let ultsCast = 0;
+    let skillsCast = 0;
+
+    while (t < maxSim && eng.outcome === 'playing') {
+      // Immediately fire Smart Ult whenever Combo or any Hero is ready (classic 15s comeback move!)
+      const ultRes = eng.castSmartUltimate();
+      if (ultRes.cast) ultsCast++;
+
+      // Cast Commander Artillery on densest enemy cluster when ready
+      if (eng.commanderCooldowns.artillery <= 0.05 && eng.enemies.length > 0) {
+        const target = eng.enemies.reduce((best, e) => (!best || e.x < best.x ? e : best), null);
+        if (target && eng.armCommanderSkill('artillery')) {
+          eng.castCommanderSkillAt(target.x, target.y);
+          skillsCast++;
+        }
+      }
+      if (eng.commanderCooldowns.reinforce <= 0.05 && eng.enemies.length > 0) {
+        const target = eng.enemies.reduce((best, e) => (!best || e.x < best.x ? e : best), null);
+        if (target && eng.armCommanderSkill('reinforce')) {
+          eng.castCommanderSkillAt(Math.max(260, target.x - 120), target.y);
+          skillsCast++;
+        }
+      }
+
+      // Spend earned grain on arrow tower / barricade / hero if affordable
+      if (Math.floor(t * 10) % 20 === 0 && eng.grain >= 80 && eng.iron >= 25) {
+        for (const r of [2, 1, 3, 0, 4]) {
+          let placed = false;
+          for (const c of [1, 2, 3]) {
+            const tile = eng.tiles[r]?.[c];
+            if (!tile || tile.playable === false || tile.terrain === 'water') continue;
+            const occupied = eng.buildings.some((b) => b.row === r && b.col === c);
+            if (!occupied) {
+              eng.selection = { kind: 'building', id: 'arrow_tower' };
+              if (eng.placeOnTile(r, c, false)) {
+                placed = true;
+                break;
+              }
+            }
+          }
+          if (placed) break;
+        }
+        eng.selection = null;
+      }
+
+      eng.update(DT);
+      t += DT;
+    }
+
+    return {
+      id: egDef.id,
+      shortTitle: egDef.shortTitle,
+      outcome: eng.outcome === 'won' ? 'victory' : eng.outcome === 'lost' ? 'defeat' : 'timeout',
+      feasible: eng.outcome === 'won',
+      clearTimeSec: Number(t.toFixed(1)),
+      citadelHpPct: Math.round((Math.max(0, eng.ownHp) / Math.max(1, eng.ownMaxHp)) * 100),
+      ultsCast,
+      skillsCast,
+      kills: eng.totalKills
+    };
+  } finally {
+    Math.random = origRandom;
+  }
+}
+
 async function main() {
   installHeadlessEnvironment();
   const bundlePath = buildSimBundle();
@@ -659,6 +745,11 @@ async function main() {
       }
     }
 
+    const endgameResults = [];
+    for (const eg of mod.ENDGAME_CHALLENGES) {
+      endgameResults.push(simulateEndgameChallenge(mod, eg));
+    }
+
     if (JSON_MODE) {
       console.log(
         JSON.stringify(
@@ -666,7 +757,8 @@ async function main() {
             generatedAt: new Date().toISOString(),
             heroes: heroTable,
             buildings: buildingTable,
-            simulations: simResults
+            simulations: simResults,
+            endgames: endgameResults
           },
           null,
           2
@@ -746,8 +838,8 @@ async function main() {
     }
     console.log('');
 
-    // 3. Automated Defense Simulation Across 4 Story Chapters x 3 Difficulties
-    console.log('3) 自动化阵防实战仿真 (虎牢关/博望坡/长坂坡/赤壁 × 休闲/铁血/修罗)');
+    // 3. Automated Defense Simulation Across ALL 6 Story Chapters x 3 Difficulties
+    console.log('3) 自动化阵防实战仿真 (全6主线关: 虎牢/博望/长坂/赤壁/官渡/夷陵 × 休闲/铁血/修罗)');
     console.log(
       [
         padRight('关卡', 10),
@@ -785,8 +877,35 @@ async function main() {
       );
     }
 
+    let egWins = 0;
+    console.log('\n4) 六大爆款残局试炼自动破局验证 (15秒极限逆袭)');
     console.log(
-      `\n=== 总结: 自动基准策略通关率 ${wins}/${simResults.length} (${Math.round((wins / simResults.length) * 100)}%) | 12名将 & 6建筑全阶经济遥测完成 ===\n`
+      [
+        padRight('残局ID', 26),
+        padRight('结果', 8),
+        padLeft('耗时', 7),
+        padLeft('余城血', 7),
+        padLeft('大招/统帅', 10),
+        padLeft('击杀', 6)
+      ].join(' | ')
+    );
+    console.log('-'.repeat(80));
+    for (const r of endgameResults) {
+      if (r.feasible) egWins++;
+      console.log(
+        [
+          padRight(r.id, 26),
+          padRight(r.feasible ? 'PASS ✓' : r.outcome.toUpperCase(), 8),
+          padLeft(`${r.clearTimeSec}s`, 7),
+          padLeft(`${r.citadelHpPct}%`, 7),
+          padLeft(`${r.ultsCast}/${r.skillsCast}`, 10),
+          padLeft(`${r.kills}`, 6)
+        ].join(' | ')
+      );
+    }
+
+    console.log(
+      `\n=== 总结: 6主线关通关率 ${wins}/${simResults.length} (${Math.round((wins / simResults.length) * 100)}%) | 残局破局率 ${egWins}/${endgameResults.length} (${Math.round((egWins / endgameResults.length) * 100)}%) ===\n`
     );
   } finally {
     try {

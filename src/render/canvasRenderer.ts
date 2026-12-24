@@ -57,7 +57,12 @@ import {
   drawWastelandPlot,
   setSpriteColorblindMode
 } from './sprites';
-import { drawBossChargeTelegraph, drawPlacementPreview } from './placementPreview';
+import {
+  drawBossChargeTelegraph,
+  drawPlacementPreview,
+  drawSpecialistEnemyGroundAuras,
+  drawSpecialistEnemyOverlays
+} from './placementPreview';
 import { drawBiomeWeather } from './weatherFx';
 
 // Pre-allocated module-scoped depth-sort buffers (reused & truncated `.length = 0` every frame — zero per-frame array allocations!)
@@ -873,6 +878,12 @@ export function renderGame(
       fn: () => drawEnemySprite(ctx, e, timeSec)
     });
   }
+  // 5z. Ground-level Specialist Enemy Auras (War Banner Bearer 170px drum ring & Fire Sapper danger ring)
+  const fogVisCheck = fogActive
+    ? (wx: number, wy: number) => game.getFogAtWorld(wx, wy) >= 2
+    : undefined;
+  drawSpecialistEnemyGroundAuras(ctx, game.enemies, timeSec, fogVisCheck);
+
   items.sort(compareDrawItemY);
   for (let i = 0; i < items.length; i++) {
     items[i].fn();
@@ -903,7 +914,8 @@ export function renderGame(
     }
   }
 
-  // 6c. Boss Telegraphed Signature Skill Charge Ring & Interruptible Cast Bar!
+  // 6c. Specialist Enemy Overlays (Front Iron-Shield Arc, Fire Sapper Fuse, Banner Buff Chevrons) & Boss Charge Telegraphs!
+  drawSpecialistEnemyOverlays(ctx, game.enemies, timeSec, fogVisCheck);
   for (const e of game.enemies) {
     if (!e.isBoss || e.hp <= 0 || !(e.bossChargeTimer && e.bossChargeTimer > 0)) continue;
     if (fogActive && game.getFogAtWorld(e.x, e.y) < 2) continue;
@@ -8088,9 +8100,12 @@ function drawEdgePanHints(
   ctx.save();
   // Left edge scroll chevron when scrolled right
   if (game.cameraX > 12) {
-    const offscreenLeftThreat = game.enemies.some(
+    const leftThreats = game.enemies.filter(
       (e) => e.hp > 0 && e.x < game.cameraX + 12 && (!fogActive || game.getFogAtWorld(e.x, e.y) >= 2)
     );
+    const offscreenLeftThreat = leftThreats.length > 0;
+    const leftHasBoss = leftThreats.some((e) => e.isBoss);
+    const leftHasSapper = !leftHasBoss && leftThreats.some((e) => e.kind === 'fire_sapper' && !e.sapperDefused);
     ctx.fillStyle = offscreenLeftThreat
       ? colorblindMode
         ? `rgba(235, 122, 16, ${0.78 + 0.18 * Math.sin(time * 12)})`
@@ -8099,9 +8114,11 @@ function drawEdgePanHints(
     ctx.strokeStyle = offscreenLeftThreat
       ? colorblindMode
         ? '#140904'
+        : leftHasBoss
+        ? '#fde047'
         : '#ff9999'
       : 'rgba(247, 206, 104, 0.55)';
-    ctx.lineWidth = offscreenLeftThreat && colorblindMode ? 2.0 : 1.4;
+    ctx.lineWidth = (offscreenLeftThreat && colorblindMode) || leftHasBoss ? 2.0 : 1.4;
     ctx.beginPath();
     ctx.roundRect(8, STAGE_H / 2 - 22, 24, 44, 6);
     ctx.fill();
@@ -8109,7 +8126,15 @@ function drawEdgePanHints(
     ctx.fillStyle = offscreenLeftThreat ? '#fff' : '#f7ce68';
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('◀', 20, STAGE_H / 2 + 5);
+    ctx.fillText('◀', 20, STAGE_H / 2 + 2);
+    if (leftHasBoss || leftHasSapper) {
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(leftHasBoss ? '👑' : '💣', 20, STAGE_H / 2 + 17);
+    } else if (leftThreats.length > 0) {
+      ctx.font = 'bold 10px sans-serif';
+      ctx.fillStyle = '#ffd166';
+      ctx.fillText(`${leftThreats.length}`, 20, STAGE_H / 2 + 17);
+    }
   }
 
   // Right edge scroll chevron when more battlefield exists to the right
@@ -8120,6 +8145,9 @@ function drawEdgePanHints(
       (e) => e.hp > 0 && e.x > visRight - 12 && (!fogActive || game.getFogAtWorld(e.x, e.y) >= 2)
     );
     const hasRightAlert = offscreenRightEnemies.length > 0 || game.getIncomingLaneWarnings().length > 0;
+    const rightHasBoss = offscreenRightEnemies.some((e) => e.isBoss);
+    const rightHasSapper =
+      !rightHasBoss && offscreenRightEnemies.some((e) => e.kind === 'fire_sapper' && !e.sapperDefused);
     ctx.fillStyle = hasRightAlert
       ? colorblindMode
         ? `rgba(228, 114, 14, ${0.72 + 0.18 * Math.sin(time * 10)})`
@@ -8128,9 +8156,11 @@ function drawEdgePanHints(
     ctx.strokeStyle = hasRightAlert
       ? colorblindMode
         ? '#140904'
+        : rightHasBoss
+        ? '#fde047'
         : '#ffd166'
       : 'rgba(247, 206, 104, 0.55)';
-    ctx.lineWidth = hasRightAlert && colorblindMode ? 2.0 : 1.4;
+    ctx.lineWidth = (hasRightAlert && colorblindMode) || rightHasBoss ? 2.0 : 1.4;
     ctx.beginPath();
     ctx.roundRect(VIEW_W - 32, STAGE_H / 2 - 22, 24, 44, 6);
     ctx.fill();
@@ -8138,11 +8168,14 @@ function drawEdgePanHints(
     ctx.fillStyle = hasRightAlert ? '#fff4d6' : '#f7ce68';
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('▶', VIEW_W - 20, STAGE_H / 2 + 5);
-    if (offscreenRightEnemies.length > 0) {
+    ctx.fillText('▶', VIEW_W - 20, STAGE_H / 2 + 2);
+    if (rightHasBoss || rightHasSapper) {
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(rightHasBoss ? '👑' : '💣', VIEW_W - 20, STAGE_H / 2 + 17);
+    } else if (offscreenRightEnemies.length > 0) {
       ctx.font = 'bold 10px sans-serif';
       ctx.fillStyle = '#ffd166';
-      ctx.fillText(`${offscreenRightEnemies.length}`, VIEW_W - 20, STAGE_H / 2 + 18);
+      ctx.fillText(`${offscreenRightEnemies.length}`, VIEW_W - 20, STAGE_H / 2 + 17);
     }
   }
 

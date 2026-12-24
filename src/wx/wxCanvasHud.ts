@@ -2955,9 +2955,10 @@ export class WxCanvasHud {
     }
 
     // Section D: ALL 6 Viral Endgame Challenges (`ENDGAME_CHALLENGES`) in crisp 2x3 grid
+    const egClearedCount = saveStore.getEndgameClearedCount();
     drawLeftText(
       ctx,
-      `⚡ 残局试炼 · ${ENDGAME_CHALLENGES.length}大15秒极限逆袭`,
+      `⚡ 残局试炼 · ${ENDGAME_CHALLENGES.length}大15秒极限逆袭 (${egClearedCount}/${ENDGAME_CHALLENGES.length}已破局)`,
       scrollRect.x + 2,
       scrollRect.y + cursorY + 8 - this.titleScrollY,
       `700 11px ${FONT_FAMILY}`,
@@ -2977,23 +2978,32 @@ export class WxCanvasHud {
       const ew = col === 1 ? innerW - (egW + egGap) : egW;
       const er: Rect = { x: ex, y: ey, w: ew, h: egH };
       if (ey + egH >= scrollRect.y - 6 && ey <= scrollRect.y + scrollRect.h + 6) {
-        fillPill(ctx, er, 'rgba(84, 24, 18, 0.94)', '#fb923c', 10);
+        const rec = saveStore.getEndgameClear(eg.id);
+        fillPill(
+          ctx,
+          er,
+          rec ? 'rgba(20, 62, 42, 0.94)' : 'rgba(84, 24, 18, 0.94)',
+          rec ? '#4ade80' : '#fb923c',
+          10
+        );
         drawCenteredText(
           ctx,
-          `🔥 ${eg.shortTitle}`,
+          `${rec ? '✓ ' : '🔥 '}${eg.shortTitle}`,
           er.x + er.w * 0.5,
           er.y + 18,
           `700 11px ${FONT_FAMILY}`,
-          '#ffedd5',
+          rec ? '#dcfce7' : '#ffedd5',
           er.w - 10
         );
         drawCenteredText(
           ctx,
-          `${Math.round(eg.citadelHpRatio * 100)}%残血 · 极限翻盘 ▶`,
+          rec
+            ? `已破局 · 最高剩${rec.bestHpPct}%血 ▶`
+            : `${Math.round(eg.citadelHpRatio * 100)}%残血 · 极限翻盘 ▶`,
           er.x + er.w * 0.5,
           er.y + 38,
           `600 9.5px ${FONT_FAMILY}`,
-          '#fde047',
+          rec ? '#86efac' : '#fde047',
           er.w - 10
         );
         this.pushClippedHit(`endgame_${eg.id}`, er, scrollRect, () => {
@@ -4307,13 +4317,20 @@ export class WxCanvasHud {
       btnY += 42;
     }
 
-    // 3. Next Story Stage CTA (supports all 6 chapters: hulao -> bowang -> changban -> chibi -> guandu -> yiling)
+    // 3. Next Story Stage (all 6 chapters) or Next Endgame Challenge CTA
+    const nextEgId = won && this.game.activeEndgameChallengeId ? this.game.getNextEndgameChallengeId() : null;
     const nextId =
-      won && !this.game.activeEndgameChallengeId
-        ? this.game.getNextMainStoryCampaignId() ??
-          (this.game.campaign.id === 'chibi' ? ('guandu' as CampaignId) : null)
-        : null;
-    if (nextId) {
+      won && !this.game.activeEndgameChallengeId ? this.game.getNextStoryCampaignId() : null;
+    if (nextEgId) {
+      const nextR: Rect = { x: box.x + 20, y: btnY, w: box.w - 40, h: 38 };
+      fillPill(ctx, nextR, 'rgba(202, 138, 4, 0.96)', '#fef08a', 10);
+      drawCenteredText(ctx, '⚡ 挑战下一残局', nextR.x + nextR.w * 0.5, nextR.y + 19, `800 14px ${FONT_FAMILY}`, '#1a1106');
+      this.pushHit('res_next_eg', nextR, () => {
+        wxAdManager.recordMatchCompletedAndMaybeShowInterstitial();
+        this.startEndgame(nextEgId);
+      });
+      btnY += 44;
+    } else if (nextId) {
       const nextR: Rect = { x: box.x + 20, y: btnY, w: box.w - 40, h: 38 };
       fillPill(ctx, nextR, 'rgba(202, 138, 4, 0.96)', '#fef08a', 10);
       drawCenteredText(ctx, '⚔ 挥师下一关', nextR.x + nextR.w * 0.5, nextR.y + 19, `800 14px ${FONT_FAMILY}`, '#1a1106');
@@ -4331,7 +4348,7 @@ export class WxCanvasHud {
     fillPill(
       ctx,
       retryR,
-      nextId ? 'rgba(56, 38, 24, 0.95)' : 'rgba(202, 138, 4, 0.96)',
+      nextId || nextEgId ? 'rgba(56, 38, 24, 0.95)' : 'rgba(202, 138, 4, 0.96)',
       '#fde047',
       10
     );
@@ -4341,7 +4358,7 @@ export class WxCanvasHud {
       retryR.x + retryR.w * 0.5,
       retryR.y + 19,
       `700 12.5px ${FONT_FAMILY}`,
-      nextId ? '#fffbeb' : '#1a1106'
+      nextId || nextEgId ? '#fffbeb' : '#1a1106'
     );
     this.pushHit('res_retry', retryR, () => {
       this.game.restartCurrentMatch();

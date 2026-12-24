@@ -459,6 +459,9 @@ export interface EnemyInstance {
   /** v3.6 Aerial unit flag & elevation for enemy_sky_kite */
   isFlying?: boolean;
   altitude?: number;
+  /** v4.0/v4.1 Specialist enemy live aura & defuse state for battlefield visual cues */
+  bannerBuffed?: boolean;
+  sapperDefused?: boolean;
 }
 
 export type FogLevel = 0 | 1 | 2; // 0 = unexplored, 1 = scouted snapshot, 2 = live visible
