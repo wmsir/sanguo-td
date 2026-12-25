@@ -446,6 +446,9 @@ function sweepAlongSegment(x0: number, y0: number, x1: number, y1: number): bool
 
 canvas.addEventListener('pointerdown', (ev) => {
   if (ev.button === 2) return;
+  if (document.activeElement instanceof HTMLButtonElement) {
+    document.activeElement.blur();
+  }
   sound.unlock();
   const pos = clientToStage(ev.clientX, ev.clientY);
   if (!pos) return;
@@ -793,9 +796,8 @@ canvas.addEventListener('contextmenu', (ev) => {
   }
 });
 
-// Optional tablet/external keyboard shortcuts for v3.4 unified & per-class army selection
+// Optional tablet/external keyboard shortcuts for v3.4/v4.1 unified & per-class army selection + modal Esc/?
 window.addEventListener('keydown', (ev) => {
-  if (hud.isTitleVisible() || game.outcome !== 'playing') return;
   const target = ev.target as HTMLElement | null;
   if (
     target &&
@@ -809,6 +811,46 @@ window.addEventListener('keydown', (ev) => {
   if (ev.key === '?' || (ev.shiftKey && ev.code === 'Slash')) {
     ev.preventDefault();
     hud.toggleCodex();
+    return;
+  }
+  if (ev.key === 'Escape') {
+    if (hud.closeTopModal()) {
+      ev.preventDefault();
+      return;
+    }
+    if (!hud.isTitleVisible() && game.outcome === 'playing') {
+      const hadActive = Boolean(
+        game.selection ||
+          game.activeCommanderSkill ||
+          game.repositionHeroUid !== null ||
+          game.rallyPlacementClass !== null ||
+          game.attackMoveArmed ||
+          game.inspect
+      );
+      if (hadActive) {
+        ev.preventDefault();
+        game.cancelTargeting();
+        game.inspect = null;
+        sound.sfxUiClick();
+        return;
+      }
+    }
+    return;
+  }
+  if (hud.isTitleVisible() || game.systemPaused || game.outcome !== 'playing') return;
+  if (ev.key === 'Enter' && game.deploymentHoldActive) {
+    ev.preventDefault();
+    game.releaseDeploymentHold();
+    return;
+  }
+  if (ev.key === ' ') {
+    ev.preventDefault();
+    if (game.deploymentHoldActive) {
+      game.releaseDeploymentHold();
+    } else {
+      game.paused = !game.paused;
+      sound.sfxUiClick();
+    }
     return;
   }
   if (ev.key === 'Backspace') {

@@ -1966,7 +1966,12 @@ export class GameEngine {
         return { cast: true, kind: 'hero', label: HERO_DEFS[chosen.defId].skillName };
       }
     }
-    this.showToast('⚡ 合体战意与名将怒气尚未攒满，继续交锋蓄力！', 1.8);
+    this.showToast(
+      getLocale() === 'en-US'
+        ? '⚡ Combo Energy & Hero Rage still charging — keep fighting!'
+        : '⚡ 合体战意与名将怒气尚未攒满，继续交锋蓄力！',
+      1.8
+    );
     return { cast: false };
   }
 

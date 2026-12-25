@@ -410,6 +410,9 @@ function handleCanvasDoubleActivate(worldX: number, worldY: number): boolean {
 }
 
 canvas.addEventListener('pointerdown', (ev) => {
+  if (document.activeElement instanceof HTMLButtonElement) {
+    document.activeElement.blur();
+  }
   sound.unlock();
   const pos = clientToStage(ev.clientX, ev.clientY);
   if (!pos) return;
@@ -756,7 +759,7 @@ const heldPanKeys = new Set<string>();
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!target || !(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
 // Commercial PC RTS Keyboard Shortcuts
@@ -781,10 +784,14 @@ window.addEventListener('keydown', (ev) => {
   }
 
   if (ev.key === 'Escape' && hud.closeTopModal()) {
+    heldPanKeys.clear();
     return;
   }
 
-  if (hud.isTitleVisible()) return;
+  if (hud.isTitleVisible() || game.systemPaused) {
+    heldPanKeys.clear();
+    return;
+  }
 
   // Squad Control Groups: F1 / F2 / F3 (Recall) & Shift+F1..F3 (Assign)
   if (ev.code === 'F1' || ev.code === 'F2' || ev.code === 'F3') {
@@ -1103,7 +1110,7 @@ function loop(ts: number): void {
 
   try {
     // Smooth 2D keyboard camera panning (works even while paused, adapts to full-cover 0.82x..1.45x / 1.00x..1.45x zoom!)
-    if (!hud.isTitleVisible()) {
+    if (!hud.isTitleVisible() && !game.systemPaused) {
       const panSpeed = 820 / Math.max(0.28, game.cameraZoom);
       const panLeft = heldPanKeys.has('ArrowLeft') || heldPanKeys.has('KeyA');
       const panRight = heldPanKeys.has('ArrowRight') || heldPanKeys.has('KeyD');

@@ -170,6 +170,10 @@ export function startWxMiniGame(options?: StartWxOptions): void {
   rafId = platformEnv.requestAnimationFrame(frame);
 }
 
+export function getActiveWxHud(): WxCanvasHud | null {
+  return activeHud;
+}
+
 export function stopWxMiniGame(): void {
   if (rafId !== null) {
     platformEnv.cancelAnimationFrame(rafId);

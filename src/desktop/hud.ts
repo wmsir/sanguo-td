@@ -940,6 +940,7 @@ export class HudManager {
       this.elModalArmory,
       this.elModalMp,
       this.elModalSettings,
+      this.elModalEndgame,
       this.elModalCodex,
       this.elModalCamp
     ];
@@ -1815,7 +1816,39 @@ export class HudManager {
       if (ev.target === this.elModalEndgame) {
         this.elModalEndgame.classList.add('hidden');
         this.syncSystemPause();
+        sound.playClick();
       }
+    });
+    // Consistent backdrop click-to-close across all remaining dismissible modals
+    for (const modalEl of [
+      this.elModalCodex,
+      this.elModalCamp,
+      this.elModalMp,
+      this.elModalPause,
+      this.elModalTrialBriefing,
+      this.elModalDiplomacy,
+      this.elModalMandateBriefing
+    ]) {
+      modalEl.addEventListener('click', (ev) => {
+        if (ev.target !== modalEl) return;
+        modalEl.classList.add('hidden');
+        if (modalEl === this.elModalMandateBriefing && this.game.openingCharterPending) {
+          this.game.dismissOpeningCharter();
+        }
+        this.syncSystemPause();
+        sound.playClick();
+      });
+    }
+    this.elModalArmory.addEventListener('click', (ev) => {
+      if (ev.target !== this.elModalArmory) return;
+      this.elModalArmory.classList.add('hidden');
+      this.elArmoryForgeResult.classList.add('hidden');
+      if (!this.isTitleVisible() && this.game.outcome !== 'playing') {
+        this.elModalResult.classList.remove('hidden');
+      }
+      this.updateTitleRecord();
+      this.syncSystemPause();
+      sound.playClick();
     });
     document.getElementById('btn-armory')!.addEventListener('click', () => {
       this.openArmoryModal();
@@ -2645,10 +2678,14 @@ export class HudManager {
         applyI18nToDocument(document);
         this.syncSettingsUi();
         this.updateTitleRecord();
+        this.syncDailyAndEndgameBadges();
         this.buildDevMapPickers();
         this.buildTitleHeroStrip();
         this.buildCampaignList();
         this.buildCodex();
+        if (!this.elModalEndgame.classList.contains('hidden')) {
+          this.renderEndgameModal();
+        }
         this.renderTitleShowcase();
         this.lastDevEraKey = '';
         this.lastRadarMetaKey = '';

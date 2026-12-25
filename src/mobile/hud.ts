@@ -723,6 +723,9 @@ export class MobileHudManager {
       this.buildTitleCampaignCards();
       this.buildCampaignList();
       this.buildCodex();
+      if (!this.elModalEndgame.classList.contains('hidden')) {
+        this.renderEndgameModal();
+      }
       this.updateTitleRecord();
       this.syncAchievementsBadge();
       this.buildDevMapPicker();
@@ -885,6 +888,49 @@ export class MobileHudManager {
 
   isTitleVisible(): boolean {
     return !this.elTitleScreen.classList.contains('hidden');
+  }
+
+  closeTopModal(): boolean {
+    if (!this.elModalAccount.classList.contains('hidden')) {
+      if (this.isMandatoryAuthBlocked()) return true;
+      this.closeAccountModal(true);
+      sound.sfxUiClick();
+      return true;
+    }
+    if (!this.elModalAch.classList.contains('hidden')) {
+      this.closeAchievementsModal();
+      return true;
+    }
+    if (!this.elModalCharter.classList.contains('hidden')) {
+      this.closeCharterModal();
+      return true;
+    }
+    if (!this.elModalDiplomacy.classList.contains('hidden')) {
+      this.closeDiplomacyModal();
+      return true;
+    }
+    if (!this.elModalTrialBrief.classList.contains('hidden')) {
+      this.closeTrialBriefingModal();
+      return true;
+    }
+    const modals = [
+      this.elModalTroopConfig,
+      this.elModalEndgame,
+      this.elModalArmory,
+      this.elModalMp,
+      this.elModalCodex,
+      this.elModalCamp,
+      this.elModalPause
+    ];
+    for (const m of modals) {
+      if (!m.classList.contains('hidden')) {
+        m.classList.add('hidden');
+        this.syncSystemPause();
+        sound.sfxUiClick();
+        return true;
+      }
+    }
+    return false;
   }
 
   toggleCodex(tab?: MobileCodexTabId): void {
@@ -2494,6 +2540,27 @@ export class MobileHudManager {
       if (ev.target === this.elModalEndgame) {
         this.elModalEndgame.classList.add('hidden');
         this.syncSystemPause();
+        sound.sfxUiClick();
+      }
+    });
+    // Consistent backdrop click-to-close across all remaining dismissible mobile modals
+    for (const modalEl of [
+      this.elModalCodex,
+      this.elModalCamp,
+      this.elModalArmory,
+      this.elModalMp
+    ]) {
+      modalEl.addEventListener('click', (ev) => {
+        if (ev.target !== modalEl) return;
+        modalEl.classList.add('hidden');
+        this.syncSystemPause();
+        sound.sfxUiClick();
+      });
+    }
+    this.elModalTrialBrief.addEventListener('click', (ev) => {
+      if (ev.target === this.elModalTrialBrief) {
+        this.closeTrialBriefingModal();
+        sound.sfxUiClick();
       }
     });
     document.getElementById('btn-title-sandbox')!.addEventListener('click', () => {

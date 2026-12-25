@@ -1278,7 +1278,7 @@ body {
   bottom: 56px;
   left: max(10px, env(safe-area-inset-left));
   transform: none;
-  max-width: min(340px, calc(100% - 245px));
+  max-width: min(285px, calc(100% - 265px));
   text-align: left;
   background: rgba(18, 12, 8, 0.94);
   border: 1.5px solid var(--gold);
@@ -1659,8 +1659,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .mobile-badge {
@@ -4241,12 +4242,14 @@ body {
   transform: scale(0.93);
 }
 
-/* Right-Thumb Top Row: Quick Auto-Upgrade Pill + Global Stance Toggle */
+/* Right-Thumb Top Row: Undo + Smart Ult + Quick Auto-Upgrade + Global Stance Toggle (compact wrap -> 0px toast collision!) */
 .thumb-top-pills {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 5px;
+  flex-wrap: wrap;
+  max-width: min(236px, 42vw);
+  gap: 4px;
 }
 
 .quick-upgrade-btn {
@@ -4823,11 +4826,11 @@ body {
   word-break: break-all;
 }
 
-/* Title Top Bar Compact Guarantee at 667x375 & 844x390 when #btn-title-account is active */
+/* Title Top Bar Compact Single-Row Guarantee at 667x375 & 844x390 */
 @media (max-width: 760px) {
   .title-top-row {
-    gap: 4px 6px;
-    flex-wrap: wrap;
+    gap: 5px;
+    flex-wrap: nowrap;
     justify-content: space-between;
   }
   .title-brand-wrap {
@@ -4839,29 +4842,33 @@ body {
     font-size: 9.5px;
   }
   .title-logo {
-    font-size: 15px;
-    letter-spacing: 0.6px;
+    font-size: 14.5px;
+    letter-spacing: 0.4px;
     white-space: nowrap;
   }
   .title-top-tools {
     gap: 3px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     flex-shrink: 1;
-    overflow-x: visible;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
-  .title-tool-btn {
+  .title-tool-btn,
+  .desktop-switch-link {
+    flex-shrink: 0;
     min-height: 26px;
     padding: 2px 6px;
     font-size: 9.5px;
     gap: 3px;
+    white-space: nowrap;
   }
   .title-tool-btn.account {
     max-width: 96px;
   }
-  .desktop-switch-link {
-    min-height: 26px;
-    padding: 2px 6px;
-    font-size: 9.5px;
+  .stage-toast {
+    max-width: min(228px, calc(100% - 252px));
+    font-size: 10px;
+    padding: 3px 8px;
   }
 }
 
@@ -6436,10 +6443,19 @@ body {
 }
 
 .title-top-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
   min-width: 0;
   flex-shrink: 1;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
+}
+
+.title-top-tools > * {
+  flex-shrink: 0;
 }
 
 .title-top-tools::-webkit-scrollbar {
@@ -9501,13 +9517,13 @@ body.colorblind-mode .dev-esp-btn.needs-barracks {
 }
 
 .undo-build-pill {
-  min-height: 28px;
-  padding: 3px 10px;
+  min-height: 26px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1.5px solid #67e8f9;
   background: linear-gradient(180deg, rgba(16, 62, 78, 0.96) 0%, rgba(10, 36, 48, 0.97) 100%);
   color: #ecfeff;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 800;
   cursor: pointer;
   white-space: nowrap;
@@ -9515,13 +9531,13 @@ body.colorblind-mode .dev-esp-btn.needs-barracks {
 }
 
 .smart-ult-btn {
-  min-height: 28px;
-  padding: 3px 10px;
+  min-height: 26px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1.5px solid #a88246;
   background: linear-gradient(180deg, rgba(58, 36, 18, 0.94) 0%, rgba(30, 18, 9, 0.96) 100%);
   color: #f3dfba;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 800;
   cursor: pointer;
   white-space: nowrap;
@@ -9535,20 +9551,21 @@ body.colorblind-mode .dev-esp-btn.needs-barracks {
 
 .mode-guide-banner {
   position: absolute;
-  bottom: 8px;
+  top: 108px;
+  bottom: auto;
   left: 50%;
   transform: translateX(-50%);
   z-index: 26;
   display: flex;
   align-items: center;
-  gap: 7px;
-  max-width: min(560px, calc(100% - 20px));
-  padding: 5px 10px;
+  gap: 6px;
+  max-width: min(440px, calc(100% - 260px));
+  padding: 4px 9px;
   border-radius: 10px;
   border: 1.5px solid #fbbf24;
   background: linear-gradient(90deg, rgba(36, 22, 12, 0.95) 0%, rgba(22, 14, 9, 0.97) 100%);
   color: #fef3c7;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.62);
 }

@@ -1186,7 +1186,8 @@ body {
 }
 
 .voice-subtitle.above-troop-bar {
-  bottom: 58px;
+  top: 90px;
+  bottom: auto;
 }
 
 /* ==================== Development Mode Per-Unit-Class Quick Command Bar ==================== */
@@ -4881,7 +4882,7 @@ body {
 
 /* Commercial 4-Mode Showcase Lobby */
 .title-content {
-  max-width: 980px;
+  max-width: 1080px;
   padding: clamp(10px, 1.8vh, 18px) clamp(14px, 2vw, 24px);
 }
 
@@ -4890,7 +4891,7 @@ body {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   margin-bottom: 4px;
 }
@@ -4900,7 +4901,7 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .difficulty-bar.inline {
@@ -5145,24 +5146,29 @@ body {
   font-weight: 700;
 }
 
-/* Classical Scroll Hero Voice Subtitle Banner */
+/* Classical Scroll Hero Voice Subtitle Banner — top-center clear sky corridor (0px overlap with squad-bar/inspector/troop-cmd-bar!) */
 .voice-subtitle {
   position: absolute;
   left: 50%;
-  bottom: 16px;
+  top: 90px;
+  bottom: auto;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 9px;
-  max-width: min(560px, 78%);
-  padding: 6px 14px 6px 8px;
-  border-radius: 26px;
+  gap: 8px;
+  max-width: min(460px, 52%);
+  padding: 5px 12px 5px 7px;
+  border-radius: 24px;
   background: linear-gradient(90deg, rgba(28, 19, 12, 0.94) 0%, rgba(16, 11, 7, 0.94) 100%);
   border: 1.5px solid rgba(247, 206, 104, 0.78);
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 232, 168, 0.25);
   pointer-events: none;
   z-index: 24;
   animation: voice-sub-in 0.2s ease-out;
+}
+
+#stage-wrap:has(#stage-toast:not(.hidden)) .voice-subtitle {
+  top: 128px;
 }
 
 .voice-sub-avatar {
@@ -8315,10 +8321,12 @@ body.colorblind-mode .rival-bar {
     gap: 4px;
   }
 
+  .btn-title-daily.compact,
+  .btn-title-endgame.compact,
   .btn-title-ach.compact,
   .btn-title-armory.compact,
   .btn-title-sub.compact {
-    padding: 4px 8px;
+    padding: 4px 7px;
     font-size: 11px;
   }
 
@@ -9556,24 +9564,28 @@ html[lang="en-US"] .title-topbar-right .compact {
 
 .undo-build-pill {
   position: absolute;
-  bottom: 18px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 50px;
+  left: 12px;
+  bottom: auto;
+  transform: none;
   z-index: 28;
-  padding: 6px 14px;
+  padding: 5px 12px;
   border-radius: 999px;
   border: 1.5px solid #67e8f9;
   background: linear-gradient(180deg, rgba(16, 62, 78, 0.96) 0%, rgba(10, 36, 48, 0.97) 100%);
   color: #ecfeff;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   cursor: pointer;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), 0 0 12px rgba(103, 232, 249, 0.35);
   transition: transform 0.1s ease, filter 0.12s ease;
 }
+#stage-wrap:has(#stage-top-bar:not(.hidden)) .undo-build-pill {
+  top: 90px;
+}
 .undo-build-pill:hover {
   filter: brightness(1.14);
-  transform: translateX(-50%) translateY(-1px);
+  transform: translateY(-1px);
 }
 
 .mode-guide-banner {
@@ -9780,14 +9792,15 @@ html[lang="en-US"] .title-topbar-right .compact {
    ============================================================================ */
 .btn-title-daily,
 .btn-title-endgame {
-  padding: 6px 11px;
+  padding: 5px 9px;
   border-radius: 7px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  white-space: nowrap;
   transition: transform 0.1s ease, filter 0.12s ease;
 }
 .btn-title-daily.claimable {

@@ -1556,40 +1556,71 @@ export class WxCanvasHud {
     }
 
     if (bannerText) {
+      const hasCancelableTarget = Boolean(
+        this.game.activeCommanderSkill ||
+          this.game.repositionHeroUid !== null ||
+          this.game.selection
+      );
+      const cancelW = hasCancelableTarget ? 54 : 0;
       const bw = Math.min(this.width - 16, 360);
       const bx = (this.width - bw) * 0.5;
       const by = hasStreakRow ? nextRibbonY + 26 : nextRibbonY;
-      fillPill(ctx, { x: bx, y: by, w: bw, h: 26 }, 'rgba(15, 10, 7, 0.84)', bannerBorder, 7);
+      const textAreaW = bw - (hasCancelableTarget ? cancelW + 6 : 0);
+      fillPill(ctx, { x: bx, y: by, w: textAreaW, h: 26 }, 'rgba(15, 10, 7, 0.84)', bannerBorder, 7);
       drawCenteredText(
         ctx,
         bannerText,
-        bx + bw * 0.5,
+        bx + textAreaW * 0.5,
         by + 13,
         `600 11px ${FONT_FAMILY}`,
         '#fef3c7',
-        bw - 16
+        textAreaW - 14
       );
+      if (hasCancelableTarget) {
+        const cancelR: Rect = { x: bx + textAreaW + 4, y: by, w: cancelW, h: 26 };
+        fillPill(ctx, cancelR, 'rgba(127, 29, 29, 0.92)', '#fca5a5', 7);
+        drawCenteredText(
+          ctx,
+          '✕ 取消',
+          cancelR.x + cancelR.w * 0.5,
+          cancelR.y + cancelR.h * 0.5,
+          `700 10.5px ${FONT_FAMILY}`,
+          '#fef2f2',
+          cancelW - 6
+        );
+        this.pushHit('btn_cancel_targeting', cancelR, () => {
+          this.game.cancelTargeting();
+          this.chainBuildMode = false;
+          sound.playClick();
+        });
+      }
     }
 
-    // 3b. Offscreen Enemy / Boss Red Edge Warning Arrows (tap to jump portrait camera directly to threat)
+    // 3b. Offscreen Enemy / Boss / Fire Sapper Red Edge Warning Arrows (tap to jump portrait camera directly to threat)
     const visW = this.getVisibleWorldWidth();
     const leftBound = this.portraitPanX + 12;
     const rightBound = this.portraitPanX + visW - 12;
     let leftCount = 0;
     let leftHasBoss = false;
+    let leftHasSapper = false;
     let leftThreatX = Number.POSITIVE_INFINITY;
     let rightCount = 0;
     let rightHasBoss = false;
+    let rightHasSapper = false;
     let rightThreatX = Number.POSITIVE_INFINITY;
 
     for (const e of this.game.enemies) {
       if (e.hp <= 0) continue;
+      const isArmedSapper = e.kind === 'fire_sapper' && !e.sapperDefused && e.stunTimer <= 0 && e.statuses.water <= 0;
       if (e.x < leftBound) {
         leftCount++;
         if (e.isBoss) {
           leftHasBoss = true;
           leftThreatX = e.x;
-        } else if (!leftHasBoss && e.x < leftThreatX) {
+        } else if (!leftHasBoss && isArmedSapper) {
+          leftHasSapper = true;
+          leftThreatX = e.x;
+        } else if (!leftHasBoss && !leftHasSapper && e.x < leftThreatX) {
           leftThreatX = e.x;
         }
       } else if (e.x > rightBound) {
@@ -1597,7 +1628,10 @@ export class WxCanvasHud {
         if (e.isBoss) {
           rightHasBoss = true;
           rightThreatX = e.x;
-        } else if (!rightHasBoss && e.x < rightThreatX) {
+        } else if (!rightHasBoss && isArmedSapper) {
+          rightHasSapper = true;
+          rightThreatX = e.x;
+        } else if (!rightHasBoss && !rightHasSapper && e.x < rightThreatX) {
           rightThreatX = e.x;
         }
       }
@@ -1606,18 +1640,18 @@ export class WxCanvasHud {
     const edgeArrowY = r.y + Math.round(r.h * 0.46) - 14;
     const edgePulse = 0.78 + 0.22 * Math.sin(timeSec * 8);
     if (leftCount > 0 && Number.isFinite(leftThreatX)) {
-      const lw = leftHasBoss ? 72 : 76;
+      const lw = leftHasBoss ? 74 : leftHasSapper ? 82 : 76;
       const lr: Rect = { x: r.x + 6, y: edgeArrowY, w: lw, h: 28 };
       fillPill(
         ctx,
         lr,
         `rgba(185, 28, 28, ${edgePulse.toFixed(2)})`,
-        leftHasBoss ? '#fde047' : '#fca5a5',
+        leftHasBoss ? '#fde047' : leftHasSapper ? '#fb923c' : '#fca5a5',
         14
       );
       drawCenteredText(
         ctx,
-        leftHasBoss ? '◀ Boss' : `◀ 敌军×${leftCount}`,
+        leftHasBoss ? '◀ 👑Boss' : leftHasSapper ? '◀ 💣火工兵' : `◀ 敌军×${leftCount}`,
         lr.x + lr.w * 0.5,
         lr.y + lr.h * 0.5,
         `800 10.5px ${FONT_FAMILY}`,
@@ -1631,18 +1665,18 @@ export class WxCanvasHud {
       });
     }
     if (rightCount > 0 && Number.isFinite(rightThreatX)) {
-      const rw = rightHasBoss ? 72 : 76;
+      const rw = rightHasBoss ? 74 : rightHasSapper ? 82 : 76;
       const rr: Rect = { x: r.x + r.w - rw - 6, y: edgeArrowY, w: rw, h: 28 };
       fillPill(
         ctx,
         rr,
         `rgba(185, 28, 28, ${edgePulse.toFixed(2)})`,
-        rightHasBoss ? '#fde047' : '#fca5a5',
+        rightHasBoss ? '#fde047' : rightHasSapper ? '#fb923c' : '#fca5a5',
         14
       );
       drawCenteredText(
         ctx,
-        rightHasBoss ? 'Boss ▶' : `敌军×${rightCount} ▶`,
+        rightHasBoss ? '👑Boss ▶' : rightHasSapper ? '💣火工兵 ▶' : `敌军×${rightCount} ▶`,
         rr.x + rr.w * 0.5,
         rr.y + rr.h * 0.5,
         `800 10.5px ${FONT_FAMILY}`,
@@ -1677,9 +1711,7 @@ export class WxCanvasHud {
         undoR.w - 8
       );
       this.pushHit('btn_undo_build', undoR, () => {
-        if (this.game.undoLastBuild()) {
-          sound.playUndoRefund();
-        }
+        this.game.undoLastBuild();
       });
     }
 
@@ -1751,22 +1783,6 @@ export class WxCanvasHud {
       const def = BUILDING_DEFS[b.defId];
       const upg = this.game.getBuildingUpgradeInfo(b.uid);
       fillPill(ctx, barRect, 'rgba(20, 14, 10, 0.94)', '#d4a853', 10);
-      drawLeftText(
-        ctx,
-        `${def.name} Lv.${b.level}`,
-        barRect.x + 10,
-        barRect.y + 14,
-        `700 12px ${FONT_FAMILY}`,
-        '#fde68a'
-      );
-      drawLeftText(
-        ctx,
-        `耐久 ${Math.ceil(b.hp)}/${b.maxHp}`,
-        barRect.x + 10,
-        barRect.y + 31,
-        `500 10px ${FONT_FAMILY}`,
-        '#d6c3a5'
-      );
 
       let rx = barRect.x + barRect.w - 30;
       const closeR: Rect = { x: rx, y: barRect.y + 8, w: 24, h: 28 };
@@ -1816,6 +1832,26 @@ export class WxCanvasHud {
           this.game.upgradeBuilding(b.uid);
         });
       }
+
+      const bldLeftMaxW = Math.max(64, rx - (barRect.x + 14));
+      drawLeftText(
+        ctx,
+        `${def.name} Lv.${b.level}`,
+        barRect.x + 10,
+        barRect.y + 14,
+        `700 12px ${FONT_FAMILY}`,
+        '#fde68a',
+        bldLeftMaxW
+      );
+      drawLeftText(
+        ctx,
+        `耐久 ${Math.ceil(b.hp)}/${b.maxHp}`,
+        barRect.x + 10,
+        barRect.y + 31,
+        `500 10px ${FONT_FAMILY}`,
+        '#d6c3a5',
+        bldLeftMaxW
+      );
       return;
     }
 
@@ -1824,49 +1860,43 @@ export class WxCanvasHud {
       if (!h) return;
       const def = HERO_DEFS[h.defId];
       fillPill(ctx, barRect, 'rgba(20, 14, 10, 0.94)', def.accentColor, 10);
-      drawLeftText(
-        ctx,
-        `${def.name} · ${h.stance === 'guard' ? '固守' : '突击'}`,
-        barRect.x + 10,
-        barRect.y + 14,
-        `700 12px ${FONT_FAMILY}`,
-        '#fde68a'
-      );
-      drawLeftText(
-        ctx,
-        `血${Math.ceil(h.hp)}/${h.maxHp} 怒${Math.floor(h.rage)}%`,
-        barRect.x + 10,
-        barRect.y + 31,
-        `500 10px ${FONT_FAMILY}`,
-        '#d6c3a5'
-      );
 
-      let rx = barRect.x + barRect.w - 28;
-      const closeR: Rect = { x: rx, y: barRect.y + 8, w: 22, h: 28 };
+      const compactHeroBar = this.width < 392;
+      const gap = compactHeroBar ? 3 : 4;
+      const closeW = 22;
+      const retW = compactHeroBar ? 34 : 38;
+      const moveW = compactHeroBar ? 34 : 38;
+      const stW = compactHeroBar ? 36 : 40;
+      const autoW = compactHeroBar ? 34 : 36;
+      const healW = compactHeroBar ? 34 : 38;
+      const ultW = compactHeroBar ? 40 : 44;
+
+      let rx = barRect.x + barRect.w - closeW - 6;
+      const closeR: Rect = { x: rx, y: barRect.y + 8, w: closeW, h: 28 };
       fillPill(ctx, closeR, 'rgba(68, 46, 30, 0.9)', 'rgba(255,255,255,0.2)', 6);
-      drawCenteredText(ctx, '✕', closeR.x + 11, closeR.y + 14, `700 11px ${FONT_FAMILY}`, '#e7d5b5');
+      drawCenteredText(ctx, '✕', closeR.x + closeW * 0.5, closeR.y + 14, `700 11px ${FONT_FAMILY}`, '#e7d5b5');
       this.pushHit('ins_close', closeR, () => {
         this.game.inspect = null;
       });
 
-      rx -= 44;
-      const retR: Rect = { x: rx, y: barRect.y + 8, w: 40, h: 28 };
+      rx -= retW + gap;
+      const retR: Rect = { x: rx, y: barRect.y + 8, w: retW, h: 28 };
       fillPill(ctx, retR, 'rgba(127, 29, 29, 0.85)', '#f87171', 6);
-      drawCenteredText(ctx, '撤退', retR.x + 20, retR.y + 14, `700 11px ${FONT_FAMILY}`, '#fee2e2');
+      drawCenteredText(ctx, '撤退', retR.x + retW * 0.5, retR.y + 14, `700 10.5px ${FONT_FAMILY}`, '#fee2e2', retW - 4);
       this.pushHit('ins_retreat', retR, () => {
         this.game.retreatHero(h.uid);
       });
 
-      rx -= 44;
-      const moveR: Rect = { x: rx, y: barRect.y + 8, w: 40, h: 28 };
+      rx -= moveW + gap;
+      const moveR: Rect = { x: rx, y: barRect.y + 8, w: moveW, h: 28 };
       fillPill(ctx, moveR, 'rgba(30, 64, 175, 0.85)', '#60a5fa', 6);
-      drawCenteredText(ctx, '换位', moveR.x + 20, moveR.y + 14, `700 11px ${FONT_FAMILY}`, '#dbeafe');
+      drawCenteredText(ctx, '换位', moveR.x + moveW * 0.5, moveR.y + 14, `700 10.5px ${FONT_FAMILY}`, '#dbeafe', moveW - 4);
       this.pushHit('ins_move', moveR, () => {
         this.game.startRepositionHero(h.uid);
       });
 
-      rx -= 46;
-      const stR: Rect = { x: rx, y: barRect.y + 8, w: 42, h: 28 };
+      rx -= stW + gap;
+      const stR: Rect = { x: rx, y: barRect.y + 8, w: stW, h: 28 };
       fillPill(
         ctx,
         stR,
@@ -1877,17 +1907,18 @@ export class WxCanvasHud {
       drawCenteredText(
         ctx,
         h.stance === 'guard' ? '转突' : '转守',
-        stR.x + 21,
+        stR.x + stW * 0.5,
         stR.y + 14,
-        `700 11px ${FONT_FAMILY}`,
-        '#ffffff'
+        `700 10.5px ${FONT_FAMILY}`,
+        '#ffffff',
+        stW - 4
       );
       this.pushHit('ins_stance', stR, () => {
         this.game.toggleHeroStance(h.uid);
       });
 
-      rx -= 40;
-      const autoR: Rect = { x: rx, y: barRect.y + 8, w: 36, h: 28 };
+      rx -= autoW + gap;
+      const autoR: Rect = { x: rx, y: barRect.y + 8, w: autoW, h: 28 };
       fillPill(
         ctx,
         autoR,
@@ -1898,10 +1929,11 @@ export class WxCanvasHud {
       drawCenteredText(
         ctx,
         h.autoSkill ? '自动' : '手控',
-        autoR.x + 18,
+        autoR.x + autoW * 0.5,
         autoR.y + 14,
         `700 10px ${FONT_FAMILY}`,
-        h.autoSkill ? '#dcfce7' : '#d6c3a5'
+        h.autoSkill ? '#dcfce7' : '#d6c3a5',
+        autoW - 4
       );
       this.pushHit('ins_hero_auto', autoR, () => {
         this.game.toggleHeroAutoSkill(h.uid);
@@ -1910,8 +1942,8 @@ export class WxCanvasHud {
 
       const healInfo = this.game.getHeroHealInfo(h.uid);
       if (healInfo && healInfo.needsHeal && h.hp <= h.maxHp * 0.72) {
-        rx -= 42;
-        const healR: Rect = { x: rx, y: barRect.y + 8, w: 38, h: 28 };
+        rx -= healW + gap;
+        const healR: Rect = { x: rx, y: barRect.y + 8, w: healW, h: 28 };
         fillPill(
           ctx,
           healR,
@@ -1919,21 +1951,41 @@ export class WxCanvasHud {
           healInfo.canHeal ? '#4ade80' : 'rgba(255,255,255,0.2)',
           6
         );
-        drawCenteredText(ctx, '💊治', healR.x + 19, healR.y + 14, `700 10.5px ${FONT_FAMILY}`, '#dcfce7');
+        drawCenteredText(ctx, '💊治', healR.x + healW * 0.5, healR.y + 14, `700 10px ${FONT_FAMILY}`, '#dcfce7', healW - 4);
         this.pushHit('ins_hero_heal', healR, () => {
           this.game.healHero(h.uid);
         });
       }
 
       if (h.rage >= 100) {
-        rx -= 48;
-        const ultR: Rect = { x: rx, y: barRect.y + 8, w: 44, h: 28 };
+        rx -= ultW + gap;
+        const ultR: Rect = { x: rx, y: barRect.y + 8, w: ultW, h: 28 };
         fillPill(ctx, ultR, 'rgba(217, 119, 6, 0.96)', '#fef08a', 6);
-        drawCenteredText(ctx, '⚡绝技', ultR.x + 22, ultR.y + 14, `700 10.5px ${FONT_FAMILY}`, '#fffbeb');
+        drawCenteredText(ctx, '⚡绝技', ultR.x + ultW * 0.5, ultR.y + 14, `700 10px ${FONT_FAMILY}`, '#fffbeb', ultW - 4);
         this.pushHit('ins_hero_ult', ultR, () => {
           this.game.triggerHeroSkill(h.uid);
         });
       }
+
+      const heroLeftMaxW = Math.max(54, rx - (barRect.x + 14));
+      drawLeftText(
+        ctx,
+        `${def.name}·${h.stance === 'guard' ? '守' : '突'}`,
+        barRect.x + 9,
+        barRect.y + 14,
+        `700 11.5px ${FONT_FAMILY}`,
+        '#fde68a',
+        heroLeftMaxW
+      );
+      drawLeftText(
+        ctx,
+        `血${Math.ceil(h.hp)}/${h.maxHp} 怒${Math.floor(h.rage)}%`,
+        barRect.x + 9,
+        barRect.y + 31,
+        `500 9.5px ${FONT_FAMILY}`,
+        '#d6c3a5',
+        heroLeftMaxW
+      );
     }
   }
 
@@ -2163,9 +2215,8 @@ export class WxCanvasHud {
       );
       if (canTapBattle) {
         this.pushHit('btn_cancel_sel', cancelRect, () => {
-          this.game.selection = null;
-          this.game.activeCommanderSkill = null;
-          this.game.repositionHeroUid = null;
+          this.game.cancelTargeting();
+          this.chainBuildMode = false;
           sound.playClick();
         });
       }
